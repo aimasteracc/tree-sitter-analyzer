@@ -14,9 +14,14 @@ from typing import Any
 from scripts.real_world_corpus.evaluate import CommandResult, parse_payload
 
 
-def analyzer_argv(python: str, args: list[str]) -> list[str]:
-    """拼出带 JSON 输出的分析器命令。"""
-    return [python, "-m", "tree_sitter_analyzer", "--format", "json", *args]
+def analyzer_argv(
+    python: str, args: list[str], *, json_output: bool = True
+) -> list[str]:
+    """拼出分析器命令。显式 ``--table`` 时不注入 ``--format json``，否则表格会被盖掉。"""
+    prefix = [python, "-m", "tree_sitter_analyzer"]
+    if json_output:
+        prefix.extend(["--format", "json"])
+    return [*prefix, *args]
 
 
 def index_args(exclude: list[str]) -> list[str]:
@@ -266,7 +271,8 @@ def _mcp_result(
             timed_out=False,
             payload=parse_payload(text),
             budget_seconds=budget,
-            is_error=True,
+            is_error=None,
+            protocol_error=True,
         )
     result = message.get("result")
     if not isinstance(result, dict):

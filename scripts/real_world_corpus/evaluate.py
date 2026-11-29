@@ -27,6 +27,7 @@ class CommandResult:
     payload: dict[str, Any] | None
     budget_seconds: float
     is_error: bool | None = None
+    protocol_error: bool = False
 
 
 def parse_payload(stdout: str) -> dict[str, Any] | None:
@@ -79,9 +80,12 @@ def evaluate(result: CommandResult, expect: dict[str, Any]) -> list[str]:
             reasons.append(f"missing field {field}")
         elif any(item != value for item in actual):
             reasons.append(f"{field} mismatch")
-    if "is_error" in expect and result.is_error is not expect["is_error"]:
-        shown = "true" if result.is_error else "false"
-        reasons.append(f"isError is {shown}")
+    if "is_error" in expect:
+        if result.protocol_error:
+            reasons.append("jsonrpc error")
+        elif result.is_error is not expect["is_error"]:
+            shown = "true" if result.is_error else "false"
+            reasons.append(f"isError is {shown}")
     return reasons
 
 
@@ -130,15 +134,21 @@ def _caller_total(result: CommandResult) -> int:
 
 
 def _name_present(result: CommandResult, name: str) -> bool:
-    if _walk_names(result.payload, name):
-        return True
+    if isinstance(result.payload, dict):
+        # 结构化响应里的 query / next_step 会回显请求名，不能当成命中。
+        return _walk_names(result.payload, name)
     pattern = rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])"
     return re.search(pattern, result.stdout) is not None
+
+
+_ECHO_KEYS = {"query", "next_step", "summary_line", "reason", "completeness_reason"}
 
 
 def _walk_names(obj: Any, name: str) -> bool:
     if isinstance(obj, dict):
         for key, value in obj.items():
+            if key in _ECHO_KEYS:
+                continue
             if isinstance(value, str) and key in _NAME_KEYS and value == name:
                 return True
             if isinstance(value, str) and key == "signature":

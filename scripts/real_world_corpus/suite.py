@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,11 @@ def run_suite(
     """跑选定检查并写报告。有失败返回 1。"""
     manifest = load_manifest(manifest_path)
     projects = {project["id"]: project for project in manifest["projects"]}
-    checks = select_checks(manifest["checks"], only)
+    try:
+        checks = select_checks(manifest["checks"], only)
+    except SelectorError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     query_budget = float(manifest["query_budget_seconds"])
     index_budget = float(manifest["index_budget_seconds"])
     fetch_budget = float(manifest["fetch_budget_seconds"])
@@ -71,12 +76,21 @@ def run_suite(
     return 0 if failed == 0 else 1
 
 
+class SelectorError(ValueError):
+    """``--only`` 里有清单中不存在的检查或项目。"""
+
+
 def select_checks(
     checks: list[dict[str, Any]], only: list[str]
 ) -> list[dict[str, Any]]:
     """按检查 id 或项目 id 过滤，并保留这些项目的索引。"""
     if not only:
         return checks
+    known = {check["id"] for check in checks}
+    known.update(check.get("project") for check in checks if check.get("project"))
+    unknown = [item for item in only if item not in known]
+    if unknown:
+        raise SelectorError("unknown selector: " + ", ".join(unknown))
     wanted = set(only)
     projects = {
         check.get("project")
@@ -206,9 +220,13 @@ def _argv(
     if check["kind"] == "index":
         exclude = list(project.get("exclude") or []) if project else []
         return analyzer_argv(python, [*files, *index_args(exclude)])
+    extra = list(check.get("argv") or [])
     if check["kind"] == "module":
-        return [python, "-m", str(check["module"]), *list(check.get("argv") or [])]
-    return analyzer_argv(python, [*files, *list(check.get("argv") or [])])
+        return [python, "-m", str(check["module"]), *extra]
+    wants_table = "--table" in extra or any(
+        item.startswith("--table=") for item in extra
+    )
+    return analyzer_argv(python, [*files, *extra], json_output=not wants_table)
 
 
 def _row(

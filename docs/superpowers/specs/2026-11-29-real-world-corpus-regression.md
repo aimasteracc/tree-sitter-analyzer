@@ -51,7 +51,7 @@ third-party trees.
 | Issue | Behavior the suite locks |
 |---|---|
 | #1967 | Default `--call-path` on gin and redis returns inside the query budget, no traceback |
-| #1968 | `--table signatures` on each corpus language, plus redis `scripts/build.sh`, does not report `signatures format not supported` |
+| #1968 | `--table signatures` on each corpus language, plus redis `scripts/build.sh`, does not report `signatures format not supported`. These checks do not pass `--format json`, because that flag overrides `--table` |
 | #1969 | gin `--callers JSON` finds callers; `--codegraph-impact Next` does not say low risk |
 | #1970 | `new` counts: lowdb `JSONFile`, zod `ZodError`, express `Router` have callers |
 | #1971 | requests `--change-impact` after index has `changed_count` 0 |
@@ -63,7 +63,7 @@ third-party trees.
 | #2011 | express signatures include `handle` / `use` / `init` and `send` / `json` |
 | #2012 | redis `src/object.c`, fmt `src/fmt.cc`, Newtonsoft `JsonConvert.cs`: `--safe-to-edit` and `--file-health` are not `ERROR` and do not say the file fails to parse |
 | #2013 | `new Owner` / `new JsonSerializer` / `new Logger` are caller edges |
-| #2014 | `--symbol-search` still finds `processCommand` (redis) and `format` (fmt) after the exclude pattern |
+| #2014 | `--symbol-search` still finds `processCommand` (redis) and `format` (fmt) as a result entry after the exclude pattern. The echoed `query` field does not count |
 | #2015 | gin `--callers Next` is not `NOT_FOUND` |
 | #2016 | `--test-map` on `Owner`, `JSONFile`, and `IndentationRule` does not say `symbol not found:` |
 
@@ -79,9 +79,11 @@ does not patch product code to make a check pass.
 make real-world-corpus
 ```
 
-Optional: `--only <check-id>`, `--cache`, `--report`, `--project` is not
-required; `--only` may be repeated and also matches a project id (that
-project's index is included).
+Optional: `--only <check-id>`, `--cache`, `--report`. `--only` may be
+repeated and also matches a project id (that project's index is
+included). An unknown selector exits 1 and runs nothing. MCP checks
+require `isError` on the tool result; a JSON-RPC error does not satisfy
+`isError: true`.
 
 ## Harness tests
 

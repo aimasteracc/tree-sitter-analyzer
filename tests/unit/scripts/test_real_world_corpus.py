@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from scripts.real_world_corpus.evaluate import CommandResult, evaluate, parse_payload
+from scripts.real_world_corpus.execute import _mcp_result
 from scripts.real_world_corpus.fetch import CheckoutError, ensure_checkout, fetch_argv
 from scripts.real_world_corpus.manifest import (
     DOGFOOD_LANGUAGES,
@@ -17,7 +18,12 @@ from scripts.real_world_corpus.manifest import (
     analysis_root,
     load_manifest,
 )
-from scripts.real_world_corpus.suite import resolve_files, select_checks
+from scripts.real_world_corpus.suite import (
+    SelectorError,
+    _argv,
+    resolve_files,
+    select_checks,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 SHA = "a" * 40
@@ -240,6 +246,33 @@ def test_signature_name_passes_on_exact_name() -> None:
     assert evaluate(result, {"names_present": ["handle", "use"]}) == []
 
 
+def test_echoed_query_is_not_a_symbol_hit() -> None:
+    payload = {
+        "query": "processCommand",
+        "verdict": "NOT_FOUND",
+        "results": [],
+        "success": True,
+    }
+    result = _result(payload=payload, stdout=json.dumps(payload))
+    assert evaluate(result, {"names_present": ["processCommand"]}) == [
+        "missing name: processCommand"
+    ]
+
+
+def test_result_entry_name_still_counts() -> None:
+    payload = {
+        "query": "processCommand",
+        "results": [{"name": "processCommand"}],
+    }
+    result = _result(payload=payload, stdout=json.dumps(payload))
+    assert evaluate(result, {"names_present": ["processCommand"]}) == []
+
+
+def test_text_signature_output_still_matches_a_name() -> None:
+    result = _result(payload=None, stdout="handle(req, res)\n")
+    assert evaluate(result, {"names_present": ["handle"]}) == []
+
+
 def test_name_prefix_does_not_count() -> None:
     result = _result(
         payload={"elements": [{"name": "handleError"}]},
@@ -291,6 +324,29 @@ def test_is_error_true_is_required_for_a_bad_call() -> None:
     assert evaluate(result, {"is_error": True}) == ["isError is false"]
 
 
+def test_jsonrpc_error_does_not_count_as_is_error() -> None:
+    result = _mcp_result(
+        {"error": {"code": -32603, "message": "boom"}},
+        "",
+        0.1,
+        30.0,
+    )
+    assert result.protocol_error is True
+    assert result.is_error is None
+    assert evaluate(result, {"is_error": True}) == ["jsonrpc error"]
+
+
+def test_tool_result_is_error_still_passes() -> None:
+    result = _mcp_result(
+        {"result": {"isError": True, "content": [{"text": "{}"}]}},
+        "",
+        0.1,
+        30.0,
+    )
+    assert result.protocol_error is False
+    assert evaluate(result, {"is_error": True}) == []
+
+
 def test_is_error_false_passes_for_a_missing_path() -> None:
     result = _result(is_error=False, payload={"success": False})
     assert evaluate(result, {"is_error": False}) == []
@@ -299,6 +355,41 @@ def test_is_error_false_passes_for_a_missing_path() -> None:
 def test_parse_payload_skips_a_log_preamble() -> None:
     payload = parse_payload('ready\n{"success": true, "caller_count": 2}\n')
     assert payload == {"success": True, "caller_count": 2}
+
+
+def test_unknown_selector_is_an_error() -> None:
+    checks = [{"id": "index-go-gin", "project": "go-gin", "kind": "index"}]
+    with pytest.raises(SelectorError) as caught:
+        select_checks(checks, ["go-gni"])
+    assert str(caught.value) == "unknown selector: go-gni"
+
+
+def test_mixed_unknown_selector_is_an_error() -> None:
+    checks = [{"id": "gin-callers-next", "project": "go-gin", "kind": "cli"}]
+    with pytest.raises(SelectorError) as caught:
+        select_checks(checks, ["gin-callers-next", "go-gni"])
+    assert str(caught.value) == "unknown selector: go-gni"
+
+
+def test_table_checks_do_not_force_json_format() -> None:
+    argv = _argv(
+        {"kind": "cli", "argv": ["--table", "signatures"]},
+        ["lib/application.js"],
+        "python",
+        None,
+    )
+    assert "--format" not in argv
+    assert argv[-3:] == ["lib/application.js", "--table", "signatures"]
+
+
+def test_caller_checks_still_force_json_format() -> None:
+    argv = _argv(
+        {"kind": "cli", "argv": ["--callers", "Next"]},
+        [],
+        "python",
+        None,
+    )
+    assert argv[:5] == ["python", "-m", "tree_sitter_analyzer", "--format", "json"]
 
 
 def test_select_checks_keeps_the_project_index() -> None:
