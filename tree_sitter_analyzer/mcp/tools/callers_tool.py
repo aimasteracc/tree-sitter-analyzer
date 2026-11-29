@@ -1044,12 +1044,16 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                 "INFO"
                 if callers or total_callers
                 else "REVIEW"
-                # #1969：未列入清单的模块级调用点说明符号存在且解析未完成。
-                # 没有这种调用点时仍是 NOT_FOUND（空图、未绑定的具名入边）。
+                # #1969 / #2015：符号已定义，但证据只剩未解析、仅同名或未归属的调用点。
+                # 这不是「符号不存在」。没有任何这类证据时仍是 NOT_FOUND。
                 if (
                     defined is True
                     and completeness != "complete"
-                    and unattributed_call_sites
+                    and (
+                        unattributed_call_sites
+                        or unresolved_inbound
+                        or name_only_inbound
+                    )
                 )
                 else "NOT_FOUND"
             ),
