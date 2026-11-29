@@ -35,6 +35,19 @@ class PartialReadCommand(BaseCommand):
             output_error("File path not specified.")
             return False
 
+        from ...security import SecurityValidator
+
+        # #1976：与 --table 的遍历层相同，`../` 在存在性检查之前拒绝。
+        # 不套用项目边界：绝对路径的临时文件仍可读，只有穿越才拒绝。
+        valid, error_msg = SecurityValidator(".")._validate_path_traversal(
+            self.args.file_path
+        )
+        if not valid:
+            from ...output_manager import output_error
+
+            output_error(f"Invalid file path: {error_msg}")
+            return False
+
         from pathlib import Path
 
         if not Path(self.args.file_path).exists():
