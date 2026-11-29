@@ -8,6 +8,7 @@
   Those directories are not user changes and are not mapped to a test by
   basename. Creating `.tsa/config.json` adds them to `.git/info/exclude`.
   See `docs/specs/change-impact-tool-dirs.md`.
+- Go calls on a method's own receiver resolve to that method. A defined symbol with incomplete callers is `REVIEW`, not `NOT_FOUND`, and name-only impact is not low risk (#1969).
 - **`--call-path` stops after the shortest layer and on a search budget** (#1967).
   The default bidirectional search no longer keeps walking to depth 10 after a
   path is already found. A search also stops at 20,000 visited endpoints, 5
