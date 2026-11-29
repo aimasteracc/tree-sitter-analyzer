@@ -7,6 +7,10 @@
 - **The NO1-006B receipt accepts a newer uv, and the clone lines require full history** (#1975).
   The live uv must be at least the recorded release. `uv export` bytes are
   rechecked only when the release matches. See `docs/specs/collector-uv-floor.md`.
+- **`--change-impact` ignores `.tsa/`, `.ast-cache/`, and `.tree-sitter-cache/`** (#1971).
+  Those directories are not user changes and are not mapped to a test by
+  basename. Creating `.tsa/config.json` adds them to `.git/info/exclude`.
+  See `docs/specs/change-impact-tool-dirs.md`.
 - `new Foo()` in JavaScript and TypeScript is a call edge to `Foo` (#1970).
 - Go calls on a method's own receiver resolve to that method. A defined symbol with incomplete callers is `REVIEW`, not `NOT_FOUND`, and name-only impact is not low risk (#1969).
 - **`--call-path` stops after the shortest layer and on a search budget** (#1967).
