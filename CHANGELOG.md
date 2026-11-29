@@ -8,6 +8,9 @@
   Those directories are not user changes and are not mapped to a test by
   basename. Creating `.tsa/config.json` adds them to `.git/info/exclude`.
   See `docs/specs/change-impact-tool-dirs.md`.
+- **`miswire-audit` no longer prints an unregistered "N× cleaner" claim** (#1973).
+  The terminal report and the `--card` keep the diagnostic counts and rates.
+  See `docs/specs/miswire-audit-output.md`.
 
 ## [3.1.3] - Unreleased (release date set at tag time)
 
