@@ -151,5 +151,7 @@ def _run_failure_reasons(result: dict[str, Any]) -> list[str]:
     ):
         reasons.append("the candidate selection did not reconcile with the phases")
     if result.get("manifest_warning"):
-        reasons.append(str(result["manifest_warning"]))
+        warning = str(result["manifest_warning"])
+        detail = result.get("certification_error")
+        reasons.append(f"{warning} ({detail})" if detail else warning)
     return reasons or ["the run was not certified"]

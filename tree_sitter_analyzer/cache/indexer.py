@@ -467,7 +467,7 @@ def _update_authoritative_manifest(
             # RFC-0039：这次盖章是增量还是完整重算，以及原因。
             stats["certification"] = certification_tracking.last_decision(conn)
             return True
-        except Exception:
+        except Exception as exc:
             # The stamper rolls back its transaction, preserving the prior
             # manifest. Revoke the prerequisite marker in a separate committed
             # transaction so direct ASTCache readers cannot trust this run.
@@ -479,6 +479,10 @@ def _update_authoritative_manifest(
                 "index snapshot manifest certification failed", exc_info=True
             )
             stats["manifest_warning"] = "INDEX_MANIFEST_CERTIFICATION_FAILED"
+            # #1992：异常类型和消息是失败的检查，计数本身说明不了原因。
+            stats["certification_error"] = (
+                f"{type(exc).__name__}: {exc}".replace("\n", " ")[:300]
+            )
             stats["manifest_certification_failed"] = True
             stats["certification_errors"] = stats.get("certification_errors", 0) + 1
             stats["scope_complete"] = False

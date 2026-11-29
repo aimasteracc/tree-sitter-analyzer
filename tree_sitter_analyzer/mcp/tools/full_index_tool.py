@@ -42,7 +42,11 @@ from ..utils.error_sanitizer import (
 from ..utils.format_helper import apply_output_format_to_response
 from .base_tool import BaseMCPTool
 from .full_index_grammar import missing_grammar_next_step
-from .full_index_outcome import CERTIFICATION_DEADLINE, certification_timed_out
+from .full_index_outcome import (
+    CERTIFICATION_DEADLINE,
+    certification_timed_out,
+    unpublished_result,
+)
 
 logger = setup_logger(__name__)
 
@@ -469,6 +473,34 @@ class CodeGraphFullIndexTool(BaseMCPTool):
                 },
                 output_format,
             )
+        if candidate_snapshot.truncated_by_max_files:
+            # #1990：超过上限时在写入前失败，并写明发现数、上限和开关名。
+            from ...indexing_candidate_materialization import (
+                release_index_candidate_snapshot,
+            )
+
+            discovered = candidate_snapshot.discovered
+            cap = candidate_snapshot.max_files
+            refused = unpublished_result(
+                {
+                    "error": (
+                        f"discovered {discovered} files, which exceeds "
+                        f"--full-index-max-files {cap}"
+                    ),
+                    "error_code": "INDEX_MAX_FILES_EXCEEDED",
+                    "next_step": (
+                        "Nothing was indexed and the active index was not changed. "
+                        f"Re-run index action=full with --full-index-max-files "
+                        f"set to at least {discovered}. Discovered {discovered} "
+                        f"files; the cap is {cap}."
+                    ),
+                    "mode": mode,
+                    "candidate_snapshot": candidate_snapshot.metrics(),
+                    "phases": {},
+                }
+            )
+            release_index_candidate_snapshot(candidate_snapshot, refused)
+            return apply_output_format_to_response(refused, output_format)
         candidate_released = False
         shared_cache: Any | None = None
         shared_cache_error: Exception | None = None
@@ -1078,6 +1110,7 @@ class CodeGraphFullIndexTool(BaseMCPTool):
 
                 cache = ASTCache(self.project_root or ".")
             manifest_warning: str | None = None
+            certification_error: str | None = None
             if stamp_manifest:
                 from ...index_snapshot_schema import stamp_full_index_manifest
 
@@ -1088,6 +1121,10 @@ class CodeGraphFullIndexTool(BaseMCPTool):
                 except Exception as exc:
                     logger.warning(
                         "index snapshot manifest certification failed", exc_info=True
+                    )
+                    # #1992：保留失败的检查名，不能只留 certification_errors 计数。
+                    certification_error = (
+                        f"{type(exc).__name__}: {exc}".replace("\n", " ")[:300]
                     )
                     manifest_warning = (
                         "SOURCE_SCOPE_UNSUPPORTED"
@@ -1129,6 +1166,8 @@ class CodeGraphFullIndexTool(BaseMCPTool):
             }
             if manifest_warning is not None:
                 result["manifest_warning"] = manifest_warning
+            if certification_error is not None:
+                result["certification_error"] = certification_error
             return result
         except Exception:
             return {}

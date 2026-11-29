@@ -584,18 +584,36 @@ class TestExecute:
             }
         )
 
+        # #1990：超过上限时在写入前失败，错误里写明发现数、上限和开关。
         assert _cache_total_files(tmp_path) == 0
         assert result["success"] is False
-        assert result["verdict"] == "ERROR"  # #1674: not published
-        assert result["phases"]["ast_cache"]["truncated_by_max_files"] is True
-        assert result["phases"]["ast_cache"]["errors"] == 1
-        assert result["phases"]["ast_cache"]["abort_remaining_phases"] is True
-        assert result["phases"]["remaining_phases"]["status"] == "skipped"
-        assert "incremental_sync" not in result["phases"]
+        assert result["verdict"] == "ERROR"
+        assert result["error_code"] == "INDEX_MAX_FILES_EXCEEDED"
+        assert result["phases"] == {}
+        assert "discovered 2 files, which exceeds --full-index-max-files 1" in result["error"]
+        assert "--full-index-max-files" in result["next_step"]
+        assert "cap is 1" in result["next_step"]
         assert result["candidate_snapshot"]["discovered"] == 2
         assert result["candidate_snapshot"]["selected"] == 1
         assert result["candidate_snapshot"]["limited_by_max_files"] == 1
         assert result["candidate_snapshot"]["discovery_reconciled"] is True
+
+    async def test_over_cap_rerun_keeps_the_published_index(self, tmp_path):
+        # #1990：再次撞上限时不能删掉已经发布的那一代。
+        (tmp_path / "a.py").write_text("a = 1\n")
+        full_tool = CodeGraphFullIndexTool(str(tmp_path))
+        first = await full_tool.execute(
+            {"mode": "full", "max_files": 2, "resolve_synapse": False, "output_format": "json"}
+        )
+        assert first["success"] is True
+        assert _cache_total_files(tmp_path) == 1
+        (tmp_path / "b.py").write_text("b = 2\n")
+        second = await full_tool.execute(
+            {"mode": "full", "max_files": 1, "resolve_synapse": False, "output_format": "json"}
+        )
+        assert second["success"] is False
+        assert second["error_code"] == "INDEX_MAX_FILES_EXCEEDED"
+        assert _cache_total_files(tmp_path) == 1
 
     async def test_unsafe_force_abort_never_calls_incremental_or_final_writes(
         self, tmp_path
