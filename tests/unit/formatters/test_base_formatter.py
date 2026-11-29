@@ -14,6 +14,14 @@ from tree_sitter_analyzer.formatters.base_formatter import (
     BaseFormatter,
     BaseTableFormatter,
 )
+from tree_sitter_analyzer.formatters.bash_formatter import BashTableFormatter
+from tree_sitter_analyzer.formatters.csharp_formatter import CSharpTableFormatter
+from tree_sitter_analyzer.formatters.go_formatter import GoTableFormatter
+from tree_sitter_analyzer.formatters.javascript_formatter import JavaScriptTableFormatter
+from tree_sitter_analyzer.formatters.kotlin_formatter import KotlinTableFormatter
+from tree_sitter_analyzer.formatters.php_formatter import PHPTableFormatter
+from tree_sitter_analyzer.formatters.ruby_formatter import RubyTableFormatter
+from tree_sitter_analyzer.formatters.rust_formatter import RustTableFormatter
 
 
 class ConcreteFormatter(BaseFormatter):
@@ -380,3 +388,39 @@ class TestBaseTableFormatterEdgeCases:
 
         with pytest.raises(TypeError):
             IncompleteTableFormatter()  # type: ignore
+
+
+@pytest.mark.parametrize(
+    "formatter_cls",
+    [
+        JavaScriptTableFormatter,
+        KotlinTableFormatter,
+        CSharpTableFormatter,
+        GoTableFormatter,
+        RustTableFormatter,
+        PHPTableFormatter,
+        RubyTableFormatter,
+        BashTableFormatter,
+    ],
+)
+def test_signatures_lists_functions_for_languages_without_a_dedicated_table(
+    formatter_cls: type[BaseTableFormatter],
+) -> None:
+    """Issue #1968: --table signatures must not error on these eight languages."""
+    formatter = formatter_cls()
+    text = formatter.format_table(
+        {
+            "file_path": "sample",
+            "functions": [
+                {
+                    "name": "Execute",
+                    "parameters": ["c"],
+                    "return_type": "error",
+                    "line_range": {"start": 10, "end": 12},
+                }
+            ],
+        },
+        "signatures",
+    )
+    assert "Execute" in text
+    assert "10-12" in text
