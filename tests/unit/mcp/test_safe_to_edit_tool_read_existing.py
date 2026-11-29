@@ -198,7 +198,8 @@ def test_read_existing_payload_without_snapshot_keeps_syntax_envelope_unknown(
     tmp_path: Path,
 ) -> None:
     target = tmp_path / "app.py"
-    target.write_text("def broken(:\n", encoding="utf-8")
+    # #2012：整文件错误才走语法封套。能恢复出函数的片段会继续分析。
+    target.write_text("x=\n", encoding="utf-8")
     result = SafeToEditTool(str(tmp_path))._read_existing_payload(
         {"file_path": "app.py"}, str(target), sqlite3.connect(":memory:")
     )

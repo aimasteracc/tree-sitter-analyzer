@@ -24,7 +24,7 @@ from ...read_existing_access import (
 from ...utils import setup_logger
 from ...wire_owner import EDIT_SAFE_ACTION_VERSION
 from .base_tool import BaseMCPTool, mirror_summary_line
-from .utils.parse_validity import is_file_parse_broken, syntax_error_failure
+from .utils.parse_validity import is_file_unanalyzable, syntax_error_failure
 from .utils.safe_to_edit_helpers import (
     SafeToEditContext,
     build_file_dependency_view,
@@ -389,7 +389,7 @@ def _syntax_error_response(
     language = detect_language_from_file(resolved)
     if not language or language == "unknown":
         return None
-    if not is_file_parse_broken(resolved, language):
+    if not is_file_unanalyzable(resolved, language):
         return None
     summary_line = f"{file_path} signal=syntax_error verdict=ERROR"
     return {

@@ -31,6 +31,7 @@
   A class, struct, or other type that `--callers` can resolve is not a function.
   See `docs/specs/test-map-type-names.md`.
 
+
 ## [3.1.4] - Unreleased (release date set at tag time)
 
 ### Fixed
