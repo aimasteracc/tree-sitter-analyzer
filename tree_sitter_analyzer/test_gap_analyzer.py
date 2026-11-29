@@ -469,7 +469,7 @@ def _priority_score(symbol: ProductionSymbol) -> int:
 def _build_test_symbols(
     test_files: list[tuple[str, str]],
 ) -> tuple[list[TestSymbol], set[str], str | None]:
-    """Scan test files and return symbols, covered names, and Java class affix."""
+    """扫描测试文件，返回符号、已覆盖名称，以及 Java 测试类词缀。"""
     test_symbols: list[TestSymbol] = []
     java_classes: list[str] = []
     for fpath, lang in test_files:
@@ -863,8 +863,11 @@ def analyze_coverage_gaps(
             project_root,
             java_affix,
         )
+        java_files = [
+            path for path, lang in (*prod_files, *test_files) if lang == "java"
+        ]
         gaps, covered = _cover_java_methods_called_from_tests(
-            gaps, covered, project_root
+            gaps, covered, project_root, java_files
         )
 
     test_symbols_count = (
@@ -963,30 +966,106 @@ def _make_suggestion(sym: ProductionSymbol, java_affix: str | None = None) -> st
     return f"Add test_{sym.name}() testing normal path and edge cases"
 
 
-def _is_java_test_caller(caller: Any) -> bool:
-    """与 test_map 的 Java 规则一致：测试文件中的非下划线方法算测试入口。"""
-    path = str(caller.file_path).replace("\\", "/")
-    if not path.endswith(".java") or not _path_is_test_file(path):
-        return False
-    return not str(caller.name).startswith("_")
+_JAVA_TEST_ANNOTATIONS = frozenset(
+    {
+        "Test",
+        "ParameterizedTest",
+        "RepeatedTest",
+        "TestFactory",
+        "TestTemplate",
+    }
+)
+
+
+def _java_annotation_name(node: Any) -> str:
+    name = node.child_by_field_name("name")
+    if name is None:
+        return ""
+    return _node_text(name).rsplit(".", 1)[-1]
+
+
+def _java_method_is_test_entry(node: Any) -> bool:
+    """JUnit 入口：测试注解，或 test 前缀的方法。普通辅助方法不是入口。"""
+    for child in node.children:
+        if child.type != "modifiers":
+            continue
+        for modifier in child.children:
+            if modifier.type not in {"marker_annotation", "annotation"}:
+                continue
+            if _java_annotation_name(modifier) in _JAVA_TEST_ANNOTATIONS:
+                return True
+    name = _extract_name(node)
+    return len(name) > 4 and name.startswith("test") and name[4].isupper()
+
+
+def _java_test_entry_keys(
+    test_files: list[str], project_root: str
+) -> set[tuple[str, str, int]]:
+    """记录 Java 测试入口的相对路径、方法名和起始行。"""
+    entries: set[tuple[str, str, int]] = set()
+    root = os.path.realpath(project_root)
+    parser = Parser()
+    for file_path in test_files:
+        result = parser.parse_file(file_path, "java")
+        if not result.success or result.tree is None:
+            continue
+        rel = os.path.relpath(os.path.realpath(file_path), root).replace(os.sep, "/")
+        stack = [result.tree.root_node]
+        while stack:
+            node = stack.pop()
+            if node.type == "method_declaration" and _java_method_is_test_entry(node):
+                entries.add((rel, _extract_name(node), node.start_point[0] + 1))
+            stack.extend(node.children)
+    return entries
+
+
+def _caller_reaches_java_test_entry(
+    caller: Any,
+    graph: CallGraph,
+    entries: set[tuple[str, str, int]],
+) -> bool:
+    """直接调用方是测试入口，或测试文件内能回溯到某个测试入口。"""
+    pending = [caller]
+    seen: set[tuple[str, str, int]] = set()
+    while pending:
+        current = pending.pop()
+        key = (
+            str(current.file_path).replace("\\", "/"),
+            str(current.name),
+            int(current.start_line),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        if key in entries:
+            return True
+        if not _path_is_test_file(key[0]):
+            continue
+        pending.extend(graph.caller_refs_of(current))
+    return False
 
 
 def _cover_java_methods_called_from_tests(
     gaps: list[CoverageGap],
     covered: list[ProductionSymbol],
     project_root: str,
+    java_files: list[str],
 ) -> tuple[list[CoverageGap], list[ProductionSymbol]]:
-    """调用图里已有 @Test 调用边的 Java 方法不再算缺口（#1999）。"""
+    """只有测试入口能到达的 Java 方法才从缺口里去掉（#1999）。"""
     pending = [
         gap
         for gap in gaps
         if gap.symbol.language == "java" and gap.symbol.kind in {"method", "function"}
     ]
-    if not pending:
+    if not pending or not java_files:
         return gaps, covered
+    test_files = [path for path in java_files if _path_is_test_file(path)]
     try:
+        entries = _java_test_entry_keys(test_files, project_root)
+        if not entries:
+            return gaps, covered
         graph = CallGraph(project_root)
-        graph.build()
+        graph.build(source_files=java_files)
     except Exception:
         logger.debug("test_gap 无法读取 Java 调用图", exc_info=True)
         return gaps, covered
@@ -1004,7 +1083,8 @@ def _cover_java_methods_called_from_tests(
             ):
                 continue
             if any(
-                _is_java_test_caller(caller) for caller in graph.caller_refs_of(target)
+                _caller_reaches_java_test_entry(caller, graph, entries)
+                for caller in graph.caller_refs_of(target)
             ):
                 called.add(key)
                 break

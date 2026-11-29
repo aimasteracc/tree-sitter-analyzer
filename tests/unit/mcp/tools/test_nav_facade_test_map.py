@@ -1221,8 +1221,8 @@ def test_generation_lookup_failure_means_no_generation(monkeypatch) -> None:
     assert nav_module._index_generation_id("/tmp/some-repo") == ""
 
 
-def test_test_map_next_step_uses_mvnw_for_pom(tmp_path) -> None:
-    # #1999：Maven 项目的 test_map 下一步不能写 pytest。
+def test_test_map_next_step_uses_mvn_without_wrapper(tmp_path) -> None:
+    # #1999：只有 pom.xml 时，test_map 下一步是 mvn test，不能写 pytest。
     from tree_sitter_analyzer.mcp.tools.nav_facade import _test_map_next_step
 
     (tmp_path / "pom.xml").write_text("<project/>", encoding="utf-8")
@@ -1233,11 +1233,27 @@ def test_test_map_next_step_uses_mvnw_for_pom(tmp_path) -> None:
         truncated=False,
         project_root=str(tmp_path),
     )
+    assert step == "Run tests: mvn test. Covers 1 test function(s)."
+
+
+def test_test_map_next_step_uses_mvnw_when_present(tmp_path) -> None:
+    # #1999：mvnw 存在时，test_map 下一步是 ./mvnw test。
+    from tree_sitter_analyzer.mcp.tools.nav_facade import _test_map_next_step
+
+    (tmp_path / "pom.xml").write_text("<project/>", encoding="utf-8")
+    (tmp_path / "mvnw").write_text("#!/bin/sh\n", encoding="utf-8")
+    step = _test_map_next_step(
+        ["src/test/java/org/petclinic/owner/OwnerControllerTests.java"],
+        listed_function_count=1,
+        unique_function_count=1,
+        truncated=False,
+        project_root=str(tmp_path),
+    )
     assert step == "Run tests: ./mvnw test. Covers 1 test function(s)."
 
 
-def test_test_map_next_step_without_coverage_uses_gradlew(tmp_path) -> None:
-    # #1999：没有测试边时，Gradle 项目建议 ./gradlew test，而不是 pytest --cov。
+def test_test_map_next_step_without_coverage_uses_gradle(tmp_path) -> None:
+    # #1999：没有测试边、也没有 gradlew 时，建议 gradle test，而不是 pytest --cov。
     from tree_sitter_analyzer.mcp.tools.nav_facade import _test_map_next_step
 
     (tmp_path / "build.gradle").write_text("plugins {}\n", encoding="utf-8")
@@ -1250,5 +1266,5 @@ def test_test_map_next_step_without_coverage_uses_gradlew(tmp_path) -> None:
     )
     assert step == (
         "No test coverage found via call-graph edges. "
-        "Consider running ./gradlew test to detect coverage."
+        "Consider running gradle test to detect coverage."
     )

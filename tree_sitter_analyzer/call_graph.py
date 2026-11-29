@@ -176,12 +176,15 @@ class CallGraph(PossibleEdgesMixin):
         self._module_to_file: dict[str, str] = {}
         self._callee_resolver: CalleeResolver | None = None
 
-    def build(self) -> None:
-        """Scan the project and build the call graph."""
+    def build(self, *, source_files: Collection[str] | None = None) -> None:
+        """扫描项目并构图。传入 source_files 时只解析这些文件，不再遍历整库。"""
         if self._built:
             return
 
-        all_files = self._iter_source_files(SUPPORTED_EXTS)
+        if source_files is None:
+            all_files = self._iter_source_files(SUPPORTED_EXTS)
+        else:
+            all_files = self._paths_from_selection(source_files)
 
         rel_to_abs: dict[str, str] = {}
         for f in all_files:
@@ -280,8 +283,32 @@ class CallGraph(PossibleEdgesMixin):
             rel_parts = path.parts
         return any(part in _EXCLUDE_DIRS or part.startswith(".") for part in rel_parts)
 
+    def _paths_from_selection(self, source_files: Collection[str]) -> list[Path]:
+        """把调用方给出的路径收成项目内受支持的源文件。"""
+        selected: list[Path] = []
+        seen: set[str] = set()
+        for raw in source_files:
+            path = Path(raw)
+            if not path.is_absolute():
+                path = self.project_root / path
+            try:
+                resolved = path.resolve()
+                resolved.relative_to(self.project_root)
+            except (OSError, ValueError):
+                continue
+            if resolved.suffix.lower() not in SUPPORTED_EXTS or self._is_excluded(
+                resolved
+            ):
+                continue
+            key = str(resolved)
+            if key in seen:
+                continue
+            seen.add(key)
+            selected.append(resolved)
+        return selected
+
     def _iter_source_files(self, supported_exts: AbstractSet[str]) -> list[Path]:
-        """Return source files while pruning generated and hidden work dirs."""
+        """返回源文件，并剪掉生成目录与隐藏工作目录。"""
         files: list[Path] = []
         for root, dirs, names in os.walk(self.project_root):
             dirs[:] = [

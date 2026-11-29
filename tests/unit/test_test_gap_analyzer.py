@@ -394,6 +394,138 @@ class TestJavaMethodNames1999:
             if gap.symbol.class_name == "Person" and gap.symbol.kind == "method"
         ] == ["getBirthDate"]
 
+    def test_unused_test_helper_does_not_cover_production(self, tmp_path: Path):
+        # Codex #2046 P2：测试目录里没人调用的辅助方法不能把生产方法算成已覆盖。
+        main = tmp_path / "src" / "main" / "java" / "org" / "petclinic"
+        tests = tmp_path / "src" / "test" / "java" / "org" / "petclinic"
+        main.mkdir(parents=True)
+        tests.mkdir(parents=True)
+        (main / "Person.java").write_text(
+            "package org.petclinic;\n"
+            "public class Person {\n"
+            "    public void setFirstName(String name) {}\n"
+            "    public void setNick(String nick) {}\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (tests / "ValidatorTests.java").write_text(
+            "package org.petclinic;\n"
+            "import org.junit.jupiter.api.Test;\n"
+            "public class ValidatorTests {\n"
+            "    @Test\n"
+            "    void checksName() {\n"
+            "        Person person = new Person();\n"
+            '        person.setFirstName("");\n'
+            "    }\n"
+            "    void unusedHelper() {\n"
+            "        Person person = new Person();\n"
+            '        person.setNick("x");\n'
+            "    }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        result = analyze_coverage_gaps(str(tmp_path), include_covered=True)
+        assert [
+            gap.symbol.name for gap in result.gaps if gap.symbol.name == "setNick"
+        ] == ["setNick"]
+        assert [
+            symbol.name for symbol in result.covered if symbol.name == "setFirstName"
+        ] == ["setFirstName"]
+
+    def test_helper_reached_from_test_entry_covers_production(self, tmp_path: Path):
+        # Codex #2046 P2：测试入口调用的辅助方法仍然算覆盖。
+        main = tmp_path / "src" / "main" / "java" / "org" / "petclinic"
+        tests = tmp_path / "src" / "test" / "java" / "org" / "petclinic"
+        main.mkdir(parents=True)
+        tests.mkdir(parents=True)
+        (main / "Person.java").write_text(
+            "package org.petclinic;\n"
+            "public class Person {\n"
+            "    public void setNick(String nick) {}\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (tests / "ValidatorTests.java").write_text(
+            "package org.petclinic;\n"
+            "import org.junit.jupiter.api.Test;\n"
+            "public class ValidatorTests {\n"
+            "    @Test\n"
+            "    void savesNick() { prepare(); }\n"
+            "    void prepare() {\n"
+            "        Person person = new Person();\n"
+            '        person.setNick("x");\n'
+            "    }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        result = analyze_coverage_gaps(str(tmp_path), include_covered=True)
+        assert [
+            gap.symbol.name for gap in result.gaps if gap.symbol.name == "setNick"
+        ] == []
+        assert [
+            symbol.name for symbol in result.covered if symbol.name == "setNick"
+        ] == ["setNick"]
+
+
+class TestJavaCallGraphScope1999:
+    def test_scoped_scan_builds_graph_from_collected_java_files(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        # Codex #2046 P2：带范围的 Java 缺口不能为了调用图重扫整库。
+        main = tmp_path / "src" / "main" / "java" / "org" / "petclinic"
+        tests = tmp_path / "src" / "test" / "java" / "org" / "petclinic"
+        main.mkdir(parents=True)
+        tests.mkdir(parents=True)
+        (main / "Person.java").write_text(
+            "package org.petclinic;\n"
+            "public class Person {\n"
+            "    public void setNick(String nick) {}\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (main / "Other.java").write_text(
+            "package org.petclinic;\npublic class Other { public void extra() {} }\n",
+            encoding="utf-8",
+        )
+        (tests / "ValidatorTests.java").write_text(
+            "package org.petclinic;\n"
+            "import org.junit.jupiter.api.Test;\n"
+            "public class ValidatorTests {\n"
+            "    @Test\n"
+            "    void unused() {}\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (tmp_path / "note.py").write_text(
+            "def extra():\n    return 1\n", encoding="utf-8"
+        )
+        (tmp_path / "main.go").write_text(
+            "package main\nfunc main() {}\n", encoding="utf-8"
+        )
+        captured: list[list[str] | None] = []
+        import tree_sitter_analyzer.call_graph as call_graph_module
+        import tree_sitter_analyzer.test_gap_analyzer as gap_module
+
+        original = call_graph_module.CallGraph.build
+
+        def spy(self, *, source_files=None):
+            captured.append(None if source_files is None else list(source_files))
+            return original(self, source_files=source_files)
+
+        monkeypatch.setattr(gap_module.CallGraph, "build", spy)
+        analyze_coverage_gaps(
+            str(tmp_path),
+            include_covered=True,
+            max_files=1,
+            target_file="Person.java",
+        )
+        scoped = [files for files in captured if files is not None]
+        assert len(scoped) == 1
+        assert sorted(Path(path).name for path in scoped[0]) == [
+            "Person.java",
+            "ValidatorTests.java",
+        ]
+
 
 class TestJavaClassSuggestion1999:
     def test_class_suggestion_uses_tests_suffix(self, tmp_path: Path):

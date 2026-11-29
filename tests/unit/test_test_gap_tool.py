@@ -278,19 +278,22 @@ class TestFilePathScoping:
 class TestJavaVerificationCommand1999:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        ("marker", "command"),
+        ("markers", "command"),
         [
-            ("pom.xml", "./mvnw test"),
-            ("mvnw", "./mvnw test"),
-            ("build.gradle", "./gradlew test"),
-            ("gradlew", "./gradlew test"),
+            (("pom.xml",), "mvn test"),
+            (("pom.xml", "mvnw"), "./mvnw test"),
+            (("mvnw",), "./mvnw test"),
+            (("build.gradle",), "gradle test"),
+            (("build.gradle", "gradlew"), "./gradlew test"),
+            (("gradlew",), "./gradlew test"),
         ],
     )
     async def test_java_build_file_selects_wrapper_command(
-        self, tool, tmp_path, marker, command
+        self, tool, tmp_path, markers, command
     ):
-        # #1999：pom.xml / mvnw / build.gradle / gradlew 不能建议 pytest。
-        (tmp_path / marker).write_text("<project/>\n", encoding="utf-8")
+        # #1999：有包装脚本才用包装脚本；只有构建文件时用 mvn/gradle。
+        for marker in markers:
+            (tmp_path / marker).write_text("<project/>\n", encoding="utf-8")
         (tmp_path / "App.java").write_text(
             "public class App { public void run() {} }\n",
             encoding="utf-8",

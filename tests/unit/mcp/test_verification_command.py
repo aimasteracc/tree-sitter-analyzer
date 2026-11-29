@@ -165,21 +165,24 @@ def test_detect_default_test_command_uses_cargo_test(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("marker", "command"),
+    ("markers", "command"),
     [
-        ("pom.xml", "./mvnw test"),
-        ("mvnw", "./mvnw test"),
-        ("build.gradle", "./gradlew test"),
-        ("gradlew", "./gradlew test"),
+        (("pom.xml",), "mvn test"),
+        (("pom.xml", "mvnw"), "./mvnw test"),
+        (("mvnw",), "./mvnw test"),
+        (("build.gradle",), "gradle test"),
+        (("build.gradle", "gradlew"), "./gradlew test"),
+        (("gradlew",), "./gradlew test"),
     ],
 )
-def test_agent_test_command_uses_java_wrappers(tmp_path, marker, command):
-    """#1999：Maven/Gradle 的下一步命令是包装脚本，不能是 pytest。"""
+def test_agent_test_command_uses_java_wrappers(tmp_path, markers, command):
+    """#1999：有包装脚本才用包装脚本；只有构建文件时用已安装的 mvn/gradle。"""
     from tree_sitter_analyzer.mcp.tools.utils.verification_command import (
         agent_test_command,
     )
 
-    (tmp_path / marker).write_text("", encoding="utf-8")
+    for marker in markers:
+        (tmp_path / marker).write_text("", encoding="utf-8")
     assert agent_test_command(tmp_path) == command
 
 
