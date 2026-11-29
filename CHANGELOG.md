@@ -7,6 +7,9 @@
 - **Go methods on a same-file function result are bound** (#2009, follow-up to #1969).
   `c, _ := CreateTestContext()` then `c.Next()` uses `Context` when
   `CreateTestContext` is declared in the same file. See `docs/specs/go-receiver-calls.md`.
+- **`--test-map` names the kind of a class instead of saying the symbol is missing** (#2016).
+  A class, struct, or other type that `--callers` can resolve is not a function.
+  See `docs/specs/test-map-type-names.md`.
 
 ## [3.1.4] - Unreleased (release date set at tag time)
 
