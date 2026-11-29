@@ -74,6 +74,71 @@ def function_name_after_decorator(decorator_node) -> str:
     return "<unknown>"
 
 
+def annotation_simple_name(node) -> str | None:
+    """注解的简单名，去掉包前缀。"""
+    name_node = node.child_by_field_name("name")
+    if name_node is None:
+        return None
+    return name_node.text.decode().rsplit(".", 1)[-1]
+
+
+def enclosing_of_type(node, type_name: str):
+    """沿父节点找到第一个指定类型的祖先。"""
+    current = node.parent
+    while current is not None:
+        if current.type == type_name:
+            return current
+        current = current.parent
+    return None
+
+
+def java_declaration_name(declaration) -> str:
+    """Java 方法或类声明的名字。"""
+    name = declaration.child_by_field_name("name")
+    if name is not None:
+        return name.text.decode()
+    for child in declaration.children:
+        if child.type == "identifier":
+            return child.text.decode()
+    return "<unknown>"
+
+
+def spring_string_values(node) -> list[str]:
+    """注解实参里的全部字符串，包含数组形式 ``{ "/vets" }``。"""
+    values: list[str] = []
+    for child in walk(node):
+        if child is node:
+            continue
+        if child.type == "string_literal":
+            values.append(unquote_java_string(child.text.decode()))
+    return values
+
+
+def join_spring_paths(prefix: str, path: str) -> str:
+    """把类级前缀和方法路径拼成一条 URL。"""
+    if not prefix:
+        return path
+    if not path:
+        return prefix
+    return prefix.rstrip("/") + "/" + path.lstrip("/")
+
+
+def class_request_prefix(class_node) -> str:
+    """类声明上的 ``@RequestMapping`` 路径；方法注解不算。"""
+    for child in class_node.children:
+        if child.type in ("class_body", "interface_body", "enum_body"):
+            break
+        for node in walk(child):
+            if node.type not in ("annotation", "marker_annotation"):
+                continue
+            if annotation_simple_name(node) != "RequestMapping":
+                continue
+            values = spring_string_values(node)
+            if values:
+                return values[0]
+    return ""
+
+
 def method_after_annotation(annotation_node) -> str:
     """Return the name of the Java method declared after an annotation."""
     parent = annotation_node.parent
