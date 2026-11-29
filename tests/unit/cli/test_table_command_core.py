@@ -158,3 +158,24 @@ def test_table_full_reports_a_syntax_error(tmp_path, capsys):
     output = capsys.readouterr().out
     assert exit_code == 0
     assert "parse error" in output.lower()
+
+
+def test_table_full_reads_a_latin1_file(tmp_path, capsys):
+    # #1976 Codex P2：回退读文件要认编码，不能按 UTF-8 把合法文件读崩。
+    path = tmp_path / "accent.py"
+    path.write_bytes(b'x = "caf\xe9"\n')
+    args = Namespace(
+        file_path=str(path),
+        project_root=str(tmp_path),
+        table="full",
+        language="python",
+        quiet=True,
+        partial_read=False,
+        include_javadoc=False,
+        toon_use_tabs=False,
+    )
+    exit_code = TableCommand(args).execute()
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert "UnicodeDecodeError" not in captured.out
+    assert "UnicodeDecodeError" not in captured.err

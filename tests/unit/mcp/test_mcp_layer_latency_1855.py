@@ -280,6 +280,33 @@ async def test_unknown_tool_and_misspelled_parameter_set_is_error(
     assert misspelled.root.isError is True
 
 
+@pytest.mark.asyncio
+async def test_file_text_that_mentions_a_client_error_stays_is_error_false(
+    tmp_path: Path,
+) -> None:
+    # #1976 Codex P2：成功读到的文件正文里出现这些词，不是客户端调用错误。
+    source = tmp_path / "note.py"
+    source.write_text(
+        "# Unknown tool: demo\n# A token is required for authentication\nx = 1\n",
+        encoding="utf-8",
+    )
+    instance = TreeSitterAnalyzerMCPServer(str(tmp_path))
+    server = instance.create_server()
+    result = await server.request_handlers[types.CallToolRequest](
+        _call_request(
+            "structure",
+            {
+                "action": "read",
+                "file_path": str(source),
+                "start_line": 1,
+                "end_line": 3,
+            },
+        )
+    )
+    assert result.root.isError is False
+    assert "Unknown tool:" in result.root.content[0].text
+
+
 def test_loader_key_is_computed_once_per_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
