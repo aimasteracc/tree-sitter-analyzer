@@ -7,6 +7,9 @@
 - **JavaScript `--table signatures` includes `obj.method = function` assignments** (#2011).
   `app.handle` and `res.send` are listed by the property name. Prototype
   assignments are not counted twice. See `docs/specs/js-member-assignment-signatures.md`.
+- **`--callers` does not answer `NOT_FOUND` for a defined symbol that only has unresolved or name-only sites** (#2015).
+  The symbol was found; resolution is incomplete, so the verdict is `REVIEW`.
+  See `docs/specs/unresolved-callers-verdict.md`.
 - **`--symbol-search` searches the indexed subset after an exclude pattern** (#2014).
   The answer is no longer the `CONSTRAINED_INDEX_SCOPE` error for a symbol
   that was indexed. `completeness` is `incomplete`.

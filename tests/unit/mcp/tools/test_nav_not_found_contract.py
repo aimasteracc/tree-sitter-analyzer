@@ -222,9 +222,10 @@ async def test_qualified_callers_follow_reexport_to_base_class_method(
 async def test_unbound_edge_to_existing_symbol_is_never_complete_absence(
     tmp_path: Any,
 ) -> None:
-    # #1578：符号存在、且有一条无法静态绑定的同名入边时，答案只能是 unknown。
+    # #1578 / #2015：符号存在、且有一条无法静态绑定的同名入边时，
+    # 完整度是 unknown，裁决是 REVIEW，不能说符号不存在。
     result = await _reexport_callers(tmp_path, "LazyBase._hidden")
-    assert (result["verdict"], result["completeness"]) == ("NOT_FOUND", "unknown")
+    assert (result["verdict"], result["completeness"]) == ("REVIEW", "unknown")
 
 
 @pytest.mark.asyncio
