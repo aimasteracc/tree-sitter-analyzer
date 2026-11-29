@@ -34,8 +34,12 @@ class MCP2ServerAdapter:
 
         def decorate(handler: Any) -> Any:
             async def adapted(context: Any, params: Any) -> Any:
+                content = await handler(params.name, params.arguments or {})
+                # #2010：2.x 的 tools/call 不经过 1.x 的 isError 包装。
+                # 未知工具、未知动作、拼错的参数要让客户端看到失败。
                 return types.CallToolResult(
-                    content=await handler(params.name, params.arguments or {})
+                    content=content,
+                    isError=_call_content_is_client_error(content),
                 )
 
             self._server.add_request_handler(
@@ -118,6 +122,16 @@ class MCP2ServerAdapter:
             return handler
 
         return decorate
+
+
+def _call_content_is_client_error(content: Any) -> bool:
+    """工具返回的文本是客户端调用错误时，MCP 结果的 isError 为真。"""
+    if not content:
+        return False
+    text = getattr(content[0], "text", "") or ""
+    from .server_utils.tool_registration import _client_call_error
+
+    return _client_call_error(text)
 
 
 def adapt_server(server: Any) -> Any:
