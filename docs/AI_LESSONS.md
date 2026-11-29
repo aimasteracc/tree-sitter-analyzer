@@ -1,5 +1,28 @@
 # AI Lessons
 
+## 2026-11 — construction 排除不能吞掉构造函数自己的调用者
+
+### Context
+
+#2013 把 `new Foo()` 记成调用边，并用 `exclusion_reason=construction` 避免未解析的
+`new` 把文件里每个方法都标成未解析。Java 的 `Owner` 和 PHP 的 `Logger` 在语料里已经有调用者。
+Newtonsoft.Json 的 `new JsonSerializer()`（包括 `JsonSerializer.Create` 内部）仍是
+`caller_count=0`，原因是 `construction`（#2030）。边上的全名是 `new JsonSerializer`，
+解析器把它当成普通名字去找，找不到就保持 unknown，排除原因再把它从调用者里拿掉。
+
+### Lessons learned
+
+1. 排除原因只该盖住解析失败的边。项目里真实存在的构造函数必须先绑上，再谈排除。
+2. `new Type` 只能绑类名和方法名都是 `Type` 的构造函数，不能绑同名自由函数。
+3. 语料里 Java 通过、C# 失败，说明语言解析器要分开测，不能用另一个语言的绿灯代替。
+
+### Required guardrail
+
+`tests/unit/test_csharp_method_resolution.py` 的
+`test_new_jsonserializer_calls_the_constructor` 索引 `new JsonSerializer()`，
+并断言这条边解析到构造函数。绑定在
+`tree_sitter_analyzer/synapse_resolver/languages/csharp.py`。
+
 ## 2026-11 — SDK 自己标的 isError 不是门面信封的 isError
 
 ### Context

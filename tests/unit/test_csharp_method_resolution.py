@@ -563,3 +563,96 @@ class TestRealIndexIntegration:
             assert not f.endswith(".py")
         finally:
             cache.close()
+
+    def test_new_jsonserializer_calls_the_constructor(self, tmp_path) -> None:
+        """Issue #2030：``new JsonSerializer()`` 是构造函数的调用者。"""
+        source = (
+            "namespace Newtonsoft.Json {\n"
+            "  public class JsonSerializer {\n"
+            "    public JsonSerializer() {}\n"
+            "    public static JsonSerializer Create() {\n"
+            "      return new JsonSerializer();\n"
+            "    }\n"
+            "  }\n"
+            "}\n"
+        )
+        cache, _cs_ctx = _index_and_build(tmp_path, {"JsonSerializer.cs": source})
+        try:
+            row = cache.get_conn().execute(
+                "SELECT callee_resolution, callee_resolved_file, caller_name "
+                "FROM edges WHERE kind = 'calls' AND callee_name = 'JsonSerializer'"
+            ).fetchone()
+            assert row is not None
+            assert row["callee_resolution"] == "local"
+            assert row["callee_resolved_file"] == "JsonSerializer.cs"
+            assert row["caller_name"] == "Create"
+        finally:
+            cache.close()
+
+    def test_new_does_not_bind_the_free_function(self, tmp_path) -> None:
+        """Issue #2030：没有构造函数时，``new Foo()`` 不绑同名方法。"""
+        source = (
+            "public class Program {\n"
+            "  public void Foo() {}\n"
+            "  public void Run() { var item = new Foo(); }\n"
+            "}\n"
+        )
+        cache, _cs_ctx = _index_and_build(tmp_path, {"Program.cs": source})
+        try:
+            row = cache.get_conn().execute(
+                "SELECT callee_resolution, callee_resolved_file FROM edges "
+                "WHERE kind = 'calls' AND callee_name = 'Foo' AND caller_name = 'Run'"
+            ).fetchone()
+            assert row is not None
+            assert row["callee_resolution"] == "unknown"
+            assert row["callee_resolved_file"] in (None, "")
+        finally:
+            cache.close()
+
+    def test_new_in_another_file_binds_the_only_constructor(self, tmp_path) -> None:
+        """Issue #2030：项目里只有一个构造函数时，跨文件的 ``new`` 绑到它。"""
+        cache, _cs_ctx = _index_and_build(
+            tmp_path,
+            {
+                "Foo.cs": "public class Foo { public Foo() {} }\n",
+                "Program.cs": (
+                    "public class Program {\n"
+                    "  public void Run() { var item = new Foo(); }\n"
+                    "}\n"
+                ),
+            },
+        )
+        try:
+            row = cache.get_conn().execute(
+                "SELECT callee_resolution, callee_resolved_file FROM edges "
+                "WHERE kind = 'calls' AND callee_name = 'Foo'"
+            ).fetchone()
+            assert row is not None
+            assert row["callee_resolution"] == "project"
+            assert row["callee_resolved_file"] == "Foo.cs"
+        finally:
+            cache.close()
+
+    def test_two_constructors_stay_unresolved(self, tmp_path) -> None:
+        """Issue #2030：两个同名构造函数时不猜。"""
+        cache, _cs_ctx = _index_and_build(
+            tmp_path,
+            {
+                "A.cs": "public class Foo { public Foo() {} }\n",
+                "B.cs": "public class Foo { public Foo() {} }\n",
+                "Program.cs": (
+                    "public class Program {\n"
+                    "  public void Run() { var item = new Foo(); }\n"
+                    "}\n"
+                ),
+            },
+        )
+        try:
+            row = cache.get_conn().execute(
+                "SELECT callee_resolution FROM edges "
+                "WHERE kind = 'calls' AND callee_name = 'Foo' AND caller_name = 'Run'"
+            ).fetchone()
+            assert row is not None
+            assert row["callee_resolution"] == "unknown"
+        finally:
+            cache.close()

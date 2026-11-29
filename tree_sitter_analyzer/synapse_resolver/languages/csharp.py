@@ -102,20 +102,20 @@ class CSharpResolverContext:
     # Memoised result of ``class_methods_thunk`` (None until first use).
     _class_methods: dict[str, Any] | None = field(default=None, repr=False)
 
-    def member_owner_class_count(self, file_path: str, method_name: str) -> int:
-        """Return how many classes in ``file_path`` define ``method_name``.
-
-        Drives the conservative member-call gate: a ``this``/``base`` call may
-        bind a same-file ``method`` only when this count is exactly 1. A count of
-        0 (owner-class map silent on the name) means "no ambiguity evidence" and
-        the plain same-file lookup stands. The thunk is materialised lazily and
-        memoised, so non-member workloads never pay for it.
-        """
+    def class_methods(self) -> dict[str, Any]:
+        """文件 → 类名 → 方法名 → 符号 id。第一次使用时才展开。"""
         if self.class_methods_thunk is None:
-            return 0
+            return {}
         if self._class_methods is None:
             self._class_methods = self.class_methods_thunk() or {}
-        per_class = self._class_methods.get(file_path, {})
+        return self._class_methods
+
+    def member_owner_class_count(self, file_path: str, method_name: str) -> int:
+        """这个文件里有几个类定义了同名方法。
+
+        ``this`` / ``base`` 只有在恰好一个类拥有该方法时才绑定。0 表示没有歧义证据。
+        """
+        per_class = self.class_methods().get(file_path, {})
         return sum(1 for methods in per_class.values() if method_name in methods)
 
 
@@ -211,6 +211,36 @@ def _project_owns(ctx: CSharpResolverContext, simple: str) -> bool:
     return False
 
 
+def _resolve_construction(
+    callee_full: str, caller_file: str, ctx: CSharpResolverContext
+) -> tuple[int | None, str, str] | None:
+    """#2030：``new Type`` 绑到项目里的构造函数，不绑同名自由函数。
+
+    同文件优先。项目里恰好一个构造函数时跨文件绑定。没有，或不止一个，保持 unknown，
+    这样外部类型的 ``new`` 仍由 ``exclusion_reason`` 记成 construction。
+    """
+    text = (callee_full or "").strip()
+    if not text.startswith("new "):
+        return None
+    type_name = text[4:].strip().rsplit(".", 1)[-1]
+    if not type_name:
+        return None, "unknown", ""
+    matches: list[tuple[str, int]] = []
+    for file_path, classes in ctx.class_methods().items():
+        owner_lang = ctx.file_languages.get(file_path, "")
+        if owner_lang and not languages_compatible(_CSHARP_LANG, owner_lang):
+            continue
+        symbol_id = classes.get(type_name, {}).get(type_name)
+        if symbol_id is not None:
+            matches.append((file_path, int(symbol_id)))
+    local = [item for item in matches if item[0] == caller_file]
+    if len(local) == 1:
+        return local[0][1], "local", local[0][0]
+    if len(matches) == 1:
+        return matches[0][1], "project", matches[0][0]
+    return None, "unknown", ""
+
+
 def resolve_csharp_callee(
     callee_name: str,
     callee_full: str,
@@ -224,6 +254,9 @@ def resolve_csharp_callee(
     Conservative by design: when unsure, ``unknown`` is the correct (moat-safe)
     answer — never a cross-language bind.
     """
+    constructed = _resolve_construction(callee_full, caller_file, ctx)
+    if constructed is not None:
+        return constructed
     qualifier, simple = _split_qualifier(callee_full, callee_name)
     is_unqualified = qualifier == ""
     is_self_receiver = qualifier in _SELF_RECEIVERS
