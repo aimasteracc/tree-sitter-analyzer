@@ -93,7 +93,9 @@ class TextSearchTool(BaseMCPTool):
             raise ValueError("word_match must be a boolean")
         for name in ("include_globs", "exclude_globs"):
             values = arguments.get(name, [])
-            if not isinstance(values, list) or len(values) > 64:
+            if not isinstance(values, list):
+                raise ValueError(f"{name} requires a list")
+            if len(values) > 64:
                 raise ValueError(f"{name} must be a list with at most 64 items")
             if any(
                 not isinstance(value, str)
@@ -141,8 +143,10 @@ class TextSearchTool(BaseMCPTool):
         error_query = query if isinstance(query, str) else ""
         try:
             self.validate_arguments(arguments)
-        except ValueError:
-            return self._error_response(error_query, "INVALID_ARGUMENT")
+        except ValueError as exc:
+            return self._error_response(
+                error_query, "INVALID_ARGUMENT", message=str(exc)
+            )
         if not self.project_root:
             return self._error_response(error_query, "PROJECT_ROOT_NOT_SET")
         raw_project_root = Path(self.project_root)
@@ -184,15 +188,7 @@ class TextSearchTool(BaseMCPTool):
         displayed = report.hits[:limit]
         verdict = "INFO" if report.hits else "NOT_FOUND"
         truncated = report.total_count > len(displayed)
-        if truncated:
-            next_step = (
-                f"Showing {len(displayed)} of {report.total_count} matching lines; "
-                "raise limit or narrow root/globs."
-            )
-        elif report.hits:
-            next_step = "Use structure action=read for bounded surrounding context."
-        else:
-            next_step = "No matching line exists in the complete admitted live scope."
+        next_step = _next_step(report, truncated=truncated, displayed=len(displayed))
         result = {
             "success": True,
             "verdict": verdict,
@@ -226,14 +222,23 @@ class TextSearchTool(BaseMCPTool):
                 "bytes_scanned": report.bytes_scanned,
                 "binary_files_skipped": report.binary_files_skipped,
             },
+            "skipped_files": [
+                {"file": item.file, "reason": item.reason}
+                for item in report.skipped_files
+            ],
             "next_step": next_step,
         }
+        summary_line = (
+            f"text search matched {report.total_count} line(s) in "
+            f"{report.file_count} file(s); showing {len(displayed)}"
+        )
+        if report.skipped_files:
+            summary_line += "; skipped " + ", ".join(
+                item.file for item in report.skipped_files
+            )
         result["agent_summary"] = {
             "verdict": verdict,
-            "summary_line": (
-                f"text search matched {report.total_count} line(s) in "
-                f"{report.file_count} file(s); showing {len(displayed)}"
-            ),
+            "summary_line": summary_line,
             "next_step": next_step,
         }
         return result
@@ -260,12 +265,17 @@ class TextSearchTool(BaseMCPTool):
 
     @staticmethod
     def _error_response(
-        query: str, code: str, details: dict[str, Any] | None = None
+        query: str,
+        code: str,
+        details: dict[str, Any] | None = None,
+        message: str | None = None,
     ) -> dict[str, Any]:
         next_step = (
-            "Narrow the root/globs or resolve the reported source error, then retry."
+            message
+            or "Narrow the root/globs or resolve the reported source error, then retry."
         )
-        summary_line = f"text search failed: {code}"
+        summary_line = message or f"text search failed: {code}"
+        error_text = message or f"Text search failed: {code}"
         budget = details.get("budget") if isinstance(details, dict) else None
         progress = details.get("progress") if isinstance(details, dict) else None
         if isinstance(budget, dict):
@@ -274,7 +284,7 @@ class TextSearchTool(BaseMCPTool):
             "success": False,
             "verdict": "ERROR",
             "error_code": code,
-            "error": f"Text search failed: {code}",
+            "error": error_text,
             "query": query,
             "results": [],
             "source_evidence": {
@@ -295,6 +305,27 @@ class TextSearchTool(BaseMCPTool):
         }
         result["next_step"] = next_step
         return result
+
+
+def _next_step(report: Any, *, truncated: bool, displayed: int) -> str:
+    """成功结果的下一步；未命中的 exclude 模式要说明裸文件名只排除根文件。"""
+    if truncated:
+        step = (
+            f"Showing {displayed} of {report.total_count} matching lines; "
+            "raise limit or narrow root/globs."
+        )
+    elif report.hits:
+        step = "Use structure action=read for bounded surrounding context."
+    else:
+        step = "No matching line exists in the complete admitted live scope."
+    unmatched = report.unmatched_exclude_globs
+    if unmatched:
+        shown = ", ".join(unmatched)
+        step = (
+            f"exclude_globs [{shown}] matched no file; "
+            "a bare basename excludes only a root-level file. " + step
+        )
+    return step
 
 
 def _budget_explanation(

@@ -83,14 +83,28 @@ class TextSearchHit:
 
 
 @dataclass(frozen=True, slots=True)
+class TextSearchSkip:
+    """超过单文件字节预算而被跳过的项目相对路径（#1995）。"""
+
+    file: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
 class TextSearchReport:
-    """只有完整扫描成功后才会构造的文本检索报告。"""
+    """扫描完成后的文本检索报告。
+
+    总量、时间或命中预算失败时不会构造报告。单个超限文件记入
+    ``skipped_files`` 后继续扫描，不把其余命中丢掉。
+    """
 
     hits: tuple[TextSearchHit, ...]
     files_scanned: int
     bytes_scanned: int
     binary_files_skipped: int
     scan_complete: bool = True
+    skipped_files: tuple[TextSearchSkip, ...] = ()
+    unmatched_exclude_globs: tuple[str, ...] = ()
 
     @property
     def total_count(self) -> int:
@@ -141,12 +155,76 @@ def _validate_scope(request: TextSearchRequest) -> tuple[Path, Path]:
     return project_root, scope
 
 
-def _matches_glob(path: str, patterns: tuple[str, ...]) -> bool:
-    return any(
-        fnmatch.fnmatchcase(path, pattern)
-        or (pattern.startswith("**/") and fnmatch.fnmatchcase(path, pattern[3:]))
-        for pattern in patterns
+def _glob_hit(path: str, pattern: str) -> bool:
+    return fnmatch.fnmatchcase(path, pattern) or (
+        pattern.startswith("**/") and fnmatch.fnmatchcase(path, pattern[3:])
     )
+
+
+def _matches_glob(path: str, patterns: tuple[str, ...]) -> bool:
+    return any(_glob_hit(path, pattern) for pattern in patterns)
+
+
+def _is_absolute_glob(text: str) -> bool:
+    if text.startswith("/"):
+        return True
+    return len(text) >= 3 and text[1] == ":" and text[2] == "/"
+
+
+def _normalize_exclude_glob(pattern: str, project_root: Path) -> str:
+    """把 exclude 模式归一成项目相对路径再匹配。
+
+    接受预算错误里印出的相对路径、前导 ``./``，以及指向项目内文件的绝对路径。
+    裸文件名仍只匹配项目根上的文件。
+    """
+    text = pattern.replace("\\", "/")
+    if _is_absolute_glob(text):
+        try:
+            text = Path(text).resolve().relative_to(project_root).as_posix()
+        except (OSError, ValueError):
+            return text
+    posix = PurePosixPath(text)
+    if posix.is_absolute():
+        return text
+    return posix.as_posix()
+
+
+class _ExcludeAudit:
+    """记录哪些 exclude 模式命中过候选，便于说明未命中的裸文件名。"""
+
+    def __init__(self, originals: tuple[str, ...], normalized: tuple[str, ...]) -> None:
+        self._originals = originals
+        self._normalized = normalized
+        self._matched: set[int] = set()
+
+    @classmethod
+    def from_request(
+        cls, request: TextSearchRequest, project_root: Path
+    ) -> _ExcludeAudit:
+        originals = request.exclude_globs
+        normalized = tuple(
+            _normalize_exclude_glob(pattern, project_root) for pattern in originals
+        )
+        return cls(originals, normalized)
+
+    def rejects(self, scope_relative: str, root_relative: str) -> bool:
+        rejected = False
+        for index, pattern in enumerate(self._normalized):
+            if _glob_hit(scope_relative, pattern) or _glob_hit(root_relative, pattern):
+                self._matched.add(index)
+                rejected = True
+        return rejected
+
+    def unmatched(self) -> tuple[str, ...]:
+        return tuple(
+            pattern
+            for index, pattern in enumerate(self._originals)
+            if index not in self._matched
+        )
+
+
+class _FileBudgetExceeded(Exception):
+    """单文件 stat 超过字节预算；跳过该文件，不把内容读进内存。"""
 
 
 def _compile_matcher(request: TextSearchRequest) -> re.Pattern[str]:
@@ -215,6 +293,7 @@ def _admitted_paths(
     scope: Path,
     deadline: float,
     progress: _ScanProgress | None,
+    audit: _ExcludeAudit | None = None,
 ) -> Iterator[str]:
     """按统一发现顺序产生通过路径 admission 的 project-relative 路径。
 
@@ -234,6 +313,8 @@ def _admitted_paths(
                 else scope.relative_to(project_root).as_posix()
             ),
         )
+        if audit is None:
+            audit = _ExcludeAudit.from_request(request, project_root)
         for raw_path in candidates:
             if time.monotonic() >= deadline:
                 raise _budget_error(
@@ -251,10 +332,12 @@ def _admitted_paths(
                 continue
             if any(part.startswith(".") for part in PurePosixPath(root_relative).parts):
                 continue
-            if (
-                request.include_globs
-                and not _matches_glob(scope_relative, request.include_globs)
-            ) or _matches_glob(scope_relative, request.exclude_globs):
+            if request.include_globs and not _matches_glob(
+                scope_relative, request.include_globs
+            ):
+                continue
+            # 同时对照 scope 相对路径和预算错误里印出的项目相对路径。
+            if audit.rejects(scope_relative, root_relative):
                 continue
             if progress is not None:
                 progress.candidates_discovered += 1
@@ -287,6 +370,9 @@ def _read_admitted(
         raise TextSearchError("SOURCE_FILE_UNAVAILABLE") from exc
     if stat.S_ISLNK(admitted.st_mode) or not stat.S_ISREG(admitted.st_mode):
         return None
+    # #1995: 先看大小再读。超限文件跳过，避免把恶意或巨大的文件整段读入内存。
+    if admitted.st_size > _MAX_FILE_BYTES:
+        raise _FileBudgetExceeded()
     return reader.read(relative, limit=_MAX_FILE_BYTES)
 
 
@@ -324,10 +410,15 @@ def _capture(
     relative: str,
     request: TextSearchRequest,
     progress: _ScanProgress | None,
-) -> _AdmittedSource | None:
+) -> _AdmittedSource | TextSearchSkip | None:
     try:
         captured = future.result()
+    except _FileBudgetExceeded:
+        return TextSearchSkip(file=relative, reason="SOURCE_FILE_BUDGET_EXCEEDED")
     except SourceOracleError as exc:
+        # 读取硬上限仍在；文件在 stat 之后变大时同样跳过，不中止整次扫描。
+        if str(exc) == "DIFF_SNAPSHOT_CAPACITY":
+            return TextSearchSkip(file=relative, reason="SOURCE_FILE_BUDGET_EXCEEDED")
         raise _oracle_failure(exc, request, progress, relative) from exc
     if captured is None:
         return None
@@ -342,6 +433,9 @@ def _admitted_sources(
     scope: Path,
     deadline: float,
     progress: _ScanProgress | None = None,
+    *,
+    audit: _ExcludeAudit | None = None,
+    skipped: list[TextSearchSkip] | None = None,
 ) -> Iterator[_AdmittedSource]:
     """按发现顺序产生权威文件字节，供原生与资格扫描共享。
 
@@ -356,12 +450,19 @@ def _admitted_sources(
         raise _oracle_failure(exc, request, progress) from exc
     try:
         with reader:
+            if audit is None:
+                audit = _ExcludeAudit.from_request(request, project_root)
+            if skipped is None:
+                skipped = []
             yield from _read_ahead(
                 reader,
                 project_root,
-                _admitted_paths(request, project_root, scope, deadline, progress),
+                _admitted_paths(
+                    request, project_root, scope, deadline, progress, audit
+                ),
                 request,
                 progress,
+                skipped,
             )
             reader.verify()
     except SourceOracleError as exc:
@@ -374,6 +475,7 @@ def _read_ahead(
     paths: Iterator[str],
     request: TextSearchRequest,
     progress: _ScanProgress | None,
+    skipped: list[TextSearchSkip],
 ) -> Iterator[_AdmittedSource]:
     """有界并发预读；读取线程在读取器释放目录句柄之前全部结束。"""
     pool = ThreadPoolExecutor(
@@ -383,7 +485,11 @@ def _read_ahead(
 
     def drain_one() -> _AdmittedSource | None:
         path, future = pending.popleft()
-        return _capture(future, path, request, progress)
+        captured = _capture(future, path, request, progress)
+        if isinstance(captured, TextSearchSkip):
+            skipped.append(captured)
+            return None
+        return captured
 
     try:
         for relative in paths:
@@ -408,7 +514,11 @@ def search_text(
     request: TextSearchRequest,
     on_progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> TextSearchReport:
-    """完整扫描当前 admitted scope；任何不确定性都拒绝返回部分结果。"""
+    """完整扫描当前 admitted scope。
+
+    总量、时间或命中预算失败时拒绝返回部分结果。单个文件超过 file_bytes
+    时跳过并记录，其余文件的命中仍然返回（#1995）。
+    """
     project_root, scope = _validate_scope(request)
     matcher = _compile_matcher(request)
     # 解码器的首次导入（chardet 原生扩展）不属于扫描工作量，在计时开始前完成。
@@ -418,8 +528,18 @@ def search_text(
     deadline = progress.started + request.timeout
     hits: list[TextSearchHit] = []
     binary_files_skipped = 0
+    audit = _ExcludeAudit.from_request(request, project_root)
+    skipped: list[TextSearchSkip] = []
 
-    for source in _admitted_sources(request, project_root, scope, deadline, progress):
+    for source in _admitted_sources(
+        request,
+        project_root,
+        scope,
+        deadline,
+        progress,
+        audit=audit,
+        skipped=skipped,
+    ):
         raw = source.data
         progress.files_scanned += 1
         progress.bytes_scanned += len(raw)
@@ -458,11 +578,14 @@ def search_text(
                 )
 
     hits.sort(key=lambda hit: (hit.file, hit.line, hit.column))
+    skipped.sort(key=lambda item: item.file)
     return TextSearchReport(
         hits=tuple(hits),
         files_scanned=progress.files_scanned,
         bytes_scanned=progress.bytes_scanned,
         binary_files_skipped=binary_files_skipped,
+        skipped_files=tuple(skipped),
+        unmatched_exclude_globs=audit.unmatched(),
     )
 
 
@@ -480,6 +603,8 @@ def _report_payload(report: TextSearchReport) -> dict[str, Any]:
         "bytes_scanned": report.bytes_scanned,
         "binary_files_skipped": report.binary_files_skipped,
         "scan_complete": report.scan_complete,
+        "skipped_files": [asdict(item) for item in report.skipped_files],
+        "unmatched_exclude_globs": list(report.unmatched_exclude_globs),
     }
 
 
@@ -488,12 +613,23 @@ def _report_from_payload(payload: Any) -> TextSearchReport:
         raise TextSearchError("SOURCE_WORKER_INVALID_RESPONSE")
     try:
         hits = tuple(TextSearchHit(**item) for item in payload["hits"])
+        skipped_raw = payload.get("skipped_files", [])
+        unmatched_raw = payload.get("unmatched_exclude_globs", [])
+        if not isinstance(skipped_raw, list) or not isinstance(unmatched_raw, list):
+            raise TypeError("skipped files")
+        skipped = tuple(
+            TextSearchSkip(file=str(item["file"]), reason=str(item["reason"]))
+            for item in skipped_raw
+        )
+        unmatched = tuple(str(item) for item in unmatched_raw)
         return TextSearchReport(
             hits=hits,
             files_scanned=int(payload["files_scanned"]),
             bytes_scanned=int(payload["bytes_scanned"]),
             binary_files_skipped=int(payload["binary_files_skipped"]),
             scan_complete=payload["scan_complete"] is True,
+            skipped_files=skipped,
+            unmatched_exclude_globs=unmatched,
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise TextSearchError("SOURCE_WORKER_INVALID_RESPONSE") from exc
