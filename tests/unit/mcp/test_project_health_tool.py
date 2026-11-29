@@ -135,7 +135,7 @@ def test_project_health_execute_exposes_agent_backlog(monkeypatch, tmp_path) -> 
             assert project_root == str(tmp_path)
             return scores
 
-        def score_project_with_stats(self, project_root: str):
+        def score_project_with_stats(self, project_root: str, **_kwargs: object):
             return self.score_project(project_root), {}
 
     monkeypatch.setattr(project_health_tool, "HealthScorer", FakeHealthScorer)
@@ -175,7 +175,7 @@ def test_project_health_max_files_controls_agent_visible_lists(
             assert project_root == str(tmp_path)
             return scores
 
-        def score_project_with_stats(self, project_root: str):
+        def score_project_with_stats(self, project_root: str, **_kwargs: object):
             return self.score_project(project_root), {}
 
     monkeypatch.setattr(project_health_tool, "HealthScorer", FakeHealthScorer)
@@ -720,3 +720,83 @@ class TestBug785MatchingFileCount:
             assert ext not in PROJECT_HEALTH_SOURCE_EXTS, (
                 f"{ext} is not code and must not be in PROJECT_HEALTH_SOURCE_EXTS"
             )
+
+
+def _write_py_modules(root: Path, count: int) -> None:
+    """#1994：写出 ``count`` 个可评分的源文件。"""
+    for index in range(count):
+        (root / f"mod_{index}.py").write_text(
+            f"def kept_{index}():\n    return {index}\n",
+            encoding="utf-8",
+        )
+
+
+def test_project_health_default_scan_file_budget_is_500() -> None:
+    """#1994：默认扫描上限是 500，与 unreachable 的 max_files 默认相同。"""
+    from tree_sitter_analyzer.mcp.tools.health_facade import DEFAULT_HEALTH_SCAN_FILES
+
+    assert DEFAULT_HEALTH_SCAN_FILES == 500
+    default = ProjectHealthTool().get_tool_schema()["properties"]["scan_max_files"][
+        "default"
+    ]
+    assert default == 500
+
+
+def test_project_health_scan_stops_at_exact_file_cap(tmp_path: Path) -> None:
+    """#1994：超过上限的树恰好停在上限，并标 truncated。"""
+    _write_py_modules(tmp_path, 4)
+    tool = ProjectHealthTool(project_root=str(tmp_path))
+    result = _run(
+        tool.execute(
+            {
+                "min_grade": "A",
+                "max_files": 10,
+                "scan_max_files": 2,
+                "output_format": "json",
+            }
+        )
+    )
+
+    assert result["truncated"] is True
+    assert result["files_checked"] == 2
+    assert result["scan_file_budget"] == 2
+    assert sum(result["grade_distribution"].values()) == 2
+    assert len(result["files"]) == 2
+    assert all(item["grade"] in {"A", "B", "C", "D", "F"} for item in result["files"])
+
+
+def test_project_health_truncated_scan_is_not_a_project_grade(tmp_path: Path) -> None:
+    """#1994：截断后的答案不是整仓评级。"""
+    _write_py_modules(tmp_path, 4)
+    tool = ProjectHealthTool(project_root=str(tmp_path))
+    result = _run(
+        tool.execute(
+            {
+                "min_grade": "A",
+                "scan_max_files": 2,
+                "output_format": "json",
+            }
+        )
+    )
+
+    assert result["verdict"] == "INFO"
+    assert result["agent_summary"]["verdict"] == "INFO"
+    assert "not a complete project grade" in result["summary_line"]
+    assert "Scan stopped" in result["agent_summary"]["next_step"]
+    assert "index action=full" in result["agent_summary"]["next_step"]
+    assert "--full-index" in result["agent_summary"]["next_step"]
+
+
+def test_project_health_under_scan_cap_is_complete(tmp_path: Path) -> None:
+    """#1994：不超过上限的树是完整扫描，不标 truncated。"""
+    _write_py_modules(tmp_path, 2)
+    tool = ProjectHealthTool(project_root=str(tmp_path))
+    result = _run(
+        tool.execute({"min_grade": "A", "max_files": 10, "output_format": "json"})
+    )
+
+    assert result["truncated"] is False
+    assert result["files_checked"] == 2
+    assert result["scan_file_budget"] == 500
+    assert sum(result["grade_distribution"].values()) == 2
+    assert result["summary_line"].startswith("project_health risk=")

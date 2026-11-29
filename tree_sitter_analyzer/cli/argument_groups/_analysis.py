@@ -75,7 +75,7 @@ def _add_mcp_health_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--project-health",
         action="store_true",
-        help="Score ALL project files: grade distribution, worst files, refactoring targets",
+        help="Score project files up to the default 500-file scan budget: grade distribution, worst files, refactoring targets",
     )
     parser.add_argument(
         "--max-files",

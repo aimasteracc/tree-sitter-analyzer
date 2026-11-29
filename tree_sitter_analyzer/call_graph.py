@@ -175,13 +175,30 @@ class CallGraph(PossibleEdgesMixin):
         self._imported_names: dict[str, dict[str, str]] = {}
         self._module_to_file: dict[str, str] = {}
         self._callee_resolver: CalleeResolver | None = None
+        # #1994：build(max_files=) 记下实际纳入的文件，供健康扫描说明截断。
+        self._scan_truncated = False
+        self._files_checked = 0
+        self._checked_rels: tuple[str, ...] = ()
 
-    def build(self) -> None:
-        """Scan the project and build the call graph."""
+    def build(self, *, max_files: int | None = None) -> None:
+        """Scan the project and build the call graph.
+
+        #1994：``max_files`` 非空且源文件更多时只解析这些文件，并标截断。
+        """
         if self._built:
             return
 
-        all_files = self._iter_source_files(SUPPORTED_EXTS)
+        # 未设上限时保持原签名，路径替身仍按 ``(exts)`` 接收。
+        if max_files is None:
+            all_files = self._iter_source_files(SUPPORTED_EXTS)
+        else:
+            all_files = self._iter_source_files(SUPPORTED_EXTS, max_files=max_files)
+        truncated = False
+        if max_files is not None and len(all_files) > max_files:
+            all_files = all_files[:max_files]
+            truncated = True
+        self._scan_truncated = truncated
+        self._files_checked = len(all_files)
 
         rel_to_abs: dict[str, str] = {}
         for f in all_files:
@@ -192,6 +209,7 @@ class CallGraph(PossibleEdgesMixin):
                 rel_to_abs[rel] = str(f)
             except ValueError:
                 continue
+        self._checked_rels = tuple(rel_to_abs)
 
         parser = Parser()
 
@@ -280,9 +298,15 @@ class CallGraph(PossibleEdgesMixin):
             rel_parts = path.parts
         return any(part in _EXCLUDE_DIRS or part.startswith(".") for part in rel_parts)
 
-    def _iter_source_files(self, supported_exts: AbstractSet[str]) -> list[Path]:
-        """Return source files while pruning generated and hidden work dirs."""
+    def _iter_source_files(
+        self, supported_exts: AbstractSet[str], *, max_files: int | None = None
+    ) -> list[Path]:
+        """返回源文件，并剪掉生成目录和隐藏目录。
+
+        #1994：``max_files`` 非空时多收 1 个就停，调用方据此判断截断。
+        """
         files: list[Path] = []
+        stop_at = None if max_files is None else max_files + 1
         for root, dirs, names in os.walk(self.project_root):
             dirs[:] = [
                 name
@@ -294,6 +318,8 @@ class CallGraph(PossibleEdgesMixin):
                     continue
                 if Path(name).suffix.lower() in supported_exts:
                     files.append(Path(root) / name)
+                    if stop_at is not None and len(files) >= stop_at:
+                        return files
         return files
 
     def _collect_import_map(
@@ -680,6 +706,21 @@ class CallGraph(PossibleEdgesMixin):
         """Return True after :meth:`build` has been called at least once."""
         return bool(self._built)
 
+    @property
+    def scan_truncated(self) -> bool:
+        """本次 ``build`` 是否因文件预算提前停止（#1994）。"""
+        return self._scan_truncated
+
+    @property
+    def files_checked(self) -> int:
+        """本次 ``build`` 实际纳入的源文件数（#1994）。"""
+        return self._files_checked
+
+    @property
+    def checked_rels(self) -> tuple[str, ...]:
+        """本次 ``build`` 纳入的仓库相对路径（#1994）。"""
+        return self._checked_rels
+
     def find_enclosing_func(
         self,
         file_funcs: dict,
@@ -796,7 +837,7 @@ class CachedCallGraph(CallGraph):
         self._incremental_stats: dict[str, Any] = {}
         self._hierarchy_loader: _LazyHierarchy | None = None
 
-    def build(self) -> None:
+    def build(self, *, max_files: int | None = None) -> None:
         if self._built:
             return
 
@@ -807,7 +848,14 @@ class CachedCallGraph(CallGraph):
             with _cyclic_gc_paused():
                 self._build_from_cache()
         if not self._built and self._fallback:
-            super().build()
+            super().build(max_files=max_files)
+            return
+        # 索引构图覆盖已索引文件，不按无索引的文件预算截断（#1994）。
+        self._scan_truncated = False
+        self._files_checked = len({ref.file_path for ref in self._functions})
+        self._checked_rels = tuple(
+            dict.fromkeys(ref.file_path for ref in self._functions)
+        )
 
     def close(self) -> None:
         if self._cache is not None and hasattr(self._cache, "close"):

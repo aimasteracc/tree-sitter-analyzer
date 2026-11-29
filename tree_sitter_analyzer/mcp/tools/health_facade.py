@@ -42,6 +42,37 @@ from typing import Any
 
 from .facade_tool import FacadeTool
 
+# #1994：无索引时 project / overview / dead 的默认扫描文件上限。
+# elasticsearch 约 3 万文件的 health project 实测约 78s（约 2.6ms/文件）。
+# 500 与 unreachable 的 max_files 默认相同；按该速率约 1s 量级，
+# 即使单文件贵一个数量级也仍低于 60s 客户端超时。提高上限后扫描重新变长。
+DEFAULT_HEALTH_SCAN_FILES = 500
+
+
+def coerce_health_scan_budget(
+    value: Any, *, default: int = DEFAULT_HEALTH_SCAN_FILES
+) -> int:
+    """把调用方给出的扫描上限收成非负整数；非法值用默认上限。"""
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    if parsed < 0:
+        return default
+    return parsed
+
+
+def health_scan_stop_message(files_checked: int, *, kind: str, param: str) -> str:
+    """扫描因文件预算停止时的下一步，明确这不是完整结论（#1994）。"""
+    wider = max(files_checked * 2, files_checked + 1)
+    return (
+        f"Scan stopped at {param}={files_checked}; files beyond it were not "
+        f"checked. This is not a complete {kind}. "
+        f"Re-run with {param}={wider} or build the index: "
+        "index action=full / --full-index."
+    )
+
+
 # All health actions are read-only — a single honest ``readOnlyHint=True``
 # is valid here (same rationale as the ``search`` facade).
 _HEALTH_ANNOTATIONS: dict[str, Any] = {
@@ -58,7 +89,9 @@ _HEALTH_DESCRIPTION = (
     "and project/file health metrics in one tool. "
     "Pick a capability via `action`:\n"
     "- action=project — overall project code-quality grade + per-file grade "
-    "breakdown. Params: min_grade, max_files.\n"
+    "breakdown. Default scan_max_files=500 stops a larger tree "
+    "(truncated; not a project grade). "
+    "Params: min_grade, max_files, scan_max_files.\n"
     "- action=file — per-file health: complexity, duplication, style. "
     "Params: file_path (required), language.\n"
     "- action=scale — lines-of-code / complexity / size metrics. "
@@ -76,7 +109,10 @@ _HEALTH_DESCRIPTION = (
     "Params: mode, file_path, top_k, threshold.\n"
     "- action=dead — unreferenced functions / unused imports / unused variables "
     "(codegraph_dead_code equivalent). "
-    "Params: mode, include_test_files, max_dead, max_imports, max_variables.\n"
+    "Default max_files=500 stops the scan "
+    "(truncated; not a complete dead-code result). "
+    "Params: mode, include_test_files, max_dead, max_imports, max_variables, "
+    "max_files.\n"
     "- action=unreachable — statement-level unreachable code inside live functions. "
     "Params: mode (file|project), file_path, include_test_files, max_files.\n"
     "- action=middleware — framework middleware/interceptor chains. "
@@ -85,7 +121,10 @@ _HEALTH_DESCRIPTION = (
     "Params: mode, url_pattern, file_path, framework.\n"
     "- action=overview — entry-points / hub files / dead-code summary "
     "(codegraph_overview equivalent). "
-    "Params: max_entry_points, max_hubs, max_dead, max_coupled_files.\n"
+    "Default max_files=500 stops the scan "
+    "(truncated; not a complete overview). "
+    "Params: max_entry_points, max_hubs, max_dead, max_coupled_files, "
+    "max_files.\n"
     "- action=deps — dependency analysis (R5 multi-mode). "
     "Params: mode (summary|cycles|blast|file_deps), file_path.\n"
     "  mode=summary: project-level dependency overview.\n"

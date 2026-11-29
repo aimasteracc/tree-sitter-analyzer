@@ -30,6 +30,11 @@ from .dead_code_certify import (
     query_name,
     uncertified_entry,
 )
+from .health_facade import (
+    DEFAULT_HEALTH_SCAN_FILES,
+    coerce_health_scan_budget,
+    health_scan_stop_message,
+)
 
 logger = setup_logger(__name__)
 
@@ -44,7 +49,9 @@ class CodeGraphDeadCodeTool(BaseMCPTool):
                 "Dead code analysis: transitive dead functions, unused imports, "
                 "and unreferenced variables. Extends basic orphan detection with "
                 "flood-fill from entry points to find entire dead call chains. "
-                "No other built-in tool provides transitive dead code analysis."
+                "Without an index, max_files (default 500) stops the scan and "
+                "sets truncated=true; that answer is not a complete dead-code "
+                "result. Raising max_files widens the scan and is not time-bounded."
             ),
             "inputSchema": self.get_tool_schema(),
             "annotations": {
@@ -101,6 +108,15 @@ class CodeGraphDeadCodeTool(BaseMCPTool):
                     "description": "Max unreferenced variable results (default: 50)",
                     "default": 50,
                 },
+                "max_files": {
+                    "type": "integer",
+                    "description": (
+                        "Max source files to scan when no AST index exists "
+                        "(default: 500). A larger tree stops and sets "
+                        "truncated=true. Raising it is not time-bounded."
+                    ),
+                    "default": DEFAULT_HEALTH_SCAN_FILES,
+                },
                 "output_format": {
                     "type": "string",
                     "enum": ["json"],
@@ -132,6 +148,9 @@ class CodeGraphDeadCodeTool(BaseMCPTool):
         max_dead = arguments.get("max_dead", 50)
         max_imports = arguments.get("max_imports", 50)
         max_variables = arguments.get("max_variables", 50)
+        scan_budget = coerce_health_scan_budget(
+            arguments.get("max_files", DEFAULT_HEALTH_SCAN_FILES)
+        )
         output_format = arguments.get("output_format", "json")
         path = arguments.get("path") or None
 
@@ -141,6 +160,8 @@ class CodeGraphDeadCodeTool(BaseMCPTool):
                 include_test_files=include_tests,
                 include_unused_imports=mode in ("all", "unused_imports"),
                 include_variables=mode in ("all", "variables"),
+                max_files=scan_budget,
+                scan_max_files=scan_budget,
             )
         except Exception as exc:
             logger.error(f"Dead code analysis failed: {exc}")
@@ -169,9 +190,31 @@ class CodeGraphDeadCodeTool(BaseMCPTool):
 
         # #1941: a transitive candidate is listed only when nav action=callers
         # certifies it (complete, every caller dead too, no outside supertype).
+        # #1994：截断后再调 callers 会无上限地重扫整棵树，这里直接停。
+        scan_truncated = bool(result.truncated)
+        files_checked = int(result.files_checked)
         candidates_total = len(result.dead_functions)
         cert_section: dict[str, Any] = {}
-        if mode in ("all", "dead_functions"):
+        if mode in ("all", "dead_functions") and scan_truncated:
+            partial = list(result.dead_functions)
+            result.dead_functions = []
+            cert_section = {
+                "possibly_dead": [
+                    {
+                        "name": df.function.name,
+                        "qualified_name": query_name(df.function),
+                        "file": df.function.file_path,
+                        "line": df.function.start_line,
+                        "language": df.function.language,
+                        "reasons": ["SCAN_TRUNCATED"],
+                    }
+                    for df in partial[:max_dead]
+                ],
+                "not_certified": len(partial),
+                "unchecked": 0,
+                "elapsed_seconds": 0.0,
+            }
+        elif mode in ("all", "dead_functions"):
             result.dead_functions, cert_section = await _certified(
                 self.project_root, result.dead_functions, all_dead, max_dead
             )
@@ -280,9 +323,14 @@ class CodeGraphDeadCodeTool(BaseMCPTool):
                     "cross-file uses may be missing, so do not delete them on "
                     "this evidence alone."
                 )
+        if scan_truncated:
+            verdict = "INFO"
+            next_step = health_scan_stop_message(
+                files_checked, kind="dead-code result", param="max_files"
+            )
         not_certified = cert_section.get("not_certified", 0)
         unchecked_dead = cert_section.get("unchecked", 0)
-        if dead_visible and (not_certified or unchecked_dead):
+        if dead_visible and not scan_truncated and (not_certified or unchecked_dead):
             next_step += (
                 f" {not_certified} candidate(s) are not certified dead "
                 "(possibly_dead_functions names the open callers evidence or the "
@@ -296,7 +344,8 @@ class CodeGraphDeadCodeTool(BaseMCPTool):
             "mode": mode,
             "project_root": self.project_root,
             "stats": labeled_stats,
-            "truncated": any_truncated,
+            "truncated": any_truncated or scan_truncated,
+            "files_checked": files_checked,
             "next_step": next_step,
             "dead_functions": [_serialize_dead_function(df) for df in dead_funcs],
             # #1941: candidates the callers evidence does not certify, and why.

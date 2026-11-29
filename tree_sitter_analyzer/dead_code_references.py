@@ -251,6 +251,8 @@ def build_reference_index(
     project_root: str | os.PathLike[str],
     functions: Iterable[FunctionRef],
     candidates: Collection[FunctionRef],
+    *,
+    only_rels: Collection[str] | None = None,
 ) -> ReferenceIndex:
     """扫描项目源文件，收集 ``candidates`` 作为值被引用或被装饰器登记的位置。"""
     candidate_list = list(candidates)
@@ -267,7 +269,7 @@ def build_reference_index(
             by_name[ref.name].append(ref)
 
     root = Path(project_root)
-    files = _stat_source_files(root)
+    files = _stat_source_files(root, only_rels)
     signature = tuple((str(path), mtime, size) for path, mtime, size in files)
     cache_key = (str(root), frozenset(candidate_list), frozenset(function_list))
     cached = _INDEX_CACHE.get(cache_key)
@@ -309,9 +311,23 @@ def build_reference_index(
     return index
 
 
-def _stat_source_files(root: Path) -> list[tuple[Path, int, int]]:
-    """源文件及其 ``(mtime_ns, size)``；读不到状态的文件跳过。"""
+def _stat_source_files(
+    root: Path, only_rels: Collection[str] | None = None
+) -> list[tuple[Path, int, int]]:
+    """源文件及其 ``(mtime_ns, size)``；读不到状态的文件跳过。
+
+    #1994：``only_rels`` 给出时只 stat 这些相对路径，不再走完整棵树。
+    """
     files: list[tuple[Path, int, int]] = []
+    if only_rels is not None:
+        for rel in only_rels:
+            path = root / rel
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            files.append((path, stat.st_mtime_ns, stat.st_size))
+        return files
     for path in _iter_source_files(root):
         try:
             stat = path.stat()

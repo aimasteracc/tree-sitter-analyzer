@@ -27,6 +27,11 @@ from .dead_code_certify import (
     resolve_dead,
     uncertified_entry,
 )
+from .health_facade import (
+    DEFAULT_HEALTH_SCAN_FILES,
+    coerce_health_scan_budget,
+    health_scan_stop_message,
+)
 from .index_bound_graph import index_bound_graph, reset_index_bound_graph
 
 logger = setup_logger(__name__)
@@ -87,7 +92,9 @@ class CodeGraphOverviewTool(BaseMCPTool):
                 "Project-wide call graph intelligence (CodeGraph parity). "
                 "Identifies entry points (public API), dead code, hub functions, "
                 "call depth distribution, and module coupling. "
-                "No other built-in tool provides API surface analysis."
+                "Without an index, max_files (default 500) stops the scan and "
+                "sets truncated=true; that answer is not a complete overview. "
+                "Raising max_files widens the scan and is not time-bounded."
             ),
             "inputSchema": self.get_tool_schema(),
             "annotations": {
@@ -122,6 +129,15 @@ class CodeGraphOverviewTool(BaseMCPTool):
                     "description": "Max coupled files to list (default: 15)",
                     "default": 15,
                 },
+                "max_files": {
+                    "type": "integer",
+                    "description": (
+                        "Max source files to scan when no AST index exists "
+                        "(default: 500). A larger tree stops and sets "
+                        "truncated=true. Raising it is not time-bounded."
+                    ),
+                    "default": DEFAULT_HEALTH_SCAN_FILES,
+                },
                 "output_format": {
                     "type": "string",
                     "enum": ["json"],
@@ -142,14 +158,29 @@ class CodeGraphOverviewTool(BaseMCPTool):
         max_hubs = arguments.get("max_hubs", 20)
         max_dead = arguments.get("max_dead", 20)
         max_coupled_files = arguments.get("max_coupled_files", 15)
+        scan_budget = coerce_health_scan_budget(
+            arguments.get("max_files", DEFAULT_HEALTH_SCAN_FILES)
+        )
         output_format = arguments.get("output_format", "json")
 
+        # #1994：预算变化时丢掉上次的部分图，避免提高上限仍返回旧截断。
+        if getattr(self, "_bound_scan_budget", None) != scan_budget:
+            reset_index_bound_graph(self)
+            self._bound_scan_budget = scan_budget
         graph = self.get_call_graph()
-        graph.build()
+        graph.build(max_files=scan_budget)
+        truncated = bool(getattr(graph, "scan_truncated", False))
+        files_checked = int(getattr(graph, "files_checked", 0))
 
         entry_points = _find_entry_points(graph, max_entry_points)
         hubs = _find_hub_functions(graph, max_hubs)
-        dead_section = await _certified_dead_code(self.project_root, graph, max_dead)
+        # 截断后再认证会让 callers 无上限重扫整棵树。
+        if truncated:
+            dead_section = _partial_dead_section(graph, max_dead)
+        else:
+            dead_section = await _certified_dead_code(
+                self.project_root, graph, max_dead
+            )
         dead_code = dead_section["dead_code"]
         evidence = dead_section["dead_code_evidence"]
         depth_dist = _compute_depth_distribution(graph)
@@ -163,7 +194,9 @@ class CodeGraphOverviewTool(BaseMCPTool):
         # entries count.
         fn_count = summary.get("function_count", 0)
         dead_count = len(dead_code)
-        if fn_count == 0:
+        if truncated:
+            verdict = "INFO"
+        elif fn_count == 0:
             verdict = "NOT_FOUND"
         elif dead_count > 10:
             verdict = "REVIEW"
@@ -174,12 +207,28 @@ class CodeGraphOverviewTool(BaseMCPTool):
         ep_count = len(entry_points)
         dead_suffix = "+" if dead_count >= max_dead or evidence["unchecked"] else ""
         ep_suffix = "+" if ep_count >= max_entry_points else ""
-        agent_summary_line = (
-            f"{fn_count} functions, {dead_count}{dead_suffix} certified dead code "
-            f"entries ({evidence['not_certified']} candidates not certified) — "
-            f"{ep_count}{ep_suffix} entry points, "
-            f"max call depth {depth_dist.get('max_depth', 0)}"
-        )
+        if truncated:
+            agent_summary_line = (
+                f"codegraph_overview truncated=true files_checked={files_checked} "
+                f"max_files={scan_budget} partial scan; not a complete overview"
+            )
+            next_step = health_scan_stop_message(
+                files_checked, kind="overview", param="max_files"
+            )
+        else:
+            agent_summary_line = (
+                f"{fn_count} functions, {dead_count}{dead_suffix} certified dead code "
+                f"entries ({evidence['not_certified']} candidates not certified) — "
+                f"{ep_count}{ep_suffix} entry points, "
+                f"max call depth {depth_dist.get('max_depth', 0)}"
+            )
+            next_step = (
+                "dead_code lists only functions that --callers certifies as "
+                "having no caller (complete, 0 callers, no outside supertype). "
+                "possibly_dead lists the other candidates with the reason and "
+                "open sites that block the claim; read those sites before "
+                "deleting anything."
+            )
         result: dict[str, Any] = {
             "success": True,
             "verdict": verdict,
@@ -189,16 +238,12 @@ class CodeGraphOverviewTool(BaseMCPTool):
             # server normalizer running first.
             "agent_summary": {
                 "summary_line": agent_summary_line,
-                "next_step": (
-                    "dead_code lists only functions that --callers certifies as "
-                    "having no caller (complete, 0 callers, no outside supertype). "
-                    "possibly_dead lists the other candidates with the reason and "
-                    "open sites that block the claim; read those sites before "
-                    "deleting anything."
-                ),
+                "next_step": next_step,
                 "verdict": verdict,
             },
             "project_root": self.project_root,
+            "truncated": truncated,
+            "files_checked": files_checked,
             "summary": {
                 "function_count": summary.get("function_count", 0),
                 "call_edge_count": summary.get("call_edge_count", 0),
@@ -301,6 +346,28 @@ def _entry(func: FunctionRef) -> dict[str, Any]:
         "file": func.file_path,
         "line": func.start_line,
         "language": func.language,
+    }
+
+
+def _partial_dead_section(graph: CallGraph, limit: int) -> dict[str, Any]:
+    """文件预算截断后的死代码段：不调用 callers，避免再扫整棵树（#1994）。"""
+    candidates = _dead_code_candidates(graph)
+    possibly = []
+    for func in candidates[:limit]:
+        entry = _entry(func)
+        entry["reasons"] = ["SCAN_TRUNCATED"]
+        possibly.append(entry)
+    return {
+        "dead_code": [],
+        "possibly_dead": possibly,
+        "dead_code_evidence": {
+            "candidates": len(candidates),
+            "certified": 0,
+            "not_certified": len(candidates),
+            "unchecked": 0,
+            "possibly_dead_truncated": len(candidates) > limit,
+            "elapsed_seconds": 0.0,
+        },
     }
 
 

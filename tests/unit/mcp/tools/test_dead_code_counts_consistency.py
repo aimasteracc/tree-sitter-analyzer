@@ -580,3 +580,50 @@ def test_dead_function_confidence_is_reported_per_finding(tmp_path) -> None:
     assert result["stats"]["dead_functions_high_confidence"] == 1
     assert result["stats"]["dead_functions_low_confidence"] == 1
     assert "1 dead function(s) are confidence=low" in result["next_step"]
+
+
+def _write_py_modules(root: Any, count: int) -> None:
+    """#1994：写出 ``count`` 个带孤立函数的源文件。"""
+    for index in range(count):
+        path = root / f"mod_{index}.py"
+        path.write_text(
+            f"def kept_{index}():\n    return {index}\n",
+            encoding="utf-8",
+        )
+
+
+def test_dead_default_scan_file_budget_is_500() -> None:
+    """#1994：dead 的默认文件预算是 500。"""
+    default = CodeGraphDeadCodeTool().get_tool_schema()["properties"]["max_files"][
+        "default"
+    ]
+    assert default == 500
+
+
+def test_dead_scan_stops_at_exact_file_cap(tmp_path: Any) -> None:
+    """#1994：超过上限的树恰好停在上限，并标 truncated。"""
+    _write_py_modules(tmp_path, 4)
+    result = asyncio.run(
+        CodeGraphDeadCodeTool(str(tmp_path)).execute(
+            {"max_files": 2, "output_format": "json"}
+        )
+    )
+
+    assert result["success"] is True
+    assert result["truncated"] is True
+    assert result["files_checked"] == 2
+    assert result["verdict"] == "INFO"
+    assert "Scan stopped" in result["next_step"]
+    assert "not a complete dead-code result" in result["next_step"]
+    assert "index action=full" in result["next_step"]
+
+
+def test_dead_scan_under_cap_is_complete(tmp_path: Any) -> None:
+    """#1994：不超过默认上限的树不标 truncated。"""
+    _write_py_modules(tmp_path, 2)
+    result = asyncio.run(
+        CodeGraphDeadCodeTool(str(tmp_path)).execute({"output_format": "json"})
+    )
+
+    assert result["truncated"] is False
+    assert result["files_checked"] == 2
