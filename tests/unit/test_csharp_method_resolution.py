@@ -656,3 +656,66 @@ class TestRealIndexIntegration:
             assert row["callee_resolution"] == "unknown"
         finally:
             cache.close()
+
+    def test_new_picks_the_constructor_with_the_same_arity(self, tmp_path) -> None:
+        """Codex #2032：``new Foo()`` 绑零参构造，不绑 ``Foo(int)``。"""
+        source = (
+            "public class Foo {\n"
+            "  public Foo() {}\n"
+            "  public Foo(int value) {}\n"
+            "  public static Foo Create() { return new Foo(); }\n"
+            "}\n"
+        )
+        cache, _cs_ctx = _index_and_build(tmp_path, {"Foo.cs": source})
+        try:
+            row = cache.get_conn().execute(
+                "SELECT s.line FROM edges e "
+                "JOIN ast_symbol_rows s ON s.id = e.callee_symbol_id "
+                "WHERE e.kind = 'calls' AND e.callee_name = 'Foo' "
+                "AND e.caller_name = 'Create'"
+            ).fetchone()
+            assert row is not None
+            assert row["line"] == 2
+        finally:
+            cache.close()
+
+    def test_same_arity_overloads_stay_unresolved(self, tmp_path) -> None:
+        """Codex #2032：两个一元构造函数时不猜。"""
+        source = (
+            "public class Foo {\n"
+            "  public Foo(int value) {}\n"
+            "  public Foo(string name) {}\n"
+            "  public void Run() { var item = new Foo(1); }\n"
+            "}\n"
+        )
+        cache, _cs_ctx = _index_and_build(tmp_path, {"Foo.cs": source})
+        try:
+            row = cache.get_conn().execute(
+                "SELECT callee_resolution FROM edges "
+                "WHERE kind = 'calls' AND callee_name = 'Foo' AND caller_name = 'Run'"
+            ).fetchone()
+            assert row is not None
+            assert row["callee_resolution"] == "unknown"
+        finally:
+            cache.close()
+
+    def test_qualified_new_does_not_bind_a_project_type(self, tmp_path) -> None:
+        """Codex #2032：``new System.Text.StringBuilder()`` 不绑项目里的 StringBuilder。"""
+        source = (
+            "public class StringBuilder { public StringBuilder() {} }\n"
+            "public class Program {\n"
+            "  public void Run() { var item = new System.Text.StringBuilder(); }\n"
+            "}\n"
+        )
+        cache, _cs_ctx = _index_and_build(tmp_path, {"Program.cs": source})
+        try:
+            row = cache.get_conn().execute(
+                "SELECT callee_resolution, callee_resolved_file FROM edges "
+                "WHERE kind = 'calls' AND callee_name = 'StringBuilder' "
+                "AND caller_name = 'Run'"
+            ).fetchone()
+            assert row is not None
+            assert row["callee_resolution"] == "unknown"
+            assert row["callee_resolved_file"] in (None, "")
+        finally:
+            cache.close()

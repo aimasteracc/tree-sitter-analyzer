@@ -84,6 +84,13 @@ def _edge_for_call(
     if isinstance(receiver_type, str) and receiver_type:
         # #1969：Go 接收者参数的静态类型，供同文件方法解析使用。
         edge["receiver_type"] = receiver_type
+    constructed = call.get("constructed_type")
+    if isinstance(constructed, str) and constructed:
+        # #2030：C# new 的类型路径。带点的是限定名，不能按简单名绑项目类型。
+        edge["constructed_type"] = constructed
+    argument_count = call.get("argument_count")
+    if isinstance(argument_count, int):
+        edge["argument_count"] = argument_count
     scope = call.get("kotlin_scope")
     if scope is not None:
         # #1926：Kotlin 裸调用 / this 调用可用的隐式接收者，随边写入 metadata。

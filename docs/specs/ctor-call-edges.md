@@ -21,9 +21,13 @@ child.
 The stored full name is `new Foo`, not `Foo`. A same-named free
 function stays unbound. The call is not a caller of that function.
 
-For C#, `new Type` binds the constructor method whose class and name
-are both `Type` (#2030). The same file wins. Otherwise the project must
-contain exactly one such constructor. Java and PHP stay unbound.
+For C#, `new Type(...)` binds the constructor whose class and name are
+both `Type` and whose parameter count equals the argument count
+(#2030). The same file wins. Otherwise the project must contain exactly
+one constructor of that arity. Two overloads with the same arity stay
+unresolved. A qualified type such as `new System.Text.StringBuilder()`
+stays unresolved, so a project type of the same simple name is not a
+caller. Java and PHP stay unbound.
 
 An unresolved `new` still has `exclusion_reason` `construction`, so it
 does not make every method in the file look unresolved. A resolved
