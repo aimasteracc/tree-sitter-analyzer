@@ -814,6 +814,11 @@ def _indexed_rel_paths(cache: Any) -> tuple[str, ...] | None:
         return None
     try:
         rows = get_conn().execute("SELECT file_path FROM ast_index").fetchall()
+    except sqlite3.OperationalError as exc:
+        # 中断表示这批路径没读完。吞掉后会把不完整清单当成已检查范围（#1873）。
+        if "interrupt" in str(exc).lower():
+            raise
+        return None
     except (sqlite3.Error, AttributeError, TypeError, OSError):
         return None
     seen: dict[str, None] = {}
@@ -854,6 +859,8 @@ class CachedCallGraph(CallGraph):
         self._incremental: dict[str, Any] | None = None
         self._incremental_stats: dict[str, Any] = {}
         self._hierarchy_loader: _LazyHierarchy | None = None
+        # 文件清单只在健康扫描读取时查询。调用方答案不读它，不能在构图时多发一条可被吞掉的语句（#1873）。
+        self._index_inventory_pending = False
 
     def build(self, *, max_files: int | None = None) -> None:
         if self._built:
@@ -873,7 +880,14 @@ class CachedCallGraph(CallGraph):
         # _build_from_cache 会改 _built；方法开头的判断不能代表这里。
         if not bool(getattr(self, "_built", False)):
             return
+        self._index_inventory_pending = True
+
+    def _ensure_index_inventory(self) -> None:
+        """健康扫描读取范围时再查已索引文件，调用方构图不发这条语句。"""
+        if not self._index_inventory_pending:
+            return
         indexed = _indexed_rel_paths(self._cache)
+        self._index_inventory_pending = False
         if indexed is None:
             indexed = tuple(
                 dict.fromkeys(ref.file_path for ref in self._functions if ref.file_path)
@@ -881,6 +895,24 @@ class CachedCallGraph(CallGraph):
         self._scan_truncated = False
         self._files_checked = len(indexed)
         self._checked_rels = indexed
+
+    @property
+    def scan_truncated(self) -> bool:
+        """本次构图是否因文件预算提前停止（#1994）。"""
+        self._ensure_index_inventory()
+        return self._scan_truncated
+
+    @property
+    def files_checked(self) -> int:
+        """本次构图实际纳入的源文件数（#1994）。"""
+        self._ensure_index_inventory()
+        return self._files_checked
+
+    @property
+    def checked_rels(self) -> tuple[str, ...]:
+        """本次构图纳入的仓库相对路径（#1994）。"""
+        self._ensure_index_inventory()
+        return self._checked_rels
 
     def close(self) -> None:
         if self._cache is not None and hasattr(self._cache, "close"):

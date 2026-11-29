@@ -129,8 +129,9 @@ def test_the_harvest_is_not_vacuous() -> None:
     # follow-up hints and the caller_tree impact pointer add 7, 179 -> 186.
     # PR-4: the useful-unknowns hints add 1, 186 -> 187.
     # #1969: incomplete name-only impact adds 1 next_step, 187 -> 188.
-    assert len(harvest) == 188, (
-        f"expected 188 next_step string constants, harvested {len(harvest)}; "
+    # #1994：概览和死代码把 next_step 改成具名赋值，截断说明进入采集，188 -> 193。
+    assert len(harvest) == 193, (
+        f"expected 193 next_step string constants, harvested {len(harvest)}; "
         "update this constant if the phrasing changed, otherwise the AST walk is "
         "no longer matching how next_step is assigned"
     )
