@@ -400,9 +400,13 @@ def find_unused_imports(
         if not result or not result.tree:
             continue
 
-        imports: list[dict[str, Any]] = []
         root_node = result.tree.root_node
-        walk_imports(root_node, source, language, imports)
+        if language == "java":
+            # #1997: 未使用导入要看到 java.*，并按简单名而不是首段判断。
+            imports = _java_import_records(root_node, source)
+        else:
+            imports = []
+            walk_imports(root_node, source, language, imports)
 
         if not imports:
             continue
@@ -431,6 +435,32 @@ def find_unused_imports(
 
     results.sort(key=lambda x: (x.file, x.line))
     return results
+
+
+def _java_import_records(root: Any, source: str) -> list[dict[str, Any]]:
+    """收集 Java import，含标准库。星号导入无法按简单名判断，跳过。"""
+    from .import_extractors._java import _strip_java_import_keywords
+
+    records: list[dict[str, Any]] = []
+
+    def visit(node: Any) -> None:
+        if getattr(node, "type", None) == "import_declaration":
+            raw = _node_text(node, source).strip()
+            if raw.startswith("import") and ".*" not in raw:
+                path = _strip_java_import_keywords(raw)
+                if path:
+                    records.append(
+                        {
+                            "module_name": path,
+                            "names": [path.rsplit(".", 1)[-1]],
+                            "line": node.start_point[0] + 1,
+                        }
+                    )
+        for child in getattr(node, "children", []):
+            visit(child)
+
+    visit(root)
+    return records
 
 
 def _check_import_unused(

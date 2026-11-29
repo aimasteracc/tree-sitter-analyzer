@@ -217,12 +217,168 @@ class TestFindUnusedImports:
             ("c.py", ["unused_a", "unused_b"])
         ]
 
+    def test_java_annotation_import_uses_simple_name(self, tmp_path) -> None:
+        # #1997: @Entity 用到了简单名，真正没用的是 java.util.Map。
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "Owner.java").write_text(
+            "package p;\n"
+            "\n"
+            "import jakarta.persistence.Entity;\n"
+            "import java.util.List;\n"
+            "import java.util.Map;\n"
+            "\n"
+            "@Entity\n"
+            "public class Owner {\n"
+            "    private List<String> pets;\n"
+            "    private String name;\n"
+            "\n"
+            "    public String getName() { return name; }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+
+        unused = find_unused_imports(str(tmp_path))
+
+        assert [
+            (item.file, item.line, item.import_text, item.unused_names)
+            for item in unused
+        ] == [("src/Owner.java", 5, "java.util.Map", ["Map"])]
+
     def test_unreadable_file_returns_empty(self, tmp_path) -> None:
         """A binary or unreadable file should produce an empty list, not crash."""
         binary = tmp_path / "binary.py"
         binary.write_bytes(b"\x00\xff\x00")
 
         assert find_unused_imports(str(tmp_path)) == []
+
+
+def _java_unused(tmp_path, source: str):
+    """返回单个 Java 文件的未使用导入（文件、行、导入文本、未使用名）。"""
+    (tmp_path / "Owner.java").write_text(source)
+    return [
+        (item.file, item.line, item.import_text, item.unused_names)
+        for item in find_unused_imports(str(tmp_path))
+    ]
+
+
+class TestJavaUnusedImports:
+    """#1997：Java 导入按简单名绑定，注解算使用。"""
+
+    def test_annotation_use_counts_as_import_use(self, tmp_path) -> None:
+        # #1997：@Entity 使用了 jakarta.persistence.Entity，不能报 jakarta。
+        source = (
+            "package p;\n"
+            "import jakarta.persistence.Entity;\n"
+            "@Entity\n"
+            "public class Owner {}\n"
+        )
+        assert _java_unused(tmp_path, source) == []
+
+    def test_annotation_with_arguments_counts_as_use(self, tmp_path) -> None:
+        # #1997：带参数的 @Valid 同样算使用。
+        source = (
+            "package p;\n"
+            "import jakarta.validation.Valid;\n"
+            '@Valid("x")\n'
+            "public class Owner {}\n"
+        )
+        assert _java_unused(tmp_path, source) == []
+
+    def test_qualified_annotation_does_not_cover_sibling_import(
+        self, tmp_path
+    ) -> None:
+        # #1997：@jakarta.persistence.Table 不是对 Entity 这个简单名的使用。
+        source = (
+            "package p;\n"
+            "import jakarta.persistence.Entity;\n"
+            '@jakarta.persistence.Table(name = "t")\n'
+            "public class Owner {}\n"
+        )
+        assert _java_unused(tmp_path, source) == [
+            ("Owner.java", 2, "jakarta.persistence.Entity", ["Entity"])
+        ]
+
+    def test_unused_stdlib_import_reports_simple_name(self, tmp_path) -> None:
+        # #1997：未使用的 java.util.Map 绑定简单名 Map，不是首段 java。
+        source = "package p;\nimport java.util.Map;\npublic class Owner {}\n"
+        assert _java_unused(tmp_path, source) == [
+            ("Owner.java", 2, "java.util.Map", ["Map"])
+        ]
+
+    def test_used_stdlib_type_not_flagged(self, tmp_path) -> None:
+        # #1997：List<String> 使用了 java.util.List。
+        source = (
+            "package p;\n"
+            "import java.util.List;\n"
+            "public class Owner { private List<String> pets; }\n"
+        )
+        assert _java_unused(tmp_path, source) == []
+
+    def test_sample_reports_only_unused_map(self, tmp_path) -> None:
+        # #1997：注解和已用类型都不算未使用，只留下 Map。
+        source = (
+            "package p;\n"
+            "\n"
+            "import jakarta.persistence.Entity;\n"
+            "import java.util.List;\n"
+            "import java.util.Map;\n"
+            "\n"
+            "@Entity\n"
+            "public class Owner {\n"
+            "    private List<String> pets;\n"
+            "    private String name;\n"
+            "    public String getName() { return name; }\n"
+            "}\n"
+        )
+        assert _java_unused(tmp_path, source) == [
+            ("Owner.java", 5, "java.util.Map", ["Map"])
+        ]
+
+    def test_used_static_import_not_flagged(self, tmp_path) -> None:
+        # #1997：静态导入绑定成员简单名，调用处算使用。
+        source = (
+            "package p;\n"
+            "import static org.junit.Assert.assertEquals;\n"
+            "public class Owner { void t() { assertEquals(1, 1); } }\n"
+        )
+        assert _java_unused(tmp_path, source) == []
+
+    def test_unused_static_import_reports_member_name(self, tmp_path) -> None:
+        # #1997：未使用的静态导入报告成员简单名。
+        source = (
+            "package p;\n"
+            "import static org.junit.Assert.assertEquals;\n"
+            "public class Owner {}\n"
+        )
+        assert _java_unused(tmp_path, source) == [
+            ("Owner.java", 2, "org.junit.Assert.assertEquals", ["assertEquals"])
+        ]
+
+    def test_stdlib_wildcard_import_not_reported(self, tmp_path) -> None:
+        # #1997：import java.util.* 维持既有策略，不另报未使用。
+        source = (
+            "package p;\n"
+            "import java.util.*;\n"
+            "public class Owner { private String name; }\n"
+        )
+        assert _java_unused(tmp_path, source) == []
+
+    def test_third_party_wildcard_keeps_first_segment(self, tmp_path) -> None:
+        # #1997：非标准库星号导入仍按抽取器首段绑定，不改策略。
+        source = "package p;\nimport com.example.*;\npublic class Owner {}\n"
+        assert _java_unused(tmp_path, source) == [
+            ("Owner.java", 2, "com.example", ["com"])
+        ]
+
+    def test_static_wildcard_not_reported(self, tmp_path) -> None:
+        # #1997：静态星号导入维持原样，不按类名另报。
+        source = (
+            "package p;\n"
+            "import static org.junit.Assert.*;\n"
+            "public class Owner {}\n"
+        )
+        assert _java_unused(tmp_path, source) == []
 
 
 # ---------------------------------------------------------------------------
