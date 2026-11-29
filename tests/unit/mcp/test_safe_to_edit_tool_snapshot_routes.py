@@ -240,7 +240,8 @@ async def test_edit_safe_read_existing_syntax_error_short_circuits(
 
     monkeypatch.setattr(read_access, "read_existing_platform_supported", lambda: True)
     project = _indexed_project(tmp_path)
-    (project / "app.py").write_text("def broken(:\n", encoding="utf-8")
+    # #2012：整文件错误才提前结束。能恢复出函数的片段会继续分析。
+    (project / "app.py").write_text("x=\n", encoding="utf-8")
     published = _publish_index_snapshot(project)
 
     tool = SafeToEditTool(str(project))

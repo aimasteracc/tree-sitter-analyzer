@@ -114,9 +114,8 @@ def is_file_parse_broken(file_path: str, language: str | None = None) -> bool:
     fresh parse — primarily the ``safe_to_edit`` tool, which doesn't
     otherwise materialise a tree-sitter tree at its boundary.
 
-    Returns ``True`` when the parser reports errors, or when language
-    detection / parsing itself failed. Returns ``False`` only on a
-    confirmed clean parse.
+    整文件只剩错误或注释时返回 True。夹杂的 ERROR 节点仍能抽出结构，
+    与 ``--table full`` 一样继续分析，不在这里报语法错误。
     """
     if not file_path or not Path(file_path).is_file():
         # Caller already handles missing files via its own validation;
@@ -157,6 +156,11 @@ def is_file_parse_broken(file_path: str, language: str | None = None) -> bool:
     # tokenizer treats raw 0x00 as a hard stop. Re-parse with null
     # bytes substituted; if that parse is clean, accept the original.
     if _is_null_byte_false_positive(file_path, detected):
+        return False
+    from ....core.parser import tree_is_only_an_error
+
+    root = getattr(result.tree, "root_node", None)
+    if root is not None and not tree_is_only_an_error(root):
         return False
     return True
 

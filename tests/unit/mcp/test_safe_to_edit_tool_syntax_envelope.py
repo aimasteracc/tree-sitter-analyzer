@@ -260,7 +260,8 @@ def test_live_syntax_error_response_preserves_json_envelope(tmp_path):
 
     from tree_sitter_analyzer.mcp.tools.safe_to_edit_tool import SafeToEditTool
 
-    (tmp_path / "broken.py").write_text("def broken(:\n", encoding="utf-8")
+    # #2012：能恢复出函数的片段不是整文件错误。这里用整棵树只剩 ERROR 的源码。
+    (tmp_path / "broken.py").write_text("x=\n", encoding="utf-8")
     result = asyncio.run(
         SafeToEditTool(str(tmp_path)).execute(
             {"file_path": "broken.py", "output_format": "json"}
