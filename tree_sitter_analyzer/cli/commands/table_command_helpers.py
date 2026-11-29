@@ -258,17 +258,10 @@ def _process_type_prefix_parameter(param: str) -> dict[str, str]:
 
 
 def _tree_is_only_an_error(root: Any) -> bool:
-    """整棵树没有成功的构造，只剩错误或注释。"""
-    saw_error = False
-    for child in getattr(root, "children", []) or []:
-        kind = getattr(child, "type", "")
-        if getattr(child, "is_missing", False) or kind == "ERROR":
-            saw_error = True
-            continue
-        if "comment" in kind:
-            continue
-        return False
-    return saw_error and bool(getattr(root, "has_error", False))
+    """与 ``safe-to-edit`` / ``file-health`` 共用同一整文件错误判定。"""
+    from ...core.parser import tree_is_only_an_error
+
+    return tree_is_only_an_error(root)
 
 
 def parse_error_notice(source_code: str, language: str) -> str:

@@ -71,6 +71,8 @@ class JavaScriptPublicExtractionMixin:
             for child in stmt.children:
                 if child.type == "assignment_expression":
                     method = self._extract_prototype_method_optimized(child)
+                    if method is None:
+                        method = self._extract_assigned_member_function_optimized(child)
                     if method is not None:
                         methods.append(method)
         return methods

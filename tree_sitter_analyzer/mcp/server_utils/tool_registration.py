@@ -108,13 +108,26 @@ def register_tools(server: Any, server_instance: Any) -> None:
     _mark_client_errors(server)
 
 
+# 客户端把工具、动作或参数写错。业务失败（路径不存在）不在这里。
+_CLIENT_CALL_MARKERS = (
+    "Unknown tool:",
+    " is required",
+    "unknown action ",
+    "unsupported arguments:",
+)
+
+
 def _client_call_error(text: str) -> bool:
     """失败信封的 error 字段才是客户端写错的调用。
 
     成功结果里的文件正文可能含有同样的词，不能拿整段文本做子串匹配。
+    未知工具、未知动作、拼错的参数名都算。SDK 直接返回的校验句也算。
     """
     import json
 
+    stripped = text.lstrip()
+    if stripped.startswith("Input validation error:"):
+        return True
     try:
         body = json.loads(text)
     except (json.JSONDecodeError, TypeError, ValueError):
@@ -124,7 +137,7 @@ def _client_call_error(text: str) -> bool:
     error = body.get("error")
     if not isinstance(error, str):
         return False
-    return "Unknown tool:" in error or " is required" in error
+    return any(marker in error for marker in _CLIENT_CALL_MARKERS)
 
 
 def _mark_client_errors(server: Any) -> None:

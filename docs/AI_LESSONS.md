@@ -1,5 +1,27 @@
 # AI Lessons
 
+## 2026-11 — SDK 自己标的 isError 不是门面信封的 isError
+
+### Context
+
+#1976 给 MCP 1.x 的 `CallToolRequest` 包了一层，客户端写错调用时把 `isError` 设为真。
+当时的测试在 MCP 1.17 上是绿的：未知动作和缺必填参数被 SDK 的 schema 校验直接拒绝，
+SDK 自己写出 `Input validation error` 并设置 `isError`。PyPI v3.1.4 的实测走的是另一条路：
+未知工具、未知动作、拼错的参数名都返回门面 JSON（`success: false`），`isError` 仍是 false。
+MCP 2.x 适配器自己构造 `CallToolResult`，默认 `isError` 为 false，而且没有那层输入校验，
+所以 1.x 包装根本不会运行。
+
+### Lessons learned
+
+1. 绿的 `isError` 测试如果只打在 SDK 校验句上，证明不了门面信封。要看客户端实际收到的结果。
+2. 有两套服务适配器时，只包其中一套不等于产品行为。2.x 的 `tools/call` 要单独设 `isError`。
+3. 判断客户端写错只能看失败信封的 `error` 字段。成功结果里的文件正文可能含有同样的词。
+
+### Required guardrail
+
+`tests/unit/mcp/test_mcp_layer_latency_1855.py` 的 `test_client_call_error_covers_unknown_action_and_bad_argument` 覆盖未知动作和拼错参数的失败信封，`test_mcp2_call_sets_is_error_for_client_mistakes` 覆盖 MCP 2.x 适配器。
+判定在 `tree_sitter_analyzer/mcp/server_utils/tool_registration.py` 的 `_client_call_error`，2.x 接线在 `tree_sitter_analyzer/mcp/_sdk_compat.py` 的 `_call_content_is_client_error`。
+
 ## 2026-11 — 回执版本是采集身份，不是日后每次检查的身份
 
 ### Context

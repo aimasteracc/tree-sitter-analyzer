@@ -8,6 +8,18 @@ from tree_sitter_analyzer.mcp.tools.get_code_outline_tool import GetCodeOutlineT
 from tree_sitter_analyzer.mcp.tools.utils import parse_validity
 
 
+def test_partial_error_is_analyzable_and_a_broken_file_is_not(tmp_path: Path) -> None:
+    """Issue #2012：夹杂 ERROR 的文件与 --table full 一样可分析；整文件错误仍挡住。"""
+    mixed = tmp_path / "mixed.py"
+    mixed.write_text("def ok():\n    return 1\nx=\n", encoding="utf-8")
+    broken = tmp_path / "broken.py"
+    broken.write_text("x=\n", encoding="utf-8")
+
+    assert parse_validity.is_file_parse_broken(str(mixed)) is True
+    assert parse_validity.is_file_unanalyzable(str(mixed)) is False
+    assert parse_validity.is_file_unanalyzable(str(broken)) is True
+
+
 def test_file_byte_diagnostics_ignores_missing_and_empty_files(tmp_path: Path) -> None:
     missing = tmp_path / "missing.py"
     empty = tmp_path / "empty.py"

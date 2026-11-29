@@ -27,7 +27,7 @@ from .utils.file_health_response import (
     build_file_health_result,
 )
 from .utils.file_health_smells import detect_code_smells
-from .utils.parse_validity import is_file_parse_broken, syntax_error_failure
+from .utils.parse_validity import is_file_unanalyzable, syntax_error_failure
 
 logger = setup_logger(__name__)
 
@@ -536,7 +536,7 @@ def _syntax_error_response(
     """
     if not language or language == "unknown":
         return None
-    if not is_file_parse_broken(resolved, language):
+    if not is_file_unanalyzable(resolved, language):
         return None
     summary_line = f"{file_path} signal=syntax_error verdict=ERROR"
     # N9 (round-28): even on the ERROR path we know how many lines the

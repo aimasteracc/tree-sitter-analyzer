@@ -114,9 +114,9 @@ def is_file_parse_broken(file_path: str, language: str | None = None) -> bool:
     fresh parse — primarily the ``safe_to_edit`` tool, which doesn't
     otherwise materialise a tree-sitter tree at its boundary.
 
-    Returns ``True`` when the parser reports errors, or when language
-    detection / parsing itself failed. Returns ``False`` only on a
-    confirmed clean parse.
+    Returns ``True`` when the parser reports any error, so outline tools
+    can warn. A file that still has a successful construct is not blocked
+    by ``is_file_unanalyzable``.
     """
     if not file_path or not Path(file_path).is_file():
         # Caller already handles missing files via its own validation;
@@ -159,6 +159,29 @@ def is_file_parse_broken(file_path: str, language: str | None = None) -> bool:
     if _is_null_byte_false_positive(file_path, detected):
         return False
     return True
+
+
+def is_file_unanalyzable(file_path: str, language: str | None = None) -> bool:
+    """整文件只剩错误时才挡住分析。夹杂 ERROR 仍可分析，与 ``--table full`` 一致。"""
+    if not is_file_parse_broken(file_path, language):
+        return False
+    detected = language
+    if not detected or detected == "unknown":
+        from ....language_detector import detect_language_from_file
+
+        detected = detect_language_from_file(file_path)
+    if not detected or detected == "unknown":
+        return False
+    from ....core.parser import Parser, tree_is_only_an_error
+
+    try:
+        result = Parser().parse_file(file_path, detected)
+    except Exception:
+        return False
+    root = getattr(getattr(result, "tree", None), "root_node", None)
+    if root is None:
+        return True
+    return tree_is_only_an_error(root)
 
 
 def file_input_diagnostics(
@@ -352,5 +375,6 @@ __all__ = [
     "syntax_error_failure",
     "is_parse_broken",
     "is_file_parse_broken",
+    "is_file_unanalyzable",
     "syntax_error_envelope",
 ]
