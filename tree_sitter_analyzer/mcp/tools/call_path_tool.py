@@ -188,8 +188,13 @@ class CodeGraphCallPathTool(BaseMCPTool):
             "target": target_function,
             "path_count": len(result.paths),
             "truncated": result.truncated,
+            "truncation_reason": result.truncation_reason,
             "paths": paths,
         }
+        if result.truncation_reason and not result.paths:
+            # #1967：预算用尽不是“没有路径”。
+            result_dict["verdict"] = "WARN"
+            result_dict["path_status"] = "TRUNCATED"
 
         # ------------------------------------------------------------------
         # Enrich coordinates -> content (turn-saving): inline verbatim source
@@ -206,6 +211,13 @@ class CodeGraphCallPathTool(BaseMCPTool):
             bound_cache,
             source_reader if result.data_source == "sql" else None,
         )
+        if result.truncation_reason:
+            notice = (
+                f"Search stopped early ({result.truncation_reason}). "
+                "Pass source and target files, or lower max_depth."
+            )
+            previous = result_dict.get("next_step") or ""
+            result_dict["next_step"] = f"{notice} {previous}".strip()
 
         return apply_output_format_to_response(result_dict, output_format)
 
