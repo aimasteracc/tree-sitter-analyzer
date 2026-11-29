@@ -393,6 +393,30 @@ def _test_map_etag(result: dict[str, Any], generation: str) -> str:
     return "sha256:" + hashlib.sha256(encoded).hexdigest()
 
 
+def _indexed_owner_kind(project_root: str | None, symbol: str) -> str | None:
+    """已索引的类型名。test-map 只回答函数，不能把类型说成不存在。"""
+    if not project_root or not symbol or "." in symbol:
+        return None
+    import sqlite3
+
+    from ...ast_cache import ASTCache
+    from .callers_target import _OWNER_KINDS
+
+    marks = ",".join("?" * len(_OWNER_KINDS))
+    try:
+        cache = ASTCache(project_root)
+        row = cache.get_conn().execute(
+            "SELECT kind FROM ast_symbol_rows "  # nosec B608
+            f"WHERE name = ? AND kind IN ({marks}) LIMIT 1",
+            (symbol, *_OWNER_KINDS),
+        ).fetchone()
+    except (sqlite3.Error, AttributeError, OSError):
+        return None
+    if row is None:
+        return None
+    return str(row[0])
+
+
 def build_nav_facade(project_root: str | None = None) -> FacadeTool:
     """Construct the ``nav`` facade wired to live inner tool instances.
 
@@ -528,7 +552,8 @@ def build_nav_facade(project_root: str | None = None) -> FacadeTool:
           3. Collect (file_path, name) pairs; format as "file::name"
           4. Sort; deduplicate files; cap at _MAX_TEST_MAP with truncated flag
 
-        NOT_FOUND semantics: when resolve_targets returns [] → success=False.
+        符号不存在时 success=False 且 error 含 “symbol not found”。
+        已索引的类、结构体等类型不是函数：说明种类，不说符号不存在。
         """
         symbol: str | None = args.get("symbol") or args.get("function_name")
         file_path: str | None = args.get("file_path")
@@ -565,6 +590,20 @@ def build_nav_facade(project_root: str | None = None) -> FacadeTool:
 
         targets = graph.resolve_targets(symbol, file_path)
         if not targets:
+            kind = _indexed_owner_kind(
+                getattr(impact_inner, "project_root", None), symbol
+            )
+            if kind:
+                return {
+                    "success": False,
+                    "verdict": "ERROR",
+                    "error": (
+                        f"test-map reads a function or method; {symbol} is a {kind}. "
+                        "Pass a method name."
+                    ),
+                    "symbol": symbol,
+                    "symbol_kind": kind,
+                }
             return {
                 "success": False,
                 "error": f"symbol not found: {symbol}",
