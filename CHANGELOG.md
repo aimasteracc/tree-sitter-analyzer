@@ -6,6 +6,18 @@
 
 ### Fixed
 
+- **`--dead-code` / `health action=dead` and the `codegraph_overview` dead-code section no longer answer "No dead code found" without evidence** (#1958).
+  An empty root, a `path` that matches no function, a scope of only test
+  files, and a project whose callers evidence cannot certify any candidate
+  (no index, or the certification budget exhausted) now answer
+  `success: false`, `status: unknown`, `error_code: INSUFFICIENT_EVIDENCE`
+  with `insufficient_evidence_reason` (`NO_FUNCTIONS`, `EMPTY_SCOPE`,
+  `TESTS_ONLY`, `NO_INDEX`, `CERTIFICATION_BUDGET`) and a `next_step` naming
+  the CLI and MCP command for that cause. A known answer carries `status`
+  (`dead_code_found` / `none_found`) and the functions and files analyzed.
+  `codegraph_overview` adds `dead_code_next_step`; with no index its
+  `dead_code_status` is `unknown`, and with 0 functions the overview is
+  `INSUFFICIENT_EVIDENCE`. The #1941 certification is unchanged.
 - **Go methods on a same-file function result are bound** (#2009, follow-up to #1969).
   `c, _ := CreateTestContext()` then `c.Next()` uses `Context` when
   `CreateTestContext` is declared in the same file. See `docs/specs/go-receiver-calls.md`.

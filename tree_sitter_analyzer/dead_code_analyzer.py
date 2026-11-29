@@ -18,7 +18,7 @@ and the core parser for import/variable extraction.
 from __future__ import annotations
 
 import os
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -135,6 +135,10 @@ class DeadCodeResult:
     unused_imports: list[UnusedImport]
     unreferenced_variables: list[UnreferencedVariable]
     stats: dict[str, int] = field(default_factory=dict)
+    #: ``{文件: 定义的函数数}``，让答案能说明覆盖了多少（#1958）。
+    function_files: dict[str, int] = field(default_factory=dict)
+    #: 调用图来自 AST 索引；没有索引时调用方证据无法认证。
+    indexed: bool = False
 
 
 def find_transitive_dead_code(
@@ -734,6 +738,7 @@ def analyze_dead_code(
         )
 
     graph_summary = graph.summary()
+    function_files = Counter(func.file_path for func in graph.function_refs())
 
     return DeadCodeResult(
         dead_functions=dead_funcs,
@@ -746,4 +751,6 @@ def analyze_dead_code(
             "unreferenced_variables": len(unref_vars),
             "total_call_edges": graph_summary.get("call_edge_count", 0),
         },
+        function_files=dict(function_files),
+        indexed=isinstance(graph, CachedCallGraph),
     )
