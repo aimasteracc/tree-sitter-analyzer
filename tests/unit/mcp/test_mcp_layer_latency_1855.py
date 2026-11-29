@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
 from pathlib import Path
 from typing import Any
 
@@ -317,6 +318,74 @@ def test_client_call_error_reads_only_a_failed_envelope() -> None:
     )
     assert _client_call_error('{"success": false, "error": 3}') is False
     assert _client_call_error('{"success": false, "error": "file missing"}') is False
+
+
+def test_client_call_error_covers_unknown_action_and_bad_argument() -> None:
+    # #2010：门面自己的失败信封，不靠 SDK 的枚举校验。
+    assert (
+        _client_call_error(
+            '{"success": false, "error": "unknown action \'not_an_action\'; valid actions are: callers"}'
+        )
+        is True
+    )
+    assert (
+        _client_call_error(
+            '{"success": false, "error": "nav.callers: unsupported arguments: symmmbol"}'
+        )
+        is True
+    )
+    assert _client_call_error("Input validation error: 'nope' is not one of ['callers']") is True
+    assert (
+        _client_call_error(
+            '{"success": false, "error": "does not exist: missing.py"}'
+        )
+        is False
+    )
+
+
+@pytest.mark.asyncio
+async def test_mcp2_call_sets_is_error_for_client_mistakes() -> None:
+    # #2010：2.x tools/call 适配器原先固定 isError 为 false。
+    from mcp.types import TextContent
+
+    from tree_sitter_analyzer.mcp._sdk_compat import MCP2ServerAdapter
+
+    class _Server:
+        def __init__(self) -> None:
+            self.handlers: dict[str, Any] = {}
+
+        def add_request_handler(self, method: str, _params: Any, handler: Any) -> None:
+            self.handlers[method] = handler
+
+    inner = _Server()
+    adapter = MCP2ServerAdapter(inner)
+
+    @adapter.call_tool()
+    async def _handle(name: str, arguments: dict[str, Any]) -> list[Any]:
+        if name == "ok":
+            payload = {"success": True, "error": "Unknown tool: mentioned in a file"}
+        elif arguments.get("kind") == "missing":
+            payload = {"success": False, "error": "does not exist: missing.py"}
+        else:
+            payload = {
+                "success": False,
+                "verdict": "ERROR",
+                "error": "unknown action 'not_an_action'; valid actions are: callers",
+            }
+        return [TextContent(type="text", text=json.dumps(payload))]
+
+    class _Params:
+        def __init__(self, name: str, arguments: dict[str, Any]) -> None:
+            self.name = name
+            self.arguments = arguments
+
+    call = inner.handlers["tools/call"]
+    unknown = await call(None, _Params("nav", {}))
+    assert unknown.isError is True
+    missing = await call(None, _Params("nav", {"kind": "missing"}))
+    assert missing.isError is False
+    ok = await call(None, _Params("ok", {}))
+    assert ok.isError is False
 
 
 def test_mark_client_errors_skips_a_server_without_the_call_handler() -> None:

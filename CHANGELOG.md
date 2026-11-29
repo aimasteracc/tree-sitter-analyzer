@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **MCP client mistakes set `isError: true`** (#2010). An unknown tool,
+  an unknown action, or a misspelled parameter is a failed tool call on
+  both the 1.x wrapper and the 2.x `tools/call` adapter. A missing path
+  stays `isError: false`. See `docs/specs/mcp-iserror-followup.md`.
+
 ## [3.1.4] - Unreleased (release date set at tag time)
 
 ### Fixed
