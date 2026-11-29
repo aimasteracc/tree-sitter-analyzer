@@ -25,7 +25,7 @@ from .utils.element_extractor import (
     get_all_exports,
     get_structure,
 )
-from .utils.parse_validity import is_file_parse_broken, syntax_error_envelope
+from .utils.parse_validity import is_file_unanalyzable, syntax_error_envelope
 from .utils.test_discovery import find_test_files
 
 logger = setup_logger(__name__)
@@ -160,7 +160,7 @@ class SmartContextTool(BaseMCPTool):
         # envelope before any misleading grade is computed.
         resolved = self.resolve_and_validate_file_path(file_path)
         language = detect_language_from_file(resolved)
-        if is_file_parse_broken(resolved, language):
+        if is_file_unanalyzable(resolved, language):
             result = _build_syntax_error_result(
                 resolved, language, self.project_root, output_format
             )

@@ -15,8 +15,9 @@ def test_partial_error_is_analyzable_and_a_broken_file_is_not(tmp_path: Path) ->
     broken = tmp_path / "broken.py"
     broken.write_text("x=\n", encoding="utf-8")
 
-    assert parse_validity.is_file_parse_broken(str(mixed)) is False
-    assert parse_validity.is_file_parse_broken(str(broken)) is True
+    assert parse_validity.is_file_parse_broken(str(mixed)) is True
+    assert parse_validity.is_file_unanalyzable(str(mixed)) is False
+    assert parse_validity.is_file_unanalyzable(str(broken)) is True
 
 
 def test_file_byte_diagnostics_ignores_missing_and_empty_files(tmp_path: Path) -> None:
