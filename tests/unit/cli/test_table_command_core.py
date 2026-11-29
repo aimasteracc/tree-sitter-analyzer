@@ -140,6 +140,18 @@ class TestTableCommandExecuteAsync:
                     mock_registry.get_formatter_for_language.assert_called_once()
 
 
+def test_parse_error_notice_ignores_blank_input_and_a_mixed_file():
+    # #1976：空输入没有通知；仍有成功构造的文件也没有通知。
+    from tree_sitter_analyzer.cli.commands.table_command_helpers import (
+        parse_error_notice,
+    )
+
+    assert parse_error_notice("", "python") == ""
+    assert parse_error_notice("x=\n", "") == ""
+    assert parse_error_notice("def ok():\n    return 1\nx=\n", "python") == ""
+    assert parse_error_notice("x=\n", "python").startswith("Parse error:")
+
+
 def test_table_full_reports_a_syntax_error(tmp_path, capsys):
     # #1976：`x=` 不能只打印模块标题。
     bad = tmp_path / "bad.py"

@@ -30,6 +30,8 @@ from tree_sitter_analyzer.mcp.server_utils.tool_registration import (  # noqa: E
     _SET_PROJECT_PATH_TOOL,
     InputValidationError,
     ToolInputValidator,
+    _client_call_error,
+    _mark_client_errors,
     call_tool_registration,
 )
 from tree_sitter_analyzer.resident import loader  # noqa: E402
@@ -305,6 +307,29 @@ async def test_file_text_that_mentions_a_client_error_stays_is_error_false(
     )
     assert result.root.isError is False
     assert "Unknown tool:" in result.root.content[0].text
+
+
+def test_client_call_error_reads_only_a_failed_envelope() -> None:
+    # #1976：成功正文、非 JSON、以及业务失败都不是客户端调用错误。
+    assert _client_call_error("not json") is False
+    assert (
+        _client_call_error('{"success": true, "error": "Unknown tool: x"}') is False
+    )
+    assert _client_call_error('{"success": false, "error": 3}') is False
+    assert _client_call_error('{"success": false, "error": "file missing"}') is False
+
+
+def test_mark_client_errors_skips_a_server_without_the_call_handler() -> None:
+    # #1976：没有 tools/call 处理器时不改服务器。
+    class Bare:
+        request_handlers: dict[str, object] | None = None
+
+    server = Bare()
+    _mark_client_errors(server)
+    assert server.request_handlers is None
+    server.request_handlers = {}
+    _mark_client_errors(server)
+    assert server.request_handlers == {}
 
 
 def test_loader_key_is_computed_once_per_root(
