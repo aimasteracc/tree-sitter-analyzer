@@ -341,10 +341,20 @@ _NAVIGATE_ALIAS_FALSE_CLAIM = {
     "README.es-ES.md": "lanza una excepción",
 }
 
-
 @pytest.mark.parametrize("readme_name,phrase", list(_NAVIGATE_ALIAS_FALSE_CLAIM.items()))
 def test_readmes_do_not_say_navigate_rejects_function_name(
     readme_name: str, phrase: str
 ) -> None:
     text = (PROJECT_ROOT / readme_name).read_text(encoding="utf-8")
     assert phrase not in text
+
+
+def test_demo_caption_does_not_pin_a_release_version() -> None:
+    """Issue #1974：演示说明不能写死版本号，否则下一次发布就会过期。"""
+    caption = next(
+        line
+        for line in get_readme_lines(README_PATH)
+        if line.startswith("Narrated English demo:")
+    )
+    assert "v3." not in caption
+    assert "indexes its own repository" in caption
