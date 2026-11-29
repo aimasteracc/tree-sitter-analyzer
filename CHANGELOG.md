@@ -7,6 +7,10 @@
 - **JavaScript `--table signatures` includes `obj.method = function` assignments** (#2011).
   `app.handle` and `res.send` are listed by the property name. Prototype
   assignments are not counted twice. See `docs/specs/js-member-assignment-signatures.md`.
+- **`--symbol-search` searches the indexed subset after an exclude pattern** (#2014).
+  The answer is no longer the `CONSTRAINED_INDEX_SCOPE` error for a symbol
+  that was indexed. `completeness` is `incomplete`.
+  See `docs/specs/symbol-search-constrained-scope.md`.
 - **`--test-map` names the kind of a class instead of saying the symbol is missing** (#2016).
   A class, struct, or other type that `--callers` can resolve is not a function.
   See `docs/specs/test-map-type-names.md`.
