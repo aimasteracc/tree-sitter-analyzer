@@ -426,7 +426,7 @@ Scope statements that would otherwise read as marketing. They are collected here
 
 `nav action=navigate` inlines the body of every definition it matches and reports no truncation. A symbol name shared by classes in multiple files therefore returns the entire reference set in the same response. Use `search action=symbol` to disambiguate first, or `nav action=callers` / `action=callees`, which honor `limit` and set `truncated`.
 
-`symbol` and `function_name` are both accepted by `callers`, `callees`, and `impact`. `navigate` and `lineage` require `symbol`; passing `function_name` to them raises instead of returning a verdict envelope.
+`symbol` and `function_name` are both accepted by `callers`, `callees`, `impact`, `navigate`, and `lineage`. Either name returns a verdict envelope.
 
 ### Platform Scope Of Snapshot Evidence
 

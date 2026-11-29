@@ -332,6 +332,23 @@ class TestNoStaleFacadeToolNames:
         )
 
 
+# Issue #1972：门面在 navigate 和 lineage 执行前把 function_name 复制到 symbol。
+# README 不能再说这个别名会抛异常。
+_NAVIGATE_ALIAS_FALSE_CLAIM = {
+    "README.md": "passing `function_name` to them raises",
+    "README_zh.md": "会抛异常",
+    "README_ja.md": "例外になります",
+    "README.es-ES.md": "lanza una excepción",
+}
+
+@pytest.mark.parametrize("readme_name,phrase", list(_NAVIGATE_ALIAS_FALSE_CLAIM.items()))
+def test_readmes_do_not_say_navigate_rejects_function_name(
+    readme_name: str, phrase: str
+) -> None:
+    text = (PROJECT_ROOT / readme_name).read_text(encoding="utf-8")
+    assert phrase not in text
+
+
 def test_demo_caption_does_not_pin_a_release_version() -> None:
     """Issue #1974：演示说明不能写死版本号，否则下一次发布就会过期。"""
     caption = next(

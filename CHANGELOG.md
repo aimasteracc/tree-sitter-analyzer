@@ -8,6 +8,9 @@
   Those language formatters used to exit with "signatures format not supported".
   They now emit the shared one-line-per-function directory. Python, TypeScript,
   and Java keep their own signatures tables. See `docs/specs/table-signatures.md`.
+- **READMEs no longer say `navigate` and `lineage` reject `function_name`** (#1972).
+  Both names are accepted and return a verdict envelope. See
+  `docs/specs/navigate-lineage-alias.md`.
 - **The README demo caption no longer names a release version** (#1974).
   See `docs/specs/demo-caption.md`.
 - **`miswire-audit` no longer prints an unregistered "N× cleaner" claim** (#1973).
