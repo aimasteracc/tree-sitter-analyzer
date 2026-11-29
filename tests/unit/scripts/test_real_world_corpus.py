@@ -97,6 +97,7 @@ def test_issue_checks_from_the_dogfood_are_present() -> None:
         "2014",
         "2015",
         "2016",
+        "1988",
     }
     assert required <= issues
     assert issues <= required | {"report"}
