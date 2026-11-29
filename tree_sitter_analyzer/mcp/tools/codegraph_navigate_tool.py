@@ -245,11 +245,15 @@ class CodeGraphNavigateTool(BaseMCPTool):
         # all empty), INFO otherwise. Agents that branch on verdict
         # were silently treating "no symbol anywhere" as "INFO -> proceed
         # to edit" — the same anti-pattern symbol_lineage had in pass 1.
-        def_found = bool((result.get("definition") or {}).get("found"))
-        ref_found = bool((result.get("references") or {}).get("found"))
+        def_block = result.get("definition") or {}
+        ref_block = result.get("references") or {}
+        def_found = bool(def_block.get("found"))
+        ref_found = bool(ref_block.get("found"))
+        # #2002：references 模式没有 definition 块，definition_count>0 表示符号已在索引中。
+        symbol_indexed = def_found or int(ref_block.get("definition_count") or 0) > 0
         hi = result.get("hierarchy", {}) or {}
         hi_found = bool(hi.get("callers")) or bool(hi.get("callees"))
-        verdict = "INFO" if (def_found or ref_found or hi_found) else "NOT_FOUND"
+        verdict = "INFO" if (symbol_indexed or ref_found or hi_found) else "NOT_FOUND"
         result["verdict"] = verdict
 
         # R9: every list is capped by ``limit``, so say so in one place. Counts

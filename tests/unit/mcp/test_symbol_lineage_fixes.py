@@ -418,6 +418,67 @@ class TestNormalizeScopeFilePaths:
         assert result == {"d.py"}
 
 
+def _index_java_owner(tmp_path: Path) -> None:
+    """#2002 夹具。"""
+    from tree_sitter_analyzer.ast_cache import ASTCache
+
+    files = {
+        "src/main/java/p/Owner.java": (
+            "package p;\n"
+            "public class Owner {\n"
+            "    private String firstName;\n"
+            "    public String getFirstName() { return firstName; }\n"
+            "}\n"
+        ),
+        "src/main/java/p/OwnerController.java": (
+            "package p;\n"
+            "public class OwnerController {\n"
+            "    public Owner findOwner(int id) {\n"
+            "        Owner owner = new Owner();\n"
+            "        return owner;\n"
+            "    }\n"
+            "}\n"
+        ),
+        "src/test/java/p/OwnerControllerTests.java": (
+            "package p;\n"
+            "import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;\n"
+            "@WebMvcTest(OwnerController.class)\n"
+            "public class OwnerControllerTests {}\n"
+        ),
+    }
+    for rel, text in files.items():
+        _write_py(tmp_path, rel, text)
+    cache = ASTCache(str(tmp_path))
+    cache.index_project(max_files=50)
+    cache.close()
+
+
+def test_owner_lineage_reference_count_matches_type_uses(tmp_path: Path):
+    # #2002：lineage 引用数与 navigate 相同，且包含控制器文件。
+    _index_java_owner(tmp_path)
+    result = asyncio.run(
+        _make_tool(tmp_path).execute({"symbol": "Owner", "output_format": "json"})
+    )
+    assert result["reference_count"] == 3
+    assert "src/main/java/p/OwnerController.java" in result["files_containing_symbol"]
+    assert "not in the index" not in result["agent_summary"]["next_step"]
+
+
+def test_owner_controller_lineage_sees_test_file(tmp_path: Path):
+    # #2002：类字面量让测试文件进入 lineage。
+    _index_java_owner(tmp_path)
+    result = asyncio.run(
+        _make_tool(tmp_path).execute(
+            {"symbol": "OwnerController", "output_format": "json"}
+        )
+    )
+    assert result["reference_count"] == 1
+    assert result["test_files_to_run"] == ["src/test/java/p/OwnerControllerTests.java"]
+    assert (
+        "src/test/java/p/OwnerControllerTests.java" in result["files_containing_symbol"]
+    )
+
+
 class TestFilterReferencesToScope:
     """Edge branches of _filter_references_to_scope."""
 
