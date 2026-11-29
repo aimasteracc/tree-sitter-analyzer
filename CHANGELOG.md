@@ -5,6 +5,13 @@
 ### Fixed
 
 - `new Foo()` in JavaScript and TypeScript is a call edge to `Foo` (#1970).
+- **`--call-path` stops after the shortest layer and on a search budget** (#1967).
+  The default bidirectional search no longer keeps walking to depth 10 after a
+  path is already found. A search also stops at 20,000 visited endpoints, 5
+  seconds, or 256 edges on a file-unconstrained expansion, and reports
+  `truncated` with `truncation_reason` (`node_budget`, `time_budget`, or
+  `name_only_fanout`). A budget stop with no path is `path_status: TRUNCATED`,
+  not a definitive `NO_PATH`. See `docs/specs/call-path-search-budget.md`.
 - **`--table signatures` renders a directory for JavaScript, Kotlin, C#, Go, Rust, PHP, Ruby, and Bash** (#1968).
   Those language formatters used to exit with "signatures format not supported".
   They now emit the shared one-line-per-function directory. Python, TypeScript,
