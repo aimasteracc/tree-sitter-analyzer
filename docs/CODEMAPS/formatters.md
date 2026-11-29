@@ -11,7 +11,7 @@ language, not an additional MCP or CLI wire encoding.
 |---|---|---|---|
 | `json` | Standard JSON serialization; `mcp/server_utils/tool_registration.py` serializes MCP results | **MCP + CLI** | Canonical structured response format; `jq`-friendly programmatic ingestion |
 | `full` table | `formatters/table_formatter.py` (canonical, re-exports `LegacyTableFormatter`) + `tree_sitter_analyzer/default_table_formatter.py` + `legacy_table_formatter.py` | `--table full` | Terminal structure view |
-| `signatures` | `formatters/_java_formatter_signatures_mixin.py` (Java); `formatters/_python_formatter_signatures_table.py` (Python); `formatters/_typescript_formatter_signatures_table.py` (TypeScript); `default_table_formatter.py` (fallback) | `--table signatures` | Method directory; use `--partial-read` for bodies |
+| `signatures` | `formatters/_java_formatter_signatures_mixin.py` (Java); `formatters/_python_formatter_signatures_table.py` (Python); `formatters/_typescript_formatter_signatures_table.py` (TypeScript); `formatters/_generic_signatures.py` (JS, Kotlin, C#, Go, Rust, PHP, Ruby, Bash, and any formatter without its own table); `default_table_formatter.py` (its own `_format_signatures_table`) | `--table signatures` | Method directory; use `--partial-read` for bodies |
 
 The generic `FormatterRegistry` registers exactly `json` and `full`; these
 `CodeElement` formatters are separate from the language-specific table registry.
@@ -96,6 +96,13 @@ Python formatter signatures module:
   (same lightweight directory shape as Java; groups methods by class + emits
   `<module functions>` block for top-level functions; used by
   `PythonTableFormatter._format_signatures_table` via `structure action=signatures`)
+
+Shared signatures directory for formatters that do not define
+`_format_signatures_table`:
+- `formatters/_generic_signatures.py` — `format_generic_signatures_table`
+  (one line per function or method from `functions`, `methods`, and methods
+  nested on `classes`; multiline return types and receivers are collapsed to
+  a single line; used by JavaScript, Kotlin, C#, Go, Rust, PHP, Ruby, and Bash)
 
 TypeScript formatter signatures module:
 - `formatters/_typescript_formatter_signatures_table.py` — `format_typescript_signatures_table`
