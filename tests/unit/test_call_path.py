@@ -947,9 +947,7 @@ class TestCallPathSearchBudget:
             max_depth=10,
             max_paths=5,
         )
-        callees = sorted(
-            [hop["callee"] for hop in path.hops] for path in result.paths
-        )
+        callees = sorted([hop["callee"] for hop in path.hops] for path in result.paths)
         assert callees == [["a", "b", "c", "t"], ["a", "b", "d", "t"]]
         assert result.truncated is False
 
@@ -969,5 +967,7 @@ class TestCallPathSearchBudget:
         seen: list[str] = []
         conn.set_trace_callback(seen.append)
         finder = CallPathFinder(str(tmp_path), cache=cache)
-        finder.find_path("src", "missing", direction="forward", max_depth=1, max_paths=5)
+        finder.find_path(
+            "src", "missing", direction="forward", max_depth=1, max_paths=5
+        )
         assert any("LIMIT" in sql for sql in seen)
