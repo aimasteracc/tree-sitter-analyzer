@@ -338,3 +338,14 @@ def test_development_clone_requires_full_history() -> None:
         text = (PROJECT_ROOT / name).read_text(encoding="utf-8")
         clone = next(line for line in text.splitlines() if "git clone https://github.com/aimasteracc/tree-sitter-analyzer.git" in line)
         assert "--depth" in clone
+
+
+def test_demo_caption_does_not_pin_a_release_version() -> None:
+    """Issue #1974：演示说明不能写死版本号，否则下一次发布就会过期。"""
+    caption = next(
+        line
+        for line in get_readme_lines(README_PATH)
+        if line.startswith("Narrated English demo:")
+    )
+    assert "v3." not in caption
+    assert "indexes its own repository" in caption

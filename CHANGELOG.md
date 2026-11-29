@@ -7,6 +7,8 @@
 - **The NO1-006B receipt accepts a newer uv, and the clone lines require full history** (#1975).
   The live uv must be at least the recorded release. `uv export` bytes are
   rechecked only when the release matches. See `docs/specs/collector-uv-floor.md`.
+- **The README demo caption no longer names a release version** (#1974).
+  See `docs/specs/demo-caption.md`.
 - **`miswire-audit` no longer prints an unregistered "N× cleaner" claim** (#1973).
   The terminal report and the `--card` keep the diagnostic counts and rates.
   See `docs/specs/miswire-audit-output.md`.
