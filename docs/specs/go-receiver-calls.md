@@ -11,7 +11,8 @@ the same name (`c := &Other{}`, or a function literal parameter `c`)
 stops the receiver type at that line. Calls before the shadow still use
 the method's receiver type.
 
-When the symbol exists and caller resolution is incomplete, `--callers`
-uses `REVIEW`, not `NOT_FOUND`. `--codegraph-impact` does not report
+When the symbol exists and its only inbound evidence is an unlisted
+module-level call site, `--callers` uses `REVIEW`, not `NOT_FOUND`.
+A defined symbol with no such site stays `NOT_FOUND`. `--codegraph-impact` does not report
 `risk: low` or "proceed with edit" when the only callers are name-only
 matches. That risk is `unknown` and the verdict is `REVIEW`.

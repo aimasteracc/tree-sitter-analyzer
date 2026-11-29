@@ -1044,7 +1044,13 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                 "INFO"
                 if callers or total_callers
                 else "REVIEW"
-                if defined is True and completeness != "complete"
+                # #1969：未列入清单的模块级调用点说明符号存在且解析未完成。
+                # 没有这种调用点时仍是 NOT_FOUND（空图、未绑定的具名入边）。
+                if (
+                    defined is True
+                    and completeness != "complete"
+                    and unattributed_call_sites
+                )
                 else "NOT_FOUND"
             ),
             warnings=warnings_list or None,
@@ -1136,11 +1142,11 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             # are counted here instead of being emitted as un-navigable ghost
             # rows ({name: '', line: 0}).
             result["unattributed_call_sites"] = unattributed_call_sites
-        if name_only_list and result.get("verdict") != "NOT_FOUND":
+        if name_only_list and (callers or total_callers):
             # #1672：已列出调用方时同样点名同名入边，而不是通用的“Review callers”。
             name_step = name_only_step(func_name, name_only_list)
             next_step = f"{name_step} {next_step}" if next_step else name_step
-        if completeness != "complete" and result.get("verdict") != "NOT_FOUND":
+        if completeness != "complete" and (callers or total_callers):
             # #1706：已列出调用方时同样点名主因的证据，而不是通用的“Review callers”。
             evidence_step = (
                 reason_step(
