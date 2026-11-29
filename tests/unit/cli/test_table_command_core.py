@@ -160,6 +160,27 @@ def test_table_full_reports_a_syntax_error(tmp_path, capsys):
     assert "parse error" in output.lower()
 
 
+def test_table_full_keeps_a_table_that_still_has_a_construct(tmp_path, capsys):
+    # #1976：夹杂 ERROR 节点但仍抽出了构造的文件，不整份标成语法错误。
+    path = tmp_path / "mixed.py"
+    path.write_text("def ok():\n    return 1\nx=\n", encoding="utf-8")
+    args = Namespace(
+        file_path=str(path),
+        project_root=str(tmp_path),
+        table="full",
+        language="python",
+        quiet=True,
+        partial_read=False,
+        include_javadoc=False,
+        toon_use_tabs=False,
+    )
+    exit_code = TableCommand(args).execute()
+    output = capsys.readouterr().out
+    assert exit_code == 0
+    assert "ok" in output
+    assert "parse error" not in output.lower()
+
+
 def test_table_full_reads_a_latin1_file(tmp_path, capsys):
     # #1976 Codex P2：回退读文件要认编码，不能按 UTF-8 把合法文件读崩。
     path = tmp_path / "accent.py"
