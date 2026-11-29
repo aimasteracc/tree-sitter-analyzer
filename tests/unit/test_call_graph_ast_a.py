@@ -243,6 +243,21 @@ class TestWalkTree:
         _defs, calls = _walk_tree(root, src, "csharp")
         assert [call["name"] for call in calls] == ["Foo", "Bar"]
 
+    def test_csharp_generic_new_uses_the_constructed_type(self):
+        """Issue #2013：类型参数不是被构造的类。"""
+        source = (
+            "class Main {\n"
+            "    void Open() {\n"
+            "        new Container<Widget>();\n"
+            "        new Ns.Box<Item>(1);\n"
+            "    }\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "csharp")
+        _defs, calls = _walk_tree(root, src, "csharp")
+        assert [call["name"] for call in calls] == ["Container", "Box"]
+        assert [call["full_name"] for call in calls] == ["new Container", "new Box"]
+
     def test_php_new_is_a_call_edge(self):
         """Issue #2013：PHP new 记成对简单类名的调用。"""
         source = "<?php\nfunction open() {\n    new Foo();\n    new \\Bar\\Baz(1);\n}\n"

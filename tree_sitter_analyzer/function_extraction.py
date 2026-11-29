@@ -1032,7 +1032,8 @@ def _simple_type_name(node: Any, source: str) -> str | None:
             return found
     found = None
     for child in node.children:
-        if child.type == "type_arguments":
+        # Java 是 type_arguments，C# 是 type_argument_list。参数里的名字不是被构造的类。
+        if child.type in ("type_arguments", "type_argument_list"):
             continue
         name = _simple_type_name(child, source)
         if name:
@@ -1047,10 +1048,12 @@ def _call_info_creation(node: Any, source: str) -> dict[str, Any] | None:
         return None
     return {
         "name": name,
-        "full_name": name,
+        "full_name": f"new {name}",
         "line": node.start_point[0] + 1,
         "col": node.start_point[1],
         "receiver": None,
+        # 构造不是同名自由函数调用。full_name 带 new，解析器不会把它绑到 function Foo。
+        "construction": True,
     }
 
 
