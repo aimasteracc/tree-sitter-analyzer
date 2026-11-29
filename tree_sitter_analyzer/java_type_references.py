@@ -356,16 +356,13 @@ def _text(node: Any, source: str) -> str:
     start = getattr(node, "start_byte", None)
     end = getattr(node, "end_byte", None)
     if isinstance(start, int) and isinstance(end, int) and 0 <= start <= end:
-        if isinstance(source, str):
-            raw = source.encode("utf-8")
-            return raw[start:end].decode("utf-8", errors="replace")
-        if isinstance(source, (bytes, bytearray)):
-            return bytes(source[start:end]).decode("utf-8", errors="replace")
-    raw = getattr(node, "text", None)
-    if isinstance(raw, bytes):
-        return raw.decode("utf-8", errors="replace")
-    if isinstance(raw, str):
-        return raw
+        encoded = source.encode("utf-8")
+        return encoded[start:end].decode("utf-8", errors="replace")
+    node_text = getattr(node, "text", None)
+    if isinstance(node_text, bytes):
+        return node_text.decode("utf-8", errors="replace")
+    if isinstance(node_text, str):
+        return node_text
     return ""
 
 
