@@ -36,6 +36,21 @@ def _run_reference_task(capsys, task_id: str):
     return exit_code, captured, json.loads(captured.out)
 
 
+def _assert_only_full_index_progress(err: str, files: int) -> None:
+    """#1993：参考任务会做完整索引，stderr 只应有结束时的两行进度。"""
+    lines = err.splitlines()
+    prefixes = []
+    for line in lines:
+        prefix, sep, elapsed = line.rpartition(", elapsed ")
+        assert sep == ", elapsed "
+        assert elapsed.endswith("s")
+        prefixes.append(prefix)
+    assert prefixes == [
+        f"full-index: extract {files}/{files} files",
+        f"full-index: write {files}/{files} files",
+    ]
+
+
 def _fake_verification(monkeypatch, *, exit_code: int = 0) -> None:
     """Replace the two real ``uv run pytest`` launches with an instant stand-in.
 
@@ -84,7 +99,7 @@ def test_reference_transcript_reaches_registered_pass(capsys, monkeypatch) -> No
     )
 
     assert exit_code == 0
-    assert captured.err == ""
+    _assert_only_full_index_progress(captured.err, 6)
     assert transcript["schema"] == "no1-010b/transcript/1"
     assert transcript["evidence_level"] == "E0"
     assert transcript["qualification"] == "REFERENCE_ONLY"
@@ -201,7 +216,7 @@ def test_reference_transcript_preserves_registered_verification_failure(
     exit_code, captured, transcript = _run_reference_task(capsys, task_id)
 
     assert exit_code == 0
-    assert captured.err == ""
+    _assert_only_full_index_progress(captured.err, 6)
     assert transcript["task_id"] == task_id
     verify = next(call for call in transcript["calls"] if call["action"] == "verify")
     assert verify["success"] is False
