@@ -105,7 +105,7 @@ Categories of CLI surface:
 
 ### Project-Level
 - `--overview` — snapshot
-- `--project-health` — health-score distribution
+- `--project-health [--project-health-scan-max-files N]` — health-score distribution; N is the unindexed scan budget (default 500), distinct from the detail-list `--max-files`
 - `--smart-context` / `smart-context FILE` — SMART workflow context
 - `--change-impact` — blast radius (`--change-impact-resource-profile local_low_impact` emits nice/xdist-capped local pytest commands plus the original CI command); it preserves the legacy live-analysis route and never enables frozen capture implicitly.
 - Frozen workspace/staged snapshot capture is an explicit same-process MCP argument (`capture_diff_snapshot=true`); `edit action=release_snapshot` closes its ID+lease in that long-lived process. RFC-0022 Phase 0 IDs are process-local and intentionally have no cross-process CLI flag (`--diff-snapshot-id` remains absent); one-shot orchestration is Phase A-gated, while legacy CLI file/string/git-ref modes remain distinct.
@@ -158,7 +158,8 @@ Categories of CLI surface:
 - `--codegraph-query CHAIN` — jQuery-style chained graph query (`semantic('auth handler').has(callees=True, name='auth').uml(direction='TD').answer(compact=True)`)
 - `--codegraph-query-compact` — trim duplicate source payloads and empty relationship fields in chained query answers
 - `--affected FILE [FILE...]` — list test files transitively affected by changes (CodeGraph parity; closes the last CLI surface gap)
-- `--dead-code` — transitive dead functions / unused imports
+- `--dead-code [--dead-code-max-files N]` — transitive dead functions / unused imports; N is the unindexed scan budget (default 500)
+- `--codegraph-overview [--codegraph-overview-max-files N]` — entry points, hubs, dead code, coupling; N is the unindexed scan budget (default 500)
 - `--doc-sync` — scan markdown docs for stale file-path references (add `--doc-sync-patterns GLOB...` to scope)
 - `--class-hierarchy` / `--dependency-matrix` / `--import-graph` — structural
 - `--class-inspect CLASS_NAME` — list all methods defined directly on a class with override detection (`is_override`, `overrides_from`)
@@ -223,7 +224,7 @@ boundary.
 
 ## See Also
 
-- [`docs/cli-reference.md`](../cli-reference.md) — Full CLI reference (375 unique flags total — this codemap is intentionally categorical, not exhaustive)
+- [`docs/cli-reference.md`](../cli-reference.md) — Full CLI reference (378 unique flags total — this codemap is intentionally categorical, not exhaustive)
 - [`docs/CODEMAPS/mcp-tools.md`](./mcp-tools.md) — MCP-side counterpart
 - [`tests/unit/cli/test_mcp_commands.py`](../../tests/unit/cli/test_mcp_commands.py) — Parity contract tests
 - [`scripts/codemap-sync-check.sh`](../../scripts/codemap-sync-check.sh) — pre-commit gate that blocks a change to the CLI **flag surface** (any `cli/**/*.py`, compared as a set) without a `cli.md` update

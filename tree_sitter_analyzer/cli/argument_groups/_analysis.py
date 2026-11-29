@@ -84,6 +84,15 @@ def _add_mcp_health_options(parser: argparse.ArgumentParser) -> None:
         help="Project health: maximum detailed files to include (default: 30)",
     )
     parser.add_argument(
+        "--project-health-scan-max-files",
+        type=int,
+        default=500,
+        help=(
+            "Max source files --project-health scores when no AST index exists "
+            "(default: 500). Raising it is not time-bounded"
+        ),
+    )
+    parser.add_argument(
         "--overview",
         action="store_true",
         help="Project portrait: language distribution, file counts, health summary",

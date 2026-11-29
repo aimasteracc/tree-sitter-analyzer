@@ -181,7 +181,7 @@ class CallGraph(PossibleEdgesMixin):
         self._checked_rels: tuple[str, ...] = ()
 
     def build(self, *, max_files: int | None = None) -> None:
-        """Scan the project and build the call graph.
+        """扫描项目并建立调用图。
 
         #1994：``max_files`` 非空且源文件更多时只解析这些文件，并标截断。
         """
@@ -807,6 +807,24 @@ class CallGraph(PossibleEdgesMixin):
         return candidates
 
 
+def _indexed_rel_paths(cache: Any) -> tuple[str, ...] | None:
+    """已索引文件的路径。读不到 ``ast_index`` 时返回 None。"""
+    get_conn = getattr(cache, "get_conn", None)
+    if not callable(get_conn):
+        return None
+    try:
+        rows = get_conn().execute("SELECT file_path FROM ast_index").fetchall()
+    except (sqlite3.Error, AttributeError, TypeError, OSError):
+        return None
+    seen: dict[str, None] = {}
+    for row in rows:
+        raw = row["file_path"] if isinstance(row, sqlite3.Row) else row[0]
+        path = str(raw or "")
+        if path:
+            seen.setdefault(path, None)
+    return tuple(seen)
+
+
 class CachedCallGraph(CallGraph):
     """
     CallGraph built from pre-indexed AST cache (SQLite).
@@ -851,11 +869,17 @@ class CachedCallGraph(CallGraph):
             super().build(max_files=max_files)
             return
         # 索引构图覆盖已索引文件，不按无索引的文件预算截断（#1994）。
+        # 没有函数的源文件也在 ast_index 里，不能只数 _functions。
+        if not self._built:
+            return
+        indexed = _indexed_rel_paths(self._cache)
+        if indexed is None:
+            indexed = tuple(
+                dict.fromkeys(ref.file_path for ref in self._functions if ref.file_path)
+            )
         self._scan_truncated = False
-        self._files_checked = len({ref.file_path for ref in self._functions})
-        self._checked_rels = tuple(
-            dict.fromkeys(ref.file_path for ref in self._functions)
-        )
+        self._files_checked = len(indexed)
+        self._checked_rels = indexed
 
     def close(self) -> None:
         if self._cache is not None and hasattr(self._cache, "close"):
