@@ -114,7 +114,17 @@ gitGraph
     # PyPI パッケージが正常にリリースされたかを検証：
     # pip install tree-sitter-analyzer==1.0.0 --dry-run
     ```
-5.  **PyPI リリース成功後、`main` と `develop` にマージ**:
+5.  **実リポジトリ回帰ゲート（タグ付け前に必須）**:
+    `release/*` の push は
+    [`.github/workflows/real-world-corpus.yml`](.github/workflows/real-world-corpus.yml)
+    も起動する。このワークフローが成功するまで、`main` へマージせず、
+    バージョンタグも作らない。ローカルでは同じスイートを実行する:
+
+    ```bash
+    make real-world-corpus
+    ```
+
+6.  **PyPI リリース成功後、`main` と `develop` にマージ**:
     ```bash
     # main ブランチに切り替えてマージ
     git checkout main
@@ -127,7 +137,7 @@ gitGraph
     git merge release/v1.0.0
     git push origin develop
     ```
-6.  **GitHub Release を作成**:
+7.  **GitHub Release を作成**:
     ```bash
     # 一時的なリリースメッセージファイルを作成（エンコーディングと記号エラーを回避）
     cat > release_message.md << 'EOF'
@@ -154,7 +164,7 @@ gitGraph
     # 一時ファイルを削除
     rm release_message.md
     ```
-7.  **`release` ブランチを削除**:
+8.  **`release` ブランチを削除**:
     ```bash
     # ローカルブランチを削除
     git branch -d release/v1.0.0

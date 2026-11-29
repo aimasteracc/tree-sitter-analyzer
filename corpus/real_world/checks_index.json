@@ -1,0 +1,137 @@
+[
+  {
+    "id": "index-py-requests",
+    "project": "py-requests",
+    "issue": "1971",
+    "kind": "index",
+    "expect": {
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "index-js-express",
+    "project": "js-express",
+    "issue": "2011",
+    "kind": "index",
+    "expect": {
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "index-ts-zod",
+    "project": "ts-zod",
+    "issue": "1970",
+    "kind": "index",
+    "expect": {
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "index-ts-lowdb",
+    "project": "ts-lowdb",
+    "issue": "1970",
+    "kind": "index",
+    "expect": {
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "index-go-gin",
+    "project": "go-gin",
+    "issue": "2009",
+    "kind": "index",
+    "expect": {
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "index-rust-ripgrep",
+    "project": "rust-ripgrep",
+    "issue": "1967",
+    "kind": "index",
+    "expect": {
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "index-java-petclinic",
+    "project": "java-petclinic",
+    "issue": "2013",
+    "kind": "index",
+    "expect": {
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "index-cs-newtonsoft",
+    "project": "cs-newtonsoft",
+    "issue": "2013",
+    "kind": "index",
+    "expect": {
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "index-c-redis",
+    "project": "c-redis",
+    "issue": "2014",
+    "kind": "index",
+    "expect": {
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "index-cpp-fmt",
+    "project": "cpp-fmt",
+    "issue": "2012",
+    "kind": "index",
+    "expect": {
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "index-ruby-sinatra",
+    "project": "ruby-sinatra",
+    "issue": "1968",
+    "kind": "index",
+    "expect": {
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "index-php-monolog",
+    "project": "php-monolog",
+    "issue": "2013",
+    "kind": "index",
+    "expect": {
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "index-kt-ktlint",
+    "project": "kt-ktlint",
+    "issue": "2016",
+    "kind": "index",
+    "expect": {
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "index-swift-alamofire",
+    "project": "swift-alamofire",
+    "issue": "report",
+    "kind": "index",
+    "expect": {
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "index-scala-cask",
+    "project": "scala-cask",
+    "issue": "1968",
+    "kind": "index",
+    "expect": {
+      "exit_code": 0
+    }
+  }
+]
