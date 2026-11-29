@@ -39,6 +39,7 @@ match reality or CI fails). The threshold is 800 lines.
 | 990 | `tests/unit/languages/test_python_plugin.py` | |
 | 988 | `tests/unit/languages/test_php_plugin.py` | |
 | 984 | `tests/unit/languages/test_c_plugin.py` | |
+| 973 | `tests/unit/test_call_path.py` | tracked: #1967 — search-budget regressions stay in the existing call-path suite (T-1); temporary growth past 800. Follow-up must split by behavior under the controlled migration contract. |
 | 969 | `tests/unit/mcp/test_tools/test_get_code_outline_tool.py` | |
 | 968 | `tests/unit/test_semantic_classify_tool.py` | |
 | 953 | `tests/unit/mcp/tools/test_edit_facade_snapshot_routes.py` | |
