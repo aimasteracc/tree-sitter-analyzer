@@ -724,3 +724,138 @@ class TestFallbackBackwardGate:
             result = finder._fallback_graph("s", "t", None, None, 6, 5, "bidirectional")
         # Distinct chain (differs by callee_file) is preserved, not dropped.
         assert len(result.paths) == 2
+
+
+class TestCallPathSearchBudget:
+    """Issue #1967: 默认深度在找到最短路径后不得继续把大图搜完。"""
+
+    def test_bidirectional_stops_after_shortest_layer(self, tmp_path):
+        edges = [
+            {
+                "caller_name": "src",
+                "caller_file": "a.py",
+                "callee_name": "target",
+                "callee_resolved_file": "target.py",
+            },
+            {
+                "caller_name": "src",
+                "caller_file": "a.py",
+                "callee_name": "hub",
+                "callee_resolved_file": "hub.py",
+            },
+        ]
+        edges.extend(
+            {
+                "caller_name": "hub",
+                "caller_file": "hub.py",
+                "callee_name": f"n{i}",
+                "callee_resolved_file": "n.py",
+            }
+            for i in range(300)
+        )
+        cache = _make_cache_with_edges(tmp_path, edges)
+        finder = CallPathFinder(str(tmp_path), cache=cache)
+        calls = {"n": 0}
+        original = finder._query_forward_edges
+
+        def _counted(conn, name, file):  # noqa: ANN001
+            calls["n"] += 1
+            return original(conn, name, file)
+
+        finder._query_forward_edges = _counted  # type: ignore[method-assign]
+        result = finder.find_path(
+            "src",
+            "target",
+            direction="bidirectional",
+            max_depth=10,
+            max_paths=5,
+        )
+        assert len(result.paths) == 1
+        assert result.paths[0].total_hops == 1
+        assert result.truncated is False
+        assert calls["n"] == 1
+
+    def test_node_budget_marks_truncated_instead_of_finishing_the_graph(self, tmp_path):
+        edges = [
+            {
+                "caller_name": f"a{i}",
+                "caller_file": "chain.py",
+                "callee_name": f"a{i + 1}",
+                "callee_resolved_file": "chain.py",
+            }
+            for i in range(30)
+        ]
+        cache = _make_cache_with_edges(tmp_path, edges)
+        finder = CallPathFinder(str(tmp_path), cache=cache)
+        finder.node_budget = 3
+        result = finder.find_path(
+            "a0",
+            "missing",
+            direction="forward",
+            max_depth=10,
+            max_paths=5,
+        )
+        assert result.paths == []
+        assert result.truncated is True
+        assert result.truncation_reason == "node_budget"
+
+    def test_time_budget_marks_truncated(self, tmp_path):
+        edges = [
+            {
+                "caller_name": f"a{i}",
+                "caller_file": "chain.py",
+                "callee_name": f"a{i + 1}",
+                "callee_resolved_file": "chain.py",
+            }
+            for i in range(30)
+        ]
+        cache = _make_cache_with_edges(tmp_path, edges)
+        finder = CallPathFinder(str(tmp_path), cache=cache)
+        ticks = {"n": 0.0}
+
+        def _clock() -> float:
+            ticks["n"] += 1.0
+            return ticks["n"]
+
+        finder._clock = _clock
+        finder.time_budget_s = 2.0
+        result = finder.find_path(
+            "a0",
+            "missing",
+            direction="forward",
+            max_depth=10,
+            max_paths=5,
+        )
+        assert result.truncated is True
+        assert result.truncation_reason == "time_budget"
+
+    def test_name_only_fanout_is_capped(self, tmp_path):
+        edges = [
+            {
+                "caller_name": "src",
+                "caller_file": "a.py",
+                "callee_name": f"n{i}",
+                "callee_resolved_file": "b.py",
+            }
+            for i in range(400)
+        ]
+        cache = _make_cache_with_edges(tmp_path, edges)
+        finder = CallPathFinder(str(tmp_path), cache=cache)
+        calls = {"n": 0}
+        original = finder._query_forward_edges
+
+        def _counted(conn, name, file):  # noqa: ANN001
+            calls["n"] += 1
+            return original(conn, name, file)
+
+        finder._query_forward_edges = _counted  # type: ignore[method-assign]
+        result = finder.find_path(
+            "src",
+            "missing",
+            direction="forward",
+            max_depth=2,
+            max_paths=5,
+        )
+        assert result.truncated is True
+        assert result.truncation_reason == "name_only_fanout"
+        assert calls["n"] == 1
