@@ -5,6 +5,10 @@
 ### Fixed
 
 - `new Foo()` in JavaScript and TypeScript is a call edge to `Foo` (#1970).
+- **`--table signatures` renders a directory for JavaScript, Kotlin, C#, Go, Rust, PHP, Ruby, and Bash** (#1968).
+  Those language formatters used to exit with "signatures format not supported".
+  They now emit the shared one-line-per-function directory. Python, TypeScript,
+  and Java keep their own signatures tables. See `docs/specs/table-signatures.md`.
 - **Four fresh-user answers now match the failure** (#1976). An unknown MCP
   tool or a misspelled parameter sets `isError: true`. `--partial-read`
   rejects `../` the same way `--table` does. `safe-to-edit` `risk_level`

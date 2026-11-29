@@ -763,12 +763,14 @@ def test_base_formatter_signatures_dispatch_does_not_raise():
     assert output
 
 
-def test_base_formatter_signatures_raises_for_go_formatter():
+def test_base_formatter_signatures_uses_generic_directory_for_go():
+    # #1968：Go 没有专用签名表，空结构走共用目录，不再抛 “not supported”。
     fmt = GoTableFormatter(format_type="signatures")
-    with pytest.raises((ValueError, AttributeError)):
-        fmt.format_structure(
-            {"package": {}, "classes": [], "methods": [], "fields": []}
-        )
+    output = fmt.format_structure(
+        {"package": {}, "classes": [], "methods": [], "fields": []}
+    )
+    assert "(no signatures extracted)" in output
+    assert "next_step:" in output
 
 
 # ---------------------------------------------------------------------------
