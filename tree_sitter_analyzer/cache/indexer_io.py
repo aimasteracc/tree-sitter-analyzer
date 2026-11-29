@@ -556,8 +556,21 @@ def index_parallel(
     ]
     # #1724：工作进程不继承 MCP 的 stdin 管道（否则在解释器初始化时死锁）；
     # 结果等待有上限，停滞时终止进程池并抛出类型化错误，而不是永远挂起。
+    from .helpers import IndexProgress
     from .worker_pool import run_pool
 
+    progress = IndexProgress.if_enabled("extract", len(candidates))
+
+    def _on_completed(done: int, _total: int) -> None:
+        if progress is not None:
+            progress.update(done)
+
     return run_pool(
-        ctx, workers, _init_worker_parser, _worker_index_file, args_iter, chunksize=8
+        ctx,
+        workers,
+        _init_worker_parser,
+        _worker_index_file,
+        args_iter,
+        chunksize=8,
+        on_completed=_on_completed if progress is not None else None,
     )
