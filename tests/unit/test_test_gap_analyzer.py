@@ -273,3 +273,198 @@ class TestAnalyzeCoverageGaps:
     def test_summary_has_worst_files(self, project_with_gaps):
         result = analyze_coverage_gaps(str(project_with_gaps))
         assert "worst_files" in result.summary
+
+
+def _write_java_petclinic(root: Path) -> None:
+    """#1999：返回类型方法名 + XTests 调用仓库方法的最小夹具。"""
+    main = root / "src" / "main" / "java" / "org" / "petclinic" / "model"
+    tests = root / "src" / "test" / "java" / "org" / "petclinic" / "owner"
+    main.mkdir(parents=True)
+    tests.mkdir(parents=True)
+    (main / "Person.java").write_text(
+        "package org.petclinic.model;\n"
+        "import java.time.LocalDate;\n"
+        "public class Person {\n"
+        "    public void setFirstName(String firstName) {}\n"
+        '    public String toString() { return ""; }\n'
+        "    public LocalDate getBirthDate() { return null; }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (main / "OwnerRepository.java").write_text(
+        "package org.petclinic.model;\n"
+        "import java.util.List;\n"
+        "public interface OwnerRepository {\n"
+        "    List<String> findByLastNameStartingWith(String prefix);\n"
+        "    String findById(int id);\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (main / "BaseEntity.java").write_text(
+        "package org.petclinic.model;\n"
+        "public class BaseEntity {\n"
+        "    public boolean isNew() { return true; }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (tests / "ValidatorTests.java").write_text(
+        "package org.petclinic.owner;\n"
+        "import org.junit.jupiter.api.Test;\n"
+        "public class ValidatorTests {\n"
+        "    @Test\n"
+        "    void shouldNotValidateWhenFirstNameEmpty() {\n"
+        "        Person person = new Person();\n"
+        '        person.setFirstName("");\n'
+        "        person.toString();\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (tests / "OwnerControllerTests.java").write_text(
+        "package org.petclinic.owner;\n"
+        "import org.junit.jupiter.api.Test;\n"
+        "public class OwnerControllerTests {\n"
+        "    private OwnerRepository owners;\n"
+        "    @Test\n"
+        "    void processFindFormByLastName() {\n"
+        '        owners.findByLastNameStartingWith("a");\n'
+        "        owners.findById(1);\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+
+def _java_result(root: Path) -> CoverageGapResult:
+    _write_java_petclinic(root)
+    return analyze_coverage_gaps(str(root), include_covered=True)
+
+
+class TestJavaMethodNames1999:
+    def test_person_methods_use_method_names_not_return_types(self, tmp_path: Path):
+        # #1999：public String toString() / LocalDate getBirthDate() 不能报成返回类型。
+        result = _java_result(tmp_path)
+        names = sorted(
+            symbol.name
+            for symbol in [*result.covered, *(gap.symbol for gap in result.gaps)]
+            if symbol.class_name == "Person" and symbol.kind == "method"
+        )
+        assert names == ["getBirthDate", "setFirstName", "toString"]
+
+    def test_setter_called_from_test_is_covered(self, tmp_path: Path):
+        # #1999：ValidatorTests 的 @Test 调用 setFirstName，调用图有边时不是缺口。
+        result = _java_result(tmp_path)
+        assert [
+            gap.symbol.name for gap in result.gaps if gap.symbol.name == "setFirstName"
+        ] == []
+        assert [
+            symbol.name for symbol in result.covered if symbol.name == "setFirstName"
+        ] == ["setFirstName"]
+
+    def test_repository_methods_called_from_tests_are_covered(self, tmp_path: Path):
+        # #1999：OwnerControllerTests 调用的仓库方法不是缺口。
+        result = _java_result(tmp_path)
+        assert [
+            gap.symbol.name
+            for gap in result.gaps
+            if gap.symbol.class_name == "OwnerRepository"
+            and gap.symbol.kind == "method"
+        ] == []
+        assert sorted(
+            symbol.name
+            for symbol in result.covered
+            if symbol.class_name == "OwnerRepository"
+        ) == ["findById", "findByLastNameStartingWith"]
+
+    def test_uncalled_method_stays_a_gap(self, tmp_path: Path):
+        # #1999：没有测试调用的 isNew 仍是缺口。
+        result = _java_result(tmp_path)
+        assert [
+            gap.symbol.name
+            for gap in result.gaps
+            if gap.symbol.class_name == "BaseEntity" and gap.symbol.kind == "method"
+        ] == ["isNew"]
+
+    def test_uncalled_localdate_method_is_named_getBirthDate(self, tmp_path: Path):
+        # #1999：未被调用的 getBirthDate 以方法名留下，而不是 LocalDate。
+        result = _java_result(tmp_path)
+        assert [
+            gap.symbol.name
+            for gap in result.gaps
+            if gap.symbol.class_name == "Person" and gap.symbol.kind == "method"
+        ] == ["getBirthDate"]
+
+
+class TestJavaClassSuggestion1999:
+    def test_class_suggestion_uses_tests_suffix(self, tmp_path: Path):
+        # #1999：项目测试类是 XTests 时，建议沿用该后缀。
+        result = _java_result(tmp_path)
+        suggestion = next(
+            gap.suggestion
+            for gap in result.gaps
+            if gap.symbol.kind == "class" and gap.symbol.name == "Person"
+        )
+        assert suggestion == "Add test class PersonTests covering its public methods"
+
+    def test_method_suggestion_uses_tests_suffix(self, tmp_path: Path):
+        # #1999：Java 方法建议同样使用已观察到的 XTests，而不是 TestX。
+        result = _java_result(tmp_path)
+        suggestion = next(
+            gap.suggestion for gap in result.gaps if gap.symbol.name == "isNew"
+        )
+        assert suggestion == "Add a test for isNew in BaseEntityTests"
+
+    def test_unknown_java_suffix_omits_test_prefix(self, tmp_path: Path):
+        # #1999：看不出测试类后缀时，不为 Java 建议 TestX。
+        src = tmp_path / "src" / "main" / "java" / "org" / "petclinic" / "model"
+        src.mkdir(parents=True)
+        (src / "Widget.java").write_text(
+            "package org.petclinic.model;\npublic class Widget {}\n",
+            encoding="utf-8",
+        )
+        result = analyze_coverage_gaps(str(tmp_path))
+        suggestion = next(
+            gap.suggestion
+            for gap in result.gaps
+            if gap.symbol.kind == "class" and gap.symbol.name == "Widget"
+        )
+        assert suggestion == "Add a test class covering its public methods"
+
+    def test_test_prefix_is_suggested_when_project_uses_it(self, tmp_path: Path):
+        # #1999：项目本身使用 TestX 时，建议保持这个前缀。
+        src = tmp_path / "src" / "main" / "java" / "org" / "petclinic" / "model"
+        tests = tmp_path / "src" / "test" / "java" / "org" / "petclinic" / "model"
+        src.mkdir(parents=True)
+        tests.mkdir(parents=True)
+        (src / "Widget.java").write_text(
+            "package org.petclinic.model;\npublic class Widget {}\n",
+            encoding="utf-8",
+        )
+        (tests / "TestOther.java").write_text(
+            "package org.petclinic.model;\npublic class TestOther {}\n",
+            encoding="utf-8",
+        )
+        result = analyze_coverage_gaps(str(tmp_path))
+        suggestion = next(
+            gap.suggestion
+            for gap in result.gaps
+            if gap.symbol.kind == "class" and gap.symbol.name == "Widget"
+        )
+        assert suggestion == "Add test class TestWidget covering its public methods"
+
+
+class TestSampledCoverage1999:
+    def test_capped_production_files_are_sampled(self, tmp_path: Path):
+        # #1999：生产文件触达上限时，coverage_pct 必须标明是样本。
+        (tmp_path / "a.py").write_text("def alpha():\n    return 1\n", encoding="utf-8")
+        (tmp_path / "b.py").write_text("def beta():\n    return 2\n", encoding="utf-8")
+        result = analyze_coverage_gaps(str(tmp_path), max_files=1)
+        assert result.summary["production_files"] == 1
+        assert result.summary["sampled"] is True
+
+    def test_complete_production_scan_is_not_sampled(self, tmp_path: Path):
+        # #1999：生产文件没有被上限截断时，覆盖率不是样本。
+        (tmp_path / "a.py").write_text("def alpha():\n    return 1\n", encoding="utf-8")
+        result = analyze_coverage_gaps(str(tmp_path), max_files=1000)
+        assert result.summary["production_files"] == 1
+        assert result.summary["sampled"] is False

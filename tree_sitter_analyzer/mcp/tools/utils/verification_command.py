@@ -64,6 +64,21 @@ def detect_default_test_command(project_root: str | Path | None) -> DefaultTestC
     )
 
 
+def agent_test_command(project_root: str | Path | None) -> str:
+    """#1999：Maven/Gradle 用包装脚本，其余复用 edit action=safe 的探测结果。
+
+    ``detect_default_test_command`` 判断生态系统。pom.xml 与 mvnw 都是 Maven，
+    build.gradle 与 gradlew 都是 Gradle，给出可复制的 ``./mvnw test`` /
+    ``./gradlew test``。Python 项目仍返回 pytest。
+    """
+    detected = detect_default_test_command(project_root)
+    if detected.runner == "maven":
+        return "./mvnw test"
+    if detected.runner == "gradle":
+        return "./gradlew test"
+    return detected.command
+
+
 def certified_default_test_command(
     file_path: str,
 ) -> DefaultTestCommand | None:

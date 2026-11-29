@@ -273,3 +273,52 @@ class TestFilePathScoping:
         )
         assert scoped.total_production_symbols == 2
         assert scoped.summary["production_files"] == 1
+
+
+class TestJavaVerificationCommand1999:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("marker", "command"),
+        [
+            ("pom.xml", "./mvnw test"),
+            ("mvnw", "./mvnw test"),
+            ("build.gradle", "./gradlew test"),
+            ("gradlew", "./gradlew test"),
+        ],
+    )
+    async def test_java_build_file_selects_wrapper_command(
+        self, tool, tmp_path, marker, command
+    ):
+        # #1999：pom.xml / mvnw / build.gradle / gradlew 不能建议 pytest。
+        (tmp_path / marker).write_text("<project/>\n", encoding="utf-8")
+        (tmp_path / "App.java").write_text(
+            "public class App { public void run() {} }\n",
+            encoding="utf-8",
+        )
+        tool.set_project_path(str(tmp_path))
+        result = await tool.execute({"mode": "gaps", "output_format": "json"})
+        assert result["verification_command"] == command
+        assert result["agent_summary"]["verification_command"] == command
+        assert result["agent_summary"]["next_step"] == (
+            f"Write tests for the highest-priority gaps, then run {command}."
+        )
+
+    @pytest.mark.asyncio
+    async def test_python_project_keeps_pytest(self, tool, project_with_code):
+        # #1999：没有 Maven/Gradle 构建文件的 Python 项目仍使用 pytest。
+        tool.set_project_path(str(project_with_code))
+        result = await tool.execute({"mode": "gaps", "output_format": "json"})
+        assert result["verification_command"] == "uv run pytest -q"
+        assert result["agent_summary"]["next_step"] == (
+            "Write tests for the highest-priority gaps, then run uv run pytest -q."
+        )
+
+    @pytest.mark.asyncio
+    async def test_summary_marks_capped_coverage_sampled(self, tool, tmp_path):
+        # #1999：summary 模式在生产文件被上限截断时标出 sampled。
+        (tmp_path / "a.py").write_text("def alpha():\n    return 1\n", encoding="utf-8")
+        (tmp_path / "b.py").write_text("def beta():\n    return 2\n", encoding="utf-8")
+        tool.set_project_path(str(tmp_path))
+        result = await tool.execute({"mode": "summary", "max_files": 1})
+        assert result["sampled"] is True
+        assert result["coverage_pct"] == 0.0
