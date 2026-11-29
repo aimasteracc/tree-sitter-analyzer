@@ -793,8 +793,7 @@ def build_detailed_analysis(analysis_result: Any, file_path: str) -> dict[str, A
                 "return_type": getattr(method, "return_type", "unknown"),
                 "parameters": len(getattr(method, "parameters", [])),
                 "annotations": [
-                    _annotation_name(ann)
-                    for ann in getattr(method, "annotations", [])
+                    _annotation_name(ann) for ann in getattr(method, "annotations", [])
                 ],
                 "is_constructor": getattr(method, "is_constructor", False),
                 "is_static": getattr(method, "is_static", False),
