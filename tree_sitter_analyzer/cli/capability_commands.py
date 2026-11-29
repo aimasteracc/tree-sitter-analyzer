@@ -22,6 +22,8 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any
 
+from tree_sitter_analyzer.cli._git_exclude import _exclude_tool_dirs
+
 if TYPE_CHECKING:  # avoid a circular import; only needed for annotations
     from tree_sitter_analyzer.cli.special_commands import SpecialCommandContext
 
@@ -31,6 +33,7 @@ def _ensure_tsa_config(project_root: str) -> None:
     import json
     from pathlib import Path
 
+    _exclude_tool_dirs(project_root)
     tsa_dir = Path(project_root) / ".tsa"
     tsa_dir.mkdir(exist_ok=True)
     config_path = tsa_dir / "config.json"

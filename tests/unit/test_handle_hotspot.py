@@ -439,6 +439,86 @@ def test_ensure_tsa_config_creates_if_missing(tmp_path):
     assert config["default_top_n"] == 20
 
 
+def test_ensure_tsa_config_excludes_tool_dirs_from_git(tmp_path):
+    """Issue #1971：首次写入 .tsa 时把工具目录写进 .git/info/exclude。"""
+    import subprocess
+
+    from tree_sitter_analyzer.cli.capability_commands import _ensure_tsa_config
+
+    subprocess.run(["git", "init", "-q", "-b", "develop"], cwd=tmp_path, check=True)
+    _ensure_tsa_config(str(tmp_path))
+    lines = (
+        (tmp_path / ".git" / "info" / "exclude")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
+    assert ".tsa/" in lines
+    assert ".ast-cache/" in lines
+    assert ".tree-sitter-cache/" in lines
+
+
+def test_ensure_tsa_config_excludes_tool_dirs_in_linked_worktree(tmp_path):
+    """Issue #1971：链接工作树的 .git 是文件，排除项写入 git 真正读取的 exclude。"""
+    import subprocess
+
+    from tree_sitter_analyzer.cli.capability_commands import _ensure_tsa_config
+
+    main = tmp_path / "main"
+    linked = tmp_path / "linked"
+    subprocess.run(["git", "init", "-q", "-b", "develop", str(main)], check=True)
+    subprocess.run(
+        ["git", "-C", str(main), "config", "user.email", "tsa@example.invalid"],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(main), "config", "user.name", "TSA"],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(main), "commit", "-q", "--allow-empty", "-m", "init"],
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(main), "branch", "linked-branch"], check=True)
+    subprocess.run(
+        ["git", "-C", str(main), "worktree", "add", "-q", str(linked), "linked-branch"],
+        check=True,
+    )
+    _ensure_tsa_config(str(linked))
+    exclude = (main / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
+    assert ".tsa/" in exclude
+    assert ".ast-cache/" in exclude
+    assert ".tree-sitter-cache/" in exclude
+    (linked / ".tsa" / "marker.txt").write_text("x", encoding="utf-8")
+    status = subprocess.run(
+        ["git", "-C", str(linked), "status", "--short"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert ".tsa" not in status.stdout
+
+
+def test_ensure_tsa_config_preserves_non_utf8_git_exclude(tmp_path):
+    """Issue #1971：已有的非 UTF-8 exclude 仍可追加，且原字节保留。"""
+    import subprocess
+
+    from tree_sitter_analyzer.cli.capability_commands import _ensure_tsa_config
+
+    subprocess.run(["git", "init", "-q", "-b", "develop"], cwd=tmp_path, check=True)
+    exclude = tmp_path / ".git" / "info" / "exclude"
+    original = "# café\n".encode("latin-1")
+    exclude.write_bytes(original)
+    config_dir = tmp_path / ".tsa"
+    config_dir.mkdir()
+    (config_dir / "config.json").write_text("{}", encoding="utf-8")
+    _ensure_tsa_config(str(tmp_path))
+    written = exclude.read_bytes()
+    assert written.startswith(original)
+    assert b".tsa/\n" in written
+    assert b".ast-cache/\n" in written
+    assert b".tree-sitter-cache/\n" in written
+
+
 # ── top_n capping at 200 ──────────────────────────────────────────────────────
 
 
