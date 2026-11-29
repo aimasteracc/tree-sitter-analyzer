@@ -332,8 +332,8 @@ class TestNoStaleFacadeToolNames:
         )
 
 
-# Issue #1972: the facade copies function_name onto symbol before navigate
-# and lineage run. The READMEs must not tell agents that the alias raises.
+# Issue #1972：门面在 navigate 和 lineage 执行前把 function_name 复制到 symbol。
+# README 不能再说这个别名会抛异常。
 _NAVIGATE_ALIAS_FALSE_CLAIM = {
     "README.md": "passing `function_name` to them raises",
     "README_zh.md": "会抛异常",
