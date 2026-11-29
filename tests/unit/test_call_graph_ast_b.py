@@ -150,6 +150,29 @@ class TestExtractCall:
         assert result is not None
         assert result["name"] == "loadData"
 
+    def test_js_new_expression_is_a_call(self):
+        """Issue #1970：``new Foo()`` 是指向构造目标的调用边。"""
+        source = "const adapter = new Foo('db.json');\n"
+        root, src = _parse_source(source, "javascript")
+        nodes = []
+        _collect_nodes(root, "new_expression", nodes)
+        assert len(nodes) == 1
+        result = _extract_call(nodes[0], src, "javascript")
+        assert result is not None
+        assert result["name"] == "Foo"
+        assert result["receiver"] is None
+
+    def test_ts_new_expression_is_a_call(self):
+        """Issue #1970：TypeScript 的 ``new Foo()`` 与 JavaScript 同一条调用边。"""
+        source = "const adapter = new JSONFile('db.json');\n"
+        root, src = _parse_source(source, "typescript")
+        nodes = []
+        _collect_nodes(root, "new_expression", nodes)
+        assert len(nodes) == 1
+        result = _extract_call(nodes[0], src, "typescript")
+        assert result is not None
+        assert result["name"] == "JSONFile"
+
     def test_c_call(self):
         source = "int x = foo();\n"
         root, src = _parse_source(source, "c")
