@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **READMEs no longer say `navigate` and `lineage` reject `function_name`** (#1972).
+  Both names are accepted and return a verdict envelope. See
+  `docs/specs/navigate-lineage-alias.md`.
+
 ## [3.1.3] - Unreleased (release date set at tag time)
 
 ### Added

@@ -417,7 +417,7 @@ Afirmaciones de alcance que, leídas sueltas, parecerían marketing. Se reúnen 
 
 `nav action=navigate` inserta el cuerpo de cada definición que coincide y no informa truncamiento. Cuando varias clases de archivos distintos comparten un nombre de símbolo, el conjunto completo de referencias se devuelve en la misma respuesta. Usa `search action=symbol` para acotar primero, o `nav action=callers` / `action=callees`, que respetan `limit` y activan `truncated`.
 
-`symbol` y `function_name` se aceptan en `callers`, `callees` e `impact`. `navigate` y `lineage` requieren `symbol`; pasarles `function_name` lanza una excepción en lugar de devolver un sobre de veredicto.
+`symbol` y `function_name` se aceptan en `callers`, `callees`, `impact`, `navigate` y `lineage`. Cualquiera de los dos nombres devuelve un sobre de veredicto.
 
 ### Alcance de la evidencia de instantáneas por plataforma
 
