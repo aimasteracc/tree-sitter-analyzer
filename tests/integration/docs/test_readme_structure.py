@@ -330,3 +330,21 @@ class TestNoStaleFacadeToolNames:
             "longer exist under the 8-facade schema — map each to facade+action, "
             "e.g. codegraph_status -> index action=status):\n" + "\n".join(hits)
         )
+
+
+# Issue #1972: the facade copies function_name onto symbol before navigate
+# and lineage run. The READMEs must not tell agents that the alias raises.
+_NAVIGATE_ALIAS_FALSE_CLAIM = {
+    "README.md": "passing `function_name` to them raises",
+    "README_zh.md": "会抛异常",
+    "README_ja.md": "例外になります",
+    "README.es-ES.md": "lanza una excepción",
+}
+
+
+@pytest.mark.parametrize("readme_name,phrase", list(_NAVIGATE_ALIAS_FALSE_CLAIM.items()))
+def test_readmes_do_not_say_navigate_rejects_function_name(
+    readme_name: str, phrase: str
+) -> None:
+    text = (PROJECT_ROOT / readme_name).read_text(encoding="utf-8")
+    assert phrase not in text
