@@ -7,6 +7,9 @@
 - **`--safe-to-edit` and `--file-health` analyze a file that still has a successful construct** (#2012).
   A partial `ERROR` node is not a whole-file syntax error. The same rule
   `--table full` already uses now gates those tools. See `docs/specs/partial-syntax-gate.md`.
+- **`--test-map` names the kind of a class instead of saying the symbol is missing** (#2016).
+  A class, struct, or other type that `--callers` can resolve is not a function.
+  See `docs/specs/test-map-type-names.md`.
 
 ## [3.1.4] - Unreleased (release date set at tag time)
 
