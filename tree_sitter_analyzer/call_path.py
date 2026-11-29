@@ -171,6 +171,59 @@ def _lookup_in_visited(
     return False, []
 
 
+def _store_tail(
+    tails: dict[tuple[str, str | None], list[list[dict[str, Any]]]],
+    state: tuple[str, str | None],
+    path: list[dict[str, Any]],
+) -> str:
+    """记下到达 state 的一条路径。
+
+    first 是第一次到达，可以继续展开。alt 是另一条等长路径，只记录不展开。
+    ignore 是更长的重复到达。
+    """
+    stored = tails.get(state)
+    if stored is None:
+        tails[state] = [path]
+        return "first"
+    if stored and len(path) == len(stored[0]):
+        signature = _path_signature(path)
+        if all(_path_signature(item) != signature for item in stored):
+            stored.append(path)
+            return "alt"
+    return "ignore"
+
+
+def _tails_for(
+    state: tuple[str, str | None],
+    tails: dict[tuple[str, str | None], list[list[dict[str, Any]]]],
+) -> list[list[dict[str, Any]]]:
+    """取出 state 的等长路径，缺文件时按名字通配。"""
+    if state in tails:
+        return tails[state]
+    if state[1] is not None:
+        wildcard = tails.get((state[0], None))
+        if wildcard is not None:
+            return wildcard
+    return []
+
+
+def _append_meetings(
+    new_path: list[dict[str, Any]],
+    other_tails: list[list[dict[str, Any]]],
+    paths: list[CallChain],
+    seen_paths: set[tuple[tuple[str, str, str, str], ...]],
+    max_paths: int,
+) -> None:
+    for tail in other_tails:
+        if len(paths) >= max_paths:
+            return
+        full_path = new_path + tail
+        signature = _path_signature(full_path)
+        if signature not in seen_paths:
+            seen_paths.add(signature)
+            paths.append(_make_chain(full_path))
+
+
 # ---------------------------------------------------------------------------
 # Generic BFS engines
 # ---------------------------------------------------------------------------
@@ -564,11 +617,11 @@ class CallPathFinder:
         max_paths: int,
     ) -> CallPathResult:
         conn = cache.get_conn()
-        forward_visited: dict[tuple[str, str | None], list[dict[str, Any]]] = {
-            (source_function, source_file): [],
+        forward_tails: dict[tuple[str, str | None], list[list[dict[str, Any]]]] = {
+            (source_function, source_file): [[]],
         }
-        backward_visited: dict[tuple[str, str | None], list[dict[str, Any]]] = {
-            (target_function, target_file): [],
+        backward_tails: dict[tuple[str, str | None], list[list[dict[str, Any]]]] = {
+            (target_function, target_file): [[]],
         }
         forward_queue: deque[tuple[str, str | None]] = deque(
             [(source_function, source_file)]
@@ -620,32 +673,26 @@ class CallPathFinder:
                         "call_site_line": row.get("callee_line", 0),
                         "callee_resolution": _resolution(row),
                     }
-                    if state in forward_visited:
+                    parents = forward_tails.get((current_name, current_file), [[]])
+                    parent_path = parents[0] if parents else []
+                    new_path = parent_path + [hop]
+                    # 等长的另一条前缀也要留下，但不能再次展开。
+                    kind = _store_tail(forward_tails, state, new_path)
+                    if kind == "ignore":
                         continue
-                    parent_path = forward_visited.get((current_name, current_file), [])
-                    forward_visited[state] = parent_path + [hop]
-                    if budget.note_visit():
+                    if kind == "first" and budget.note_visit():
                         break
-                    # #797/#951: when the frontier first meets during the forward
-                    # expansion, record the path here in the correctly-ordered
-                    # form (forward segment to the meeting node, then the backward
-                    # segment from the meeting node) and stop exploring this callee.
-                    # Relying on the later backward pass to record it rebuilds the
-                    # chain in the wrong order for 3+ hop paths.
-                    found, bwd_path = _lookup_in_visited(state, backward_visited)
-                    if found:
-                        # backward_visited stores hops in forward (caller->callee)
-                        # order via ``[hop] + parent_path``, so the backward segment
-                        # is appended as-is — reversing it scrambles 2+ hop tails.
-                        full_path = forward_visited[state] + bwd_path
-                        sig = _path_signature(full_path)
-                        if sig not in seen_paths:
-                            seen_paths.add(sig)
-                            paths.append(_make_chain(full_path))
-                        # Terminal node reached: stop exploring its callees.
+                    other = _tails_for(state, backward_tails)
+                    if other:
+                        # 会合点在正向半轮出现时，把每一条等长尾巴都接上。
+                        _append_meetings(new_path, other, paths, seen_paths, max_paths)
                         continue
-                    next_forward.append(state)
+                    if kind == "first":
+                        next_forward.append(state)
             forward_queue = next_forward
+            # 正向半轮已经有路径时，反向半轮只会得到更长的路径。
+            if paths:
+                break
             next_backward: deque[tuple[str, str | None]] = deque()
             while backward_queue and len(paths) < max_paths and not budget.exhausted():
                 current_name, current_file = backward_queue.popleft()
@@ -666,23 +713,25 @@ class CallPathFinder:
                         row.get("callee_resolved_file") or current_file or ""
                     )
                     hop = _backward_hop(row, current_name, callee_def_file)
-                    if state in backward_visited:
+                    parents = backward_tails.get((current_name, current_file), [[]])
+                    parent_path = parents[0] if parents else []
+                    new_path = [hop] + list(parent_path)
+                    kind = _store_tail(backward_tails, state, new_path)
+                    if kind == "ignore":
                         continue
-                    parent_path = backward_visited.get((current_name, current_file), [])
-                    backward_visited[state] = [hop] + list(parent_path)
-                    if budget.note_visit():
+                    if kind == "first" and budget.note_visit():
                         break
-                    found, fwd_path = _lookup_in_visited(state, forward_visited)
-                    if found:
-                        # backward_visited stores hops in forward (caller->callee)
-                        # order, so append the backward segment as-is.
-                        full_path = fwd_path + backward_visited[state]
-                        sig = _path_signature(full_path)
-                        if sig not in seen_paths:
-                            seen_paths.add(sig)
-                            paths.append(_make_chain(full_path))
+                    other = _tails_for(state, forward_tails)
+                    if other:
+                        for forward_path in other:
+                            if len(paths) >= max_paths:
+                                break
+                            _append_meetings(
+                                forward_path, [new_path], paths, seen_paths, max_paths
+                            )
                         continue
-                    next_backward.append(state)
+                    if kind == "first":
+                        next_backward.append(state)
             backward_queue = next_backward
             depth += 1
             if paths:
@@ -712,13 +761,14 @@ class CallPathFinder:
                 if not rows:
                     rows = conn.execute(
                         _FORWARD_EDGE_SELECT
-                        + "WHERE kind = 'calls' AND caller_name = ?",
-                        (caller_name,),
+                        + "WHERE kind = 'calls' AND caller_name = ? LIMIT ?",
+                        (caller_name, _NAME_ONLY_FANOUT + 1),
                     ).fetchall()
             else:
                 rows = conn.execute(
-                    _FORWARD_EDGE_SELECT + "WHERE kind = 'calls' AND caller_name = ?",
-                    (caller_name,),
+                    _FORWARD_EDGE_SELECT
+                    + "WHERE kind = 'calls' AND caller_name = ? LIMIT ?",
+                    (caller_name, _NAME_ONLY_FANOUT + 1),
                 ).fetchall()
             return [dict(r) for r in rows]
         except sqlite3.OperationalError:
@@ -746,8 +796,9 @@ class CallPathFinder:
                     ).fetchall()
             else:
                 rows = conn.execute(
-                    _BACKWARD_EDGE_SELECT + "WHERE kind = 'calls' AND callee_name = ?",
-                    (callee_name,),
+                    _BACKWARD_EDGE_SELECT
+                    + "WHERE kind = 'calls' AND callee_name = ? LIMIT ?",
+                    (callee_name, _NAME_ONLY_FANOUT + 1),
                 ).fetchall()
             return [dict(r) for r in rows]
         except sqlite3.OperationalError:
