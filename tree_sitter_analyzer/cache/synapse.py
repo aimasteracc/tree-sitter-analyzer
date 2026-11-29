@@ -26,6 +26,10 @@ def _resolve_indexed_callee(
     annotated = _resolve_annotated(row, ctx)
     if annotated is not None:
         return annotated
+    if ctx.file_languages.get(caller_file) == "go":
+        typed = _resolve_go_typed_receiver(row, ctx)
+        if typed is not None:
+            return typed
     is_python = ctx.file_languages.get(caller_file) == "python"
     if is_python:
         attribute = _resolve_module_attribute(row, ctx)
@@ -83,6 +87,27 @@ def _resolve_super(conn: sqlite3.Connection, row: Any, ctx: Any) -> Any:
         if row["callee_name"] in target:
             return ResolvedCallee(target[row["callee_name"]], "project", file_path)
     return None
+
+
+def _resolve_go_typed_receiver(row: Any, ctx: Any) -> Any:
+    """#1969：Go 调用带接收者类型时，绑定同文件该类型上的同名方法。"""
+    metadata = _row_value(row, "metadata")
+    try:
+        parsed = json.loads(metadata) if metadata else {}
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    receiver_type = parsed.get("receiver_type")
+    if not isinstance(receiver_type, str) or not receiver_type:
+        return None
+    methods = ctx.file_class_methods.get(row["caller_file"], {}).get(receiver_type, {})
+    target = methods.get(row["callee_name"])
+    if target is None:
+        return None
+    from ..synapse_resolver import ResolvedCallee
+
+    return ResolvedCallee(target, "local", row["caller_file"])
 
 
 def _resolve_module_attribute(row: Any, ctx: Any) -> Any:

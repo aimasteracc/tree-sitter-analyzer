@@ -7,6 +7,7 @@
 - **The NO1-006B receipt accepts a newer uv, and the clone lines require full history** (#1975).
   The live uv must be at least the recorded release. `uv export` bytes are
   rechecked only when the release matches. See `docs/specs/collector-uv-floor.md`.
+- Go calls on a method's own receiver resolve to that method. A defined symbol with incomplete callers is `REVIEW`, not `NOT_FOUND`, and name-only impact is not low risk (#1969).
 - **`--call-path` stops after the shortest layer and on a search budget** (#1967).
   The default bidirectional search no longer keeps walking to depth 10 after a
   path is already found. A search also stops at 20,000 visited endpoints, 5

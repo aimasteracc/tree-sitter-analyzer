@@ -432,6 +432,37 @@ def test_no_cross_language_mis_wire_end_to_end(tmp_path: Path) -> None:
         assert r["callee_resolution"] in ("stdlib", "unknown")
 
 
+def test_end_to_end_same_file_receiver_call_resolves_locally(tmp_path: Path) -> None:
+    """Issue #1969：``c.ExecuteC()`` 绑定到同文件 ``Command.ExecuteC``。"""
+    (tmp_path / "command.go").write_text(
+        "package cobra\n\n"
+        "type Command struct{}\n\n"
+        "func (c *Command) ExecuteC() error { return nil }\n\n"
+        "func (c *Command) Execute() error {\n"
+        "\treturn c.ExecuteC()\n"
+        "}\n"
+    )
+    cache = legacy_cache(str(tmp_path))
+    try:
+        cache.index_project()
+    finally:
+        cache.close()
+    db = str(tmp_path / ".ast-cache" / "index.db")
+    conn = sqlite3.connect(db)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            "SELECT caller_name, callee_resolution, callee_resolved_file "
+            "FROM edges WHERE kind = 'calls' AND callee_name = 'ExecuteC'"
+        ).fetchall()
+    finally:
+        conn.close()
+    assert len(rows) == 1
+    assert rows[0]["caller_name"] == "Execute"
+    assert rows[0]["callee_resolution"] == "local"
+    assert rows[0]["callee_resolved_file"] == "command.go"
+
+
 def test_end_to_end_variable_named_like_stdlib_stays_unknown(tmp_path: Path) -> None:
     """Codex P2 end-to-end: a local variable named ``http`` (no ``net/http``
     import) calling ``http.Get`` must NOT be classified as stdlib — only
