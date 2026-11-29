@@ -7,6 +7,9 @@
 - **The NO1-006B receipt accepts a newer uv, and the clone lines require full history** (#1975).
   The live uv must be at least the recorded release. `uv export` bytes are
   rechecked only when the release matches. See `docs/specs/collector-uv-floor.md`.
+- **READMEs no longer say `navigate` and `lineage` reject `function_name`** (#1972).
+  Both names are accepted and return a verdict envelope. See
+  `docs/specs/navigate-lineage-alias.md`.
 - **The README demo caption no longer names a release version** (#1974).
   See `docs/specs/demo-caption.md`.
 - **`miswire-audit` no longer prints an unregistered "N× cleaner" claim** (#1973).

@@ -412,7 +412,7 @@ uv run pytest -q
 
 `nav action=navigate` 会内联它匹配到的每个定义体，且不报告截断。当符号名被不同文件中的类共享时，整个引用集合会在同一响应中返回。请先用 `search action=symbol` 缩小范围，或改用会遵守 `limit` 并设置 `truncated` 的 `nav action=callers` / `action=callees`。
 
-`symbol` 与 `function_name` 在 `callers`、`callees`、`impact` 中都被接受。`navigate` 与 `lineage` 要求 `symbol`；向它们传 `function_name` 会抛异常，而不是返回 verdict 信封。
+`symbol` 与 `function_name` 在 `callers`、`callees`、`impact`、`navigate`、`lineage` 中都被接受。任一名字都会返回 verdict 信封。
 
 ### 快照证据的平台范围
 
