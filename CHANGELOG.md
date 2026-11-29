@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `new Foo()` in JavaScript and TypeScript is a call edge to `Foo` (#1970).
 - Go calls on a method's own receiver resolve to that method. A defined symbol with incomplete callers is `REVIEW`, not `NOT_FOUND`, and name-only impact is not low risk (#1969).
 - **`--call-path` stops after the shortest layer and on a search budget** (#1967).
   The default bidirectional search no longer keeps walking to depth 10 after a

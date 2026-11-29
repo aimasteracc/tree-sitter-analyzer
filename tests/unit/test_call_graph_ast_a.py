@@ -206,6 +206,13 @@ class TestWalkTree:
         assert len(defs) == 1
         assert len(calls) == 2
 
+    def test_js_new_expression_is_a_call_edge(self):
+        """Issue #1970：构造表达式记成对类名的调用。"""
+        source = "function open() { return new JSONFile('db.json'); }\n"
+        root, src = _parse_source(source, "javascript")
+        _defs, calls = _walk_tree(root, src, "javascript")
+        assert [call["name"] for call in calls] == ["JSONFile"]
+
     def test_java_method_defs(self):
         source = (
             "public class Main {\n"
