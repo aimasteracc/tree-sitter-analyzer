@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.1.4] - Unreleased (release date set at tag time)
+
 ### Fixed
 
 - **The NO1-006B receipt accepts a newer uv, and the clone lines require full history** (#1975).
