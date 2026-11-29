@@ -1,0 +1,342 @@
+[
+  {
+    "id": "gin-callers-next",
+    "project": "go-gin",
+    "issue": "2009",
+    "kind": "cli",
+    "argv": [
+      "--callers",
+      "Next"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "callers_at_least": 1,
+      "verdict_not_in": [
+        "NOT_FOUND",
+        "ERROR"
+      ]
+    }
+  },
+  {
+    "id": "gin-next-verdict",
+    "project": "go-gin",
+    "issue": "2015",
+    "kind": "cli",
+    "argv": [
+      "--callers",
+      "Next"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "verdict_not_in": [
+        "NOT_FOUND",
+        "ERROR"
+      ]
+    }
+  },
+  {
+    "id": "gin-callers-json",
+    "project": "go-gin",
+    "issue": "1969",
+    "kind": "cli",
+    "argv": [
+      "--callers",
+      "JSON"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "callers_at_least": 1,
+      "verdict_not_in": [
+        "NOT_FOUND",
+        "ERROR"
+      ]
+    }
+  },
+  {
+    "id": "gin-impact-next",
+    "project": "go-gin",
+    "issue": "1969",
+    "kind": "cli",
+    "argv": [
+      "--codegraph-impact",
+      "Next"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "Low risk"
+      ]
+    }
+  },
+  {
+    "id": "gin-call-path",
+    "project": "go-gin",
+    "issue": "1967",
+    "kind": "cli",
+    "argv": [
+      "--call-path",
+      "--call-path-source",
+      "ServeHTTP",
+      "--call-path-target",
+      "handleHTTPRequest"
+    ],
+    "expect": {
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "express-callers-router",
+    "project": "js-express",
+    "issue": "1970",
+    "kind": "cli",
+    "argv": [
+      "--callers",
+      "Router"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "callers_at_least": 1,
+      "verdict_not_in": [
+        "NOT_FOUND",
+        "ERROR"
+      ]
+    }
+  },
+  {
+    "id": "lowdb-callers-jsonfile",
+    "project": "ts-lowdb",
+    "issue": "1970",
+    "kind": "cli",
+    "argv": [
+      "--callers",
+      "JSONFile"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "callers_at_least": 1,
+      "verdict_not_in": [
+        "NOT_FOUND",
+        "ERROR"
+      ]
+    }
+  },
+  {
+    "id": "zod-callers-zoderror",
+    "project": "ts-zod",
+    "issue": "1970",
+    "kind": "cli",
+    "argv": [
+      "--callers",
+      "ZodError"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "callers_at_least": 1,
+      "verdict_not_in": [
+        "NOT_FOUND",
+        "ERROR"
+      ]
+    }
+  },
+  {
+    "id": "requests-callers-prepare",
+    "project": "py-requests",
+    "issue": "report",
+    "kind": "cli",
+    "argv": [
+      "--callers",
+      "prepare_request"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "callers_at_least": 1,
+      "verdict_not_in": [
+        "NOT_FOUND",
+        "ERROR"
+      ]
+    }
+  },
+  {
+    "id": "ripgrep-callers-search",
+    "project": "rust-ripgrep",
+    "issue": "report",
+    "kind": "cli",
+    "argv": [
+      "--callers",
+      "search"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "callers_at_least": 1,
+      "verdict_not_in": [
+        "NOT_FOUND",
+        "ERROR"
+      ]
+    }
+  },
+  {
+    "id": "petclinic-callers-owner",
+    "project": "java-petclinic",
+    "issue": "2013",
+    "kind": "cli",
+    "argv": [
+      "--callers",
+      "Owner"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "callers_at_least": 1,
+      "verdict_not_in": [
+        "NOT_FOUND",
+        "ERROR"
+      ]
+    }
+  },
+  {
+    "id": "newtonsoft-callers-jsonserializer",
+    "project": "cs-newtonsoft",
+    "issue": "2013",
+    "kind": "cli",
+    "argv": [
+      "--callers",
+      "JsonSerializer"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "callers_at_least": 1,
+      "verdict_not_in": [
+        "NOT_FOUND",
+        "ERROR"
+      ]
+    }
+  },
+  {
+    "id": "monolog-callers-logger",
+    "project": "php-monolog",
+    "issue": "2013",
+    "kind": "cli",
+    "argv": [
+      "--callers",
+      "Logger"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "callers_at_least": 1,
+      "verdict_not_in": [
+        "NOT_FOUND",
+        "ERROR"
+      ]
+    }
+  },
+  {
+    "id": "sinatra-callers-compile",
+    "project": "ruby-sinatra",
+    "issue": "report",
+    "kind": "cli",
+    "argv": [
+      "--callers",
+      "compile!"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "callers_at_least": 1,
+      "verdict_not_in": [
+        "NOT_FOUND",
+        "ERROR"
+      ]
+    }
+  },
+  {
+    "id": "ktlint-callers-before",
+    "project": "kt-ktlint",
+    "issue": "report",
+    "kind": "cli",
+    "argv": [
+      "--callers",
+      "beforeVisitChildNodes"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "callers_at_least": 1,
+      "verdict_not_in": [
+        "NOT_FOUND",
+        "ERROR"
+      ]
+    }
+  },
+  {
+    "id": "alamofire-callers-withall",
+    "project": "swift-alamofire",
+    "issue": "report",
+    "kind": "cli",
+    "argv": [
+      "--callers",
+      "withAllRequests"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "callers_at_least": 1,
+      "verdict_not_in": [
+        "NOT_FOUND",
+        "ERROR"
+      ]
+    }
+  },
+  {
+    "id": "redis-safe-object",
+    "project": "c-redis",
+    "issue": "2012",
+    "kind": "cli",
+    "argv": [
+      "--safe-to-edit"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "verdict_not_in": [
+        "ERROR"
+      ],
+      "phrases_absent": [
+        "fails to parse"
+      ]
+    },
+    "file": "src/object.c"
+  },
+  {
+    "id": "redis-health-object",
+    "project": "c-redis",
+    "issue": "2012",
+    "kind": "cli",
+    "argv": [
+      "--file-health"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "verdict_not_in": [
+        "ERROR"
+      ],
+      "phrases_absent": [
+        "fails to parse"
+      ]
+    },
+    "file": "src/object.c"
+  },
+  {
+    "id": "fmt-safe",
+    "project": "cpp-fmt",
+    "issue": "2012",
+    "kind": "cli",
+    "argv": [
+      "--safe-to-edit"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "verdict_not_in": [
+        "ERROR"
+      ],
+      "phrases_absent": [
+        "fails to parse"
+      ]
+    },
+    "file": "src/fmt.cc"
+  }
+]
