@@ -467,6 +467,14 @@ def test_ensure_tsa_config_excludes_tool_dirs_in_linked_worktree(tmp_path):
     linked = tmp_path / "linked"
     subprocess.run(["git", "init", "-q", "-b", "develop", str(main)], check=True)
     subprocess.run(
+        ["git", "-C", str(main), "config", "user.email", "tsa@example.invalid"],
+        check=True,
+    )
+    subprocess.run(
+        ["git", "-C", str(main), "config", "user.name", "TSA"],
+        check=True,
+    )
+    subprocess.run(
         ["git", "-C", str(main), "commit", "-q", "--allow-empty", "-m", "init"],
         check=True,
     )
