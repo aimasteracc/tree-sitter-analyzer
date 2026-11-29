@@ -330,3 +330,14 @@ class TestNoStaleFacadeToolNames:
             "longer exist under the 8-facade schema — map each to facade+action, "
             "e.g. codegraph_status -> index action=status):\n" + "\n".join(hits)
         )
+
+
+def test_demo_caption_does_not_pin_a_release_version() -> None:
+    """Issue #1974: the demo caption must not rot on the next release."""
+    caption = next(
+        line
+        for line in get_readme_lines(README_PATH)
+        if line.startswith("Narrated English demo:")
+    )
+    assert "v3." not in caption
+    assert "indexes its own repository" in caption
