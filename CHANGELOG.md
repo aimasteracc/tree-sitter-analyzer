@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [3.1.5] - Unreleased (release date set at tag time)
+
 ### Fixed
 
 - **Go methods on a same-file function result are bound** (#2009, follow-up to #1969).
