@@ -17,7 +17,9 @@ from tree_sitter_analyzer.formatters.base_formatter import (
 from tree_sitter_analyzer.formatters.bash_formatter import BashTableFormatter
 from tree_sitter_analyzer.formatters.csharp_formatter import CSharpTableFormatter
 from tree_sitter_analyzer.formatters.go_formatter import GoTableFormatter
-from tree_sitter_analyzer.formatters.javascript_formatter import JavaScriptTableFormatter
+from tree_sitter_analyzer.formatters.javascript_formatter import (
+    JavaScriptTableFormatter,
+)
 from tree_sitter_analyzer.formatters.kotlin_formatter import KotlinTableFormatter
 from tree_sitter_analyzer.formatters.php_formatter import PHPTableFormatter
 from tree_sitter_analyzer.formatters.ruby_formatter import RubyTableFormatter

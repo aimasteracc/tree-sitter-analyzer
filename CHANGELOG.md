@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`--table signatures` renders a directory for JavaScript, Kotlin, C#, Go, Rust, PHP, Ruby, and Bash** (#1968).
+  Those language formatters used to exit with "signatures format not supported".
+  They now emit the shared one-line-per-function directory. Python, TypeScript,
+  and Java keep their own signatures tables. See `docs/specs/table-signatures.md`.
+
 ## [3.1.3] - Unreleased (release date set at tag time)
 
 ### Added
