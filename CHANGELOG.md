@@ -8,6 +8,9 @@
   Those directories are not user changes and are not mapped to a test by
   basename. Creating `.tsa/config.json` adds them to `.git/info/exclude`.
   See `docs/specs/change-impact-tool-dirs.md`.
+- **READMEs no longer say `navigate` and `lineage` reject `function_name`** (#1972).
+  Both names are accepted and return a verdict envelope. See
+  `docs/specs/navigate-lineage-alias.md`.
 - **The README demo caption no longer names a release version** (#1974).
   See `docs/specs/demo-caption.md`.
 - **`miswire-audit` no longer prints an unregistered "N× cleaner" claim** (#1973).
