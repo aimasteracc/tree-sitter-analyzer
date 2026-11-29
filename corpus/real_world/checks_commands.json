@@ -68,8 +68,9 @@
     "expect": {
       "exit_code": 0,
       "success": true,
+      "completeness": "incomplete",
       "phrases_absent": [
-        "CONSTRAINED_INDEX_SCOPE"
+        "source evidence unavailable"
       ],
       "names_present": [
         "processCommand"
@@ -88,8 +89,9 @@
     "expect": {
       "exit_code": 0,
       "success": true,
+      "completeness": "incomplete",
       "phrases_absent": [
-        "CONSTRAINED_INDEX_SCOPE"
+        "source evidence unavailable"
       ],
       "names_present": [
         "format"

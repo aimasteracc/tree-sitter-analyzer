@@ -1,5 +1,27 @@
 # AI Lessons
 
+## 2026-11 — 禁止某个记号出现，会误伤合法的原因字段
+
+### Context
+
+#2014 的符号搜索在排除模式后仍然能找到 `processCommand` 和 `format`。
+结果是 `success=true`、`completeness=incomplete`，`source_evidence.reason` 保持
+`CONSTRAINED_INDEX_SCOPE`。语料检查把这个记号放进 `phrases_absent`，于是整段 JSON
+里一出现它就算失败。这是检查写错了，不是搜索又坏了。
+
+### Lessons learned
+
+1. 短语缺失检查扫的是整段输出。一个合法的原因字段里带着这个词，检查就会红。
+2. 要断言的是搜索成功、找到名字、完整度是 incomplete，以及没有 `source evidence unavailable`。
+3. 产品测试已经允许这个 reason 留下。语料检查必须和那个行为一致。
+
+### Required guardrail
+
+`tests/unit/scripts/test_real_world_corpus.py` 的
+`test_symbol_search_checks_expect_incomplete_scope` 锁定
+`corpus/real_world/checks_commands.json` 里这两条检查的期望。
+顶层完整度由 `scripts/real_world_corpus/evaluate.py` 比较。
+
 ## 2026-11 — SDK 自己标的 isError 不是门面信封的 isError
 
 ### Context
