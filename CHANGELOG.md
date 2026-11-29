@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **The README demo caption no longer names a release version** (#1974).
+  See `docs/specs/demo-caption.md`.
+
 ## [3.1.3] - Unreleased (release date set at tag time)
 
 ### Added
