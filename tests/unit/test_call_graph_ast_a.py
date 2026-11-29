@@ -252,6 +252,9 @@ class TestWalkTree:
         assert call["receiver"] == "engine"
         # branch context is "unconditional" — the call is at the top level of ServeHTTP
         assert call.get("branch", {}).get("kind") == "unconditional"
+        # Issue #1969：接收者参数 c/engine 的类型来自方法声明，全名仍是源码写法。
+        assert call["receiver_type"] == "Engine"
+        assert call["full_name"] == "engine.handleHTTPRequest"
 
     def test_go_method_receiver_type_extracted(self):
         source = (

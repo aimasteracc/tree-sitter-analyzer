@@ -120,14 +120,15 @@ async def test_incomplete_when_a_caller_exists_beside_an_unresolved_edge(
 
 @pytest.mark.asyncio
 async def test_unknown_never_reports_absence(tool_with_edges) -> None:
-    """The case RFC-0028 §1 names: today's ``NOT_FOUND`` over an unresolved edge."""
+    """Issue #1969：符号已定义时，未解析入边不能用 NOT_FOUND 表示不存在。"""
     tool, conn = tool_with_edges
     _insert_call(conn, **_UNPLACED, resolution="unknown")
     conn.commit()
 
     result = await _call(tool)
 
-    assert (result["verdict"], result["caller_count"]) == ("NOT_FOUND", 0)
+    assert result["target_defined"] is True
+    assert (result["verdict"], result["caller_count"]) == ("REVIEW", 0)
     assert result["completeness"] == "unknown"
     # The epistemic status rides beside the existing verdict, which stays legal:
     # no ninth member is added to a closed cross-surface vocabulary.

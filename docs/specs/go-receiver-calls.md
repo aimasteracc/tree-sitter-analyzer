@@ -1,0 +1,14 @@
+# Go receiver calls and incomplete-resolution answers
+
+Status: intended behavior for #1969.
+
+A call on the receiver parameter of a Go method, such as `c.ExecuteC()`
+inside `func (c *Command) Execute`, resolves to the same-file method on
+that receiver type. The stored callee text stays `c.ExecuteC`. The type
+is `Command`. A variable whose type is not the enclosing receiver, such
+as `http.Get` on a local `http`, stays unresolved.
+
+When the symbol exists and caller resolution is incomplete, `--callers`
+uses `REVIEW`, not `NOT_FOUND`. `--codegraph-impact` does not report
+`risk: low` or "proceed with edit" when the only callers are name-only
+matches. That risk is `unknown` and the verdict is `REVIEW`.
