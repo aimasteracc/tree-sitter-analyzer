@@ -5,6 +5,8 @@
 ### Fixed
 
 - Go calls on a method's own receiver resolve to that method. A defined symbol with incomplete callers is `REVIEW`, not `NOT_FOUND`, and name-only impact is not low risk (#1969).
+- **The README demo caption no longer names a release version** (#1974).
+  See `docs/specs/demo-caption.md`.
 - **`miswire-audit` no longer prints an unregistered "N× cleaner" claim** (#1973).
   The terminal report and the `--card` keep the diagnostic counts and rates.
   See `docs/specs/miswire-audit-output.md`.
