@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `new Foo()` in JavaScript and TypeScript is a call edge to `Foo` (#1970).
+
 ## [3.1.3] - Unreleased (release date set at tag time)
 
 ### Added
