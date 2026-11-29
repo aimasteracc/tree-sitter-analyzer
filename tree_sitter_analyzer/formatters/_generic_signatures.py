@@ -46,9 +46,8 @@ def _signature_line(item: dict[str, Any]) -> str:
     name = str(item.get("name") or "?")
     params = item.get("parameters") or []
     count = len(params) if isinstance(params, list) else 0
-    line_range = (
-        item.get("line_range") if isinstance(item.get("line_range"), dict) else {}
-    )
+    raw_range = item.get("line_range")
+    line_range = raw_range if isinstance(raw_range, dict) else {}
     start = line_range.get("start", item.get("start_line", 0))
     end = line_range.get("end", item.get("end_line", start))
     return_type = _single_line(item.get("return_type") or "")
