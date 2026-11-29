@@ -103,14 +103,43 @@ def java_declaration_name(declaration) -> str:
     return "<unknown>"
 
 
+# value / path 才是 URL。produces、consumes 里的字符串不是路由。
+_SPRING_PATH_KEYS = frozenset({"value", "path"})
+
+
 def spring_string_values(node) -> list[str]:
-    """注解实参里的全部字符串，包含数组形式 ``{ "/vets" }``。"""
+    """映射注解上的路径。支持位置参数和 ``{ "/vets" }`` 这种数组。"""
+    args = node.child_by_field_name("arguments")
+    if args is None:
+        return []
+    positional: list[str] = []
+    named: list[str] = []
+    saw_named = False
+    for child in args.children:
+        if child.type in ("string_literal", "element_value_array_initializer"):
+            positional.extend(_spring_string_literals(child))
+            continue
+        if child.type != "element_value_pair":
+            continue
+        key = child.child_by_field_name("key")
+        if key is None or key.text.decode() not in _SPRING_PATH_KEYS:
+            continue
+        saw_named = True
+        named.extend(_spring_string_literals(child.child_by_field_name("value")))
+    if saw_named:
+        return named
+    return positional
+
+
+def _spring_string_literals(node) -> list[str]:
+    """取出节点自身及其子树里的 Java 字符串字面量。"""
+    if node is None:
+        return []
     values: list[str] = []
     for child in walk(node):
-        if child is node:
+        if child.type != "string_literal":
             continue
-        if child.type == "string_literal":
-            values.append(unquote_java_string(child.text.decode()))
+        values.append(unquote_java_string(child.text.decode()))
     return values
 
 

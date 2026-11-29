@@ -256,3 +256,22 @@ class TestSpringClassPrefix:
         root = _write_spring_repro(tmp_path)
         matches = RouteDetector(str(root)).lookup_handler("/owners/{ownerId}/pets/new")
         assert sorted(r.http_method for r in matches) == ["GET", "POST"]
+
+    def test_produces_string_is_not_a_url_pattern(self, tmp_path: Path):
+        # Issue #2001: 数组和 value 里的路径要保留，produces 不能变成路由。
+        _write(
+            tmp_path,
+            "VetController.java",
+            """\
+package p;
+import org.springframework.web.bind.annotation.GetMapping;
+
+public class VetController {
+    @GetMapping(value = { "/vets" }, produces = "application/json")
+    public String showResourcesVetList() { return "vets/vetList"; }
+}
+""",
+        )
+        routes = RouteDetector(str(tmp_path)).detect_all()
+        assert len(routes) == 1
+        assert routes[0].url_pattern == "/vets"
