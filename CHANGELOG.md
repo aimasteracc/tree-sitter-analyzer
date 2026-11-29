@@ -2,6 +2,47 @@
 
 ## [Unreleased]
 
+## [3.1.4] - Unreleased (release date set at tag time)
+
+### Fixed
+
+- **The NO1-006B receipt accepts a newer uv, and the clone lines require full history** (#1975).
+  The live uv must be at least the recorded release. `uv export` bytes are
+  rechecked only when the release matches. See `docs/specs/collector-uv-floor.md`.
+- **`--change-impact` ignores `.tsa/`, `.ast-cache/`, and `.tree-sitter-cache/`** (#1971).
+  Those directories are not user changes and are not mapped to a test by
+  basename. Creating `.tsa/config.json` adds them to `.git/info/exclude`.
+  See `docs/specs/change-impact-tool-dirs.md`.
+- `new Foo()` in JavaScript and TypeScript is a call edge to `Foo` (#1970).
+- Go calls on a method's own receiver resolve to that method. A defined symbol with incomplete callers is `REVIEW`, not `NOT_FOUND`, and name-only impact is not low risk (#1969).
+- **`--call-path` stops after the shortest layer and on a search budget** (#1967).
+  The default bidirectional search no longer keeps walking to depth 10 after a
+  path is already found. A search also stops at 20,000 visited endpoints, 5
+  seconds, or 256 edges on a file-unconstrained expansion, and reports
+  `truncated` with `truncation_reason` (`node_budget`, `time_budget`, or
+  `name_only_fanout`). A budget stop with no path is `path_status: TRUNCATED`,
+  not a definitive `NO_PATH`. See `docs/specs/call-path-search-budget.md`.
+- **`--table signatures` renders a directory for JavaScript, Kotlin, C#, Go, Rust, PHP, Ruby, and Bash** (#1968).
+  Those language formatters used to exit with "signatures format not supported".
+  They now emit the shared one-line-per-function directory. Python, TypeScript,
+  and Java keep their own signatures tables. See `docs/specs/table-signatures.md`.
+- **Four fresh-user answers now match the failure** (#1976). An unknown MCP
+  tool or a misspelled parameter sets `isError: true`. `--partial-read`
+  rejects `../` the same way `--table` does. `safe-to-edit` `risk_level`
+  follows the final verdict. `--table full` says `parse error` when the
+  file does not parse at all, and reads a non-UTF-8 file by its detected
+  encoding. A table that still has constructs is left unchanged.
+  A successful MCP payload that only mentions those error words stays
+  `isError: false`. See `docs/specs/fresh-user-nits.md`.
+- **READMEs no longer say `navigate` and `lineage` reject `function_name`** (#1972).
+  Both names are accepted and return a verdict envelope. See
+  `docs/specs/navigate-lineage-alias.md`.
+- **The README demo caption no longer names a release version** (#1974).
+  See `docs/specs/demo-caption.md`.
+- **`miswire-audit` no longer prints an unregistered "N× cleaner" claim** (#1973).
+  The terminal report and the `--card` keep the diagnostic counts and rates.
+  See `docs/specs/miswire-audit-output.md`.
+
 ## [3.1.3] - Unreleased (release date set at tag time)
 
 ### Added

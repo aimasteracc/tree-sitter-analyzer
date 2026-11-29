@@ -330,3 +330,40 @@ class TestNoStaleFacadeToolNames:
             "longer exist under the 8-facade schema — map each to facade+action, "
             "e.g. codegraph_status -> index action=status):\n" + "\n".join(hits)
         )
+
+
+def test_development_clone_requires_full_history() -> None:
+    """Issue #1975: 浅克隆没有 git show 需要的历史提交。"""
+    for name in ("README.md", "README_zh.md", "README_ja.md", "README.es-ES.md"):
+        text = (PROJECT_ROOT / name).read_text(encoding="utf-8")
+        clone = next(line for line in text.splitlines() if "git clone https://github.com/aimasteracc/tree-sitter-analyzer.git" in line)
+        assert "--depth" in clone
+
+
+# Issue #1972：门面在 navigate 和 lineage 执行前把 function_name 复制到 symbol。
+# README 不能再说这个别名会抛异常。
+_NAVIGATE_ALIAS_FALSE_CLAIM = {
+    "README.md": "passing `function_name` to them raises",
+    "README_zh.md": "会抛异常",
+    "README_ja.md": "例外になります",
+    "README.es-ES.md": "lanza una excepción",
+}
+
+
+@pytest.mark.parametrize("readme_name,phrase", list(_NAVIGATE_ALIAS_FALSE_CLAIM.items()))
+def test_readmes_do_not_say_navigate_rejects_function_name(
+    readme_name: str, phrase: str
+) -> None:
+    text = (PROJECT_ROOT / readme_name).read_text(encoding="utf-8")
+    assert phrase not in text
+
+
+def test_demo_caption_does_not_pin_a_release_version() -> None:
+    """Issue #1974：演示说明不能写死版本号，否则下一次发布就会过期。"""
+    caption = next(
+        line
+        for line in get_readme_lines(README_PATH)
+        if line.startswith("Narrated English demo:")
+    )
+    assert "v3." not in caption
+    assert "indexes its own repository" in caption

@@ -249,3 +249,45 @@ def test_frozen_rename_assesses_both_visible_identities(scope_mode: str) -> None
 
     assert changed == ["renamed.yml"]
     assert assessed == ["architectural-constraints.yml", "renamed.yml"]
+
+
+def test_diff_mode_ignores_tool_owned_directories(tmp_path):
+    """Issue #1971：.tsa、.ast-cache、.tree-sitter-cache 不是用户改动。"""
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q", "-b", "develop")
+    git("config", "user.email", "tsa@example.invalid")
+    git("config", "user.name", "TSA Test")
+    (tmp_path / "app.py").write_text("VALUE = 1\n", encoding="utf-8")
+    git("add", "app.py")
+    git("commit", "-q", "-m", "base")
+    (tmp_path / ".tsa").mkdir()
+    (tmp_path / ".tsa" / "config.json").write_text("{}\n", encoding="utf-8")
+    (tmp_path / ".ast-cache").mkdir()
+    (tmp_path / ".ast-cache" / "index.db").write_text("x", encoding="utf-8")
+    (tmp_path / ".tree-sitter-cache").mkdir()
+    (tmp_path / ".tree-sitter-cache" / "project-index.json").write_text(
+        "{}\n", encoding="utf-8"
+    )
+
+    files = _get_changed_files("diff", str(tmp_path), None)
+    stat = _get_diff_stat("diff", str(tmp_path), None)
+    assert files == []
+    assert ".tsa/config.json" not in stat
+    assert ".ast-cache/index.db" not in stat
+    assert ".tree-sitter-cache/project-index.json" not in stat
+
+
+def test_tool_owned_config_is_not_mapped_by_basename():
+    """Issue #1971：工具目录里的 config.json 不能因为文件名匹配到无关测试。"""
+    from tree_sitter_analyzer.mcp.tools.utils.change_impact_analysis import (
+        _find_test_files,
+    )
+
+    mapping = _find_test_files(
+        [".tsa/config.json"],
+        {"benchmarks/no1_010b/fixtures/config_loader/tests/test_config.py"},
+    )
+    assert mapping == {}

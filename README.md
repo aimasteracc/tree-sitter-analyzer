@@ -22,7 +22,7 @@ TSA indexes your codebase with tree-sitter and serves correct call graphs, symbo
 
 https://github.com/user-attachments/assets/0b1c0a85-2f70-47ab-b09e-acc68d253cac
 
-Narrated English demo: TSA v3.1.2 indexes its own repository, then shows callers, blast radius, and miswire-audit. 8 MCP tools. Download: [video](docs/assets/tsa-demo-30s-en.mp4) · [Subtitles](docs/assets/tsa-demo-30s-en.srt)
+Narrated English demo: TSA indexes its own repository, then shows callers, blast radius, and miswire-audit. 8 MCP tools. Download: [video](docs/assets/tsa-demo-30s-en.mp4) · [Subtitles](docs/assets/tsa-demo-30s-en.srt)
 
 ## Get Started
 
@@ -408,7 +408,7 @@ uv run python check_quality.py --new-code-only  # quality gate
 ## Development
 
 ```bash
-git clone https://github.com/aimasteracc/tree-sitter-analyzer.git
+git clone https://github.com/aimasteracc/tree-sitter-analyzer.git  # full history; do not pass --depth
 cd tree-sitter-analyzer
 uv sync --extra all --extra mcp
 uv run pytest -q                                # quick gate (bounded)
@@ -426,7 +426,7 @@ Scope statements that would otherwise read as marketing. They are collected here
 
 `nav action=navigate` inlines the body of every definition it matches and reports no truncation. A symbol name shared by classes in multiple files therefore returns the entire reference set in the same response. Use `search action=symbol` to disambiguate first, or `nav action=callers` / `action=callees`, which honor `limit` and set `truncated`.
 
-`symbol` and `function_name` are both accepted by `callers`, `callees`, and `impact`. `navigate` and `lineage` require `symbol`; passing `function_name` to them raises instead of returning a verdict envelope.
+`symbol` and `function_name` are both accepted by `callers`, `callees`, `impact`, `navigate`, and `lineage`. Either name returns a verdict envelope.
 
 ### Platform Scope Of Snapshot Evidence
 

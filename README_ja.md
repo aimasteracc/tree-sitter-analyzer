@@ -395,7 +395,7 @@ uv run python check_quality.py --new-code-only  # 品質ゲート
 ## 開発
 
 ```bash
-git clone https://github.com/aimasteracc/tree-sitter-analyzer.git
+git clone https://github.com/aimasteracc/tree-sitter-analyzer.git  # 完全な履歴が必要。--depth は付けない
 cd tree-sitter-analyzer
 uv sync --extra all --extra mcp
 uv run pytest -q
@@ -413,7 +413,7 @@ uv run pytest -q
 
 `nav action=navigate` は一致したすべての定義の本体を展開し、切り詰めを報告しません。複数のファイルのクラスが共有するシンボル名では、参照集合の全体が同じ応答で返ります。まず `search action=symbol` で絞り込むか、`limit` を尊重して `truncated` を設定する `nav action=callers` / `action=callees` を使ってください。
 
-`symbol` と `function_name` は `callers`、`callees`、`impact` のいずれでも受け付けられます。`navigate` と `lineage` は `symbol` を要求し、`function_name` を渡すと verdict エンベロープではなく例外になります。
+`symbol` と `function_name` は `callers`、`callees`、`impact`、`navigate`、`lineage` のいずれでも受け付けられます。どちらの名前でも verdict エンベロープが返ります。
 
 ### スナップショット証拠のプラットフォーム範囲
 

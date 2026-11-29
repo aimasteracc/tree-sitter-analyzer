@@ -206,6 +206,13 @@ class TestWalkTree:
         assert len(defs) == 1
         assert len(calls) == 2
 
+    def test_js_new_expression_is_a_call_edge(self):
+        """Issue #1970：构造表达式记成对类名的调用。"""
+        source = "function open() { return new JSONFile('db.json'); }\n"
+        root, src = _parse_source(source, "javascript")
+        _defs, calls = _walk_tree(root, src, "javascript")
+        assert [call["name"] for call in calls] == ["JSONFile"]
+
     def test_java_method_defs(self):
         source = (
             "public class Main {\n"
@@ -252,6 +259,63 @@ class TestWalkTree:
         assert call["receiver"] == "engine"
         # branch context is "unconditional" — the call is at the top level of ServeHTTP
         assert call.get("branch", {}).get("kind") == "unconditional"
+        # Issue #1969：接收者参数 c/engine 的类型来自方法声明，全名仍是源码写法。
+        assert call["receiver_type"] == "Engine"
+        assert call["full_name"] == "engine.handleHTTPRequest"
+
+    def test_go_shadowed_receiver_call_is_not_typed_as_the_method_receiver(self):
+        # #1969 Codex P2：块里的 ``c := &Other{}`` 不能再带上 Command。
+        source = (
+            "package main\n\n"
+            "type Command struct{}\n"
+            "type Other struct{}\n\n"
+            "func (c *Command) Execute() {\n"
+            "\tc.ExecuteC()\n"
+            "\t{\n"
+            "\t\tc := &Other{}\n"
+            "\t\tc.Run()\n"
+            "\t}\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        run = next(call for call in calls if call["name"] == "Run")
+        assert run.get("receiver_type") is None
+
+    def test_go_receiver_call_before_shadow_keeps_the_method_type(self):
+        # #1969：阴影之前的 ``c.ExecuteC()`` 仍然是 Command。
+        source = (
+            "package main\n\n"
+            "type Command struct{}\n"
+            "type Other struct{}\n\n"
+            "func (c *Command) Execute() {\n"
+            "\tc.ExecuteC()\n"
+            "\t{\n"
+            "\t\tc := &Other{}\n"
+            "\t\tc.Run()\n"
+            "\t}\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        execute_c = next(call for call in calls if call["name"] == "ExecuteC")
+        assert execute_c["receiver_type"] == "Command"
+
+    def test_go_function_literal_parameter_does_not_keep_the_outer_receiver_type(self):
+        # #1969 Codex P2：函数字面量的同名参数不是外层接收者。
+        source = (
+            "package main\n\n"
+            "type Command struct{}\n"
+            "type Other struct{}\n\n"
+            "func (c *Command) Execute() {\n"
+            "\tf := func(c *Other) { c.Run() }\n"
+            "\t_ = f\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        run = next(call for call in calls if call["name"] == "Run")
+        assert run.get("receiver_type") is None
 
     def test_go_method_receiver_type_extracted(self):
         source = (

@@ -542,9 +542,6 @@ def render_terminal(r: AuditResult) -> str:
         f"  ✅ Tree-sitter Analyzer mis-wires {r.tsa_miswires:,} "
         f"({_fmt_pct(r.tsa_miswires, r.total_call_edges)})"
     )
-    if r.naive_miswires and r.tsa_miswires < r.naive_miswires:
-        lines.append("")
-        lines.append(f"     → TSA is {r.multiplier:.0f}× cleaner on YOUR code.")
     lines.append("")
     lines.append(
         "  (worst case for a name-only index — the design most indexes use. The "
@@ -578,7 +575,6 @@ def render_terminal(r: AuditResult) -> str:
 
 def render_card(r: AuditResult) -> str:
     """A copy-paste markdown social card."""
-    mult = f"{r.multiplier:.0f}×" if r.naive_miswires else "—"
     out = [
         "### 🧬 TSA Mis-Wire Audit",
         "",
@@ -592,8 +588,7 @@ def render_card(r: AuditResult) -> str:
         f"| **Tree-sitter Analyzer** | **{r.tsa_miswires:,}** | "
         f"{_fmt_pct(r.tsa_miswires, r.total_call_edges)} |",
         "",
-        f"**{mult} cleaner** — run it on your repo: "
-        "`uvx --from tree-sitter-analyzer miswire-audit .`",
+        "Run it on your repo: `uvx --from tree-sitter-analyzer miswire-audit .`",
         "",
         "_Name-only is the design most code indexes (incl. CodeGraph) use. The "
         "version-stamped head-to-head vs CodeGraph lives in GAUNTLET.md._",

@@ -30,6 +30,8 @@ from tree_sitter_analyzer.mcp.server_utils.tool_registration import (  # noqa: E
     _SET_PROJECT_PATH_TOOL,
     InputValidationError,
     ToolInputValidator,
+    _client_call_error,
+    _mark_client_errors,
     call_tool_registration,
 )
 from tree_sitter_analyzer.resident import loader  # noqa: E402
@@ -258,6 +260,76 @@ async def test_real_server_answers_valid_arguments_as_before(
     # Valid per schema: the tool ran and answered with its own error envelope.
     assert result.root.isError is False
     assert "does not exist" in result.root.content[0].text
+
+
+@pytest.mark.asyncio
+async def test_unknown_tool_and_misspelled_parameter_set_is_error(
+    tmp_path: Path,
+) -> None:
+    # #1976：未知工具、未知动作、拼错的参数必须让 MCP 客户端看到失败。
+    instance = TreeSitterAnalyzerMCPServer(str(tmp_path))
+    server = instance.create_server()
+    handler = server.request_handlers[types.CallToolRequest]
+    unknown_tool = await handler(_call_request("no_such_tool", {}))
+    assert unknown_tool.root.isError is True
+    unknown_action = await handler(
+        _call_request("nav", {"action": "not-an-action"})
+    )
+    assert unknown_action.root.isError is True
+    misspelled = await handler(
+        _call_request("nav", {"action": "callers", "functon_name": "target"})
+    )
+    assert misspelled.root.isError is True
+
+
+@pytest.mark.asyncio
+async def test_file_text_that_mentions_a_client_error_stays_is_error_false(
+    tmp_path: Path,
+) -> None:
+    # #1976 Codex P2：成功读到的文件正文里出现这些词，不是客户端调用错误。
+    source = tmp_path / "note.py"
+    source.write_text(
+        "# Unknown tool: demo\n# A token is required for authentication\nx = 1\n",
+        encoding="utf-8",
+    )
+    instance = TreeSitterAnalyzerMCPServer(str(tmp_path))
+    server = instance.create_server()
+    result = await server.request_handlers[types.CallToolRequest](
+        _call_request(
+            "structure",
+            {
+                "action": "read",
+                "file_path": str(source),
+                "start_line": 1,
+                "end_line": 3,
+            },
+        )
+    )
+    assert result.root.isError is False
+    assert "Unknown tool:" in result.root.content[0].text
+
+
+def test_client_call_error_reads_only_a_failed_envelope() -> None:
+    # #1976：成功正文、非 JSON、以及业务失败都不是客户端调用错误。
+    assert _client_call_error("not json") is False
+    assert (
+        _client_call_error('{"success": true, "error": "Unknown tool: x"}') is False
+    )
+    assert _client_call_error('{"success": false, "error": 3}') is False
+    assert _client_call_error('{"success": false, "error": "file missing"}') is False
+
+
+def test_mark_client_errors_skips_a_server_without_the_call_handler() -> None:
+    # #1976：没有 tools/call 处理器时不改服务器。
+    class Bare:
+        request_handlers: dict[str, object] | None = None
+
+    server = Bare()
+    _mark_client_errors(server)
+    assert server.request_handlers is None
+    server.request_handlers = {}
+    _mark_client_errors(server)
+    assert server.request_handlers == {}
 
 
 def test_loader_key_is_computed_once_per_root(

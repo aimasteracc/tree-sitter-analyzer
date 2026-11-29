@@ -419,3 +419,45 @@ class TestChangeImpactConstraintIntegration:
             f"the diff touches a file with an error-severity constraint "
             f"violation. Got: {result.get('verdict')!r}"
         )
+
+
+def test_escalated_verdict_and_risk_level_name_the_same_severity(monkeypatch, tmp_path):
+    # #1976：裁决升到 UNSAFE 时，risk_level 不能停在 caution。
+    from types import SimpleNamespace
+
+    from tree_sitter_analyzer.mcp.tools.utils import safe_to_edit_helpers as helpers
+
+    target = tmp_path / "sample.py"
+    target.write_text("def sample():\n    return 1\n", encoding="utf-8")
+    health = SimpleNamespace(grade="B", total=80, dimensions={})
+    facts = helpers.SafeToEditFacts(
+        dependents=[],
+        dependencies=[],
+        health=health,
+        test_files=[],
+        has_tests=True,
+        risk="caution",
+        risk_factors=[],
+        pre_edit_checklist=[],
+    )
+    context = helpers.SafeToEditContext(
+        file_path="sample.py",
+        edit_type="refactor",
+        resolved_path=str(target),
+        project_root=str(tmp_path),
+        graph=SimpleNamespace(dependents_answer=None),
+        scorer=SimpleNamespace(),
+    )
+    monkeypatch.setattr(
+        helpers, "_constraint_and_fixture_inputs", lambda _context: ([], None, False)
+    )
+    monkeypatch.setattr(helpers, "verdict_from_violations", lambda _rows: "UNSAFE")
+    monkeypatch.setattr(helpers, "fixture_to_verdict", lambda _fact: None)
+    monkeypatch.setattr(
+        helpers,
+        "is_fixture",
+        lambda *_args, **_kwargs: SimpleNamespace(is_fixture=False, confidence=0.0),
+    )
+    result = helpers._format_safe_to_edit_result(context, facts)
+    assert result["verdict"] == "UNSAFE"
+    assert result["risk_level"] == "dangerous"
