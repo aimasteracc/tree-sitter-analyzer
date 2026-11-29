@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`--callers` does not answer `NOT_FOUND` for a defined symbol that only has unresolved or name-only sites** (#2015).
+  The symbol was found; resolution is incomplete, so the verdict is `REVIEW`.
+  See `docs/specs/unresolved-callers-verdict.md`.
+
 ## [3.1.4] - Unreleased (release date set at tag time)
 
 ### Fixed
