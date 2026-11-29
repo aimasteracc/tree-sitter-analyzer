@@ -330,12 +330,9 @@ def extract_assigned_member_function(
             proto = owner.child_by_field_name("property")
             if proto is not None and get_node_text(proto) == "prototype":
                 return None
-        parameters: list[str] = []
-        for child in right.children:
-            if child.type == "formal_parameters":
-                parameters = extract_parameters(child)
-            elif child.type == "identifier" and right.type == "arrow_function":
-                parameters = [get_node_text(child)]
+        parameters = _assigned_function_parameters(
+            right, extract_parameters, get_node_text
+        )
         return Function(
             name=get_node_text(prop),
             start_line=node.start_point[0] + 1,
@@ -344,7 +341,7 @@ def extract_assigned_member_function(
             language="javascript",
             parameters=parameters,
             return_type="unknown",
-            is_async="async" in get_node_text(node),
+            is_async=any(child.type == "async" for child in right.children),
             is_generator=False,
             is_arrow=right.type == "arrow_function",
             is_method=True,
@@ -357,6 +354,26 @@ def extract_assigned_member_function(
     except Exception as e:
         log_debug(f"Failed to extract assigned member function: {e}")
         return None
+
+
+def _assigned_function_parameters(
+    right: tree_sitter.Node,
+    extract_parameters: ParameterExtractor,
+    get_node_text: TextExtractor,
+) -> list[str]:
+    """只读参数字段。箭头函数体里的标识符不是参数。"""
+    if right.type == "arrow_function":
+        single = right.child_by_field_name("parameter")
+        if single is not None and single.type == "identifier":
+            return [get_node_text(single)]
+        formal = right.child_by_field_name("parameters")
+        if formal is not None and formal.type == "formal_parameters":
+            return extract_parameters(formal)
+        return []
+    formal = right.child_by_field_name("parameters")
+    if formal is not None and formal.type == "formal_parameters":
+        return extract_parameters(formal)
+    return []
 
 
 def _raw_text_for_lines(

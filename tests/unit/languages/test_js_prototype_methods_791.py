@@ -139,3 +139,40 @@ def test_assigned_arrow_uses_the_property(js_parser: Parser):
 def test_prototype_assignment_is_not_duplicated_by_member_pass(js_parser: Parser):
     names = [item.name for item in _assigned(js_parser)]
     assert names.count("speak") == 1
+
+
+def _one(js_parser: Parser, source: str):
+    tree = js_parser.parse(bytes(source, "utf-8"))
+    ext = JavaScriptElementExtractor()
+    ext.current_file = "app.js"
+    ext._file_encoding = "utf-8"
+    found = ext.extract_functions(tree, source)
+    assert len(found) == 1
+    return found[0]
+
+
+def test_arrow_body_identifier_is_not_a_parameter(js_parser: Parser):
+    """Codex #2022：`() => value` 的函数体不是参数。"""
+    item = _one(js_parser, "obj.run = () => value;\n")
+    assert item.parameters == []
+
+
+def test_arrow_formal_list_keeps_both_names(js_parser: Parser):
+    item = _one(js_parser, "obj.run = (x, y) => result;\n")
+    assert item.parameters == ["x", "y"]
+
+
+def test_single_identifier_arrow_keeps_its_parameter(js_parser: Parser):
+    item = _one(js_parser, "obj.run = x => x;\n")
+    assert item.parameters == ["x"]
+
+
+def test_name_containing_async_is_still_synchronous(js_parser: Parser):
+    """Codex #2022：属性名或函数体里的 async 不是 async 关键字。"""
+    item = _one(js_parser, 'obj.asyncHandler = function() { return "async"; };\n')
+    assert item.is_async is False
+
+
+def test_async_keyword_marks_the_assigned_function(js_parser: Parser):
+    item = _one(js_parser, "obj.go = async function() {};\n")
+    assert item.is_async is True
