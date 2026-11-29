@@ -7,6 +7,9 @@
 - **`--safe-to-edit` and `--file-health` analyze a file that still has a successful construct** (#2012).
   A partial `ERROR` node is not a whole-file syntax error. The same rule
   `--table full` already uses now gates those tools. See `docs/specs/partial-syntax-gate.md`.
+- **`--callers` does not answer `NOT_FOUND` for a defined symbol that only has unresolved or name-only sites** (#2015).
+  The symbol was found; resolution is incomplete, so the verdict is `REVIEW`.
+  See `docs/specs/unresolved-callers-verdict.md`.
 - **`--symbol-search` searches the indexed subset after an exclude pattern** (#2014).
   The answer is no longer the `CONSTRAINED_INDEX_SCOPE` error for a symbol
   that was indexed. `completeness` is `incomplete`.
