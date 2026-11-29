@@ -11,6 +11,9 @@
   `truncated` with `truncation_reason` (`node_budget`, `time_budget`, or
   `name_only_fanout`). A budget stop with no path is `path_status: TRUNCATED`,
   not a definitive `NO_PATH`. See `docs/specs/call-path-search-budget.md`.
+- **`miswire-audit` no longer prints an unregistered "N× cleaner" claim** (#1973).
+  The terminal report and the `--card` keep the diagnostic counts and rates.
+  See `docs/specs/miswire-audit-output.md`.
 
 ## [3.1.3] - Unreleased (release date set at tag time)
 
