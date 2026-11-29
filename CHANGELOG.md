@@ -8,7 +8,9 @@
   tool or a misspelled parameter sets `isError: true`. `--partial-read`
   rejects `../` the same way `--table` does. `safe-to-edit` `risk_level`
   follows the final verdict. `--table full` says `parse error` when the
-  file does not parse. See `docs/specs/fresh-user-nits.md`.
+  file does not parse, and reads a non-UTF-8 file by its detected encoding.
+  A successful MCP payload that only mentions those error words stays
+  `isError: false`. See `docs/specs/fresh-user-nits.md`.
 - **`miswire-audit` no longer prints an unregistered "N× cleaner" claim** (#1973).
   The terminal report and the `--card` keep the diagnostic counts and rates.
   See `docs/specs/miswire-audit-output.md`.

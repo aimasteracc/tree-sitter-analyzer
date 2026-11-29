@@ -6,12 +6,12 @@ Handles table format output generation.
 """
 
 import sys
-from pathlib import Path
 from typing import Any
 
 from ...constants import (
     get_element_type,
 )
+from ...encoding_utils import read_file_safe
 from ...output_manager import output_error
 from .base_command import BaseCommand
 from .table_command_helpers import (
@@ -169,7 +169,8 @@ class TableCommand(BaseCommand):
         source = getattr(analysis_result, "source_code", "") or ""
         if not isinstance(source, str) or not source:
             try:
-                source = Path(self.args.file_path).read_text(encoding="utf-8")
+                # #1976：分析结果不带源码时按文件编码读，不能假定 UTF-8。
+                source, _encoding = read_file_safe(self.args.file_path)
             except OSError:
                 source = ""
         notice = parse_error_notice(source, language)
