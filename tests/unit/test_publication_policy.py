@@ -191,3 +191,57 @@ def test_stable_failure_after_complete_parent_revokes_certification(root, route)
         (["alpha_edited", "beta"], 0),
         False,
     )
+
+
+def test_publishable_sync_rejects_backfill_errors_with_stable_recursion():
+    # #1991：回填错误仍失败闭合，即使同时有稳定的 RecursionError。
+    from tree_sitter_analyzer.cache.publication_policy import (
+        FAILURE_KIND,
+        STABLE,
+        publishable_sync,
+    )
+
+    result = SimpleNamespace(
+        backfill_errors=1,
+        manifest_certification_failed=False,
+        errors=1,
+        details=[
+            {
+                "file": "deep.py",
+                "status": "error",
+                FAILURE_KIND: STABLE,
+                "error_type": "RecursionError",
+            }
+        ],
+        truncated_by_max_files=False,
+        changed_during_run=0,
+        scope_complete=False,
+    )
+    assert publishable_sync(result, permanent_cleanup=False) is False
+
+
+def test_publishable_sync_rejects_certification_failure_with_stable_recursion():
+    # #1991：真正的清单认证失败仍失败闭合，即使同时有稳定的 RecursionError。
+    from tree_sitter_analyzer.cache.publication_policy import (
+        FAILURE_KIND,
+        STABLE,
+        publishable_sync,
+    )
+
+    result = SimpleNamespace(
+        backfill_errors=0,
+        manifest_certification_failed=True,
+        errors=1,
+        details=[
+            {
+                "file": "deep.py",
+                "status": "error",
+                FAILURE_KIND: STABLE,
+                "error_type": "RecursionError",
+            }
+        ],
+        truncated_by_max_files=False,
+        changed_during_run=0,
+        scope_complete=False,
+    )
+    assert publishable_sync(result, permanent_cleanup=False) is False

@@ -480,9 +480,16 @@ def _update_authoritative_manifest(
             )
             stats["manifest_warning"] = "INDEX_MANIFEST_CERTIFICATION_FAILED"
             # #1992：异常类型和消息是失败的检查，计数本身说明不了原因。
-            stats["certification_error"] = (
-                f"{type(exc).__name__}: {exc}".replace("\n", " ")[:300]
-            )
+            stats["certification_error"] = f"{type(exc).__name__}: {exc}".replace(
+                "\n", " "
+            )[:300]
+            from .publication_policy import certification_failure_detail
+
+            stats["certification_error_details"] = [
+                certification_failure_detail(
+                    str(exc).replace("\n", " "), type(exc).__name__
+                )
+            ]
             stats["manifest_certification_failed"] = True
             stats["certification_errors"] = stats.get("certification_errors", 0) + 1
             stats["scope_complete"] = False

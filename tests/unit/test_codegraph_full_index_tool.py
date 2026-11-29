@@ -590,9 +590,14 @@ class TestExecute:
         assert result["verdict"] == "ERROR"
         assert result["error_code"] == "INDEX_MAX_FILES_EXCEEDED"
         assert result["phases"] == {}
-        assert "discovered 2 files, which exceeds --full-index-max-files 1" in result["error"]
-        assert "--full-index-max-files" in result["next_step"]
-        assert "cap is 1" in result["next_step"]
+        assert result["error"] == (
+            "discovered 2 files, which exceeds --full-index-max-files 1"
+        )
+        assert result["next_step"] == (
+            "Nothing was indexed and the active index was not changed. "
+            "Re-run index action=full with --full-index-max-files "
+            "set to at least 2. Discovered 2 files; the cap is 1."
+        )
         assert result["candidate_snapshot"]["discovered"] == 2
         assert result["candidate_snapshot"]["selected"] == 1
         assert result["candidate_snapshot"]["limited_by_max_files"] == 1
@@ -603,13 +608,23 @@ class TestExecute:
         (tmp_path / "a.py").write_text("a = 1\n")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
         first = await full_tool.execute(
-            {"mode": "full", "max_files": 2, "resolve_synapse": False, "output_format": "json"}
+            {
+                "mode": "full",
+                "max_files": 2,
+                "resolve_synapse": False,
+                "output_format": "json",
+            }
         )
         assert first["success"] is True
         assert _cache_total_files(tmp_path) == 1
         (tmp_path / "b.py").write_text("b = 2\n")
         second = await full_tool.execute(
-            {"mode": "full", "max_files": 1, "resolve_synapse": False, "output_format": "json"}
+            {
+                "mode": "full",
+                "max_files": 1,
+                "resolve_synapse": False,
+                "output_format": "json",
+            }
         )
         assert second["success"] is False
         assert second["error_code"] == "INDEX_MAX_FILES_EXCEEDED"
