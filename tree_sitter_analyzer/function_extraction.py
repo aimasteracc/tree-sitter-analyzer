@@ -1393,11 +1393,27 @@ def _go_param_type(func_node: Any, name: str) -> str | None:
     return None
 
 
+def _go_locally_rebound(func_node: Any, name: str, call_byte: int) -> bool:
+    """参数列表之后的局部声明挡住了这个名字。"""
+    limit = 0
+    for field_name in ("receiver", "parameters"):
+        header = func_node.child_by_field_name(field_name)
+        if header is not None:
+            limit = max(limit, int(header.end_byte))
+    for start, end in _go_name_shadows(func_node).get(name, ()):
+        if start <= limit:
+            continue
+        if start <= call_byte <= end:
+            return True
+    return False
+
+
 def _go_nearest_param_type(node: Any, name: str) -> str | None:
     """从调用点向外，取最近一个声明了这个名字的参数类型。
 
-    方法接收者已经由 ``local_types`` 处理，阴影之后不能再从这里捡回来。
+    方法接收者已经由 ``local_types`` 处理。局部声明挡住名字后，不再沿用参数类型。
     """
+    call_byte = int(node.start_byte)
     current = getattr(node, "parent", None)
     while current is not None:
         if current.type in {
@@ -1405,6 +1421,8 @@ def _go_nearest_param_type(node: Any, name: str) -> str | None:
             "function_declaration",
             "method_declaration",
         }:
+            if _go_locally_rebound(current, name, call_byte):
+                return None
             if (
                 current.type == "method_declaration"
                 and find_receiver_name_go(current) == name

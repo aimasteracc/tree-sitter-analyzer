@@ -96,12 +96,12 @@ def _go_directory(file_path: str) -> str:
     return normalized.rsplit("/", 1)[0]
 
 
-def _go_result_index(ctx: Any) -> dict[str, dict[str, list[list[str]]]]:
-    """文件 → 函数名 → 各次声明的返回类型列表。一个上下文只读一次。"""
-    cached = getattr(ctx, "_go_result_index", None)
-    if isinstance(cached, dict):
-        return cached
-    built: dict[str, dict[str, list[list[str]]]] = {}
+def _load_go_facts(ctx: Any) -> None:
+    """一次读出 Go 文件的包名，以及无接收者函数的返回类型。"""
+    if getattr(ctx, "_go_facts_loaded", False):
+        return
+    packages: dict[str, str] = {}
+    results: dict[str, dict[str, list[list[str]]]] = {}
     cache = getattr(ctx, "cache", None)
     conn = None
     if cache is not None:
@@ -125,33 +125,58 @@ def _go_result_index(ctx: Any) -> dict[str, dict[str, list[list[str]]]]:
                 payload = json.loads(row["symbols_json"] or "{}")
             except (TypeError, ValueError):
                 continue
+            package = payload.get("go_package")
+            if isinstance(package, str) and package:
+                packages[file_path] = package
             for symbol in payload.get("symbols") or []:
-                results = symbol.get("go_results")
+                # 方法与函数可以同名。裸调用只对应没有接收者的函数。
+                if symbol.get("kind") != "function" or symbol.get("class"):
+                    continue
                 name = symbol.get("name")
+                values = symbol.get("go_results")
                 if (
                     isinstance(name, str)
                     and name
-                    and isinstance(results, list)
-                    and results
-                    and all(isinstance(item, str) for item in results)
+                    and isinstance(values, list)
+                    and values
+                    and all(isinstance(item, str) for item in values)
                 ):
-                    built.setdefault(file_path, {}).setdefault(name, []).append(results)
-    ctx._go_result_index = built
-    return built
+                    results.setdefault(file_path, {}).setdefault(name, []).append(values)
+    ctx._go_packages = packages
+    ctx._go_result_index = results
+    ctx._go_facts_loaded = True
+
+
+def _go_result_index(ctx: Any) -> dict[str, dict[str, list[list[str]]]]:
+    """文件 → 函数名 → 各次声明的返回类型列表。一个上下文只读一次。"""
+    _load_go_facts(ctx)
+    cached = getattr(ctx, "_go_result_index", None)
+    return cached if isinstance(cached, dict) else {}
+
+
+def _same_go_package(ctx: Any, left: str, right: str) -> bool:
+    """同一文件，或同目录且 package 子句相同。foo 与 foo_test 不算同一个包。"""
+    if left == right:
+        return True
+    if _go_directory(left) != _go_directory(right):
+        return False
+    _load_go_facts(ctx)
+    packages = getattr(ctx, "_go_packages", {}) or {}
+    left_package = packages.get(left)
+    return bool(left_package) and left_package == packages.get(right)
 
 
 def _go_package_result(
     ctx: Any, caller_file: str, factory: str, index: int
 ) -> str | None:
-    """同目录里这个函数的第 index 个返回类型。说法不一致就不猜。"""
-    directory = _go_directory(caller_file)
+    """同包里这个函数的第 index 个返回类型。说法不一致就不猜。"""
     found: list[str] = []
     for file_path, functions in _go_result_index(ctx).items():
-        if _go_directory(file_path) != directory:
+        if not _same_go_package(ctx, caller_file, file_path):
             continue
-        for results in functions.get(factory, ()):
-            if index < len(results):
-                found.append(results[index])
+        for values in functions.get(factory, ()):
+            if index < len(values):
+                found.append(values[index])
     unique = set(found)
     if len(unique) == 1:
         return found[0]
@@ -159,16 +184,15 @@ def _go_package_result(
 
 
 def _go_package_method(ctx: Any, caller_file: str, receiver_type: str, method: str) -> Any:
-    """同目录里，这个类型上唯一的同名方法。"""
+    """同包里，这个类型上唯一的同名方法。"""
     from ..synapse_resolver import ResolvedCallee
 
-    directory = _go_directory(caller_file)
     languages = getattr(ctx, "file_languages", {}) or {}
     found: list[tuple[str, int]] = []
     for file_path, classes in ctx.file_class_methods.items():
         if languages.get(file_path) != "go":
             continue
-        if _go_directory(file_path) != directory:
+        if not _same_go_package(ctx, caller_file, file_path):
             continue
         target = classes.get(receiver_type, {}).get(method)
         if target is not None:

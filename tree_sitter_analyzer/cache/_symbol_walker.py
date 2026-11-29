@@ -1157,6 +1157,24 @@ def _walk_for_symbols(
     )
 
 
+def _go_package_name(root: Any) -> str | None:
+    """Go 文件 package 子句里的名字。"""
+    for child in getattr(root, "children", []) or []:
+        if getattr(child, "type", None) != "package_clause":
+            continue
+        for grandchild in child.children:
+            if grandchild.type == "package_identifier":
+                name = _node_text(grandchild, "").strip()
+                if name:
+                    return name
+                text = getattr(grandchild, "text", None)
+                if isinstance(text, bytes):
+                    return text.decode("utf-8", errors="replace")
+                if isinstance(text, str) and text:
+                    return text
+    return None
+
+
 def _extract_symbols(tree: Any, source_code: str, language: str) -> dict[str, Any]:
     language = _taxonomy.normalize_language(language)
     symbols: list[dict[str, Any]] = []
@@ -1195,13 +1213,19 @@ def _extract_symbols(tree: Any, source_code: str, language: str) -> dict[str, An
                     }
                 )
     _annotate_canonical_complexity(symbols, tree, source_code, language)
-    return {
+    payload = {
         "symbols": symbols,
         "node_count": _count_nodes(root),
         "truncated_depth": truncated_flag[0],
         "import_projection_complete": walker.import_projection_complete,
         "syntax_error": bool(getattr(root, "has_error", False)),
     }
+    if language == "go":
+        # #2029：同目录的 foo 与 foo_test 不是同一个包。
+        package = _go_package_name(root)
+        if package:
+            payload["go_package"] = package
+    return payload
 
 
 def _extract_imports(symbols: dict[str, Any]) -> list[dict[str, Any]]:
