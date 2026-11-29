@@ -870,7 +870,8 @@ class CachedCallGraph(CallGraph):
             return
         # 索引构图覆盖已索引文件，不按无索引的文件预算截断（#1994）。
         # 没有函数的源文件也在 ast_index 里，不能只数 _functions。
-        if not self._built:
+        # _build_from_cache 会改 _built；方法开头的判断不能代表这里。
+        if not bool(getattr(self, "_built", False)):
             return
         indexed = _indexed_rel_paths(self._cache)
         if indexed is None:
