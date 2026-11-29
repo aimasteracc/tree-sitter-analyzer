@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **Java, C#, and PHP `new Foo()` is a call edge** (#2013).
+  The callee is the simple type name. Type arguments are not part of the
+  name. See `docs/specs/ctor-call-edges.md`.
 - **`--callers` does not answer `NOT_FOUND` for a defined symbol that only has unresolved or name-only sites** (#2015).
   The symbol was found; resolution is incomplete, so the verdict is `REVIEW`.
   See `docs/specs/unresolved-callers-verdict.md`.

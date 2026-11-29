@@ -387,6 +387,9 @@ class CallGraph(PossibleEdgesMixin):
         rel_to_abs: dict[str, str],
     ) -> list[FunctionRef]:
         name = call["name"]
+        if call.get("construction"):
+            # #2013：new Foo() 不是对自由函数 Foo 的调用。
+            return []
         if self._callee_resolver is None:
             self._callee_resolver = CalleeResolver(
                 functions_by_name=self._func_by_name,
