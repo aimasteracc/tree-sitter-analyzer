@@ -300,6 +300,65 @@ def extract_prototype_method(
         return None
 
 
+def extract_assigned_member_function(
+    node: tree_sitter.Node,
+    extract_parameters: ParameterExtractor,
+    extract_jsdoc: JsdocExtractor,
+    calculate_complexity: ComplexityCalculator,
+    get_node_text: TextExtractor,
+    framework_type: str,
+) -> Function | None:
+    """提取 ``obj.method = function (...) {}`` 与箭头赋值。
+
+    ``X.prototype.m`` 仍由原型提取负责，这里返回 None，避免记两次。
+    公开名字用属性名，匿名函数也保留。
+    """
+    try:
+        if node.type != "assignment_expression":
+            return None
+        left = node.child_by_field_name("left")
+        right = node.child_by_field_name("right")
+        if not left or not right or left.type != "member_expression":
+            return None
+        if right.type not in ("function_expression", "arrow_function"):
+            return None
+        owner = left.child_by_field_name("object")
+        prop = left.child_by_field_name("property")
+        if not owner or not prop or prop.type != "property_identifier":
+            return None
+        if owner.type == "member_expression":
+            proto = owner.child_by_field_name("property")
+            if proto is not None and get_node_text(proto) == "prototype":
+                return None
+        parameters: list[str] = []
+        for child in right.children:
+            if child.type == "formal_parameters":
+                parameters = extract_parameters(child)
+            elif child.type == "identifier" and right.type == "arrow_function":
+                parameters = [get_node_text(child)]
+        return Function(
+            name=get_node_text(prop),
+            start_line=node.start_point[0] + 1,
+            end_line=node.end_point[0] + 1,
+            raw_text=get_node_text(node),
+            language="javascript",
+            parameters=parameters,
+            return_type="unknown",
+            is_async="async" in get_node_text(node),
+            is_generator=False,
+            is_arrow=right.type == "arrow_function",
+            is_method=True,
+            is_constructor=False,
+            parent_class=None,
+            docstring=extract_jsdoc(node.start_point[0] + 1),
+            complexity_score=calculate_complexity(right),
+            framework_type=framework_type,
+        )
+    except Exception as e:
+        log_debug(f"Failed to extract assigned member function: {e}")
+        return None
+
+
 def _raw_text_for_lines(
     content_lines: list[str],
     start_line: int,

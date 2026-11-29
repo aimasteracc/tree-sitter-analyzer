@@ -103,3 +103,39 @@ def test_no_duplicate_names(extracted):
     """No function name should appear more than once."""
     names = [f.name for f in extracted["functions"]]
     assert len(names) == len(set(names))
+
+
+def _assigned(js_parser: Parser):
+    source = (
+        "app.handle = function handle(req, res, next) { next(); };\n"
+        "res.send = function(body) { return body; };\n"
+        "app.init = () => {};\n"
+        "Animal.prototype.speak = function speak() { return 1; };\n"
+    )
+    tree = js_parser.parse(bytes(source, "utf-8"))
+    ext = JavaScriptElementExtractor()
+    ext.current_file = "app.js"
+    ext._file_encoding = "utf-8"
+    return ext.extract_functions(tree, source)
+
+
+def test_assigned_named_function_uses_the_property(js_parser: Parser):
+    """Issue #2011：app.handle = function handle 进入签名表。"""
+    names = [item.name for item in _assigned(js_parser)]
+    assert names.count("handle") == 1
+
+
+def test_assigned_anonymous_function_uses_the_property(js_parser: Parser):
+    """Issue #2011：res.send = function(body) 不能因为匿名而消失。"""
+    names = [item.name for item in _assigned(js_parser)]
+    assert names.count("send") == 1
+
+
+def test_assigned_arrow_uses_the_property(js_parser: Parser):
+    names = [item.name for item in _assigned(js_parser)]
+    assert names.count("init") == 1
+
+
+def test_prototype_assignment_is_not_duplicated_by_member_pass(js_parser: Parser):
+    names = [item.name for item in _assigned(js_parser)]
+    assert names.count("speak") == 1

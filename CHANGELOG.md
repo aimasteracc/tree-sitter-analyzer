@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **JavaScript `--table signatures` includes `obj.method = function` assignments** (#2011).
+  `app.handle` and `res.send` are listed by the property name. Prototype
+  assignments are not counted twice. See `docs/specs/js-member-assignment-signatures.md`.
+
 ## [3.1.4] - Unreleased (release date set at tag time)
 
 ### Fixed
