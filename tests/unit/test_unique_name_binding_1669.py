@@ -178,7 +178,7 @@ def test_extractor_version_is_bumped_for_unique_name_binding() -> None:
     assert (
         ast_cache._AST_CACHE_EXTRACTOR_VERSION,
         indexer._AST_CACHE_EXTRACTOR_VERSION,
-    ) == (57, 57)  # v57：同一文件的 Go 函数返回值（#2009）
+    ) == (58, 58)  # v58：同包其他文件的 Go 函数返回值（#2029）
 
 
 @pytest.mark.parametrize(

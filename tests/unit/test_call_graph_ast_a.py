@@ -308,6 +308,38 @@ class TestWalkTree:
         assert nxt["receiver"] == "c"
         assert nxt["receiver_type"] == "Context"
 
+    def test_go_missing_factory_keeps_the_function_name(self):
+        """Issue #2029：工厂不在本文件时，边上留下函数名和返回值序号。"""
+        source = (
+            "package gin\n\n"
+            "func test() {\n"
+            "\tc, _ := CreateTestContext()\n"
+            "\tc.Next()\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        nxt = next(call for call in calls if call["name"] == "Next")
+        assert nxt.get("receiver_type") is None
+        assert nxt["receiver_factory"] == "CreateTestContext"
+        assert nxt["receiver_result_index"] == 0
+
+    def test_go_func_literal_param_types_the_call(self):
+        """Issue #2029：函数字面量的参数类型盖过外层工厂。"""
+        source = (
+            "package gin\n\n"
+            "type Context struct{}\n"
+            "func test() {\n"
+            "\tc, _ := CreateTestContext()\n"
+            "\t_ = func(c *Context) { c.Next() }\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        nxt = next(call for call in calls if call["name"] == "Next")
+        assert nxt["receiver_type"] == "Context"
+        assert "receiver_factory" not in nxt
+
     def test_go_blank_result_is_not_a_binding(self):
         """Issue #2009：空白标识符不是绑定。"""
         source = (
@@ -503,7 +535,8 @@ class TestWalkTree:
         root, src = _parse_source(source, "go")
         _, calls = _walk_tree(root, src, "go")
         run = next(call for call in calls if call["name"] == "Run")
-        assert run.get("receiver_type") is None
+        # #2029：字面量自己的参数类型生效，外层 Command 不沿用。
+        assert run.get("receiver_type") == "Other"
 
     def test_go_method_receiver_type_extracted(self):
         source = (
@@ -603,3 +636,36 @@ class TestWalkTree:
         defs, calls = _walk_tree(root, src, "python")
         assert defs == []
         assert calls == []
+
+
+def test_go_cross_file_factory_resolves_next(tmp_path: Path) -> None:
+    """Issue #2029：另一个文件的 CreateTestContext 返回值上的 Next 能解析到定义。"""
+    from tree_sitter_analyzer.ast_cache import ASTCache
+
+    project = tmp_path / "gin"
+    project.mkdir()
+    (project / "context.go").write_text(
+        "package gin\n\ntype Context struct{}\n\nfunc (c *Context) Next() {}\n",
+        encoding="utf-8",
+    )
+    (project / "helpers.go").write_text(
+        "package gin\n\nfunc CreateTestContext() (c *Context, err error) { return }\n",
+        encoding="utf-8",
+    )
+    (project / "context_test.go").write_text(
+        "package gin\n\nfunc TestNext() {\n\tc, _ := CreateTestContext()\n\tc.Next()\n}\n",
+        encoding="utf-8",
+    )
+    cache = ASTCache(str(project))
+    try:
+        cache.index_project(max_files=10)
+        conn = cache.get_conn()
+        row = conn.execute(
+            "SELECT callee_resolution, callee_resolved_file FROM edges "
+            "WHERE kind = 'calls' AND callee_name = 'Next'"
+        ).fetchone()
+        assert row is not None
+        assert row["callee_resolution"] == "project"
+        assert row["callee_resolved_file"] == "context.go"
+    finally:
+        cache.close()

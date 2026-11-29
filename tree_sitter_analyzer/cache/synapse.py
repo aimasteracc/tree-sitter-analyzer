@@ -89,8 +89,99 @@ def _resolve_super(conn: sqlite3.Connection, row: Any, ctx: Any) -> Any:
     return None
 
 
+def _go_directory(file_path: str) -> str:
+    normalized = str(file_path or "").replace("\\", "/")
+    if "/" not in normalized:
+        return ""
+    return normalized.rsplit("/", 1)[0]
+
+
+def _go_result_index(ctx: Any) -> dict[str, dict[str, list[list[str]]]]:
+    """文件 → 函数名 → 各次声明的返回类型列表。一个上下文只读一次。"""
+    cached = getattr(ctx, "_go_result_index", None)
+    if isinstance(cached, dict):
+        return cached
+    built: dict[str, dict[str, list[list[str]]]] = {}
+    cache = getattr(ctx, "cache", None)
+    conn = None
+    if cache is not None:
+        try:
+            conn = cache.get_conn()
+        except (AttributeError, sqlite3.Error, TypeError):
+            conn = None
+    if conn is not None:
+        try:
+            rows = conn.execute(
+                "SELECT file_path, symbols_json FROM ast_index"
+            ).fetchall()
+        except (sqlite3.Error, AttributeError, TypeError):
+            rows = []
+        languages = getattr(ctx, "file_languages", {}) or {}
+        for row in rows:
+            file_path = str(row["file_path"])
+            if languages.get(file_path) != "go":
+                continue
+            try:
+                payload = json.loads(row["symbols_json"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            for symbol in payload.get("symbols") or []:
+                results = symbol.get("go_results")
+                name = symbol.get("name")
+                if (
+                    isinstance(name, str)
+                    and name
+                    and isinstance(results, list)
+                    and results
+                    and all(isinstance(item, str) for item in results)
+                ):
+                    built.setdefault(file_path, {}).setdefault(name, []).append(results)
+    ctx._go_result_index = built
+    return built
+
+
+def _go_package_result(
+    ctx: Any, caller_file: str, factory: str, index: int
+) -> str | None:
+    """同目录里这个函数的第 index 个返回类型。说法不一致就不猜。"""
+    directory = _go_directory(caller_file)
+    found: list[str] = []
+    for file_path, functions in _go_result_index(ctx).items():
+        if _go_directory(file_path) != directory:
+            continue
+        for results in functions.get(factory, ()):
+            if index < len(results):
+                found.append(results[index])
+    unique = set(found)
+    if len(unique) == 1:
+        return found[0]
+    return None
+
+
+def _go_package_method(ctx: Any, caller_file: str, receiver_type: str, method: str) -> Any:
+    """同目录里，这个类型上唯一的同名方法。"""
+    from ..synapse_resolver import ResolvedCallee
+
+    directory = _go_directory(caller_file)
+    languages = getattr(ctx, "file_languages", {}) or {}
+    found: list[tuple[str, int]] = []
+    for file_path, classes in ctx.file_class_methods.items():
+        if languages.get(file_path) != "go":
+            continue
+        if _go_directory(file_path) != directory:
+            continue
+        target = classes.get(receiver_type, {}).get(method)
+        if target is not None:
+            found.append((file_path, int(target)))
+    if len(found) != 1:
+        return None
+    file_path, target = found[0]
+    kind = "local" if file_path == caller_file else "project"
+    return ResolvedCallee(target, kind, file_path)
+
+
 def _resolve_go_typed_receiver(row: Any, ctx: Any) -> Any:
-    """#1969：Go 调用带接收者类型时，绑定同文件该类型上的同名方法。"""
+    """#1969 / #2029：Go 调用带接收者类型时，绑定同包该类型上的同名方法。"""
     metadata = _row_value(row, "metadata")
     try:
         parsed = json.loads(metadata) if metadata else {}
@@ -100,14 +191,13 @@ def _resolve_go_typed_receiver(row: Any, ctx: Any) -> Any:
         return None
     receiver_type = parsed.get("receiver_type")
     if not isinstance(receiver_type, str) or not receiver_type:
+        factory = parsed.get("receiver_factory")
+        index = parsed.get("receiver_result_index")
+        if isinstance(factory, str) and factory and isinstance(index, int):
+            receiver_type = _go_package_result(ctx, row["caller_file"], factory, index)
+    if not isinstance(receiver_type, str) or not receiver_type:
         return None
-    methods = ctx.file_class_methods.get(row["caller_file"], {}).get(receiver_type, {})
-    target = methods.get(row["callee_name"])
-    if target is None:
-        return None
-    from ..synapse_resolver import ResolvedCallee
-
-    return ResolvedCallee(target, "local", row["caller_file"])
+    return _go_package_method(ctx, row["caller_file"], receiver_type, row["callee_name"])
 
 
 def _resolve_module_attribute(row: Any, ctx: Any) -> Any:

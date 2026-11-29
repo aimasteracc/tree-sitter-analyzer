@@ -84,6 +84,11 @@ def _edge_for_call(
     if isinstance(receiver_type, str) and receiver_type:
         # #1969：Go 接收者参数的静态类型，供同文件方法解析使用。
         edge["receiver_type"] = receiver_type
+    factory = call.get("receiver_factory")
+    if isinstance(factory, str) and factory:
+        # #2029：同包其他文件的函数返回值，索引齐了再换成接收者类型。
+        edge["receiver_factory"] = factory
+        edge["receiver_result_index"] = int(call.get("receiver_result_index") or 0)
     scope = call.get("kotlin_scope")
     if scope is not None:
         # #1926：Kotlin 裸调用 / this 调用可用的隐式接收者，随边写入 metadata。

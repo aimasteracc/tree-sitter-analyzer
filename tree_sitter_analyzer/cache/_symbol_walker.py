@@ -868,6 +868,13 @@ class _SymbolWalker:
         return_type = node.child_by_field_name("return_type")
         if return_type is not None:
             symbol["return_type"] = _node_text(return_type, self.source).lstrip(": ")
+        if self.language == "go":
+            # #2029：Go 的结果字段是 result，不是 return_type。按位置记下简单类型名。
+            from ..function_extraction import _go_result_type_names
+
+            results = _go_result_type_names(node)
+            if results:
+                symbol["go_results"] = results
         self._add_python_docstring(symbol, node)
         if is_overload_stub(node, self.language):
             # #1773：存根与实现是同一个方法，构图时由实现代表。
