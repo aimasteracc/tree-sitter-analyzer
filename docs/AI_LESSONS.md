@@ -1,5 +1,29 @@
 # AI Lessons
 
+## 2026-11 — 回执版本是采集身份，不是日后每次检查的身份
+
+### Context
+
+NO1-006B 回执把采集时的 uv 记成 `uv 0.12.3`。
+`tests/contracts/test_collect_no1_006b_baseline.py` 里的
+`test_receipt_binds_exact_collector_tool_lock_and_export` 把当前机器
+`uv --version` 的前两段和回执做相等比较，再用当前 uv 重跑 `uv export`，
+要求导出字节与回执哈希相同。uv 0.13.10 上的失败是
+`['uv', '0.13.10'] == ['uv', '0.12.3']`。回执没有被改写。错的是假设：
+产生那份回执的工具锁，被当成了以后每台机器都必须安装的同一版 uv。
+
+### Lessons learned
+
+1. 产生回执的路径必须钉死工具身份。事后核对回执的契约只要求不低于记录的发行号。
+2. 锁文件哈希绑定记录提交里的 git blob。导出字节只在当前 uv 发行号与回执相同时重算。
+3. `git show <commit>:<path>` 需要完整历史。文档写明不要 `--depth`，而不是把这些测试改成在浅克隆上通过。
+
+### Required guardrail
+
+`scripts/collect_no1_006b_baseline.py` 的 `verified_uv` 仍要求精确的 uv 版本和二进制哈希；同文件的 `uv_version_meets_floor` 是事后下限。
+`tests/contracts/test_collect_no1_006b_baseline.py` 的 `test_uv_version_floor_accepts_newer_uv_and_rejects_older_uv` 钉住下限，`test_receipt_binds_exact_collector_tool_lock_and_export` 钉住锁文件 blob。
+`tests/integration/docs/test_readme_structure.py` 的 `test_development_clone_requires_full_history` 钉住 README 里的完整克隆说明。
+
 ## 2026-11 — 先读机制，再谈缺失
 
 ### Context
