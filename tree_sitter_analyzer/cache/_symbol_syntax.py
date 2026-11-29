@@ -37,6 +37,11 @@ def _find_parent_class(
     """按语言查找最近的所属类；未传语言时保留历史调用约定。"""
     if language is not None:
         language = _taxonomy.normalize_language(language)
+    if language == "go" and getattr(node, "type", None) == "method_declaration":
+        # #1969：Go 方法的所属类型写在接收者上，不在外层 class 节点里。
+        from ..function_extraction import find_receiver_type_go
+
+        return find_receiver_type_go(node)
     if language in ("javascript", "typescript") and node.type == "function_expression":
         return None
     class_like = (
