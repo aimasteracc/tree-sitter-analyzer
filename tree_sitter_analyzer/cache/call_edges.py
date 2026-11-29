@@ -89,6 +89,13 @@ def _edge_for_call(
         # #2029：同包其他文件的函数返回值，索引齐了再换成接收者类型。
         edge["receiver_factory"] = factory
         edge["receiver_result_index"] = int(call.get("receiver_result_index") or 0)
+    constructed = call.get("constructed_type")
+    if isinstance(constructed, str) and constructed:
+        # #2030：C# new 的类型路径。带点的是限定名，不能按简单名绑项目类型。
+        edge["constructed_type"] = constructed
+    argument_count = call.get("argument_count")
+    if isinstance(argument_count, int):
+        edge["argument_count"] = argument_count
     scope = call.get("kotlin_scope")
     if scope is not None:
         # #1926：Kotlin 裸调用 / this 调用可用的隐式接收者，随边写入 metadata。

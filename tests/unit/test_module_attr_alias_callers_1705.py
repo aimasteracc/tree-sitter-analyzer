@@ -198,7 +198,7 @@ def test_extractor_version_is_bumped_for_module_attribute_aliases() -> None:
     assert (
         ast_cache._AST_CACHE_EXTRACTOR_VERSION,
         indexer._AST_CACHE_EXTRACTOR_VERSION,
-    ) == (58, 58)  # v58：同包其他文件的 Go 函数返回值（#2029）
+    ) == (59, 59)  # v59：Go 跨文件工厂返回值与 C# 构造实参（#2029 / #2030）
 
 
 def _context(tmp_path: Path, imports: list, files: dict[str, str]):

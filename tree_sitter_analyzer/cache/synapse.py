@@ -50,6 +50,15 @@ def _resolve_indexed_callee(
         inherited = _resolve_super(conn, row, ctx)
         if inherited is not None:
             return inherited
+    if ctx.file_languages.get(caller_file) == "csharp" and str(
+        row["callee_full"] or ""
+    ).lstrip().startswith("new "):
+        # #2030：构造调用按实参个数绑定，不能落到同名自由函数。
+        from ..synapse_resolver.languages.csharp import resolve_csharp_construction
+
+        lang = ctx.lang_context("csharp")
+        if lang is not None:
+            return resolve_csharp_construction(row, lang)
     return resolve(name, caller_file, ctx, row["callee_full"], row["caller_name"])
 
 
