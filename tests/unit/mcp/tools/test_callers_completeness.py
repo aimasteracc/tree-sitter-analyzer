@@ -734,6 +734,18 @@ async def test_excluded_sites_and_unresolved_sites_are_complements(
     assert excluded[0]["classification"] == "excluded"
 
 
+def test_constructor_text_cannot_target_a_file_method() -> None:
+    """#2013：``new Type`` 是构造，不是对本文件方法的未解析调用。"""
+    from tree_sitter_analyzer.graph.edge_store import (
+        _can_target_local_symbol,
+        exclusion_reason,
+    )
+
+    for callee in ("new Foo", "new Ns.Box", "new Container"):
+        assert exclusion_reason(callee) == "construction"
+        assert _can_target_local_symbol(callee) is False
+
+
 def test_exclusion_reason_is_the_single_decision_point() -> None:
     """`_can_target_local_symbol` must be exactly the negation of the reason."""
     from tree_sitter_analyzer.graph.edge_store import (
