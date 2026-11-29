@@ -1220,9 +1220,9 @@ def _go_record_factory_binding(
         else:
             names.append(None)
     line = stmt.start_point[0] + 1
-    for index, name in enumerate(names):
-        if name and index < len(types):
-            found.setdefault(name, []).append((types[index], line))
+    for index, bound_name in enumerate(names):
+        if bound_name and index < len(types):
+            found.setdefault(bound_name, []).append((types[index], line))
 
 
 def _go_single_identifier_call(right: Any) -> Any | None:
