@@ -80,6 +80,10 @@ def _edge_for_call(
     if hint is not None:
         # RFC-0038：注解给出的接收者类型线索，随边写入 metadata。
         edge["receiver_hint"] = hint
+    receiver_type = call.get("receiver_type")
+    if isinstance(receiver_type, str) and receiver_type:
+        # #1969：Go 接收者参数的静态类型，供同文件方法解析使用。
+        edge["receiver_type"] = receiver_type
     scope = call.get("kotlin_scope")
     if scope is not None:
         # #1926：Kotlin 裸调用 / this 调用可用的隐式接收者，随边写入 metadata。
