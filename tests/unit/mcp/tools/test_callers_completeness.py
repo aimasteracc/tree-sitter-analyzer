@@ -119,6 +119,24 @@ async def test_incomplete_when_a_caller_exists_beside_an_unresolved_edge(
 
 
 @pytest.mark.asyncio
+async def test_name_only_sites_are_review_not_absence(tool_with_edges, monkeypatch) -> None:
+    """Issue #2015：符号已定义且只有仅同名调用点时，不能回答 NOT_FOUND。"""
+    from tree_sitter_analyzer.call_graph_possible import PossibleEdgesMixin
+
+    def _possible(self, func_name, file_path=None):
+        return [{"name": "helper", "file": "a.py", "line": 4, "match": "name_only"}]
+
+    monkeypatch.setattr(PossibleEdgesMixin, "possible_callers_of", _possible)
+    tool, _conn = tool_with_edges
+    result = await _call(tool)
+
+    assert result["target_defined"] is True
+    assert result["caller_count"] == 0
+    assert result["name_only_inbound"] == 1
+    assert result["verdict"] == "REVIEW"
+
+
+@pytest.mark.asyncio
 async def test_unknown_never_reports_absence(tool_with_edges) -> None:
     """Issue #1969：符号已定义时，未解析入边不能用 NOT_FOUND 表示不存在。"""
     tool, conn = tool_with_edges
