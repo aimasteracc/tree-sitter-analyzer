@@ -333,7 +333,7 @@ class TestNoStaleFacadeToolNames:
 
 
 def test_demo_caption_does_not_pin_a_release_version() -> None:
-    """Issue #1974: the demo caption must not rot on the next release."""
+    """Issue #1974：演示说明不能写死版本号，否则下一次发布就会过期。"""
     caption = next(
         line
         for line in get_readme_lines(README_PATH)
