@@ -142,7 +142,7 @@ def test_receipt_binds_exact_collector_and_schema_bytes() -> None:
     assert [report["collector"][key] for key in ("script_sha256","schema_sha256","support_sha256")] == [collector.digest_bytes(blob) for blob in blobs]
 
 def test_uv_version_floor_accepts_newer_uv_and_rejects_older_uv() -> None:
-    # Issue #1975: a newer uv still satisfies the recorded floor.
+    # Issue #1975：更新的 uv 仍然满足回执记录的版本下限。
     assert collector.uv_version_meets_floor("uv 0.13.10 (hash linux)", "uv 0.12.3 (hash darwin)") is True
     assert collector.uv_version_meets_floor("uv 0.12.3", "0.12.3") is True
     assert collector.uv_version_meets_floor("uv 0.12.2", "uv 0.12.3") is False
