@@ -15,6 +15,7 @@ Two backends:
 from __future__ import annotations
 
 import sqlite3
+import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -35,6 +36,63 @@ from .call_path_hops import (  # noqa: F401 -- re-exported
 from .utils import setup_logger
 
 logger = setup_logger(__name__)
+
+# #1967：大图上的默认搜索必须自己停下来。最短层结束、节点数、耗时、
+# 以及无文件约束的扇出，任一到达即停止。
+_NODE_BUDGET = 20_000
+_TIME_BUDGET_S = 5.0
+_NAME_ONLY_FANOUT = 256
+
+
+class _SearchBudget:
+    """一次路径搜索的停止条件。reason 为空表示没有触达预算。"""
+
+    def __init__(
+        self,
+        node_budget: int = _NODE_BUDGET,
+        time_budget_s: float = _TIME_BUDGET_S,
+        clock: Callable[[], float] | None = None,
+        started: float | None = None,
+    ) -> None:
+        self.node_budget = node_budget
+        self.time_budget_s = time_budget_s
+        self.clock = clock or time.monotonic
+        self.started = self.clock() if started is None else started
+        self.visited = 0
+        self.truncated = False
+        self.reason = ""
+
+    def hit(self, reason: str) -> None:
+        self.truncated = True
+        if not self.reason:
+            self.reason = reason
+
+    def note_visit(self) -> bool:
+        self.visited += 1
+        if self.visited > self.node_budget:
+            self.hit("node_budget")
+            return True
+        return False
+
+    def exhausted(self) -> bool:
+        if self.visited > self.node_budget:
+            self.hit("node_budget")
+            return True
+        if self.clock() - self.started >= self.time_budget_s:
+            self.hit("time_budget")
+            return True
+        return False
+
+
+def _cap_name_only(
+    rows: list[Any], current_file: str | None, budget: _SearchBudget
+) -> list[Any]:
+    """无文件约束的展开最多保留固定条边，避免一个名字撑爆前沿。"""
+    if current_file or len(rows) <= _NAME_ONLY_FANOUT:
+        return rows
+    budget.hit("name_only_fanout")
+    return rows[:_NAME_ONLY_FANOUT]
+
 
 # ---------------------------------------------------------------------------
 # Unified edge-table SELECTs (B1.2)
@@ -129,25 +187,44 @@ def _bfs_sql_core(
     state_fn: Callable,
     hop_fn: Callable,
     prepend: bool,
+    budget: _SearchBudget | None = None,
 ) -> list[Any]:
-    """BFS over the unified ``edges`` table in one direction (forward/backward)."""
+    """单向 BFS。找到最短层后不再向更深处扩展，并遵守节点/时间/扇出预算。"""
+    budget = budget or _SearchBudget()
     queue: deque[tuple[str, str | None, list[dict[str, Any]]]] = deque(
         [(start_name, start_file, [])]
     )
     visited: set[tuple[str, str | None]] = {(start_name, start_file)}
+    budget.note_visit()
     paths: list[Any] = []
-    while queue and len(paths) < max_paths:
+    shortest: int | None = None
+    while queue and len(paths) < max_paths and not budget.exhausted():
         current_name, current_file, path = queue.popleft()
         if len(path) >= max_depth:
             continue
-        for row in query_fn(conn, current_name, current_file):
+        if shortest is not None and len(path) >= shortest:
+            continue
+        rows = _cap_name_only(
+            list(query_fn(conn, current_name, current_file)),
+            current_file,
+            budget,
+        )
+        for row in rows:
+            if len(paths) >= max_paths or budget.exhausted():
+                break
             hop = hop_fn(current_name, current_file, row)
             new_path = [hop] + path if prepend else path + [hop]
             state = state_fn(row)
             if _target_match(state[0], state[1], target_key):
                 paths.append(_make_chain(new_path))
-            elif state not in visited:
+                if shortest is None or len(new_path) < shortest:
+                    shortest = len(new_path)
+            elif state not in visited and (
+                shortest is None or len(new_path) < shortest
+            ):
                 visited.add(state)
+                if budget.note_visit():
+                    break
                 queue.append((*state, new_path))
     return paths
 
@@ -163,24 +240,43 @@ def _bfs_graph_core(
     state_fn: Callable,
     hop_fn: Callable,
     prepend: bool,
+    budget: _SearchBudget | None = None,
 ) -> None:
-    """BFS over an in-memory CallGraph in one direction."""
+    """内存图上的单向 BFS，停止规则与 SQL 路径相同。"""
+    budget = budget or _SearchBudget()
     queue: deque[tuple[str, str | None, list[dict[str, Any]]]] = deque(
         [(start_name, start_file, [])]
     )
     visited: set[tuple[str, str | None]] = {(start_name, start_file)}
-    while queue and len(paths) < max_paths:
+    budget.note_visit()
+    shortest: int | None = None
+    while queue and len(paths) < max_paths and not budget.exhausted():
         current_name, current_file, path = queue.popleft()
         if len(path) >= max_depth:
             continue
-        for neighbor in get_neighbors(current_name, current_file):
+        if shortest is not None and len(path) >= shortest:
+            continue
+        neighbors = _cap_name_only(
+            list(get_neighbors(current_name, current_file)),
+            current_file,
+            budget,
+        )
+        for neighbor in neighbors:
+            if len(paths) >= max_paths or budget.exhausted():
+                break
             hop = hop_fn(current_name, current_file, neighbor)
             new_path = [hop] + path if prepend else path + [hop]
             state = state_fn(neighbor)
             if _target_match(state[0], state[1], target_key):
                 paths.append(_make_chain(new_path))
-            elif state not in visited:
+                if shortest is None or len(new_path) < shortest:
+                    shortest = len(new_path)
+            elif state not in visited and (
+                shortest is None or len(new_path) < shortest
+            ):
                 visited.add(state)
+                if budget.note_visit():
+                    break
                 queue.append((*state, new_path))
 
 
@@ -209,6 +305,7 @@ class CallPathResult:
     paths: list[CallChain] = field(default_factory=list)
     data_source: str = "unknown"
     truncated: bool = False
+    truncation_reason: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -216,6 +313,7 @@ class CallPathResult:
             "target": self.target,
             "path_count": len(self.paths),
             "truncated": self.truncated,
+            "truncation_reason": self.truncation_reason,
             "data_source": self.data_source,
             "paths": [p.to_dict() for p in self.paths],
         }
@@ -278,6 +376,35 @@ class CallPathFinder:
         self._project_root = project_root
         self._cache = cache
         self._data_source = "unknown"
+        self.node_budget = _NODE_BUDGET
+        self.time_budget_s = _TIME_BUDGET_S
+        self._clock: Callable[[], float] = time.monotonic
+
+    def _new_budget(self) -> _SearchBudget:
+        clock = self._clock
+        return _SearchBudget(
+            node_budget=self.node_budget,
+            time_budget_s=self.time_budget_s,
+            clock=clock,
+            started=clock(),
+        )
+
+    @staticmethod
+    def _pack_result(
+        source: str,
+        target: str,
+        paths: list[CallChain],
+        max_paths: int,
+        budget: _SearchBudget,
+    ) -> CallPathResult:
+        kept = paths[:max_paths]
+        return CallPathResult(
+            source=source,
+            target=target,
+            paths=kept,
+            truncated=budget.truncated or len(paths) >= max_paths,
+            truncation_reason=budget.reason,
+        )
 
     def _try_get_cache(self) -> Any:
         if self._cache is not None:
@@ -380,6 +507,7 @@ class CallPathFinder:
         max_depth: int,
         max_paths: int,
     ) -> CallPathResult:
+        budget = self._new_budget()
         paths = _bfs_sql_core(
             cache.get_conn(),
             source_function,
@@ -391,12 +519,10 @@ class CallPathFinder:
             _fwd_state,
             _fwd_hop,
             prepend=False,
+            budget=budget,
         )
-        return CallPathResult(
-            source=source_function,
-            target=target_function,
-            paths=paths,
-            truncated=len(paths) >= max_paths,
+        return self._pack_result(
+            source_function, target_function, paths, max_paths, budget
         )
 
     def _bfs_sql_backward(
@@ -409,6 +535,7 @@ class CallPathFinder:
         max_depth: int,
         max_paths: int,
     ) -> CallPathResult:
+        budget = self._new_budget()
         paths = _bfs_sql_core(
             cache.get_conn(),
             target_function,
@@ -420,12 +547,10 @@ class CallPathFinder:
             _bwd_state,
             _bwd_hop,
             prepend=True,
+            budget=budget,
         )
-        return CallPathResult(
-            source=source_function,
-            target=target_function,
-            paths=paths,
-            truncated=len(paths) >= max_paths,
+        return self._pack_result(
+            source_function, target_function, paths, max_paths, budget
         )
 
     def _bidirectional_sql(
@@ -457,14 +582,24 @@ class CallPathFinder:
         seen_paths: set[tuple[tuple[str, str, str, str], ...]] = set()
         depth = 0
         half_depth = max(1, max_depth // 2)
+        budget = self._new_budget()
+        budget.note_visit()
+        budget.note_visit()
         while forward_queue or backward_queue:
-            if depth >= half_depth or len(paths) >= max_paths:
+            # #1967：最短层已经有路径时不再向下搜；预算用尽同样停止。
+            if depth >= half_depth or len(paths) >= max_paths or budget.exhausted():
                 break
             next_forward: deque[tuple[str, str | None]] = deque()
-            while forward_queue:
+            while forward_queue and len(paths) < max_paths and not budget.exhausted():
                 current_name, current_file = forward_queue.popleft()
-                rows = self._query_forward_edges(conn, current_name, current_file)
+                rows = _cap_name_only(
+                    self._query_forward_edges(conn, current_name, current_file),
+                    current_file,
+                    budget,
+                )
                 for row in rows:
+                    if len(paths) >= max_paths or budget.exhausted():
+                        break
                     callee_name = row["callee_name"]
                     # #735: definition file, not call-site file.
                     callee_file = row.get("callee_resolved_file") or ""
@@ -485,8 +620,12 @@ class CallPathFinder:
                         "call_site_line": row.get("callee_line", 0),
                         "callee_resolution": _resolution(row),
                     }
+                    if state in forward_visited:
+                        continue
                     parent_path = forward_visited.get((current_name, current_file), [])
                     forward_visited[state] = parent_path + [hop]
+                    if budget.note_visit():
+                        break
                     # #797/#951: when the frontier first meets during the forward
                     # expansion, record the path here in the correctly-ordered
                     # form (forward segment to the meeting node, then the backward
@@ -508,10 +647,16 @@ class CallPathFinder:
                     next_forward.append(state)
             forward_queue = next_forward
             next_backward: deque[tuple[str, str | None]] = deque()
-            while backward_queue:
+            while backward_queue and len(paths) < max_paths and not budget.exhausted():
                 current_name, current_file = backward_queue.popleft()
-                rows = self._query_backward_edges(conn, current_name, current_file)
+                rows = _cap_name_only(
+                    self._query_backward_edges(conn, current_name, current_file),
+                    current_file,
+                    budget,
+                )
                 for row in rows:
+                    if len(paths) >= max_paths or budget.exhausted():
+                        break
                     caller_name = row["caller_name"]
                     caller_file = row["caller_file"]
                     state = (caller_name, caller_file or None)
@@ -521,8 +666,12 @@ class CallPathFinder:
                         row.get("callee_resolved_file") or current_file or ""
                     )
                     hop = _backward_hop(row, current_name, callee_def_file)
+                    if state in backward_visited:
+                        continue
                     parent_path = backward_visited.get((current_name, current_file), [])
                     backward_visited[state] = [hop] + list(parent_path)
+                    if budget.note_visit():
+                        break
                     found, fwd_path = _lookup_in_visited(state, forward_visited)
                     if found:
                         # backward_visited stores hops in forward (caller->callee)
@@ -536,11 +685,10 @@ class CallPathFinder:
                     next_backward.append(state)
             backward_queue = next_backward
             depth += 1
-        return CallPathResult(
-            source=source_function,
-            target=target_function,
-            paths=paths[:max_paths],
-            truncated=len(paths) >= max_paths,
+            if paths:
+                break
+        return self._pack_result(
+            source_function, target_function, paths, max_paths, budget
         )
 
     @staticmethod
@@ -630,6 +778,7 @@ class CallPathFinder:
             )
 
         paths: list[CallChain] = []
+        budget = self._new_budget()
         if direction in ("forward", "bidirectional"):
             self._bfs_graph_forward(
                 graph,
@@ -640,6 +789,7 @@ class CallPathFinder:
                 max_depth,
                 max_paths,
                 paths,
+                budget=budget,
             )
         # #968: reconcile the backward pass.  The original gate (#797/#951) skipped
         # backward the moment forward found ANY path — but ``_bfs_graph_core`` marks
@@ -662,6 +812,7 @@ class CallPathFinder:
                 max_depth,
                 max_paths,
                 paths,
+                budget=budget,
             )
         elif direction == "bidirectional" and len(paths) < max_paths:
             backward_paths: list[CallChain] = []
@@ -674,6 +825,7 @@ class CallPathFinder:
                 max_depth,
                 max_paths,
                 backward_paths,
+                budget=budget,
             )
             seen = {_path_signature(p.hops) for p in paths}
             for chain in backward_paths:
@@ -683,13 +835,11 @@ class CallPathFinder:
                 if sig not in seen:
                     seen.add(sig)
                     paths.append(chain)
-        return CallPathResult(
-            source=source_function,
-            target=target_function,
-            paths=paths[:max_paths],
-            data_source="parse",
-            truncated=len(paths) >= max_paths,
+        result = self._pack_result(
+            source_function, target_function, paths, max_paths, budget
         )
+        result.data_source = "parse"
+        return result
 
     @staticmethod
     def _bfs_graph_forward(
@@ -701,6 +851,7 @@ class CallPathFinder:
         max_depth: int,
         max_paths: int,
         paths: list[CallChain],
+        budget: _SearchBudget | None = None,
     ) -> None:
         _bfs_graph_core(
             graph.callees_of,
@@ -713,6 +864,7 @@ class CallPathFinder:
             _graph_fwd_state,
             _graph_fwd_hop,
             prepend=False,
+            budget=budget,
         )
 
     @staticmethod
@@ -725,6 +877,7 @@ class CallPathFinder:
         max_depth: int,
         max_paths: int,
         paths: list[CallChain],
+        budget: _SearchBudget | None = None,
     ) -> None:
         _bfs_graph_core(
             graph.callers_of,
@@ -737,4 +890,5 @@ class CallPathFinder:
             _graph_bwd_state,
             _graph_bwd_hop,
             prepend=True,
+            budget=budget,
         )

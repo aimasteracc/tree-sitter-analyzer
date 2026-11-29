@@ -648,11 +648,11 @@ class TestFallbackBackwardGate:
             {"caller": "s", "caller_file": "a.py", "callee": "t", "callee_file": "b.py"}
         ]
 
-        def fake_forward(g, *a):  # noqa: ANN001, ANN002
+        def fake_forward(g, *a, **_k):  # noqa: ANN001, ANN002, ANN003
             paths = a[-1]
             paths.append(CallChain(hops=list(same_hop), total_hops=1, files_crossed=2))
 
-        def fake_backward(g, *a):  # noqa: ANN001, ANN002
+        def fake_backward(g, *a, **_k):  # noqa: ANN001, ANN002, ANN003
             # Backward re-discovers the SAME chain (identical signature).
             paths = a[-1]
             paths.append(CallChain(hops=list(same_hop), total_hops=1, files_crossed=2))
@@ -677,7 +677,7 @@ class TestFallbackBackwardGate:
         graph.build = lambda: None  # type: ignore[method-assign]
         finder = CallPathFinder(str(tmp_path), cache=None)
 
-        def fake_forward(g, *a):  # noqa: ANN001, ANN002
+        def fake_forward(g, *a, **_k):  # noqa: ANN001, ANN002, ANN003
             paths = a[-1]
             paths.append(
                 CallChain(
@@ -694,7 +694,7 @@ class TestFallbackBackwardGate:
                 )
             )
 
-        def fake_backward(g, *a):  # noqa: ANN001, ANN002
+        def fake_backward(g, *a, **_k):  # noqa: ANN001, ANN002, ANN003
             # Backward finds a DISTINCT chain the forward pass missed.
             paths = a[-1]
             paths.append(
@@ -853,7 +853,7 @@ class TestCallPathSearchBudget:
             "src",
             "missing",
             direction="forward",
-            max_depth=2,
+            max_depth=1,
             max_paths=5,
         )
         assert result.truncated is True

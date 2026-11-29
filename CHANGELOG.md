@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`--call-path` stops after the shortest layer and on a search budget** (#1967).
+  The default bidirectional search no longer keeps walking to depth 10 after a
+  path is already found. A search also stops at 20,000 visited endpoints, 5
+  seconds, or 256 edges on a file-unconstrained expansion, and reports
+  `truncated` with `truncation_reason` (`node_budget`, `time_budget`, or
+  `name_only_fanout`). A budget stop with no path is `path_status: TRUNCATED`,
+  not a definitive `NO_PATH`. See `docs/specs/call-path-search-budget.md`.
+
 ## [3.1.3] - Unreleased (release date set at tag time)
 
 ### Added
