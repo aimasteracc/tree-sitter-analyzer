@@ -52,6 +52,16 @@ try:
 except ImportError:
     from no1_006b_baseline_support import MAX_CAPTURE_BYTES,bound_blob,bounded_git,canonical_hash,canonical_inventory_rows,clean_env,digest_bytes,extract_frozen_snapshot,git,parse_rfc3339,require_file_budget,run,safe_write,sha256
 
+def uv_version_tuple(text: str) -> tuple[int, int, int]:
+    # 回执记录的是采集时的 uv。后续契约只要求不低于该版本（#1975）。
+    match=re.search(r"(\d+)\.(\d+)\.(\d+)", text)
+    if match is None: raise ValueError(f"uv version not found in {text!r}")
+    major, minor, patch = match.groups()
+    return int(major), int(minor), int(patch)
+
+def uv_version_meets_floor(live: str, floor: str) -> bool:
+    return uv_version_tuple(live) >= uv_version_tuple(floor)
+
 def verified_uv() -> tuple[Path,str,str]:
     configured=os.environ.get("NO1_006B_UV")
     discovered=configured or shutil.which("uv")

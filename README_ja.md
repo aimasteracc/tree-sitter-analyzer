@@ -395,7 +395,7 @@ uv run python check_quality.py --new-code-only  # 品質ゲート
 ## 開発
 
 ```bash
-git clone https://github.com/aimasteracc/tree-sitter-analyzer.git
+git clone https://github.com/aimasteracc/tree-sitter-analyzer.git  # 完全な履歴が必要。--depth は付けない
 cd tree-sitter-analyzer
 uv sync --extra all --extra mcp
 uv run pytest -q

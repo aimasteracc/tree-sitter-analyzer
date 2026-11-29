@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **The NO1-006B receipt accepts a newer uv, and the clone lines require full history** (#1975).
+  The live uv must be at least the recorded release. `uv export` bytes are
+  rechecked only when the release matches. See `docs/specs/collector-uv-floor.md`.
+
 ## [3.1.3] - Unreleased (release date set at tag time)
 
 ### Added

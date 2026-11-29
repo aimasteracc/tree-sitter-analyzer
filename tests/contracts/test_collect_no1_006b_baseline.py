@@ -149,23 +149,26 @@ def test_uv_version_floor_accepts_newer_uv_and_rejects_older_uv() -> None:
 
 def test_receipt_binds_exact_collector_tool_lock_and_export(tmp_path: Path) -> None:
     # #1373 / PR #1250：导出只需绑定提交中的两个输入，不必检出整棵历史源码树。
+    # #1975：uv 版本是下限。只有发行号与回执相同才重跑 export 并核对字节。
     report=baseline(); commit=report["collector"]["commit"]; command=report["commands"]["collector_tool_export"]
     uv=Path(shutil.which(command[0]) or "missing").resolve(strict=True)
     uv_version=subprocess.run([str(uv),"--version"],check=True,capture_output=True,text=True).stdout.strip()
-    assert uv_version.split()[:2] == report["environment"]["uv"]["version"].split()[:2]
+    recorded=report["environment"]["uv"]["version"]
+    assert collector.uv_version_meets_floor(uv_version, recorded) is True
+    inputs={name:subprocess.run(["git","show",f"{commit}:{name}"],cwd=REPO,env=collector.clean_env(),check=True,capture_output=True,timeout=60).stdout for name in ("pyproject.toml","uv.lock")}
+    assert report["collector"]["tool_lock_sha256"] == collector.digest_bytes(inputs["uv.lock"])
+    if uv_version.split()[:2] != recorded.split()[:2]:
+        return
     bound_command=[str(uv),*command[1:]]
     worktree=tmp_path/"collector"
     worktree.mkdir()
-    # 采集器的受限进程读取器仅支持 POSIX；此处使用跨平台 Git 字节接口。
-    inputs={name:subprocess.run(["git","show",f"{commit}:{name}"],cwd=REPO,env=collector.clean_env(),check=True,capture_output=True,timeout=60).stdout for name in ("pyproject.toml","uv.lock")}
     for name,content in inputs.items(): (worktree/name).write_bytes(content)
     try:
         exported=subprocess.run(bound_command,cwd=worktree,env=collector.clean_env(),check=True,capture_output=True).stdout
         assert {path.name:path.read_bytes() for path in worktree.iterdir()} == inputs
-        lock_blob=inputs["uv.lock"]
     finally:
         shutil.rmtree(worktree)
-    assert [report["collector"]["tool_lock_sha256"],report["collector"]["tool_export_sha256"]] == [collector.digest_bytes(lock_blob),collector.digest_bytes(exported)]
+    assert report["collector"]["tool_export_sha256"] == collector.digest_bytes(exported)
     assert worktree.exists() is False
 
 def test_schema_rejects_invalid_rfc3339_timestamp() -> None:
