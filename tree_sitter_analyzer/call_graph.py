@@ -823,18 +823,19 @@ class CachedCallGraph(CallGraph):
         self._incremental_stats: dict[str, Any] = {}
         self._hierarchy_loader: _LazyHierarchy | None = None
 
-    def build(self) -> None:
+    def build(self, *, source_files: Collection[str] | None = None) -> None:
         if self._built:
             return
 
-        if self._cache is not None:
+        # 指定了文件就只解析这些文件。整库缓存不是这个子集。
+        if source_files is None and self._cache is not None:
             # #1657：构图一次分配数百万个对象，循环 GC 会反复扫描进程里已有的大堆
             # （长驻服务器还持有旧图与各类缓存）。构图期间暂停循环回收，实测省
             # 1.1–1.4 s；结束后（含异常）恢复原状态，引用计数回收不受影响。
             with _cyclic_gc_paused():
                 self._build_from_cache()
         if not self._built and self._fallback:
-            super().build()
+            super().build(source_files=source_files)
 
     def close(self) -> None:
         if self._cache is not None and hasattr(self._cache, "close"):
