@@ -108,7 +108,7 @@ def test_extractor_version_is_bumped_for_receiver_shapes() -> None:
     assert (
         ast_cache._AST_CACHE_EXTRACTOR_VERSION,
         indexer._AST_CACHE_EXTRACTOR_VERSION,
-    ) == (57, 57)  # v57：同一文件的 Go 函数返回值（#2009）
+    ) == (58, 58)  # v58：Java 类型引用写入 references 边（#2002）
 
 
 def _shape_context():
