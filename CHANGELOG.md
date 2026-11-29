@@ -8,6 +8,14 @@
   Those directories are not user changes and are not mapped to a test by
   basename. Creating `.tsa/config.json` adds them to `.git/info/exclude`.
   See `docs/specs/change-impact-tool-dirs.md`.
+- **Four fresh-user answers now match the failure** (#1976). An unknown MCP
+  tool or a misspelled parameter sets `isError: true`. `--partial-read`
+  rejects `../` the same way `--table` does. `safe-to-edit` `risk_level`
+  follows the final verdict. `--table full` says `parse error` when the
+  file does not parse at all, and reads a non-UTF-8 file by its detected
+  encoding. A table that still has constructs is left unchanged.
+  A successful MCP payload that only mentions those error words stays
+  `isError: false`. See `docs/specs/fresh-user-nits.md`.
 - **READMEs no longer say `navigate` and `lineage` reject `function_name`** (#1972).
   Both names are accepted and return a verdict envelope. See
   `docs/specs/navigate-lineage-alias.md`.
