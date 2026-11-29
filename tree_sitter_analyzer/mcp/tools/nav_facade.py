@@ -269,6 +269,8 @@ _NAV_DESCRIPTION = (
     "functions (codegraph_impact equivalent). "
     "Risk score computed from PRODUCTION edges only; tests bucket "
     "(test_callers_count, test_callees_count) always present. "
+    "Default blast_radius JSON stays within 20480 bytes (totals stay exact; "
+    "truncated=true and omitted_sections name the cut lists). "
     "Params: mode (function_impact|blast_radius|risk_score), "
     "function_name, function_names, file_path, depth, "
     "include_tests (bool, default false — when true adds "
@@ -405,11 +407,15 @@ def _indexed_owner_kind(project_root: str | None, symbol: str) -> str | None:
     marks = ",".join("?" * len(_OWNER_KINDS))
     try:
         cache = ASTCache(project_root)
-        row = cache.get_conn().execute(
-            "SELECT kind FROM ast_symbol_rows "  # nosec B608
-            f"WHERE name = ? AND kind IN ({marks}) LIMIT 1",
-            (symbol, *_OWNER_KINDS),
-        ).fetchone()
+        row = (
+            cache.get_conn()
+            .execute(
+                "SELECT kind FROM ast_symbol_rows "  # nosec B608
+                f"WHERE name = ? AND kind IN ({marks}) LIMIT 1",
+                (symbol, *_OWNER_KINDS),
+            )
+            .fetchone()
+        )
     except (sqlite3.Error, AttributeError, OSError):
         return None
     if row is None:

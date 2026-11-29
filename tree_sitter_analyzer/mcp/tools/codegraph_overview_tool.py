@@ -219,7 +219,13 @@ class CodeGraphOverviewTool(BaseMCPTool):
 
         from ..utils.format_helper import apply_output_format_to_response
 
-        return apply_output_format_to_response(result, output_format)
+        # #2007：只在序列化边界限制默认体积，不改调用图统计。
+        return apply_output_format_to_response(
+            result,
+            output_format,
+            response_budget="overview",
+            arguments=arguments,
+        )
 
 
 def _find_entry_points(graph: CallGraph, limit: int) -> list[dict[str, Any]]:
