@@ -408,7 +408,7 @@ class TestBaseTableFormatterEdgeCases:
 def test_signatures_lists_functions_for_languages_without_a_dedicated_table(
     formatter_cls: type[BaseTableFormatter],
 ) -> None:
-    """Issue #1968: --table signatures must not error on these eight languages."""
+    """Issue #1968：这八种语言的 --table signatures 必须列出函数，不能报不支持。"""
     formatter = formatter_cls()
     text = formatter.format_table(
         {
@@ -426,3 +426,22 @@ def test_signatures_lists_functions_for_languages_without_a_dedicated_table(
     )
     assert "Execute" in text
     assert "10-12" in text
+
+
+def test_signatures_keep_a_multiline_return_type_on_one_line() -> None:
+    """Issue #1968：多行返回类型压成一行，目录仍是一行一个函数。"""
+    text = RustTableFormatter().format_table(
+        {
+            "functions": [
+                {
+                    "name": "pair",
+                    "parameters": [],
+                    "return_type": "(\n    i32,\n    i32\n)",
+                    "line_range": {"start": 1, "end": 4},
+                }
+            ]
+        },
+        "signatures",
+    )
+    row = next(line for line in text.splitlines() if "pair" in line)
+    assert row == "  pair →( i32, i32 )(0p) 1-4"
