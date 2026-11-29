@@ -364,7 +364,7 @@ class TestBuildNextStepsTestMixin:
         # #2005：下一步必须指向本服务的 search action=text，不能指向外部 Grep。
         assert steps == [
             "extract_code_section(file_path='test.py', start_line=1, end_line=3) to read 'doWork'",
-            "Use search action=text with query 'doWork|process' to find these names",
+            "Use search action=text once per literal query: 'doWork', 'process'",
         ]
 
     def test_named_results_with_function_query_suggests_search(self, tool):

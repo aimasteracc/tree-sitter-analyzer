@@ -261,9 +261,14 @@ def build_next_steps(
     _query_types = ("methods", "functions", "method", "function")
     if named and query_used in _query_types:
         names = [r["name"] for r in named[:3]]
-        steps.append(
-            f"Use search action=text with query '{'|'.join(names)}' to find these names"
-        )
+        if len(names) == 1:
+            steps.append(
+                f"Use search action=text with query '{names[0]}' to find these names"
+            )
+        else:
+            quoted = ", ".join(f"'{name}'" for name in names)
+            # search action=text 只做字面量匹配，竖线不是或运算。
+            steps.append(f"Use search action=text once per literal query: {quoted}")
 
     return steps[:3]
 

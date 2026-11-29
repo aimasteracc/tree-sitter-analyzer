@@ -8,8 +8,8 @@ from typing import Any
 
 from tree_sitter_analyzer.mcp.tools.query_tool import QueryTool
 
-# NOTE: FindAndGrepTool (find_and_grep) and SearchContentTool (search_content)
-# are deprecated and removed. Text search is search action=text on this server.
+# FindAndGrepTool（find_and_grep）和 SearchContentTool（search_content）已删除。
+# 文本搜索用本服务的 search action=text。
 
 
 async def collect_malicious_query_results(
