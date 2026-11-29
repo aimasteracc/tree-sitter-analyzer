@@ -194,6 +194,56 @@ async def test_test_map_symbol_not_found() -> None:
 
 
 @pytest.mark.asyncio
+async def test_test_map_class_is_not_reported_missing(tmp_path) -> None:
+    """Issue #2016：--callers 能解析的类名，test-map 不能说 symbol not found。"""
+    from tree_sitter_analyzer.ast_cache import ASTCache
+
+    source = tmp_path / "owner.py"
+    source.write_text("class Owner:\n    def pet(self):\n        return 1\n", encoding="utf-8")
+    cache = ASTCache(str(tmp_path))
+    assert cache.index_file(str(source))["status"] == "indexed"
+
+    facade = build_nav_facade(project_root=str(tmp_path))
+    impact_inner = _get_impact_inner(facade)
+    mock_graph = MagicMock()
+    mock_graph.resolve_targets.return_value = []
+    mock_graph.build = MagicMock()
+    impact_inner._call_graph = mock_graph
+
+    result = await facade.execute({"action": "test_map", "symbol": "Owner"})
+
+    assert result["success"] is False
+    assert result["verdict"] == "ERROR"
+    assert result["symbol_kind"] == "class"
+    assert "symbol not found" not in result["error"]
+    assert "Owner" in result["error"]
+    assert "class" in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_test_map_unknown_name_in_an_index_is_not_found(tmp_path) -> None:
+    """索引里没有这个名字时，仍回答 symbol not found。"""
+    from tree_sitter_analyzer.ast_cache import ASTCache
+
+    source = tmp_path / "owner.py"
+    source.write_text("class Owner:\n    pass\n", encoding="utf-8")
+    cache = ASTCache(str(tmp_path))
+    assert cache.index_file(str(source))["status"] == "indexed"
+
+    facade = build_nav_facade(project_root=str(tmp_path))
+    impact_inner = _get_impact_inner(facade)
+    mock_graph = MagicMock()
+    mock_graph.resolve_targets.return_value = []
+    mock_graph.build = MagicMock()
+    impact_inner._call_graph = mock_graph
+
+    result = await facade.execute({"action": "test_map", "symbol": "Missing"})
+
+    assert result["success"] is False
+    assert result["error"] == "symbol not found: Missing"
+
+
+@pytest.mark.asyncio
 async def test_test_map_no_test_callers() -> None:
     """Function exists but has no test callers → empty lists, edge_count=0."""
     facade = build_nav_facade(project_root=None)
