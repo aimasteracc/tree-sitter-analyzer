@@ -873,7 +873,7 @@ def _extract_recursive(
     hint_scope: _HintScope | None = None,
     receiver_cutoff: dict[str, int] | None = None,
     go_signatures: dict[str, list[str]] | None = None,
-    go_factory: dict[str, list[tuple[str, int]]] | None = None,
+    go_factory: dict[str, list[tuple[str, int, int, int]]] | None = None,
 ) -> None:
     if not hasattr(node, "type"):
         return
@@ -979,14 +979,14 @@ def _extract_recursive(
                     if language != "go":
                         call_info["full_name"] = f"{cls}.{call_info['name']}"
             if language == "go" and go_factory and recv:
-                # #2009：工厂返回值的绑定晚于方法接收者时，以这次绑定为准。
+                # #2009：工厂返回值只在声明之后、所在块结束之前生效。
                 call_line = node.start_point[0] + 1
-                chosen: tuple[str, int] | None = None
-                for cls, bind_line in go_factory.get(recv, ()):
-                    if bind_line <= call_line and (
-                        chosen is None or bind_line >= chosen[1]
-                    ):
-                        chosen = (cls, bind_line)
+                chosen: tuple[str, int, int] | None = None
+                for cls, bind_line, decl_end, scope_end in go_factory.get(recv, ()):
+                    if not decl_end <= node.start_byte <= scope_end:
+                        continue
+                    if chosen is None or decl_end >= chosen[2]:
+                        chosen = (cls, bind_line, decl_end)
                 cutoff_line = (
                     None if receiver_cutoff is None else receiver_cutoff.get(recv)
                 )
@@ -1149,8 +1149,15 @@ def _go_result_type_names(func_node: Any) -> list[str]:
     names: list[str] = []
     for node in nodes:
         text = _go_type_text(node)
-        if text:
-            names.append(text)
+        if not text:
+            continue
+        # `(a, b *Context)` 一个声明带两个名字，类型要按名字重复。
+        idents = (
+            [child for child in node.children if child.type == "identifier"]
+            if node.type == "parameter_declaration"
+            else []
+        )
+        names.extend([text] * (len(idents) or 1))
     return names
 
 
@@ -1176,20 +1183,86 @@ def _go_type_text(node: Any) -> str | None:
     return None
 
 
+def _go_scope_end(stmt: Any) -> int:
+    current = getattr(stmt, "parent", None)
+    while current is not None and current.type not in {
+        "block",
+        "function_declaration",
+        "method_declaration",
+    }:
+        current = getattr(current, "parent", None)
+    if current is None:
+        return int(stmt.end_byte)
+    return int(current.end_byte)
+
+
+def _go_name_shadows(func_node: Any) -> dict[str, list[tuple[int, int]]]:
+    """参数和局部名字挡住同名的文件级函数。区间是声明结束到所在块结束。"""
+    found: dict[str, list[tuple[int, int]]] = {}
+    scope_end = int(func_node.end_byte)
+    params = func_node.child_by_field_name("parameters")
+    if params is not None:
+        for decl in params.children:
+            if decl.type != "parameter_declaration":
+                continue
+            for child in decl.children:
+                if child.type != "identifier":
+                    continue
+                name = _node_text_value(child)
+                if name and name != "_":
+                    found.setdefault(name, []).append((int(child.end_byte), scope_end))
+    body = func_node.child_by_field_name("body")
+
+    def add(name: str, start: int, end: int) -> None:
+        if name and name != "_":
+            found.setdefault(name, []).append((start, end))
+
+    def visit(node: Any) -> None:
+        if node.type in ("function_declaration", "method_declaration", "func_literal"):
+            return
+        if node.type in (
+            "short_var_declaration",
+            "assignment_statement",
+            "range_clause",
+        ):
+            left = node.child_by_field_name("left")
+            targets = (
+                left.children
+                if left is not None and left.type == "expression_list"
+                else ([left] if left is not None else [])
+            )
+            end = _go_scope_end(node)
+            for target in targets:
+                if target is not None and target.type == "identifier":
+                    add(_node_text_value(target), int(node.end_byte), end)
+        elif node.type == "var_spec":
+            end = _go_scope_end(node)
+            for child in node.children:
+                if child.type == "identifier":
+                    add(_node_text_value(child), int(node.end_byte), end)
+        for child in getattr(node, "children", []) or []:
+            visit(child)
+
+    if body is not None:
+        visit(body)
+    return found
+
+
 def _go_factory_bindings(
     func_node: Any, signatures: dict[str, list[str]]
-) -> dict[str, list[tuple[str, int]]]:
+) -> dict[str, list[tuple[str, int, int, int]]]:
     """函数体内，把标识符调用的返回值绑到左侧名字。不进入嵌套函数。"""
     body = func_node.child_by_field_name("body")
     if body is None or not signatures:
         return {}
-    found: dict[str, list[tuple[str, int]]] = {}
+    found: dict[str, list[tuple[str, int, int, int]]] = {}
+    shadows = _go_name_shadows(func_node)
 
     def visit(node: Any) -> None:
         if node.type in ("function_declaration", "method_declaration", "func_literal"):
             return
         if node.type in ("short_var_declaration", "assignment_statement"):
-            _go_record_factory_binding(node, signatures, found)
+            _go_record_factory_binding(node, signatures, found, shadows)
         for child in getattr(node, "children", []) or []:
             visit(child)
 
@@ -1198,7 +1271,10 @@ def _go_factory_bindings(
 
 
 def _go_record_factory_binding(
-    stmt: Any, signatures: dict[str, list[str]], found: dict[str, list[tuple[str, int]]]
+    stmt: Any,
+    signatures: dict[str, list[str]],
+    found: dict[str, list[tuple[str, int, int, int]]],
+    shadows: dict[str, list[tuple[int, int]]],
 ) -> None:
     call = _go_single_identifier_call(stmt.child_by_field_name("right"))
     left = stmt.child_by_field_name("left")
@@ -1206,6 +1282,10 @@ def _go_record_factory_binding(
         return
     func = call.child_by_field_name("function")
     callee = _node_text_value(func) if func is not None else ""
+    if any(
+        start <= call.start_byte <= end for start, end in shadows.get(callee, ())
+    ):
+        return
     types = signatures.get(callee)
     if not types:
         return
@@ -1220,9 +1300,12 @@ def _go_record_factory_binding(
         else:
             names.append(None)
     line = stmt.start_point[0] + 1
+    scope_end = _go_scope_end(stmt)
     for index, bound_name in enumerate(names):
         if bound_name and index < len(types):
-            found.setdefault(bound_name, []).append((types[index], line))
+            found.setdefault(bound_name, []).append(
+                (types[index], line, int(stmt.end_byte), scope_end)
+            )
 
 
 def _go_single_identifier_call(right: Any) -> Any | None:
