@@ -20,3 +20,5 @@ child.
 
 The stored full name is `new Foo`, not `Foo`. A same-named free
 function stays unbound. The call is not a caller of that function.
+`exclusion_reason` reports `construction`, so the site does not make
+every method in the file look unresolved.
