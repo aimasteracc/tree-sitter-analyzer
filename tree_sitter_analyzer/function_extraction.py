@@ -125,8 +125,8 @@ _BRANCH_NODE_TYPES: dict[str, dict[str, tuple[str, ...]]] = {
 
 _CALL_NODE_TYPES = {
     "python": {"call"},
-    "javascript": {"call_expression"},
-    "typescript": {"call_expression"},
+    "javascript": {"call_expression", "new_expression"},
+    "typescript": {"call_expression", "new_expression"},
     "java": {"method_invocation", "class_body"},
     "go": {"call_expression"},
     "c": {"call_expression"},
@@ -288,8 +288,11 @@ _FUNC_NAME_DISPATCH: dict[str, Callable] = {
 
 
 def _call_info_field(node: Any, source: str) -> dict[str, Any] | None:
-    """Python / JS / TS / Go: extract call target from the ``function`` field."""
-    func_node = node.child_by_field_name("function")
+    """从 ``function`` 字段取调用目标；``new Foo()`` 的目标在 ``constructor`` 字段。"""
+    field_name = (
+        "constructor" if getattr(node, "type", None) == "new_expression" else "function"
+    )
+    func_node = node.child_by_field_name(field_name)
     if func_node is None:
         return None
     if func_node.type == "subscript_expression":
