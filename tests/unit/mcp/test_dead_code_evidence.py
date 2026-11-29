@@ -117,7 +117,7 @@ class TestScopeEvidence:
 
         assert ev.functions_in_scope == 5
         assert ev.files_in_scope == 2
-        # One level below the scope, so a budget hint can name a narrower path.
+        # 比范围低一层，预算提示才能点出一个更窄的路径。
         assert ev.prefixes == (("pkg/a.py", 3), ("pkg/sub", 2))
 
     def test_to_stats(self) -> None:
