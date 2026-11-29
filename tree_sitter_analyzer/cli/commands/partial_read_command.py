@@ -35,14 +35,11 @@ class PartialReadCommand(BaseCommand):
             output_error("File path not specified.")
             return False
 
-        from ...project_detector import detect_project_root
         from ...security import SecurityValidator
 
-        # #1976：与 --table 同一条规则，`../` 在存在性检查之前拒绝。
-        root = detect_project_root(
-            self.args.file_path, getattr(self.args, "project_root", None)
-        )
-        valid, error_msg = SecurityValidator(root).validate_file_path(
+        # #1976：与 --table 的遍历层相同，`../` 在存在性检查之前拒绝。
+        # 不套用项目边界：绝对路径的临时文件仍可读，只有穿越才拒绝。
+        valid, error_msg = SecurityValidator(".")._validate_path_traversal(
             self.args.file_path
         )
         if not valid:
