@@ -6,6 +6,7 @@ Handles table format output generation.
 """
 
 import sys
+from pathlib import Path
 from typing import Any
 
 from ...constants import (
@@ -18,6 +19,7 @@ from .table_command_helpers import (
     build_structure_format,
     collect_structure_elements,
     get_default_package_name,
+    parse_error_notice,
     process_parameters,
     resolve_structure_package_name,
 )
@@ -159,10 +161,19 @@ class TableCommand(BaseCommand):
             rendered: str = formatter.format_analysis_result(
                 analysis_result, table_type
             )
-            return rendered
-        formatted_data = self._convert_to_structure_format(analysis_result, language)
-        rendered_struct: str = formatter.format_structure(formatted_data)
-        return rendered_struct
+        else:
+            formatted_data = self._convert_to_structure_format(
+                analysis_result, language
+            )
+            rendered = formatter.format_structure(formatted_data)
+        source = getattr(analysis_result, "source_code", "") or ""
+        if not isinstance(source, str) or not source:
+            try:
+                source = Path(self.args.file_path).read_text(encoding="utf-8")
+            except OSError:
+                source = ""
+        notice = parse_error_notice(source, language)
+        return f"{notice}{rendered}" if notice else rendered
 
     def _render_table_json(
         self,

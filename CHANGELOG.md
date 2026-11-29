@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- **Four fresh-user answers now match the failure** (#1976). An unknown MCP
+  tool or a misspelled parameter sets `isError: true`. `--partial-read`
+  rejects `../` the same way `--table` does. `safe-to-edit` `risk_level`
+  follows the final verdict. `--table full` says `parse error` when the
+  file does not parse. See `docs/specs/fresh-user-nits.md`.
 - **`miswire-audit` no longer prints an unregistered "N× cleaner" claim** (#1973).
   The terminal report and the `--card` keep the diagnostic counts and rates.
   See `docs/specs/miswire-audit-output.md`.

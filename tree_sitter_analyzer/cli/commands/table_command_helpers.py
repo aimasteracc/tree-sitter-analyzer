@@ -255,3 +255,17 @@ def _process_type_prefix_parameter(param: str) -> dict[str, str]:
     if not param_type or not param_name:
         return {"name": param, "type": "Any"}
     return {"name": param_name, "type": param_type}
+
+
+def parse_error_notice(source_code: str, language: str) -> str:
+    """#1976：语法树带错误时，表格正文要写出 parse error。"""
+    if not isinstance(source_code, str) or not source_code or not language:
+        return ""
+    from ...core.parser import Parser
+
+    parsed = Parser().parse_code(source_code, language)
+    tree = parsed.tree
+    root = getattr(tree, "root_node", None) if tree is not None else None
+    if root is not None and getattr(root, "has_error", False):
+        return "Parse error: the file has a syntax error.\n"
+    return ""

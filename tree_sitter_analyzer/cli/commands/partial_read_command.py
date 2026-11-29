@@ -35,6 +35,22 @@ class PartialReadCommand(BaseCommand):
             output_error("File path not specified.")
             return False
 
+        from ...project_detector import detect_project_root
+        from ...security import SecurityValidator
+
+        # #1976：与 --table 同一条规则，`../` 在存在性检查之前拒绝。
+        root = detect_project_root(
+            self.args.file_path, getattr(self.args, "project_root", None)
+        )
+        valid, error_msg = SecurityValidator(root).validate_file_path(
+            self.args.file_path
+        )
+        if not valid:
+            from ...output_manager import output_error
+
+            output_error(f"Invalid file path: {error_msg}")
+            return False
+
         from pathlib import Path
 
         if not Path(self.args.file_path).exists():

@@ -105,6 +105,38 @@ def register_tools(server: Any, server_instance: Any) -> None:
                 )
             ]
 
+    _mark_client_errors(server)
+
+
+def _mark_client_errors(server: Any) -> None:
+    """#1976：未知工具和拼错的参数要让 MCP 的 isError 为真。
+
+    SDK 在处理器正常返回内容时把 isError 固定为 false。路径不存在这类
+    业务失败仍保持 false；只有客户端自己写错的调用才翻成 true。
+    """
+    try:
+        from mcp import types
+    except ImportError:
+        return
+    handlers = getattr(server, "request_handlers", None)
+    if not isinstance(handlers, dict) or types.CallToolRequest not in handlers:
+        return
+    original = handlers[types.CallToolRequest]
+
+    async def handler(req: Any) -> Any:
+        result = await original(req)
+        root = getattr(result, "root", None)
+        if root is not None and not getattr(root, "isError", False):
+            text = ""
+            content = getattr(root, "content", None) or []
+            if content:
+                text = getattr(content[0], "text", "") or ""
+            if "Unknown tool:" in text or "is required" in text:
+                root.isError = True
+        return result
+
+    handlers[types.CallToolRequest] = handler
+
 
 def _start_resident(server_instance: Any) -> None:
     """RFC-0042 P1: idempotent loader start for SDKs without ``initialized`` hooks."""
