@@ -59,7 +59,7 @@ match reality or CI fails). The threshold is 800 lines.
 | 822 | `tests/unit/cli/test_install_skills.py` | |
 | 821 | `tests/unit/test_wire_owner_contract.py` | |
 | 819 | `tests/unit/test_ast_cache_index_project.py` | tracked: #1939 (record lifecycle + inheritance coverage) |
-| 814 | `tests/unit/languages/test_java_formatter.py` | |
+| 816 | `tests/unit/languages/test_java_formatter.py` | |
 | 820 | `tests/unit/test_handle_hotspot.py` | tracked: #1971 — linked-worktree exclude regressions stay in the existing hotspot suite (T-1); temporary growth past 800. Follow-up must split by behavior under the controlled migration contract. |
 | 814 | `tests/unit/languages/test_csharp_plugin_elements.py` | |
 

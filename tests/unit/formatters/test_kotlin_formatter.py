@@ -3,25 +3,28 @@
 Tests for Kotlin-specific table formatter.
 """
 
-import pytest
-
 from tree_sitter_analyzer.formatters.kotlin_formatter import KotlinTableFormatter
 
 
-class TestKotlinFormatterSignaturesUnsupported:
-    """Kotlin does not support the signatures directory mode; it must raise the
-    same enumerable error as the base/Go formatter, not silently render the
-    full table (regression: it fell through to _format_full_table)."""
+class TestKotlinFormatterSignatures:
+    """#1968: Kotlin 签名目录列出方法，而不是退回整张 full 表或抛错。"""
 
-    def test_format_structure_signatures_raises_enumerable(self):
+    def test_format_structure_signatures_lists_the_method(self):
         formatter = KotlinTableFormatter(format_type="signatures")
         data = {
             "file_path": "Example.kt",
-            "methods": [],
-            "statistics": {"method_count": 0, "field_count": 0},
+            "functions": [
+                {
+                    "name": "greet",
+                    "parameters": [],
+                    "line_range": {"start": 3, "end": 4},
+                }
+            ],
         }
-        with pytest.raises(ValueError, match="signatures format not supported"):
-            formatter.format_structure(data)
+        text = formatter.format_structure(data)
+        assert "greet" in text
+        assert "3-4" in text
+        assert "# Kotlin" not in text
 
 
 class TestKotlinFormatterInit:

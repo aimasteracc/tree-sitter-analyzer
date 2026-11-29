@@ -3,25 +3,27 @@
 Tests for Rust-specific table formatter.
 """
 
-import pytest
-
 from tree_sitter_analyzer.formatters.rust_formatter import RustTableFormatter
 
 
-class TestRustFormatterSignaturesUnsupported:
-    """Rust does not support the signatures directory mode; it must raise the
-    same enumerable error as the base/Go formatter, not silently render the
-    full table (regression: it fell through to _format_full_table)."""
+class TestRustFormatterSignatures:
+    """#1968: Rust 签名目录列出函数，而不是退回整张 full 表或抛错。"""
 
-    def test_format_structure_signatures_raises_enumerable(self):
+    def test_format_structure_signatures_lists_the_function(self):
         formatter = RustTableFormatter(format_type="signatures")
         data = {
             "file_path": "lib.rs",
-            "methods": [],
-            "statistics": {"method_count": 0, "field_count": 0},
+            "functions": [
+                {
+                    "name": "greet",
+                    "parameters": [],
+                    "line_range": {"start": 3, "end": 4},
+                }
+            ],
         }
-        with pytest.raises(ValueError, match="signatures format not supported"):
-            formatter.format_structure(data)
+        text = formatter.format_structure(data)
+        assert "greet" in text
+        assert "3-4" in text
 
 
 class TestRustFormatterInit:
