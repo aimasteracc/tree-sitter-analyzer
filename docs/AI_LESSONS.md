@@ -1,5 +1,21 @@
 # AI Lessons
 
+## 2026-11 — blast_radius 的风险必须跟着已解析计数，不能跟着同名边
+
+### Context
+
+#798 修了 `function_impact`：`critical` 曾经落到 INFO，于是大扇入仍说 “Low risk change — proceed with edit”。`blast_radius` 当时没有风险等级，同一句被留在无等级回退里。#2003 在 spring-petclinic 的 `getLastName` 上再次出现：`mode=blast_radius` 顺着每条 `match: name_only` 边走，把无关的同名方法算进 `total_affected_functions`（104 个函数），`next_step` 仍是低风险。`nav callers` 对同一符号已经只认已解析调用方。
+
+### Lessons learned
+
+1. 爆炸半径和风险分只数已解析调用。同名匹配可以单独列出，不能进入 `total_affected_functions`，也不能单独支撑 “proceed with edit”。
+2. `blast_radius` 必须和 `function_impact` 共用同一套分档。没有等级的回退会把任意计数读成低风险。
+3. 只有同名匹配、没有任何已解析上下游时，风险应说未解析，而不是给出精确的 low。
+
+### Required guardrail
+
+`tests/unit/test_codegraph_impact_tool.py` 的 `TestJavaGetterBlastRadius` 与 `TestBlastRadiusRiskBands` 钉住继承调用、无关同名桶和十二个已解析调用方的分档。分档在 `tree_sitter_analyzer/mcp/tools/codegraph_impact_tool.py` 的 `_score_impact_factors`。Java 裸调用绑定在 `tree_sitter_analyzer/cached_edge_resolution.py` 的 `_java_inherited_method`。
+
 ## 2026-11 — SDK 自己标的 isError 不是门面信封的 isError
 
 ### Context

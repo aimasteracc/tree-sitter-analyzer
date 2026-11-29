@@ -853,37 +853,44 @@ class TestNameOnlyCallersStayInImpact:
 
     @pytest.mark.asyncio
     async def test_function_impact_keeps_name_only_caller(self, tmp_path):
-        # #1559：`x.publish()` 可能调用 GenerationStore.publish，影响面不能丢掉它。
+        # #1559 / #2003：`x.publish()` 仍列出，但只在未解析桶，不进入已解析调用方。
         result = await self._function_impact(tmp_path)
-        assert [c["name"] for c in result["direct_callers"]] == [
-            "relay",
-            "test_publish_any",
-        ]
+        assert (
+            [c["name"] for c in result["direct_callers"]],
+            [c["name"] for c in result["possible_callers"]],
+        ) == ([], ["relay", "test_publish_any"])
 
     @pytest.mark.asyncio
     async def test_function_impact_marks_name_only_caller(self, tmp_path):
         # #1559：过近似得到的调用方必须在输出中标明只是同名匹配。
         result = await self._function_impact(tmp_path)
         assert (
-            [c["match"] for c in result["direct_callers"]],
+            [c["match"] for c in result["possible_callers"]],
             result["possible_caller_count"],
-        ) == (["name_only", "name_only"], 2)
+            result["direct_caller_count"],
+        ) == (["name_only", "name_only"], 2, 0)
 
     @pytest.mark.asyncio
     async def test_risk_score_counts_name_only_caller(self, tmp_path):
-        # #1559：风险评分的 fan_in 含同名匹配调用方，判定不能因丢弃而变 SAFE。
+        # #2003：同名匹配不计入已解析 fan_in，也不能因此变成精确的 low。
         result = await self._function_impact(tmp_path, mode="risk_score")
         assert (
             result["factors"]["fan_in"],
             result["factors"]["name_only_callers"],
-        ) == (
-            1,
-            1,
-        )
+            result["level"],
+            result["resolution_incomplete"],
+        ) == (0, 1, "unknown", True)
+
+    @pytest.mark.asyncio
+    async def test_only_name_only_callers_do_not_say_proceed(self, tmp_path):
+        # #2003：唯一证据是同名匹配时，不能说低风险并建议直接改。
+        result = await self._function_impact(tmp_path, mode="risk_score")
+        assert "proceed" not in result["next_step"].lower()
+        assert "unresolved" in result["next_step"].lower()
 
     @pytest.mark.asyncio
     async def test_blast_radius_keeps_name_only_caller_file(self, tmp_path):
-        # #1559：爆炸半径必须包含经由模糊调用到达的文件。
+        # #2003：同名匹配单独列出，不进入 files_at_risk，也不撑大受影响函数数。
         from tests.unit._navigation_test_support import (
             index_ambiguous_publish_project,
         )
@@ -896,7 +903,18 @@ class TestNameOnlyCallersStayInImpact:
                 "file_path": "gen_store.py",
             }
         )
-        assert result["files_at_risk"]["app.py"] == ["relay"]
+        assert (
+            result["files_at_risk"],
+            result["total_affected_functions"],
+            [(c["file"], c["name"]) for c in result["unresolved_callers"]],
+        ) == (
+            {},
+            1,
+            [
+                ("app.py", "relay"),
+                ("tests/test_gen_store.py", "test_publish_any"),
+            ],
+        )
 
 
 @pytest.mark.slow_ok  # 两次真实索引（首建 + 刷新）即被测行为
@@ -969,3 +987,167 @@ class TestSameNameRefsStayDistinct:
             {"mode": "blast_radius", "function_names": ["apply_budget"]}
         )
         assert result["total_affected_functions"] == 7
+
+
+# #2003：Person.getLastName 的爆炸半径不得把无关的同名方法算成调用方。
+_JAVA_GETTER = {
+    "src/main/java/p/Person.java": (
+        "package p;\n"
+        "public class Person {\n"
+        "    private String lastName;\n"
+        "    public String getLastName() { return lastName; }\n"
+        "}\n"
+    ),
+    "src/main/java/p/Owner.java": (
+        "package p;\n"
+        "public class Owner extends Person {\n"
+        "    @Override\n"
+        '    public String toString() { return "Owner " + getLastName(); }\n'
+        "}\n"
+    ),
+    "src/main/java/p/Unrelated.java": (
+        "package p;\n"
+        "public class Unrelated {\n"
+        '    public String getLastName() { return "unrelated"; }\n'
+        "}\n"
+    ),
+    "src/main/java/p/Other.java": (
+        "package p;\n"
+        "public class Other {\n"
+        "    public String describe(Unrelated u) { return u.getLastName(); }\n"
+        "}\n"
+    ),
+}
+
+
+async def _index_java_getter(tmp_path):
+    from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
+
+    for rel, text in _JAVA_GETTER.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    indexed = await CodeGraphFullIndexTool(str(tmp_path)).execute(
+        {"mode": "full", "max_files": 20}
+    )
+    assert indexed["published"] is True
+    return str(tmp_path)
+
+
+def _java_impact(mode: str) -> dict:
+    return {
+        "mode": mode,
+        "function_name": "getLastName",
+        "file_path": "src/main/java/p/Person.java",
+        "include_tests": True,
+        "output_format": "json",
+    }
+
+
+class TestJavaGetterBlastRadius:
+    """#2003：继承调用是已解析调用方；无关同名方法只留在未解析桶。"""
+
+    @pytest.fixture
+    async def project(self, tmp_path):
+        return await _index_java_getter(tmp_path)
+
+    @pytest.mark.asyncio
+    async def test_blast_radius_includes_inherited_caller(self, project):
+        # #2003：Owner.toString 调用的是 this.getLastName()，必须计入爆炸半径。
+        result = await CodeGraphImpactTool(project).execute(_java_impact("blast_radius"))
+        assert (
+            result["total_affected_functions"],
+            result["total_files_at_risk"],
+            result["files_at_risk"],
+        ) == (
+            2,
+            1,
+            {"src/main/java/p/Owner.java": ["toString"]},
+        )
+
+    @pytest.mark.asyncio
+    async def test_blast_radius_chain_is_only_the_resolved_caller(self, project):
+        # #2003：传播链只含已解析的 Owner.toString，不含无关同名方法。
+        result = await CodeGraphImpactTool(project).execute(_java_impact("blast_radius"))
+        assert [chain["to"]["name"] for chain in result["propagation_chains"]] == [
+            "toString"
+        ]
+
+    @pytest.mark.asyncio
+    async def test_name_only_caller_is_listed_separately(self, project):
+        # #2003：无关的 u.getLastName() 只出现在未解析桶。
+        result = await CodeGraphImpactTool(project).execute(_java_impact("blast_radius"))
+        assert [
+            (c["receiver"], c["name"], c["match"])
+            for c in result["unresolved_callers"]
+        ] == [("Other", "describe", "name_only")]
+        assert result["unresolved_caller_count"] == 1
+
+    @pytest.mark.asyncio
+    async def test_function_impact_lists_inherited_caller(self, project):
+        # #2003：function_impact 把 Owner.toString 列为已解析的直接调用方。
+        result = await CodeGraphImpactTool(project).execute(
+            _java_impact("function_impact")
+        )
+        assert [
+            (c["receiver"], c["name"], c.get("match")) for c in result["direct_callers"]
+        ] == [("Owner", "toString", None)]
+
+    @pytest.mark.asyncio
+    async def test_function_impact_name_only_is_not_resolved(self, project):
+        # #2003：Other.describe 不是已解析调用方，只在 possible_callers。
+        result = await CodeGraphImpactTool(project).execute(
+            _java_impact("function_impact")
+        )
+        assert [c["name"] for c in result["direct_callers"]] == ["toString"]
+        assert [(c["name"], c["match"]) for c in result["possible_callers"]] == [
+            ("describe", "name_only")
+        ]
+
+    @pytest.mark.asyncio
+    async def test_resolved_single_caller_stays_low(self, project):
+        # #2003：已解析扇入为 1 时风险与计数一致，仍是 low。
+        result = await CodeGraphImpactTool(project).execute(
+            _java_impact("function_impact")
+        )
+        assert (
+            result["direct_caller_count"],
+            result["risk"]["level"],
+            result["risk"]["factors"]["fan_in"],
+            result["verdict"],
+        ) == (1, "low", 1, "INFO")
+
+
+class TestBlastRadiusRiskBands:
+    """#2003：blast_radius 使用与 function_impact 相同的风险分档。"""
+
+    @pytest.mark.asyncio
+    async def test_many_resolved_callers_are_not_low_risk(self):
+        # #2003：十几个已解析调用方不得配上 “Low risk change — proceed”。
+        tool = CodeGraphImpactTool()
+        seed = _make_func("seed", "seed.py")
+        callers = [_make_func(f"c{i}", f"m{i}.py", i + 1) for i in range(12)]
+        graph = MagicMock()
+        graph.resolve_targets.return_value = [seed]
+        callers_map = {seed: callers}
+        for caller in callers:
+            callers_map[caller] = []
+        graph.caller_refs_of.side_effect = lambda ref: callers_map.get(ref, [])
+        graph.callee_refs_of.return_value = []
+        graph.possible_caller_refs_of.return_value = []
+        with patch.object(tool, "get_call_graph", return_value=graph):
+            result = await tool.execute(
+                {
+                    "mode": "blast_radius",
+                    "function_name": "seed",
+                    "output_format": "json",
+                }
+            )
+        assert (
+            result["total_affected_functions"],
+            result["risk"]["score"],
+            result["risk"]["level"],
+            result["verdict"],
+        ) == (13, 60, "critical", "CAUTION")
+        assert "Low risk" not in result["next_step"]
+        assert "proceed" not in result["next_step"].lower()
