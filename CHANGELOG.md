@@ -2,7 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
 - `new Foo()` in JavaScript and TypeScript is a call edge to `Foo` (#1970).
+- **`miswire-audit` no longer prints an unregistered "N× cleaner" claim** (#1973).
+  The terminal report and the `--card` keep the diagnostic counts and rates.
+  See `docs/specs/miswire-audit-output.md`.
 
 ## [3.1.3] - Unreleased (release date set at tag time)
 
