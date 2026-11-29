@@ -439,6 +439,20 @@ def test_ensure_tsa_config_creates_if_missing(tmp_path):
     assert config["default_top_n"] == 20
 
 
+def test_ensure_tsa_config_excludes_tool_dirs_from_git(tmp_path):
+    """Issue #1971：首次写入 .tsa 时把工具目录写进 .git/info/exclude。"""
+    import subprocess
+
+    from tree_sitter_analyzer.cli.capability_commands import _ensure_tsa_config
+
+    subprocess.run(["git", "init", "-q", "-b", "develop"], cwd=tmp_path, check=True)
+    _ensure_tsa_config(str(tmp_path))
+    lines = (tmp_path / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
+    assert ".tsa/" in lines
+    assert ".ast-cache/" in lines
+    assert ".tree-sitter-cache/" in lines
+
+
 # ── top_n capping at 200 ──────────────────────────────────────────────────────
 
 
