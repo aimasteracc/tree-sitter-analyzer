@@ -191,7 +191,7 @@ EXCLUDE_DIRS: frozenset[str] = frozenset(
         ".opencode",
         ".agents",
         ".recon",
-        # TSA's own caches and local config
+        # TSA 自己的缓存和本地配置
         ".tsa",
         ".ast-cache",
         ".tree-sitter-cache",
