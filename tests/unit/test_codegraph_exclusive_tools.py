@@ -40,6 +40,24 @@ class TestDeadCodeToolDefinition:
 
 @pytest.mark.asyncio
 class TestDeadCodeToolExecute:
+    async def test_max_dead_numeric_string_matches_integer(self, project):
+        """#2005：max_dead="2" 与整数 2 返回同一批死函数。"""
+        tool = DeadCodeTool(str(project))
+        as_int = await tool.execute({"max_dead": 2, "output_format": "json"})
+        as_str = await tool.execute({"max_dead": "2", "output_format": "json"})
+        assert as_str["success"] is True
+        assert as_int["success"] is True
+        assert as_str["stats"]["dead_functions_cap"] == 2
+        assert as_str["dead_functions"] == as_int["dead_functions"]
+
+    async def test_max_dead_non_numeric_names_the_parameter(self, project):
+        """#2005：max_dead="abc" 是点名参数的校验错误，不是 TypeError。"""
+        result = await DeadCodeTool(str(project)).execute({"max_dead": "abc"})
+        assert result["success"] is False
+        assert result["error_type"] == "validation"
+        assert result["error"] == "max_dead: an integer is required, got 'abc'"
+        assert "TypeError" not in result["error"]
+
     async def test_runs_on_project(self, project):
         tool = DeadCodeTool(str(project))
         result = await tool.execute({"output_format": "json"})

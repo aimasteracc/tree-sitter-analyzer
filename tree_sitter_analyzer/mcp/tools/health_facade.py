@@ -44,6 +44,26 @@ from .facade_tool import FacadeTool
 
 # All health actions are read-only — a single honest ``readOnlyHint=True``
 # is valid here (same rationale as the ``search`` facade).
+# #2005：overview 的上限不在公共 schema 里时，模型会把它们发成字符串。
+_HEALTH_INTEGER_CAPS: dict[str, dict[str, Any]] = {
+    "max_entry_points": {
+        "type": "integer",
+        "description": "action=overview: max entry points (default 30).",
+    },
+    "max_hubs": {
+        "type": "integer",
+        "description": "action=overview: max hub functions (default 20).",
+    },
+    "max_dead": {
+        "type": "integer",
+        "description": "action=overview or action=dead: max dead-code rows.",
+    },
+    "max_coupled_files": {
+        "type": "integer",
+        "description": "action=overview: max coupled files (default 15).",
+    },
+}
+
 _HEALTH_ANNOTATIONS: dict[str, Any] = {
     "readOnlyHint": True,
     "destructiveHint": False,
@@ -170,5 +190,6 @@ def build_health_facade(project_root: str | None = None) -> FacadeTool:
         description=_HEALTH_DESCRIPTION,
         annotations=_HEALTH_ANNOTATIONS,
         project_root=project_root,
+        extra_public_params=_HEALTH_INTEGER_CAPS,
     )
     return facade

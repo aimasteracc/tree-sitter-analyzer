@@ -360,3 +360,39 @@ def test_find_dead_code_drops_orphans_used_as_values(tmp_path) -> None:
         "dead_registrar",
         "orphan",
     ]
+
+
+# #2005：门面把上限以字符串传入时必须转成 int，非法值要点名参数。
+
+
+@pytest.mark.asyncio
+async def test_overview_numeric_string_cap_matches_integer(tool) -> None:
+    """数字字符串上限与同值整数返回同一批入口。"""
+    as_int = await _execute(tool, {"max_entry_points": 1, "output_format": "json"})
+    as_str = await _execute(tool, {"max_entry_points": "1", "output_format": "json"})
+    assert as_str["success"] is True
+    assert as_str["entry_points"] == as_int["entry_points"]
+    assert len(as_str["entry_points"]) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "key",
+    ["max_entry_points", "max_hubs", "max_dead", "max_coupled_files"],
+)
+async def test_overview_non_numeric_cap_names_the_parameter(tool, key: str) -> None:
+    """无法转成整数时，错误点名该参数且不是 TypeError。"""
+    result = await _execute(tool, {key: "abc", "output_format": "json"})
+    assert result["success"] is False
+    assert result["error_type"] == "validation"
+    assert result["error"] == f"{key}: an integer is required, got 'abc'"
+    assert "TypeError" not in result["error"]
+
+
+def test_health_facade_types_overview_integer_caps() -> None:
+    """health 公共 schema 把 overview 的上限声明为 integer。"""
+    from tree_sitter_analyzer.mcp.tools.health_facade import build_health_facade
+
+    props = build_health_facade(project_root=None).get_tool_schema()["properties"]
+    for name in ("max_entry_points", "max_hubs", "max_dead", "max_coupled_files"):
+        assert props[name]["type"] == "integer"

@@ -22,7 +22,7 @@ from ...dead_code_analyzer import (
     analyze_dead_code,
 )
 from ...utils import setup_logger
-from ._validators import invalid_enum_error
+from ._validators import coerce_integer_argument, invalid_enum_error
 from .base_tool import BaseMCPTool
 from .dead_code_certify import (
     STATUS_CERTIFIED,
@@ -129,9 +129,18 @@ class CodeGraphDeadCodeTool(BaseMCPTool):
 
         mode = arguments.get("mode", "all")
         include_tests = arguments.get("include_test_files", False)
-        max_dead = arguments.get("max_dead", 50)
-        max_imports = arguments.get("max_imports", 50)
-        max_variables = arguments.get("max_variables", 50)
+        # #2005：字符串上限在切片前转成 int；无法转换时点名参数。
+        try:
+            max_dead = coerce_integer_argument(arguments, "max_dead", 50)
+            max_imports = coerce_integer_argument(arguments, "max_imports", 50)
+            max_variables = coerce_integer_argument(arguments, "max_variables", 50)
+        except ValueError as exc:
+            return {
+                "success": False,
+                "error": str(exc),
+                "error_type": "validation",
+                "verdict": "ERROR",
+            }
         output_format = arguments.get("output_format", "json")
         path = arguments.get("path") or None
 

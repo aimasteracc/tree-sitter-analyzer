@@ -99,7 +99,7 @@ def _query_risk_and_step(
     if count == 0:
         return (
             "low",
-            "Try a broader query_key, or use CC Grep tool to find the symbol by text.",
+            "Try a broader query_key, or use search action=text to find the symbol by text.",
         )
     if truncated:
         return (
@@ -262,10 +262,70 @@ def build_next_steps(
     if named and query_used in _query_types:
         names = [r["name"] for r in named[:3]]
         steps.append(
-            f"Use CC Grep tool with pattern '{'|'.join(names)}' to find callers of these elements"
+            f"Use search action=text with query '{'|'.join(names)}' to find these names"
         )
 
     return steps[:3]
+
+
+def apply_max_count_cap(
+    results: list[Any], max_count: Any
+) -> tuple[list[Any], bool, int]:
+    """截断结果。数字字符串先转成 int；非法值点名 max_count。#2005"""
+    from ._validators import coerce_integer
+
+    total = len(results)
+    if max_count is None:
+        return results, False, total
+    parsed = coerce_integer(max_count, "max_count")
+    if parsed > 0 and total > parsed:
+        return results[:parsed], True, total
+    return results, False, total
+
+
+def query_argument_failure(
+    exc: BaseException, arguments: dict[str, Any]
+) -> dict[str, Any] | None:
+    """目录和非法整数返回校验信封；其它异常交给调用方。#2005"""
+    if isinstance(exc, IsADirectoryError):
+        message = "file_path must be a file; the DSL runs per file"
+    elif isinstance(exc, ValueError) and "an integer is required" in str(exc):
+        message = str(exc)
+    else:
+        return None
+    return query_input_error(
+        message,
+        file_path=str(arguments.get("file_path", "unknown")),
+        output_format=str(arguments.get("output_format", "json")),
+        language=str(arguments.get("language", "unknown")),
+    )
+
+
+def reject_directory_file_path(resolved: str) -> str | None:
+    """DSL 按文件执行。目录必须是校验错误，不能把 IsADirectoryError 当正文。#2005"""
+    from pathlib import Path
+
+    if Path(resolved).is_dir():
+        return "file_path must be a file; the DSL runs per file"
+    return None
+
+
+def query_input_error(
+    message: str,
+    *,
+    file_path: str,
+    output_format: str,
+    language: str = "unknown",
+) -> dict[str, Any]:
+    """查询参数不合法时的校验信封。"""
+    return {
+        "success": False,
+        "error": message,
+        "error_type": "validation",
+        "file_path": file_path,
+        "language": language,
+        "output_format": output_format,
+    }
 
 
 def _validate_string_arg(

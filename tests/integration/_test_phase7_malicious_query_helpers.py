@@ -9,7 +9,7 @@ from typing import Any
 from tree_sitter_analyzer.mcp.tools.query_tool import QueryTool
 
 # NOTE: FindAndGrepTool (find_and_grep) and SearchContentTool (search_content)
-# are deprecated and removed. Text search is now done via CC built-in Grep tool.
+# are deprecated and removed. Text search is search action=text on this server.
 
 
 async def collect_malicious_query_results(
