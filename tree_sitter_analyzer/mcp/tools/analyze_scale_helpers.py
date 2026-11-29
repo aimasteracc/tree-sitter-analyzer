@@ -28,6 +28,13 @@ METHODS_OUTPUT_CAP = 50
 HOTSPOTS_OUTPUT_CAP = 50
 
 
+def _annotation_name(annotation: Any) -> Any:
+    """读取注解名。Java/PHP 返回字典，其它语言可能是带 name 的对象。"""
+    if isinstance(annotation, dict):
+        return annotation.get("name")
+    return getattr(annotation, "name", None)
+
+
 # Tree-sitter element extraction for structure view
 # Converts unified analysis engine results into LLM-consumable dicts
 def extract_structural_overview(
@@ -76,7 +83,7 @@ def _extract_class_infos(elements: list[Any]) -> list[dict[str, Any]]:
             "visibility": cls.visibility,
             "extends": cls.extends_class,
             "implements": cls.implements_interfaces,
-            "annotations": [ann.name for ann in cls.annotations],
+            "annotations": [_annotation_name(ann) for ann in cls.annotations],
         }
         for cls in classes
     ]
@@ -101,7 +108,7 @@ def _extract_method_infos(
                 "complexity": method.complexity_score,
                 "is_constructor": method.is_constructor,
                 "is_static": method.is_static,
-                "annotations": [ann.name for ann in method.annotations],
+                "annotations": [_annotation_name(ann) for ann in method.annotations],
             }
         )
         if method.complexity_score >= _COMPLEXITY_HOTSPOT_THRESHOLD:
@@ -142,7 +149,7 @@ def _extract_field_infos(elements: list[Any]) -> list[dict[str, Any]]:
             "visibility": field.visibility,
             "is_static": field.is_static,
             "is_final": field.is_final,
-            "annotations": [ann.name for ann in field.annotations],
+            "annotations": [_annotation_name(ann) for ann in field.annotations],
         }
         for field in fields
     ]
@@ -769,8 +776,7 @@ def build_detailed_analysis(analysis_result: Any, file_path: str) -> dict[str, A
                 "extends": getattr(cls, "extends_class", None),
                 "implements": getattr(cls, "implements_interfaces", []),
                 "annotations": [
-                    getattr(ann, "name", str(ann))
-                    for ann in getattr(cls, "annotations", [])
+                    _annotation_name(ann) for ann in getattr(cls, "annotations", [])
                 ],
                 "lines": f"{cls.start_line}-{cls.end_line}",
             }
@@ -787,7 +793,7 @@ def build_detailed_analysis(analysis_result: Any, file_path: str) -> dict[str, A
                 "return_type": getattr(method, "return_type", "unknown"),
                 "parameters": len(getattr(method, "parameters", [])),
                 "annotations": [
-                    getattr(ann, "name", str(ann))
+                    _annotation_name(ann)
                     for ann in getattr(method, "annotations", [])
                 ],
                 "is_constructor": getattr(method, "is_constructor", False),
@@ -808,8 +814,7 @@ def build_detailed_analysis(analysis_result: Any, file_path: str) -> dict[str, A
                 "is_static": getattr(field, "is_static", False),
                 "is_final": getattr(field, "is_final", False),
                 "annotations": [
-                    getattr(ann, "name", str(ann))
-                    for ann in getattr(field, "annotations", [])
+                    _annotation_name(ann) for ann in getattr(field, "annotations", [])
                 ],
                 "lines": f"{field.start_line}-{field.end_line}",
             }
