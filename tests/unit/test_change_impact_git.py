@@ -255,9 +255,7 @@ def test_diff_mode_ignores_tool_owned_directories(tmp_path):
     """Issue #1971：.tsa、.ast-cache、.tree-sitter-cache 不是用户改动。"""
 
     def git(*args: str) -> str:
-        return subprocess.check_output(
-            ["git", *args], cwd=tmp_path, text=True
-        ).strip()
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
 
     git("init", "-q", "-b", "develop")
     git("config", "user.email", "tsa@example.invalid")

@@ -447,7 +447,11 @@ def test_ensure_tsa_config_excludes_tool_dirs_from_git(tmp_path):
 
     subprocess.run(["git", "init", "-q", "-b", "develop"], cwd=tmp_path, check=True)
     _ensure_tsa_config(str(tmp_path))
-    lines = (tmp_path / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
+    lines = (
+        (tmp_path / ".git" / "info" / "exclude")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    )
     assert ".tsa/" in lines
     assert ".ast-cache/" in lines
     assert ".tree-sitter-cache/" in lines
