@@ -22,7 +22,9 @@ in another file is not bound here. The extractor version moves to 57 so an
 existing index rebuilds these edges.
 
 When the symbol exists and its only inbound evidence is an unlisted
-module-level call site, `--callers` uses `REVIEW`, not `NOT_FOUND`.
-A defined symbol with no such site stays `NOT_FOUND`. `--codegraph-impact` does not report
+module-level call site, an unresolved site, or a name-only site,
+`--callers` uses `REVIEW`, not `NOT_FOUND`.
+A defined symbol with none of that evidence stays `NOT_FOUND`.
+See `docs/specs/unresolved-callers-verdict.md`. `--codegraph-impact` does not report
 `risk: low` or "proceed with edit" when the only callers are name-only
 matches. That risk is `unknown` and the verdict is `REVIEW`.
