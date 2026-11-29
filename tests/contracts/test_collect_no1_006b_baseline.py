@@ -141,6 +141,12 @@ def test_receipt_binds_exact_collector_and_schema_bytes() -> None:
     blobs=[subprocess.run(["git","show",f"{commit}:{path}"],cwd=REPO,check=True,capture_output=True).stdout for path in paths]
     assert [report["collector"][key] for key in ("script_sha256","schema_sha256","support_sha256")] == [collector.digest_bytes(blob) for blob in blobs]
 
+def test_uv_version_floor_accepts_newer_uv_and_rejects_older_uv() -> None:
+    # Issue #1975: a newer uv still satisfies the recorded floor.
+    assert collector.uv_version_meets_floor("uv 0.13.10 (hash linux)", "uv 0.12.3 (hash darwin)") is True
+    assert collector.uv_version_meets_floor("uv 0.12.3", "0.12.3") is True
+    assert collector.uv_version_meets_floor("uv 0.12.2", "uv 0.12.3") is False
+
 def test_receipt_binds_exact_collector_tool_lock_and_export(tmp_path: Path) -> None:
     # #1373 / PR #1250：导出只需绑定提交中的两个输入，不必检出整棵历史源码树。
     report=baseline(); commit=report["collector"]["commit"]; command=report["commands"]["collector_tool_export"]

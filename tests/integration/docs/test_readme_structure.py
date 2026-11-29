@@ -330,3 +330,11 @@ class TestNoStaleFacadeToolNames:
             "longer exist under the 8-facade schema — map each to facade+action, "
             "e.g. codegraph_status -> index action=status):\n" + "\n".join(hits)
         )
+
+
+def test_development_clone_requires_full_history() -> None:
+    """Issue #1975: 浅克隆没有 git show 需要的历史提交。"""
+    for name in ("README.md", "README_zh.md", "README_ja.md", "README.es-ES.md"):
+        text = (PROJECT_ROOT / name).read_text(encoding="utf-8")
+        clone = next(line for line in text.splitlines() if "git clone https://github.com/aimasteracc/tree-sitter-analyzer.git" in line)
+        assert "--depth" in clone
