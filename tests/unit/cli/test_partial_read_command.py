@@ -83,6 +83,18 @@ class TestPartialReadCommandValidateFile:
                 result = command.validate_file()
                 assert result is False
 
+    def test_validate_file_rejects_parent_directory_traversal(self, command):
+        # #1976：`--partial-read ../file` 与 `--table` 使用同一条路径规则。
+        command.args.file_path = "../README.md"
+        errors: list[str] = []
+        with patch(
+            "tree_sitter_analyzer.output_manager.output_error",
+            side_effect=errors.append,
+        ):
+            result = command.validate_file()
+        assert result is False
+        assert any("Directory traversal not allowed" in message for message in errors)
+
 
 class TestPartialReadCommandExecute:
     """Tests for PartialReadCommand.execute method."""
