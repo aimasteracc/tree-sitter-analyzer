@@ -138,3 +138,23 @@ class TestTableCommandExecuteAsync:
                     result = await command.execute_async("python")
                     assert result == 0
                     mock_registry.get_formatter_for_language.assert_called_once()
+
+
+def test_table_full_reports_a_syntax_error(tmp_path, capsys):
+    # #1976：`x=` 不能只打印模块标题。
+    bad = tmp_path / "bad.py"
+    bad.write_text("x=\n", encoding="utf-8")
+    args = Namespace(
+        file_path=str(bad),
+        project_root=str(tmp_path),
+        table="full",
+        language="python",
+        quiet=True,
+        partial_read=False,
+        include_javadoc=False,
+        toon_use_tabs=False,
+    )
+    exit_code = TableCommand(args).execute()
+    output = capsys.readouterr().out
+    assert exit_code == 0
+    assert "parse error" in output.lower()

@@ -260,6 +260,26 @@ async def test_real_server_answers_valid_arguments_as_before(
     assert "does not exist" in result.root.content[0].text
 
 
+@pytest.mark.asyncio
+async def test_unknown_tool_and_misspelled_parameter_set_is_error(
+    tmp_path: Path,
+) -> None:
+    # #1976：未知工具、未知动作、拼错的参数必须让 MCP 客户端看到失败。
+    instance = TreeSitterAnalyzerMCPServer(str(tmp_path))
+    server = instance.create_server()
+    handler = server.request_handlers[types.CallToolRequest]
+    unknown_tool = await handler(_call_request("no_such_tool", {}))
+    assert unknown_tool.root.isError is True
+    unknown_action = await handler(
+        _call_request("nav", {"action": "not-an-action"})
+    )
+    assert unknown_action.root.isError is True
+    misspelled = await handler(
+        _call_request("nav", {"action": "callers", "functon_name": "target"})
+    )
+    assert misspelled.root.isError is True
+
+
 def test_loader_key_is_computed_once_per_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
