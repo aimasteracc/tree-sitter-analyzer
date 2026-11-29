@@ -11,6 +11,11 @@ the same name (`c := &Other{}`, or a function literal parameter `c`)
 stops the receiver type at that line. Calls before the shadow still use
 the method's receiver type.
 
+A same-file function result is also a binding. `c, _ := CreateTestContext()`
+uses the result types in order, and `_` is not a name. A later factory
+binding of the same name replaces the method receiver from that line.
+A function defined in another file is not bound here.
+
 When the symbol exists and its only inbound evidence is an unlisted
 module-level call site, `--callers` uses `REVIEW`, not `NOT_FOUND`.
 A defined symbol with no such site stays `NOT_FOUND`. `--codegraph-impact` does not report

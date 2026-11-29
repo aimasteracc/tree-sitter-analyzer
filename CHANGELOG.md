@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Go methods on a same-file function result are bound** (#2009, follow-up to #1969).
+  `c, _ := CreateTestContext()` then `c.Next()` uses `Context` when
+  `CreateTestContext` is declared in the same file. See `docs/specs/go-receiver-calls.md`.
+
 ## [3.1.4] - Unreleased (release date set at tag time)
 
 ### Fixed

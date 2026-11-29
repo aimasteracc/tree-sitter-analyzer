@@ -237,6 +237,65 @@ class TestWalkTree:
         assert "main" in names
         assert "helper" in names
 
+    def test_go_function_result_binds_the_receiver(self):
+        """Issue #2009：同一文件里，函数返回的值上的方法能绑到那个类型。"""
+        source = (
+            "package gin\n\n"
+            "type Context struct{}\n"
+            "type Engine struct{}\n\n"
+            "func (c *Context) Next() {}\n\n"
+            "func CreateTestContext() (c *Context, r *Engine) { return }\n\n"
+            "func test() {\n"
+            "\tc, _ := CreateTestContext()\n"
+            "\tc.Next()\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        nxt = next(call for call in calls if call["name"] == "Next")
+        assert nxt["receiver"] == "c"
+        assert nxt["receiver_type"] == "Context"
+
+    def test_go_blank_result_is_not_a_binding(self):
+        """Issue #2009：空白标识符不是绑定。"""
+        source = (
+            "package gin\n\n"
+            "type Context struct{}\n"
+            "type Engine struct{}\n\n"
+            "func (e *Engine) Run() {}\n\n"
+            "func CreateTestContext() (c *Context, r *Engine) { return }\n\n"
+            "func test() {\n"
+            "\t_, r := CreateTestContext()\n"
+            "\tr.Run()\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        run = next(call for call in calls if call["name"] == "Run")
+        assert run["receiver_type"] == "Engine"
+
+    def test_go_factory_rebind_replaces_the_method_receiver(self):
+        """Issue #2009：重新绑定之后用工厂的返回类型，之前仍是方法接收者。"""
+        source = (
+            "package gin\n\n"
+            "type Context struct{}\n"
+            "type Engine struct{}\n\n"
+            "func (c *Context) Next() {}\n"
+            "func (e *Engine) Run() {}\n"
+            "func CreateTestContext() (*Engine, *Context) { return }\n\n"
+            "func (c *Context) Execute() {\n"
+            "\tc.Next()\n"
+            "\tc, _ := CreateTestContext()\n"
+            "\tc.Run()\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        nxt = next(call for call in calls if call["name"] == "Next")
+        run = next(call for call in calls if call["name"] == "Run")
+        assert nxt["receiver_type"] == "Context"
+        assert run["receiver_type"] == "Engine"
+
     def test_go_method_defs_and_selector_calls(self):
         source = (
             "package main\n\n"
