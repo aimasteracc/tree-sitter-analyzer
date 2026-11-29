@@ -438,29 +438,55 @@ def find_unused_imports(
 
 
 def _java_import_records(root: Any, source: str) -> list[dict[str, Any]]:
-    """收集 Java import，含标准库。星号导入无法按简单名判断，跳过。"""
-    from .import_extractors._java import _strip_java_import_keywords
+    """收集 Java import。普通导入按简单名；非标准库星号导入仍按首段。"""
+    from .import_extractors._java import (
+        _is_java_stdlib_path,
+        _strip_java_import_keywords,
+    )
 
     records: list[dict[str, Any]] = []
 
     def visit(node: Any) -> None:
         if getattr(node, "type", None) == "import_declaration":
             raw = _node_text(node, source).strip()
-            if raw.startswith("import") and ".*" not in raw:
-                path = _strip_java_import_keywords(raw)
-                if path:
-                    records.append(
-                        {
-                            "module_name": path,
-                            "names": [path.rsplit(".", 1)[-1]],
-                            "line": node.start_point[0] + 1,
-                        }
-                    )
+            record = _java_import_record(
+                node, raw, _strip_java_import_keywords, _is_java_stdlib_path
+            )
+            if record is not None:
+                records.append(record)
         for child in getattr(node, "children", []):
             visit(child)
 
     visit(root)
     return records
+
+
+def _java_import_record(
+    node: Any,
+    raw: str,
+    strip_keywords: Any,
+    is_stdlib: Any,
+) -> dict[str, Any] | None:
+    """一条 Java import 的未使用检查记录。标准库和静态星号维持不报告。"""
+    if not raw.startswith("import"):
+        return None
+    path = strip_keywords(raw)
+    if not path:
+        return None
+    if ".*" in raw:
+        # 标准库星号和静态星号原本不会按类名报告；第三方星号仍走首段。
+        if raw.startswith("import static") or is_stdlib(path):
+            return None
+        return {
+            "module_name": path,
+            "names": [],
+            "line": node.start_point[0] + 1,
+        }
+    return {
+        "module_name": path,
+        "names": [path.rsplit(".", 1)[-1]],
+        "line": node.start_point[0] + 1,
+    }
 
 
 def _check_import_unused(
