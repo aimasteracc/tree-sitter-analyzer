@@ -182,7 +182,9 @@ def _get_diff_stat(
             _with_pathspec(["diff", "--stat"], scope_paths),
             cwd=project_root,
         )
-        untracked = _get_untracked_files(project_root, scope_paths)
+        untracked = _filter_excluded_paths(
+            _get_untracked_files(project_root, scope_paths)
+        )
         if untracked:
             untracked_stat = "\n".join(
                 ["Untracked files:"] + [f"  {path}" for path in untracked[:20]]

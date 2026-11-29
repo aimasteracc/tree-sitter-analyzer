@@ -26,11 +26,33 @@ if TYPE_CHECKING:  # avoid a circular import; only needed for annotations
     from tree_sitter_analyzer.cli.special_commands import SpecialCommandContext
 
 
+_TOOL_DIR_EXCLUDES = (".tsa/", ".ast-cache/", ".tree-sitter-cache/")
+
+
+def _exclude_tool_dirs(project_root: str) -> None:
+    """把 TSA 自己写的目录放进本地 git exclude，避免出现在 git status 里。"""
+    from pathlib import Path
+
+    git_dir = Path(project_root) / ".git"
+    if not git_dir.is_dir():
+        return
+    exclude = git_dir / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+    present = set(existing.splitlines())
+    missing = [line for line in _TOOL_DIR_EXCLUDES if line not in present]
+    if not missing:
+        return
+    prefix = "" if not existing or existing.endswith("\n") else "\n"
+    exclude.write_text(existing + prefix + "\n".join(missing) + "\n", encoding="utf-8")
+
+
 def _ensure_tsa_config(project_root: str) -> None:
     """Write .tsa/config.json if it does not already exist."""
     import json
     from pathlib import Path
 
+    _exclude_tool_dirs(project_root)
     tsa_dir = Path(project_root) / ".tsa"
     tsa_dir.mkdir(exist_ok=True)
     config_path = tsa_dir / "config.json"

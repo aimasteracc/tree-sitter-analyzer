@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`--change-impact` ignores `.tsa/`, `.ast-cache/`, and `.tree-sitter-cache/`** (#1971).
+  Those directories are not user changes and are not mapped to a test by
+  basename. Creating `.tsa/config.json` adds them to `.git/info/exclude`.
+  See `docs/specs/change-impact-tool-dirs.md`.
+
 ## [3.1.3] - Unreleased (release date set at tag time)
 
 ### Added
