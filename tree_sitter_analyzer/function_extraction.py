@@ -612,6 +612,7 @@ def walk_tree(node: Any, source: str, language: str) -> tuple[list[dict], list[d
         from .java_receiver_hints import JavaReceiverHintScope
 
         hint_scope = JavaReceiverHintScope()
+    go_signatures = _go_file_result_types(node) if language == "go" else None
     _extract_recursive(
         node,
         source,
@@ -622,6 +623,8 @@ def walk_tree(node: Any, source: str, language: str) -> tuple[list[dict], list[d
         None,
         fixture_types,
         hint_scope,
+        None,
+        go_signatures,
     )
     return definitions, calls
 
@@ -870,6 +873,8 @@ def _extract_recursive(
     fixture_types: dict[str, str] | None = None,
     hint_scope: _HintScope | None = None,
     receiver_cutoff: dict[str, int] | None = None,
+    go_signatures: dict[str, list[str]] | None = None,
+    go_factory: dict[str, list[tuple[str, int, int, int]]] | None = None,
 ) -> None:
     if not hasattr(node, "type"):
         return
@@ -911,6 +916,10 @@ def _extract_recursive(
                     shadow_line = _go_receiver_rebind_line(node, source, receiver_name)
                     if shadow_line is not None:
                         cutoff = {receiver_name: shadow_line}
+            body_factory = go_factory
+            if language == "go":
+                # #2009：同一文件里，函数返回值按位置绑定到短变量声明。
+                body_factory = _go_factory_bindings(node, go_signatures or {})
             if local_types and language == "python":
                 # #1699：嵌套函数读取外层函数的局部变量（闭包）。外层的
                 # ``x = T(...)`` 对没有在嵌套函数里重新绑定（参数、赋值、循环 / with
@@ -942,6 +951,8 @@ def _extract_recursive(
                     fixture_types,
                     func_hints,
                     cutoff,
+                    go_signatures,
+                    body_factory,
                 )
             return
 
@@ -968,6 +979,24 @@ def _extract_recursive(
                     # Go 保留源码里的 ``c.Method`` 全名；类型单独放在 receiver_type。
                     if language != "go":
                         call_info["full_name"] = f"{cls}.{call_info['name']}"
+            if language == "go" and go_factory and recv:
+                # #2009：工厂返回值只在声明之后、所在块结束之前生效。
+                call_line = node.start_point[0] + 1
+                chosen: tuple[str, int, int] | None = None
+                for cls, bind_line, decl_end, scope_end in go_factory.get(recv, ()):
+                    if not decl_end <= node.start_byte <= scope_end:
+                        continue
+                    if chosen is None or decl_end >= chosen[2]:
+                        chosen = (cls, bind_line, decl_end)
+                cutoff_line = (
+                    None if receiver_cutoff is None else receiver_cutoff.get(recv)
+                )
+                if chosen is not None and (
+                    cutoff_line is None
+                    or call_line < cutoff_line
+                    or chosen[1] >= cutoff_line
+                ):
+                    call_info["receiver_type"] = chosen[0]
             if hint_scope is not None and "receiver_type" not in call_info:
                 # RFC-0038：注解给出的接收者类型，交给 Synapse 解析。
                 hint = hint_scope.hint_for(recv, enclosing_class)
@@ -989,6 +1018,8 @@ def _extract_recursive(
             fixture_types,
             hint_scope,
             receiver_cutoff,
+            go_signatures,
+            go_factory,
         )
 
 
@@ -1134,6 +1165,221 @@ def find_parent_class_java(node: Any) -> str | None:
                     return _node_text_value(child)
         current = current.parent
     return None
+
+
+def _go_file_result_types(root: Any) -> dict[str, list[str]]:
+    """同一文件里函数名到返回值类型。同名但类型不同时不猜测。"""
+    found: dict[str, list[str]] = {}
+    ambiguous: set[str] = set()
+
+    def visit(node: Any) -> None:
+        if not hasattr(node, "type"):
+            return
+        if node.type in ("function_declaration", "method_declaration"):
+            name_node = node.child_by_field_name("name")
+            name = _node_text_value(name_node) if name_node is not None else ""
+            types = _go_result_type_names(node)
+            if name and types:
+                if name in found and found[name] != types:
+                    ambiguous.add(name)
+                else:
+                    found[name] = types
+        for child in getattr(node, "children", []) or []:
+            visit(child)
+
+    visit(root)
+    for name in ambiguous:
+        found.pop(name, None)
+    return found
+
+
+def _go_result_type_names(func_node: Any) -> list[str]:
+    """按位置取出返回值的简单类型名。"""
+    result = func_node.child_by_field_name("result")
+    if result is None:
+        return []
+    nodes = (
+        [child for child in result.children if child.type == "parameter_declaration"]
+        if result.type == "parameter_list"
+        else [result]
+    )
+    names: list[str] = []
+    for node in nodes:
+        text = _go_type_text(node)
+        if not text:
+            continue
+        # `(a, b *Context)` 一个声明带两个名字，类型要按名字重复。
+        idents = (
+            [child for child in node.children if child.type == "identifier"]
+            if node.type == "parameter_declaration"
+            else []
+        )
+        names.extend([text] * (len(idents) or 1))
+    return names
+
+
+def _go_type_text(node: Any) -> str | None:
+    if node.type == "parameter_declaration":
+        for child in node.children:
+            if child.type == "identifier":
+                continue
+            found = _go_type_text(child)
+            if found:
+                return found
+        return None
+    if node.type in (
+        "pointer_type",
+        "type_identifier",
+        "qualified_type",
+        "generic_type",
+        "slice_type",
+        "map_type",
+        "array_type",
+    ):
+        return _normalize_go_receiver_type_for_graph(_node_text_value(node))
+    return None
+
+
+def _go_scope_end(stmt: Any) -> int:
+    current = getattr(stmt, "parent", None)
+    while current is not None and current.type not in {
+        "block",
+        "function_declaration",
+        "method_declaration",
+    }:
+        current = getattr(current, "parent", None)
+    if current is None:
+        return int(stmt.end_byte)
+    return int(current.end_byte)
+
+
+def _go_name_shadows(func_node: Any) -> dict[str, list[tuple[int, int]]]:
+    """参数和局部名字挡住同名的文件级函数。区间是声明结束到所在块结束。"""
+    found: dict[str, list[tuple[int, int]]] = {}
+    scope_end = int(func_node.end_byte)
+    params = func_node.child_by_field_name("parameters")
+    if params is not None:
+        for decl in params.children:
+            if decl.type != "parameter_declaration":
+                continue
+            for child in decl.children:
+                if child.type != "identifier":
+                    continue
+                name = _node_text_value(child)
+                if name and name != "_":
+                    found.setdefault(name, []).append((int(child.end_byte), scope_end))
+    body = func_node.child_by_field_name("body")
+
+    def add(name: str, start: int, end: int) -> None:
+        if name and name != "_":
+            found.setdefault(name, []).append((start, end))
+
+    def visit(node: Any) -> None:
+        if node.type in ("function_declaration", "method_declaration", "func_literal"):
+            return
+        if node.type in (
+            "short_var_declaration",
+            "assignment_statement",
+            "range_clause",
+        ):
+            left = node.child_by_field_name("left")
+            targets = (
+                left.children
+                if left is not None and left.type == "expression_list"
+                else ([left] if left is not None else [])
+            )
+            end = _go_scope_end(node)
+            for target in targets:
+                if target is not None and target.type == "identifier":
+                    add(_node_text_value(target), int(node.end_byte), end)
+        elif node.type == "var_spec":
+            end = _go_scope_end(node)
+            for child in node.children:
+                if child.type == "identifier":
+                    add(_node_text_value(child), int(node.end_byte), end)
+        for child in getattr(node, "children", []) or []:
+            visit(child)
+
+    if body is not None:
+        visit(body)
+    return found
+
+
+def _go_factory_bindings(
+    func_node: Any, signatures: dict[str, list[str]]
+) -> dict[str, list[tuple[str, int, int, int]]]:
+    """函数体内，把标识符调用的返回值绑到左侧名字。不进入嵌套函数。"""
+    body = func_node.child_by_field_name("body")
+    if body is None or not signatures:
+        return {}
+    found: dict[str, list[tuple[str, int, int, int]]] = {}
+    shadows = _go_name_shadows(func_node)
+
+    def visit(node: Any) -> None:
+        if node.type in ("function_declaration", "method_declaration", "func_literal"):
+            return
+        if node.type in ("short_var_declaration", "assignment_statement"):
+            _go_record_factory_binding(node, signatures, found, shadows)
+        for child in getattr(node, "children", []) or []:
+            visit(child)
+
+    visit(body)
+    return found
+
+
+def _go_record_factory_binding(
+    stmt: Any,
+    signatures: dict[str, list[str]],
+    found: dict[str, list[tuple[str, int, int, int]]],
+    shadows: dict[str, list[tuple[int, int]]],
+) -> None:
+    call = _go_single_identifier_call(stmt.child_by_field_name("right"))
+    left = stmt.child_by_field_name("left")
+    if call is None or left is None:
+        return
+    func = call.child_by_field_name("function")
+    callee = _node_text_value(func) if func is not None else ""
+    if any(
+        start <= call.start_byte <= end for start, end in shadows.get(callee, ())
+    ):
+        return
+    types = signatures.get(callee)
+    if not types:
+        return
+    targets = left.children if left.type == "expression_list" else [left]
+    names: list[str | None] = []
+    for item in targets:
+        if item.type in {",", ";"}:
+            continue
+        if item.type == "identifier":
+            name = _node_text_value(item)
+            names.append(name if name and name != "_" else None)
+        else:
+            names.append(None)
+    line = stmt.start_point[0] + 1
+    scope_end = _go_scope_end(stmt)
+    for index, bound_name in enumerate(names):
+        if bound_name and index < len(types):
+            found.setdefault(bound_name, []).append(
+                (types[index], line, int(stmt.end_byte), scope_end)
+            )
+
+
+def _go_single_identifier_call(right: Any) -> Any | None:
+    if right is None:
+        return None
+    node = right
+    if node.type == "expression_list":
+        exprs = [child for child in node.children if child.type not in {",", ";"}]
+        if len(exprs) != 1:
+            return None
+        node = exprs[0]
+    if node.type != "call_expression":
+        return None
+    func = node.child_by_field_name("function")
+    if func is None or func.type != "identifier":
+        return None
+    return node
 
 
 def _go_receiver_rebind_line(method_node: Any, source: str, name: str) -> int | None:

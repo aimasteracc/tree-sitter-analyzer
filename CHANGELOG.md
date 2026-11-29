@@ -4,16 +4,29 @@
 
 ### Fixed
 
+- **Go methods on a same-file function result are bound** (#2009, follow-up to #1969).
+  `c, _ := CreateTestContext()` then `c.Next()` uses `Context` when
+  `CreateTestContext` is declared in the same file. See `docs/specs/go-receiver-calls.md`.
+- **MCP client mistakes set `isError: true`** (#2010). An unknown tool,
+  an unknown action, or a misspelled parameter is a failed tool call on
+  both the 1.x wrapper and the 2.x `tools/call` adapter. A missing path
+  stays `isError: false`. See `docs/specs/mcp-iserror-followup.md`.
+- **JavaScript `--table signatures` includes `obj.method = function` assignments** (#2011).
+  `app.handle` and `res.send` are listed by the property name. Prototype
+  assignments are not counted twice. See `docs/specs/js-member-assignment-signatures.md`.
+- **`--safe-to-edit` and `--file-health` analyze a file that still has a successful construct** (#2012).
+  A partial `ERROR` node is not a whole-file syntax error. The same rule
+  `--table full` already uses now gates those tools. See `docs/specs/partial-syntax-gate.md`.
 - **Java, C#, and PHP `new Foo()` is a call edge** (#2013).
   The callee is the simple type name. Type arguments are not part of the
   name. See `docs/specs/ctor-call-edges.md`.
-- **`--callers` does not answer `NOT_FOUND` for a defined symbol that only has unresolved or name-only sites** (#2015).
-  The symbol was found; resolution is incomplete, so the verdict is `REVIEW`.
-  See `docs/specs/unresolved-callers-verdict.md`.
 - **`--symbol-search` searches the indexed subset after an exclude pattern** (#2014).
   The answer is no longer the `CONSTRAINED_INDEX_SCOPE` error for a symbol
   that was indexed. `completeness` is `incomplete`.
   See `docs/specs/symbol-search-constrained-scope.md`.
+- **`--callers` does not answer `NOT_FOUND` for a defined symbol that only has unresolved or name-only sites** (#2015).
+  The symbol was found; resolution is incomplete, so the verdict is `REVIEW`.
+  See `docs/specs/unresolved-callers-verdict.md`.
 - **`--test-map` names the kind of a class instead of saying the symbol is missing** (#2016).
   A class, struct, or other type that `--callers` can resolve is not a function.
   See `docs/specs/test-map-type-names.md`.

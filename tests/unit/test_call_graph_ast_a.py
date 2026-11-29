@@ -289,6 +289,142 @@ class TestWalkTree:
         assert "main" in names
         assert "helper" in names
 
+    def test_go_function_result_binds_the_receiver(self):
+        """Issue #2009：同一文件里，函数返回的值上的方法能绑到那个类型。"""
+        source = (
+            "package gin\n\n"
+            "type Context struct{}\n"
+            "type Engine struct{}\n\n"
+            "func (c *Context) Next() {}\n\n"
+            "func CreateTestContext() (c *Context, r *Engine) { return }\n\n"
+            "func test() {\n"
+            "\tc, _ := CreateTestContext()\n"
+            "\tc.Next()\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        nxt = next(call for call in calls if call["name"] == "Next")
+        assert nxt["receiver"] == "c"
+        assert nxt["receiver_type"] == "Context"
+
+    def test_go_blank_result_is_not_a_binding(self):
+        """Issue #2009：空白标识符不是绑定。"""
+        source = (
+            "package gin\n\n"
+            "type Context struct{}\n"
+            "type Engine struct{}\n\n"
+            "func (e *Engine) Run() {}\n\n"
+            "func CreateTestContext() (c *Context, r *Engine) { return }\n\n"
+            "func test() {\n"
+            "\t_, r := CreateTestContext()\n"
+            "\tr.Run()\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        run = next(call for call in calls if call["name"] == "Run")
+        assert run["receiver_type"] == "Engine"
+
+    def test_go_factory_rebind_replaces_the_method_receiver(self):
+        """Issue #2009：重新绑定之后用工厂的返回类型，之前仍是方法接收者。"""
+        source = (
+            "package gin\n\n"
+            "type Context struct{}\n"
+            "type Engine struct{}\n\n"
+            "func (c *Context) Next() {}\n"
+            "func (e *Engine) Run() {}\n"
+            "func CreateTestContext() (*Engine, *Context) { return }\n\n"
+            "func (c *Context) Execute() {\n"
+            "\tc.Next()\n"
+            "\tc, _ := CreateTestContext()\n"
+            "\tc.Run()\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        nxt = next(call for call in calls if call["name"] == "Next")
+        run = next(call for call in calls if call["name"] == "Run")
+        assert nxt["receiver_type"] == "Context"
+        assert run["receiver_type"] == "Engine"
+
+    def test_go_factory_binding_ends_with_its_block(self):
+        """Codex #2025：块里的重新绑定不延伸到块后面。"""
+        source = (
+            "package p\n\n"
+            "type A struct{}\n"
+            "type B struct{}\n"
+            "func (a *A) Run() {}\n"
+            "func (b *B) Run() {}\n"
+            "func NewA() *A { return nil }\n"
+            "func NewB() *B { return nil }\n"
+            "func f() {\n"
+            "\ta := NewA()\n"
+            "\t{\n"
+            "\t\ta := NewB()\n"
+            "\t\ta.Run()\n"
+            "\t}\n"
+            "\ta.Run()\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        runs = [call["receiver_type"] for call in calls if call["name"] == "Run"]
+        assert runs == ["B", "A"]
+
+    def test_go_grouped_results_bind_each_name(self):
+        """Codex #2025：`(a, b *Context)` 两个名字都是 Context。"""
+        source = (
+            "package p\n\n"
+            "type Context struct{}\n"
+            "func (c *Context) Next() {}\n"
+            "func Create() (a, b *Context, err error) { return }\n"
+            "func test() {\n"
+            "\ta, b, err := Create()\n"
+            "\ta.Next()\n"
+            "\tb.Next()\n"
+            "\t_ = err\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        nxt = [call["receiver_type"] for call in calls if call["name"] == "Next"]
+        assert nxt == ["Context", "Context"]
+
+    def test_go_parameter_shadow_hides_the_file_function(self):
+        """Codex #2025：参数与文件级函数同名时，不用文件级返回类型。"""
+        source = (
+            "package p\n\n"
+            "type Context struct{}\n"
+            "func (c *Context) Next() {}\n"
+            "func Create() *Context { return nil }\n"
+            "func g(Create func() *Engine) {\n"
+            "\tc := Create()\n"
+            "\tc.Next()\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        nxt = next(call for call in calls if call["name"] == "Next")
+        assert nxt.get("receiver_type") is None
+
+    def test_go_local_value_shadow_hides_the_file_function(self):
+        source = (
+            "package p\n\n"
+            "type Context struct{}\n"
+            "func (c *Context) Next() {}\n"
+            "func Create() *Context { return nil }\n"
+            "func f() {\n"
+            "\tCreate := func() *Engine { return nil }\n"
+            "\tc := Create()\n"
+            "\tc.Next()\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        nxt = next(call for call in calls if call["name"] == "Next")
+        assert nxt.get("receiver_type") is None
+
     def test_go_method_defs_and_selector_calls(self):
         source = (
             "package main\n\n"

@@ -144,7 +144,8 @@ _warned_extensions: set[str] = set()
 # v53：TS 类的 `extends` 基类写入 parents；`const X = class extends B {...}` 以常量名索引为类（#1765）。
 # v54：Python `@overload` 存根在 symbols_json 中标记 overload，构图时由唯一的实现代表（#1773）。
 # v55：Kotlin 裸调用 / this 调用在边 metadata 中记录隐式接收者范围 kotlin_scope（#1926）。
-_AST_CACHE_EXTRACTOR_VERSION = 56
+# v57：同一文件的 Go 函数返回值绑定接收者，旧索引必须重抽（#2009）。
+_AST_CACHE_EXTRACTOR_VERSION = 57
 # #1673：写入方核验符号投影的期限（秒）。未核完会被当作不精确并重写全部投影，
 # 因此写入方不使用读者的 5 秒期限；与认证盖戳的期限（120 秒）一致。
 _WRITER_PROJECTION_SECONDS = 120.0
