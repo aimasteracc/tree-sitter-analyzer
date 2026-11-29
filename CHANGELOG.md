@@ -7,6 +7,14 @@
 - **The NO1-006B receipt accepts a newer uv, and the clone lines require full history** (#1975).
   The live uv must be at least the recorded release. `uv export` bytes are
   rechecked only when the release matches. See `docs/specs/collector-uv-floor.md`.
+- **Four fresh-user answers now match the failure** (#1976). An unknown MCP
+  tool or a misspelled parameter sets `isError: true`. `--partial-read`
+  rejects `../` the same way `--table` does. `safe-to-edit` `risk_level`
+  follows the final verdict. `--table full` says `parse error` when the
+  file does not parse at all, and reads a non-UTF-8 file by its detected
+  encoding. A table that still has constructs is left unchanged.
+  A successful MCP payload that only mentions those error words stays
+  `isError: false`. See `docs/specs/fresh-user-nits.md`.
 - **READMEs no longer say `navigate` and `lineage` reject `function_name`** (#1972).
   Both names are accepted and return a verdict envelope. See
   `docs/specs/navigate-lineage-alias.md`.
