@@ -402,7 +402,7 @@ def find_unused_imports(
 
         root_node = result.tree.root_node
         if language == "java":
-            # #1997: 未使用导入要看到 java.*，并按简单名而不是首段判断。
+            # #1997：绑定简单名。@Name 的标识符算使用。星号导入不另定策略。
             imports = _java_import_records(root_node, source)
         else:
             imports = []
@@ -609,6 +609,7 @@ def _walk_identifiers(
     if skip_import_subtrees and "import" in n.type:
         return
     if n.type in _IDENTIFIER_NODE_TYPES:
+        # #1997：@Name 的名字也是 identifier，算作对导入简单名的使用。
         text = _node_text(n, source)
         if text:
             result.append((text, n.start_point[0] + 1))
