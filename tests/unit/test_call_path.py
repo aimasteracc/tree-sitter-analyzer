@@ -859,3 +859,115 @@ class TestCallPathSearchBudget:
         assert result.truncated is True
         assert result.truncation_reason == "name_only_fanout"
         assert calls["n"] == 1
+
+    def test_bidirectional_drops_a_longer_path_found_in_the_same_round(self, tmp_path):
+        """Issue #1967：正向半轮已经找到最短路径时，反向半轮不得再补更长的路径。"""
+        edges = [
+            {
+                "caller_name": "s",
+                "caller_file": "s.py",
+                "callee_name": "t",
+                "callee_resolved_file": "t.py",
+            },
+            {
+                "caller_name": "s",
+                "caller_file": "s.py",
+                "callee_name": "x",
+                "callee_resolved_file": "x.py",
+            },
+            {
+                "caller_name": "x",
+                "caller_file": "x.py",
+                "callee_name": "t",
+                "callee_resolved_file": "t.py",
+            },
+        ]
+        cache = _make_cache_with_edges(tmp_path, edges)
+        finder = CallPathFinder(str(tmp_path), cache=cache)
+        result = finder.find_path(
+            "s",
+            "t",
+            source_file="s.py",
+            target_file="t.py",
+            direction="bidirectional",
+            max_depth=10,
+            max_paths=5,
+        )
+        assert [path.total_hops for path in result.paths] == [1]
+        assert result.truncated is False
+
+    def test_bidirectional_keeps_equal_length_tails_through_one_node(self, tmp_path):
+        """Issue #1967：经过同一节点的两条等长最短路径都要保留。"""
+        edges = [
+            {
+                "caller_name": "s",
+                "caller_file": "s.py",
+                "callee_name": "a",
+                "callee_resolved_file": "a.py",
+            },
+            {
+                "caller_name": "a",
+                "caller_file": "a.py",
+                "callee_name": "b",
+                "callee_resolved_file": "b.py",
+            },
+            {
+                "caller_name": "b",
+                "caller_file": "b.py",
+                "callee_name": "c",
+                "callee_resolved_file": "c.py",
+            },
+            {
+                "caller_name": "c",
+                "caller_file": "c.py",
+                "callee_name": "t",
+                "callee_resolved_file": "t.py",
+            },
+            {
+                "caller_name": "b",
+                "caller_file": "b.py",
+                "callee_name": "d",
+                "callee_resolved_file": "d.py",
+            },
+            {
+                "caller_name": "d",
+                "caller_file": "d.py",
+                "callee_name": "t",
+                "callee_resolved_file": "t.py",
+            },
+        ]
+        cache = _make_cache_with_edges(tmp_path, edges)
+        finder = CallPathFinder(str(tmp_path), cache=cache)
+        result = finder.find_path(
+            "s",
+            "t",
+            source_file="s.py",
+            target_file="t.py",
+            direction="bidirectional",
+            max_depth=10,
+            max_paths=5,
+        )
+        callees = sorted(
+            [hop["callee"] for hop in path.hops] for path in result.paths
+        )
+        assert callees == [["a", "b", "c", "t"], ["a", "b", "d", "t"]]
+        assert result.truncated is False
+
+    def test_name_only_sql_stops_in_the_query(self, tmp_path):
+        """Issue #1967：无文件约束的查询在 SQL 里截断，而不是先取出全部行。"""
+        edges = [
+            {
+                "caller_name": "src",
+                "caller_file": "a.py",
+                "callee_name": f"n{i}",
+                "callee_resolved_file": "b.py",
+            }
+            for i in range(400)
+        ]
+        cache = _make_cache_with_edges(tmp_path, edges)
+        conn = cache.get_conn()
+        seen: list[str] = []
+        conn.set_trace_callback(seen.append)
+        finder = CallPathFinder(str(tmp_path), cache=cache)
+        finder.find_path("src", "missing", direction="forward", max_depth=1, max_paths=5)
+        assert any("LIMIT" in sql for sql in seen)
