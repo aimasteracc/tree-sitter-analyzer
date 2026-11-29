@@ -1105,15 +1105,15 @@ def exclusion_reason(callee_full: str) -> str | None:
     file and the sites reported as excluded are complements of one derivation
     rather than two lists that can drift.
 
-    ``builtin_receiver`` is the only reason today: the attribute belongs to a
-    builtin type, so no project declaration can be its target.  Every other shape
-    — bare names bound to local variables, ``self.``/``cls.``, computed dispatch,
-    reflection — stays ``None`` because it *may* name something the file declares.
-    Widening this set is the §1.3 work: each new reason needs a proof, and
-    ``runtime_global`` is the next candidate, valid only relative to a declared
-    runtime environment.
+    ``builtin_receiver``：属性属于内建类型，项目里的声明不可能是它的目标。
+    ``construction``：``new Type`` 构造的是类型，不是文件里某个方法的动态调用。
+    其余形状（局部变量、``self.``/``cls.``、计算分发、反射）仍返回 ``None``，
+    因为它们可能指向本文件声明的符号。
     """
-    match = _DOTTED_CALLEE.match(callee_full or "")
+    text = callee_full or ""
+    if text.startswith("new "):
+        return "construction"
+    match = _DOTTED_CALLEE.match(text)
     if match is None:
         return None
     if match.group(1) in _BUILTIN_RECEIVERS:

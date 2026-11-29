@@ -127,19 +127,20 @@ _CALL_NODE_TYPES = {
     "python": {"call"},
     "javascript": {"call_expression", "new_expression"},
     "typescript": {"call_expression", "new_expression"},
-    "java": {"method_invocation", "class_body"},
+    "java": {"method_invocation", "class_body", "object_creation_expression"},
     "go": {"call_expression"},
     "c": {"call_expression"},
     "cpp": {"call_expression"},
     # RFC-0010 activation (node types verified empirically against each grammar).
     "rust": {"call_expression", "macro_invocation"},
-    "csharp": {"invocation_expression"},
+    "csharp": {"invocation_expression", "object_creation_expression"},
     "kotlin": {"call_expression", "constructor_invocation"},
     "ruby": {"call"},
     "php": {
         "function_call_expression",
         "member_call_expression",
         "scoped_call_expression",
+        "object_creation_expression",
     },
     "lua": {"function_call"},
     "swift": {"call_expression"},
@@ -1033,8 +1034,64 @@ def get_func_name(node: Any, language: str) -> str | None:
         return None
 
 
+def _creation_type_node(node: Any) -> Any | None:
+    """``new`` 的类型节点。Java/C# 在 type 字段；PHP 没有字段。"""
+    typed = node.child_by_field_name("type")
+    if typed is not None:
+        return typed
+    for child in getattr(node, "children", []) or []:
+        if child.type in (
+            "name",
+            "qualified_name",
+            "identifier",
+            "type_identifier",
+        ):
+            return child
+    return None
+
+
+def _simple_type_name(node: Any, source: str) -> str | None:
+    """类型节点的最后一个简单名，跳过类型参数。"""
+    if node is None:
+        return None
+    if node.type in ("identifier", "type_identifier", "name"):
+        return _node_text(node, source)
+    inner = node.child_by_field_name("type") or node.child_by_field_name("name")
+    if inner is not None and inner.type != "type_arguments":
+        found = _simple_type_name(inner, source)
+        if found:
+            return found
+    found = None
+    for child in node.children:
+        # Java 是 type_arguments，C# 是 type_argument_list。参数里的名字不是被构造的类。
+        if child.type in ("type_arguments", "type_argument_list"):
+            continue
+        name = _simple_type_name(child, source)
+        if name:
+            found = name
+    return found
+
+
+def _call_info_creation(node: Any, source: str) -> dict[str, Any] | None:
+    """``new Foo()`` 记成对简单类名的调用，接收者为空。"""
+    name = _simple_type_name(_creation_type_node(node), source)
+    if not name:
+        return None
+    return {
+        "name": name,
+        "full_name": f"new {name}",
+        "line": node.start_point[0] + 1,
+        "col": node.start_point[1],
+        "receiver": None,
+        # 构造不是同名自由函数调用。full_name 带 new，解析器不会把它绑到 function Foo。
+        "construction": True,
+    }
+
+
 def extract_call(node: Any, source: str, language: str) -> dict[str, Any] | None:
     """Extract call target info from a call node."""
+    if getattr(node, "type", None) == "object_creation_expression":
+        return _call_info_creation(node, source)
     handler = _CALL_DISPATCH.get(language)
     if handler is None:
         return None

@@ -139,6 +139,13 @@ def _ctx(
     return built
 
 
+def test_constructor_full_name_does_not_bind_the_free_function() -> None:
+    """Issue #2013：同名自由函数存在时，new Foo() 不能解析成那个函数。"""
+    ctx = _ctx({"app.php": [("Foo", "function", 7), ("Foo", "class", 9)]})
+    sym_id, resolution, resolved = resolve_php_callee("Foo", "new Foo", "app.php", ctx)
+    assert (sym_id, resolution, resolved) == (None, "unknown", "")
+
+
 def test_same_file_free_function_resolves_local() -> None:
     ctx = _ctx({"app.php": [("helper", "function", 7), ("main", "function", 11)]})
     sym_id, resolution, resolved = resolve_php_callee(
