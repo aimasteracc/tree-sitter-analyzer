@@ -198,6 +198,16 @@ class CodeGraphSymbolSearchTool(BaseMCPTool):
                     )
                 return result
         except PulseSourceError as exc:
+            if exc.reason == "CONSTRAINED_INDEX_SCOPE":
+                # #2014：排除模式只说明不能认证全库。已索引的符号仍要返回。
+                from ...index_completeness import INDEX_SCOPE_INCOMPLETE
+
+                scoped = await self._execute_search(
+                    arguments, cache, None, exc.evidence()
+                )
+                scoped["completeness"] = "incomplete"
+                scoped["completeness_reason"] = INDEX_SCOPE_INCOMPLETE
+                return scoped
             if not exc.allows_coordinate_fallback():
                 response = exc.to_response("Symbol search")
                 response.update(verdict="ERROR", results=[])
