@@ -1076,3 +1076,105 @@ class TestSameNameClassScoped:
         r = self._run_widget(tmp_path, a, b)
         assert r["method_count"] == 1
         assert [m["name"] for m in r["methods"]] == ["render"]
+
+
+# ─── Issue #2000：Java class_detail 覆写、字段、完整继承链 ───────────────────
+
+_JAVA_BASE = """\
+package p;
+public class Base {
+    private int id;
+    public int getId() { return id; }
+    public void run() {}
+}
+"""
+
+_JAVA_MID = """\
+package p;
+public class Mid extends Base {
+    @Override
+    public void run() {}
+}
+"""
+
+_JAVA_LEAF = """\
+package p;
+public class Leaf extends Mid {
+    private String name;
+    @Override
+    public void run() {}
+    @Override
+    public String toString() { return "Leaf" + name; }
+}
+"""
+
+
+def _index_java_hierarchy(tmp_path: Path) -> str:
+    """写入 Base/Mid/Leaf 并建索引。"""
+    from tree_sitter_analyzer.ast_cache import ASTCache
+
+    src = tmp_path / "src" / "main" / "java" / "p"
+    src.mkdir(parents=True)
+    (src / "Base.java").write_text(_JAVA_BASE, encoding="utf-8")
+    (src / "Mid.java").write_text(_JAVA_MID, encoding="utf-8")
+    (src / "Leaf.java").write_text(_JAVA_LEAF, encoding="utf-8")
+    cache = ASTCache(str(tmp_path))
+    for name in ("Base.java", "Mid.java", "Leaf.java"):
+        result = cache.index_file(str(src / name), language="java")
+        assert result.get("status") in ("ok", "indexed", "unchanged")
+    return str(tmp_path)
+
+
+def _java_detail(project_root: str, class_name: str) -> dict[str, Any]:
+    tool = ClassInspectTool(project_root)
+    response = _run(tool.execute({"class_name": class_name, "output_format": "json"}))
+    assert response["success"] is True
+    return response
+
+
+class TestJavaClassDetailIssue2000:
+    """#2000：Java class_detail 的三个缺陷。"""
+
+    @pytest.fixture()
+    def java_root(self, tmp_path: Path) -> str:
+        return _index_java_hierarchy(tmp_path)
+
+    def test_leaf_run_still_overrides_mid(self, java_root: str) -> None:
+        """#2000：Leaf.run 仍是对 Mid.run 的覆写。"""
+        methods = {m["name"]: m for m in _java_detail(java_root, "Leaf")["methods"]}
+        assert methods["run"]["is_override"] is True
+        assert methods["run"]["overrides_from"] == "Mid"
+
+    def test_tostring_override_annotation_without_indexed_object(
+        self, java_root: str
+    ) -> None:
+        """#2000：有 @Override 时不要求父方法已进索引，overrides_from 保持未知。"""
+        methods = {m["name"]: m for m in _java_detail(java_root, "Leaf")["methods"]}
+        assert methods["toString"]["is_override"] is True
+        assert methods["toString"].get("overrides_from") is None
+
+    def test_leaf_field_name_is_string(self, java_root: str) -> None:
+        """#2000：Leaf 的字段是 name: String，而不是空列表。"""
+        assert _java_detail(java_root, "Leaf")["fields"] == [
+            {
+                "name": "name",
+                "type": "String",
+                "line": 3,
+                "visibility": "private",
+                "kind": "instance",
+            }
+        ]
+
+    def test_leaf_inherited_methods_walk_the_full_chain(self, java_root: str) -> None:
+        """#2000：Leaf 继承 Mid.run，以及再上一层 Base.getId。"""
+        assert _java_detail(java_root, "Leaf")["inherited_methods"] == [
+            {"name": "run", "defined_in": "Mid"},
+            {"name": "getId", "defined_in": "Base"},
+        ]
+
+    def test_mid_still_inherits_get_id_and_run_from_base(self, java_root: str) -> None:
+        """#2000：Mid 仍然继承 Base 的 getId 和 run。"""
+        assert _java_detail(java_root, "Mid")["inherited_methods"] == [
+            {"name": "getId", "defined_in": "Base"},
+            {"name": "run", "defined_in": "Base"},
+        ]
