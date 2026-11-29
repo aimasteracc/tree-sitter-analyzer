@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **`--symbol-search` searches the indexed subset after an exclude pattern** (#2014).
+  The answer is no longer the `CONSTRAINED_INDEX_SCOPE` error for a symbol
+  that was indexed. `completeness` is `incomplete`.
+  See `docs/specs/symbol-search-constrained-scope.md`.
+
 ## [3.1.4] - Unreleased (release date set at tag time)
 
 ### Fixed

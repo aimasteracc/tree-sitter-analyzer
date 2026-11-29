@@ -831,3 +831,67 @@ async def test_indexed_zero_symbols_can_report_not_found(tmp_path, empty_project
         cache.close()
         if tool._cache is not None:
             tool._cache.close()
+
+
+class _ConstrainedScope:
+    def __enter__(self):
+        from tree_sitter_analyzer.api.pulse_evidence import PulseSourceError
+
+        raise PulseSourceError("CONSTRAINED_INDEX_SCOPE")
+
+    def __exit__(self, *_args):
+        return False
+
+
+@pytest.mark.asyncio
+async def test_constrained_scope_returns_indexed_symbols(tmp_path, monkeypatch):
+    """Issue #2014：排除模式不能让已索引符号变成 CONSTRAINED_INDEX_SCOPE 错误。"""
+    import tree_sitter_analyzer.api.pulse_evidence as evidence
+
+    source = tmp_path / "mod.py"
+    source.write_text("def target():\n    return 1\n", encoding="utf-8")
+    cache = ASTCache(str(tmp_path))
+    tool = CodeGraphSymbolSearchTool(str(tmp_path))
+    try:
+        assert cache.index_file(str(source))["status"] == "indexed"
+        monkeypatch.setattr(
+            evidence, "certified_source_read", lambda _root: _ConstrainedScope()
+        )
+        result = await tool.execute({"query": "target", "output_format": "json"})
+    finally:
+        cache.close()
+        if tool._cache is not None:
+            tool._cache.close()
+
+    assert result["success"] is True
+    assert result["verdict"] == "INFO"
+    assert result["completeness"] == "incomplete"
+    assert result["completeness_reason"] == "INDEX_SCOPE_INCOMPLETE"
+    assert result["source_evidence"]["reason"] == "CONSTRAINED_INDEX_SCOPE"
+    assert [row["name"] for row in result["results"]] == ["target"]
+
+
+@pytest.mark.asyncio
+async def test_constrained_scope_missing_name_is_not_an_error(tmp_path, monkeypatch):
+    """排除范围内找不到名字时仍是搜索结果，不是认证错误。"""
+    import tree_sitter_analyzer.api.pulse_evidence as evidence
+
+    source = tmp_path / "mod.py"
+    source.write_text("def target():\n    return 1\n", encoding="utf-8")
+    cache = ASTCache(str(tmp_path))
+    tool = CodeGraphSymbolSearchTool(str(tmp_path))
+    try:
+        assert cache.index_file(str(source))["status"] == "indexed"
+        monkeypatch.setattr(
+            evidence, "certified_source_read", lambda _root: _ConstrainedScope()
+        )
+        result = await tool.execute({"query": "missing", "output_format": "json"})
+    finally:
+        cache.close()
+        if tool._cache is not None:
+            tool._cache.close()
+
+    assert result["success"] is True
+    assert result["completeness"] == "incomplete"
+    assert result["results"] == []
+    assert "CONSTRAINED_INDEX_SCOPE" not in str(result.get("error", ""))
