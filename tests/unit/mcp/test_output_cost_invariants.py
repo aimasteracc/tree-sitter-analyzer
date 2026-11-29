@@ -718,8 +718,9 @@ def test_uql_compact_rows_smaller_than_full_detail() -> None:
 # ── #2007：项目级默认 JSON 不得超过 pi 的 20480 字节 ─────────────────────────
 #
 # 服务器按 json.dumps(indent=2, ensure_ascii=False) 下发。默认裁掉嵌套明细并
-# 缩短低优先级列表，计数保持原值；调用方把 max_* 提到默认值以上时不裁行，
-# 只在仍然超预算时写 output_budget。
+# 缩短低优先级列表，分析总数保持原值，已列出的计数改成最终长度；调用方把
+# max_* 提到默认值以上时不裁行，只在仍然超预算时写 output_budget。
+# 字节数含 ensure_canonical_success_envelope 补上的字段。
 
 
 def _wire_bytes(payload: dict) -> int:
@@ -1052,6 +1053,7 @@ def test_test_gap_default_fits_and_keeps_gap_count() -> None:
     assert _wire_bytes(raw) > _wire_bytes(budgeted)
     assert _wire_bytes(budgeted) <= 20480
     assert budgeted["gap_count"] == 60
+    assert budgeted["returned_gaps"] == len(budgeted["gaps"])
     assert budgeted["gaps"][0]["name"] == "gap_000"
     assert section == {
         "total": 60,
@@ -1060,6 +1062,50 @@ def test_test_gap_default_fits_and_keeps_gap_count() -> None:
     }
     # 实测 2026-11-29：60 个缺口里留下前 40 个，gap_count 仍是 60。
     assert section["listed"] == 40
+
+
+def test_dead_budget_fits_after_the_server_envelope() -> None:
+    """#2007：信封补上 summary_line 和 agent_summary 之后仍不超过 20480。
+
+    裁剪前的清单计数要改成最终列出的条数，分析总数保持不变。
+    """
+    from tree_sitter_analyzer.mcp.server_utils.error_recovery import (
+        ensure_canonical_success_envelope,
+    )
+    from tree_sitter_analyzer.mcp.utils.response_size_budget import (
+        _PROFILE_TOOL_NAME,
+        mcp_response_bytes,
+    )
+
+    imports = [
+        {
+            "file": f"src/main/java/org/example/I{index:02d}.java",
+            "import_statement": (
+                f"import com.example.unused.Type{index:02d}; // " + ("unused " * 40)
+            ),
+            "line": index + 1,
+        }
+        for index in range(50)
+    ]
+    raw = {
+        "success": True,
+        "verdict": "REVIEW",
+        "mode": "unused_imports",
+        "stats": {"total_unused_imports": 50, "unused_imports_listed": 50},
+        "unused_imports": imports,
+        "next_step": (
+            "Review the 50 candidate(s) — static analysis can miss dynamic "
+            "refs (reflection, plugins, __all__). " + ("evidence " * 30)
+        ),
+    }
+    budgeted = _apply_budget(raw, "dead", {})
+    sent = ensure_canonical_success_envelope(_PROFILE_TOOL_NAME["dead"], dict(budgeted))
+    assert mcp_response_bytes(sent) <= 20480
+    assert "output_budget" not in budgeted
+    assert budgeted["stats"]["total_unused_imports"] == 50
+    assert budgeted["stats"]["unused_imports_listed"] == len(budgeted["unused_imports"])
+    # 实测 2026-11-29：50 条长 import 在补完信封后留下前 44 条。
+    assert budgeted["stats"]["unused_imports_listed"] == 44
 
 
 def test_raised_max_gaps_keeps_sixty_and_sets_output_budget() -> None:

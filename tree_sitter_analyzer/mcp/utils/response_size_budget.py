@@ -3,9 +3,11 @@
 pi 在 20480 字节处从中间截断工具文本。各动作已有按列表的 ``max_*``，
 但没有总大小标记，默认项目级回答会把枢纽函数和热力图裁掉。
 
-这里只在序列化边界裁剪：计数保持原值，先丢掉嵌套的大列表，再从低优先级
-列表的尾部缩短。调用方把某个 ``max_*`` 提到默认值以上时不裁行，只在仍然
-超过预算时附上 ``output_budget``。JSON 仍是唯一线路格式。
+这里只在序列化边界裁剪：分析总数保持原值，已列出的计数改成裁剪后的长度。
+先丢掉嵌套的大列表，再从低优先级列表的尾部缩短。字节数按服务器补完
+``summary_line`` / ``agent_summary`` 之后的 JSON 计算。调用方把某个 ``max_*``
+提到默认值以上时不裁行，只在仍然超过预算时附上 ``output_budget``。JSON 仍是
+唯一线路格式。
 """
 
 from __future__ import annotations
@@ -78,6 +80,24 @@ _BLAST_NOTE = (
     "function with nav action=impact mode=function_impact for its callers."
 )
 
+# 剖面对应门面工具名。信封里的 summary_line 用这个名字，计量必须一致。
+_PROFILE_TOOL_NAME = {
+    "overview": "health",
+    "heatmap": "health",
+    "dead": "health",
+    "unreachable": "health",
+    "test_gap": "health",
+    "blast_radius": "nav",
+}
+
+# 列表缩短后要跟着改的「已列出」计数。分析总数（total_* / gap_count）不动。
+_LISTED_FIELDS = {
+    "unused_imports": ("stats", "unused_imports_listed"),
+    "unreferenced_variables": ("stats", "unreferenced_variables_listed"),
+    "dead_functions": ("stats", "dead_functions_listed"),
+    "gaps": ("", "returned_gaps"),
+}
+
 # 各动作的默认 max_*。只有调用方传入严格更大的值才算主动加长列表。
 _PROFILES: dict[str, dict[str, Any]] = {
     "overview": {
@@ -120,7 +140,7 @@ def apply_response_size_budget(
     """
     if profile not in _PROFILES:
         raise ValueError(f"unknown response budget profile: {profile}")
-    size = _wire_bytes(payload)
+    size = _wire_bytes(payload, profile)
     if size is None or size <= MCP_OUTPUT_MAX_BYTES:
         return payload
     if _caller_raised_cap(profile, arguments):
@@ -133,10 +153,16 @@ def apply_response_size_budget(
     return _trim(payload, profile)
 
 
-def _wire_bytes(payload: Any) -> int | None:
+def _wire_bytes(payload: Any, profile: str) -> int | None:
+    """下发字节数，含服务器随后补上的 summary_line 和 agent_summary。"""
     try:
-        return mcp_response_bytes(payload)
-    except (TypeError, ValueError):
+        from ..server_utils.error_recovery import ensure_canonical_success_envelope
+
+        sent = ensure_canonical_success_envelope(
+            _PROFILE_TOOL_NAME[profile], copy.deepcopy(payload)
+        )
+        return mcp_response_bytes(sent)
+    except (TypeError, ValueError, KeyError):
         return None
 
 
@@ -164,11 +190,11 @@ def _trim(payload: dict[str, Any], profile: str) -> dict[str, Any]:
     work["truncated"] = True
     work["omitted_sections"] = omitted
     _append_note(work, str(_PROFILES[profile]["note"]))
-    if _over(work):
-        _shrink(work, omitted, aggressive=False)
-    if _over(work):
-        _shrink(work, omitted, aggressive=True)
-    if _over(work):
+    if _over(work, profile):
+        _shrink(work, omitted, profile, aggressive=False)
+    if _over(work, profile):
+        _shrink(work, omitted, profile, aggressive=True)
+    if _over(work, profile):
         work["output_budget"] = {
             "limit_bytes": MCP_OUTPUT_MAX_BYTES,
             "exceeded": True,
@@ -176,8 +202,8 @@ def _trim(payload: dict[str, Any], profile: str) -> dict[str, Any]:
     return work
 
 
-def _over(payload: dict[str, Any]) -> bool:
-    size = _wire_bytes(payload)
+def _over(payload: dict[str, Any], profile: str) -> bool:
+    size = _wire_bytes(payload, profile)
     return size is None or size > MCP_OUTPUT_MAX_BYTES
 
 
@@ -217,11 +243,12 @@ def _strip_nested(node: Any, omitted: dict[str, dict[str, int]]) -> None:
 def _shrink(
     work: dict[str, Any],
     omitted: dict[str, dict[str, int]],
+    profile: str,
     *,
     aggressive: bool,
 ) -> None:
     for kind, key, preferred in _SHRINK_STEPS:
-        if not _over(work):
+        if not _over(work, profile):
             return
         if aggressive and key in _KEEP_HEAD:
             minimum = 1
@@ -230,9 +257,9 @@ def _shrink(
         else:
             minimum = preferred
         if kind == "list":
-            _fit_list(work, key, minimum, omitted)
+            _fit_list(work, key, minimum, omitted, profile)
         else:
-            _fit_dict(work, key, minimum, omitted)
+            _fit_dict(work, key, minimum, omitted, profile)
 
 
 def _record(
@@ -244,14 +271,26 @@ def _record(
     omitted[key] = {"total": total, "listed": listed, "omitted": total - listed}
 
 
+def _sync_listed_count(work: dict[str, Any], key: str, count: int) -> None:
+    """列表缩短后，把「已列出」计数改成最终长度。字段不存在则不新增。"""
+    spec = _LISTED_FIELDS.get(key)
+    if spec is None:
+        return
+    parent, field = spec
+    target = work.get(parent) if parent else work
+    if isinstance(target, dict) and isinstance(target.get(field), int):
+        target[field] = count
+
+
 def _fit_list(
     work: dict[str, Any],
     key: str,
     minimum: int,
     omitted: dict[str, dict[str, int]],
+    profile: str,
 ) -> None:
     current = work.get(key)
-    if not isinstance(current, list) or not _over(work):
+    if not isinstance(current, list) or not _over(work, profile):
         return
     prior = omitted.get(key)
     total = prior["total"] if prior is not None else len(current)
@@ -260,10 +299,11 @@ def _fit_list(
 
     def place(count: int) -> None:
         work[key] = current[:count]
+        _sync_listed_count(work, key, count)
         _record(omitted, key, total, count)
 
     place(minimum)
-    if _over(work):
+    if _over(work, profile):
         return
     best = minimum
     lo = minimum
@@ -271,7 +311,7 @@ def _fit_list(
     while lo <= hi:
         mid = (lo + hi) // 2
         place(mid)
-        if not _over(work):
+        if not _over(work, profile):
             best = mid
             lo = mid + 1
         else:
@@ -284,9 +324,10 @@ def _fit_dict(
     key: str,
     minimum: int,
     omitted: dict[str, dict[str, int]],
+    profile: str,
 ) -> None:
     current = work.get(key)
-    if not isinstance(current, dict) or not _over(work):
+    if not isinstance(current, dict) or not _over(work, profile):
         return
     items = list(current.items())
     prior = omitted.get(key)
@@ -299,7 +340,7 @@ def _fit_dict(
         _record(omitted, key, total, count)
 
     place(minimum)
-    if _over(work):
+    if _over(work, profile):
         return
     best = minimum
     lo = minimum
@@ -307,7 +348,7 @@ def _fit_dict(
     while lo <= hi:
         mid = (lo + hi) // 2
         place(mid)
-        if not _over(work):
+        if not _over(work, profile):
             best = mid
             lo = mid + 1
         else:

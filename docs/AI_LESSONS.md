@@ -1,5 +1,29 @@
 # AI Lessons
 
+## 2026-11 — 20480 预算要按补完信封后的 JSON 计算
+
+### Context
+
+#2007 的默认死代码回答在裁剪后是 20365 字节，没有 `output_budget.exceeded`。
+`handle_call_tool` 随后调用 `ensure_canonical_success_envelope`，补上
+`summary_line` 并把顶层 `next_step` 抄进新建的 `agent_summary`，同一份 JSON
+变成 20719 字节。`stats.unused_imports_listed` 和 test_gap 的 `returned_gaps`
+仍是裁剪前的条数。预算函数只量了工具返回的对象，没量服务器实际下发的文本。
+
+### Lessons learned
+
+1. 字节预算要包住最终下发的 JSON。信封在工具返回之后才补字段，只量工具对象会少算。
+2. 缩短列表时，分析总数不动，「已列出」计数要改成最终长度。
+3. 门面名决定 `summary_line` 的前缀。health 与 nav 要和真正的工具名一致。
+
+### Required guardrail
+
+`tree_sitter_analyzer/mcp/utils/response_size_budget.py` 的 `_wire_bytes` 先走
+`ensure_canonical_success_envelope` 再计 UTF-8 字节。
+`tests/unit/mcp/test_output_cost_invariants.py` 的
+`test_dead_budget_fits_after_the_server_envelope` 断言补完信封后不超过 20480，
+并且 `unused_imports_listed` 等于最终列表长度。
+
 ## 2026-11 — 禁止某个记号出现，会误伤合法的原因字段
 
 ### Context
