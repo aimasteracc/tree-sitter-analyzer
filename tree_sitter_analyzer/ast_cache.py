@@ -82,7 +82,8 @@ from ._ast_cache_query_mixin import ASTCacheQueryMixin
 # v53：TS 类的 `extends` 基类写入 parents；`const X = class extends B {...}` 以常量名索引为类（#1765）。
 # v54：Python `@overload` 存根在 symbols_json 中标记 overload，构图时由唯一的实现代表（#1773）。
 # v55：Kotlin 裸调用 / this 调用在边 metadata 中记录隐式接收者范围 kotlin_scope（#1926）。
-_AST_CACHE_EXTRACTOR_VERSION = 55
+# v56：Go 方法体内对接收者参数的调用在边 metadata 中记录 receiver_type（#1969）。
+_AST_CACHE_EXTRACTOR_VERSION = 56
 
 # Preserve the historical public exception identity after implementation split.
 SchemaIntegrityError.__module__ = __name__

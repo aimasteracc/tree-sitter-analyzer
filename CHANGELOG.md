@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Go calls on a method's own receiver resolve to that method. A defined symbol with incomplete callers is `REVIEW`, not `NOT_FOUND`, and name-only impact is not low risk (#1969).
+
 ## [3.1.3] - Unreleased (release date set at tag time)
 
 ### Added

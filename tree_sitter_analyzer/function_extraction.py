@@ -896,6 +896,11 @@ def _extract_recursive(
                 }
             )
             func_types = _collect_local_var_types(node, source, language)
+            if language == "go" and parent_class:
+                # #1969：方法体内对接收者参数的调用，类型就是该方法的接收者类型。
+                receiver_name = find_receiver_name_go(node)
+                if receiver_name:
+                    func_types = {**func_types, receiver_name: (parent_class, 0)}
             if local_types and language == "python":
                 # #1699：嵌套函数读取外层函数的局部变量（闭包）。外层的
                 # ``x = T(...)`` 对没有在嵌套函数里重新绑定（参数、赋值、循环 / with
@@ -944,7 +949,9 @@ def _extract_recursive(
                 # flow-sensitive (P2): only type calls at/after the binding line
                 if (node.start_point[0] + 1) >= bind_line:
                     call_info["receiver_type"] = cls
-                    call_info["full_name"] = f"{cls}.{call_info['name']}"
+                    # Go 保留源码里的 ``c.Method`` 全名；类型单独放在 receiver_type。
+                    if language != "go":
+                        call_info["full_name"] = f"{cls}.{call_info['name']}"
             if hint_scope is not None and "receiver_type" not in call_info:
                 # RFC-0038：注解给出的接收者类型，交给 Synapse 解析。
                 hint = hint_scope.hint_for(recv, enclosing_class)
@@ -1053,6 +1060,23 @@ def find_parent_class_java(node: Any) -> str | None:
                 if child.type == "identifier":
                     return _node_text_value(child)
         current = current.parent
+    return None
+
+
+def find_receiver_name_go(node: Any) -> str | None:
+    """Go 方法接收者的参数名，例如 ``func (c *Command)`` 里的 ``c``。"""
+    if node is None or getattr(node, "type", None) != "method_declaration":
+        return None
+    receiver_node = node.child_by_field_name("receiver")
+    if receiver_node is None:
+        return None
+    for child in receiver_node.children:
+        if child.type != "parameter_declaration":
+            continue
+        for sub in child.children if hasattr(child, "children") else []:
+            if sub.type == "identifier":
+                name = _node_text_value(sub)
+                return name or None
     return None
 
 

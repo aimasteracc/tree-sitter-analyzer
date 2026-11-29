@@ -1031,8 +1031,22 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             evidence = {**evidence, "freshness": "stale", "reason": STALE_REASON}
             stale_files = list(absence.stale_files)
 
+        defined = absence.fields.get("target_defined")
+        if defined is None and cache is not None and not (callers or total_callers):
+            # #1969：边层已经是 unknown 时，缺席复核不会再问符号在不在。
+            from .callers_target import resolve_target
+
+            defined = resolve_target(
+                cache, self.project_root or "", func_name, file_path
+            ).defined
         result = build_response(
-            verdict="INFO" if callers or total_callers else "NOT_FOUND",
+            verdict=(
+                "INFO"
+                if callers or total_callers
+                else "REVIEW"
+                if defined is True and completeness != "complete"
+                else "NOT_FOUND"
+            ),
             warnings=warnings_list or None,
             data_source=data_source,
             function=func_name,
@@ -1045,6 +1059,11 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             completeness_reasons=reasons,
             completeness_checks=proof.checks,
             **absence.fields,
+            **(
+                {"target_defined": defined}
+                if defined is not None and "target_defined" not in absence.fields
+                else {}
+            ),
             unresolved_inbound=unresolved_inbound,
             **unresolved_inbound_fields(unresolved_list),
             unresolved_in_declaring_files=unresolved_in_declaring_files,
@@ -1161,7 +1180,9 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         #   - populated (has edges)   → the symbol is just missing; port the
         #     navigate phrasing (check spelling / browse) instead of the
         #     misleading "index empty" message.
-        if result.get("verdict") == "NOT_FOUND":
+        if result.get("verdict") in {"NOT_FOUND", "REVIEW"} and not (
+            callers or total_callers
+        ):
             if not has_any_call_edges:
                 index_hint = (
                     "Call-graph index is empty or has not been built yet. "
@@ -1239,7 +1260,7 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
 
         # #546 seam 3 / #577 leftover: uniform agent_summary across all nav actions.
         verdict = result.get("verdict", "NOT_FOUND")
-        if verdict == "NOT_FOUND":
+        if verdict in {"NOT_FOUND", "REVIEW"} and not (callers or total_callers):
             # A zero is a fact only when every inbound edge resolved *and* every
             # caller could be listed; otherwise the summary must not restate the
             # absence the verdict already implies (RFC-0028 §1.1, §1.2).

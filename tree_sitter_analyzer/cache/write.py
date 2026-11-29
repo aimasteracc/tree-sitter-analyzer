@@ -710,6 +710,10 @@ def write_graph_edges_for_file(
         receiver_hint = edge.get("receiver_hint")
         if receiver_hint is not None:
             edge_metadata["receiver_hint"] = receiver_hint
+        receiver_type = edge.get("receiver_type")
+        if isinstance(receiver_type, str) and receiver_type:
+            # #1969：Go 同文件接收者调用按这个类型绑定。
+            edge_metadata["receiver_type"] = receiver_type
         kotlin_scope = edge.get("kotlin_scope")
         if kotlin_scope is not None:
             # #1926：Kotlin 裸调用可用的隐式接收者（构图按它决定是否按 this 绑定）。
