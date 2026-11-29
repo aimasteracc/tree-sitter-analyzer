@@ -281,6 +281,53 @@ def test_name_prefix_does_not_count() -> None:
     assert evaluate(result, {"names_present": ["handle"]}) == ["missing name: handle"]
 
 
+def test_completeness_must_match_the_top_level_value() -> None:
+    result = _result(payload={"success": True, "completeness": "complete"})
+    assert evaluate(result, {"completeness": "incomplete"}) == [
+        "completeness complete"
+    ]
+
+
+def test_missing_completeness_is_reported() -> None:
+    result = _result(payload={"success": True})
+    assert evaluate(result, {"completeness": "incomplete"}) == ["completeness None"]
+
+
+def test_scope_reason_can_remain_on_an_incomplete_search() -> None:
+    """#2014：CONSTRAINED_INDEX_SCOPE 留在 source_evidence.reason 时，搜索仍然算通过。"""
+    payload = {
+        "success": True,
+        "completeness": "incomplete",
+        "source_evidence": {"reason": "CONSTRAINED_INDEX_SCOPE"},
+        "results": [{"name": "processCommand"}],
+    }
+    result = _result(payload=payload, stdout=json.dumps(payload))
+    assert (
+        evaluate(
+            result,
+            {
+                "exit_code": 0,
+                "success": True,
+                "completeness": "incomplete",
+                "phrases_absent": ["source evidence unavailable"],
+                "names_present": ["processCommand"],
+            },
+        )
+        == []
+    )
+
+
+def test_symbol_search_checks_expect_incomplete_scope() -> None:
+    manifest = load_manifest()
+    by_id = {check["id"]: check["expect"] for check in manifest["checks"]}
+    for check_id in ("redis-symbol-process", "fmt-symbol-format"):
+        expect = by_id[check_id]
+        assert expect["success"] is True
+        assert expect["completeness"] == "incomplete"
+        assert expect["phrases_absent"] == ["source evidence unavailable"]
+        assert "CONSTRAINED_INDEX_SCOPE" not in expect["phrases_absent"]
+
+
 def test_constrained_scope_phrase_fails() -> None:
     result = _result(
         stdout="ERROR: CONSTRAINED_INDEX_SCOPE", payload={"success": False}
