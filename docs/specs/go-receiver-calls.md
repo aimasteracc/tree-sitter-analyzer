@@ -6,7 +6,10 @@ A call on the receiver parameter of a Go method, such as `c.ExecuteC()`
 inside `func (c *Command) Execute`, resolves to the same-file method on
 that receiver type. The stored callee text stays `c.ExecuteC`. The type
 is `Command`. A variable whose type is not the enclosing receiver, such
-as `http.Get` on a local `http`, stays unresolved.
+as `http.Get` on a local `http`, stays unresolved. A later binding of
+the same name (`c := &Other{}`, or a function literal parameter `c`)
+stops the receiver type at that line. Calls before the shadow still use
+the method's receiver type.
 
 When the symbol exists and caller resolution is incomplete, `--callers`
 uses `REVIEW`, not `NOT_FOUND`. `--codegraph-impact` does not report

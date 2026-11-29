@@ -865,6 +865,7 @@ def _extract_recursive(
     local_types: dict[str, tuple[str, int]] | None,
     fixture_types: dict[str, str] | None = None,
     hint_scope: _HintScope | None = None,
+    receiver_cutoff: dict[str, int] | None = None,
 ) -> None:
     if not hasattr(node, "type"):
         return
@@ -896,11 +897,16 @@ def _extract_recursive(
                 }
             )
             func_types = _collect_local_var_types(node, source, language)
+            cutoff = None
             if language == "go" and parent_class:
                 # #1969：方法体内对接收者参数的调用，类型就是该方法的接收者类型。
+                # 同名被重新绑定后不再沿用外层类型，避免把阴影变量接到原方法上。
                 receiver_name = find_receiver_name_go(node)
                 if receiver_name:
                     func_types = {**func_types, receiver_name: (parent_class, 0)}
+                    shadow_line = _go_receiver_rebind_line(node, source, receiver_name)
+                    if shadow_line is not None:
+                        cutoff = {receiver_name: shadow_line}
             if local_types and language == "python":
                 # #1699：嵌套函数读取外层函数的局部变量（闭包）。外层的
                 # ``x = T(...)`` 对没有在嵌套函数里重新绑定（参数、赋值、循环 / with
@@ -931,6 +937,7 @@ def _extract_recursive(
                     func_types,
                     fixture_types,
                     func_hints,
+                    cutoff,
                 )
             return
 
@@ -946,8 +953,13 @@ def _extract_recursive(
                 call_info[KOTLIN_SCOPE_KEY] = kotlin_call_scope(node, source)
             if local_types and recv in local_types:
                 cls, bind_line = local_types[recv]
+                call_line = node.start_point[0] + 1
+                shadowed = (
+                    receiver_cutoff is not None
+                    and call_line >= receiver_cutoff.get(recv, call_line + 1)
+                )
                 # flow-sensitive (P2): only type calls at/after the binding line
-                if (node.start_point[0] + 1) >= bind_line:
+                if call_line >= bind_line and not shadowed:
                     call_info["receiver_type"] = cls
                     # Go 保留源码里的 ``c.Method`` 全名；类型单独放在 receiver_type。
                     if language != "go":
@@ -972,6 +984,7 @@ def _extract_recursive(
             local_types,
             fixture_types,
             hint_scope,
+            receiver_cutoff,
         )
 
 
@@ -1061,6 +1074,47 @@ def find_parent_class_java(node: Any) -> str | None:
                     return _node_text_value(child)
         current = current.parent
     return None
+
+
+def _go_receiver_rebind_line(method_node: Any, source: str, name: str) -> int | None:
+    """方法体内最早重新绑定接收者名字的行。没有阴影时返回 None。"""
+    body = method_node.child_by_field_name("body")
+    if body is None:
+        return None
+    found: int | None = None
+
+    def _binds(node: Any) -> bool:
+        if node.type in {"short_var_declaration", "assignment_statement", "range_clause"}:
+            left = node.child_by_field_name("left")
+            targets = (
+                left.children
+                if left is not None and left.type == "expression_list"
+                else ([left] if left is not None else [])
+            )
+            return any(
+                target is not None
+                and target.type == "identifier"
+                and _node_text_value(target) == name
+                for target in targets
+            )
+        if node.type in {"var_spec", "const_spec", "parameter_declaration"}:
+            return any(
+                child.type == "identifier" and _node_text_value(child) == name
+                for child in node.children
+            )
+        return False
+
+    def _walk(node: Any) -> None:
+        nonlocal found
+        if _binds(node):
+            line = node.start_point[0] + 1
+            if found is None or line < found:
+                found = line
+        for child in getattr(node, "children", []) or []:
+            _walk(child)
+
+    _walk(body)
+    return found
 
 
 def find_receiver_name_go(node: Any) -> str | None:
