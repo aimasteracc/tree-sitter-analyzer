@@ -310,22 +310,22 @@ class TextSearchTool(BaseMCPTool):
 def _next_step(report: Any, *, truncated: bool, displayed: int) -> str:
     """成功结果的下一步；未命中的 exclude 模式要说明裸文件名只排除根文件。"""
     if truncated:
-        step = (
+        next_step = (
             f"Showing {displayed} of {report.total_count} matching lines; "
             "raise limit or narrow root/globs."
         )
     elif report.hits:
-        step = "Use structure action=read for bounded surrounding context."
+        next_step = "Use structure action=read for bounded surrounding context."
     else:
-        step = "No matching line exists in the complete admitted live scope."
+        next_step = "No matching line exists in the complete admitted live scope."
     unmatched = report.unmatched_exclude_globs
     if unmatched:
         shown = ", ".join(unmatched)
-        step = (
+        next_step = (
             f"exclude_globs [{shown}] matched no file; "
-            "a bare basename excludes only a root-level file. " + step
+            "a bare basename excludes only a root-level file. " + next_step
         )
-    return step
+    return next_step
 
 
 def _budget_explanation(
