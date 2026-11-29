@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **Java, C#, and PHP `new Foo()` is a call edge** (#2013).
+  The callee is the simple type name. Type arguments are not part of the
+  name. See `docs/specs/ctor-call-edges.md`.
+
 ## [3.1.4] - Unreleased (release date set at tag time)
 
 ### Fixed
