@@ -15,6 +15,7 @@ from ._filesystem import (
     build_top_level_structure,
     collect_root_key_files,
     compute_language_distribution,
+    detect_build_frameworks,
     extract_module_descriptions,
     extract_readme_excerpt,
     find_entry_points,
@@ -32,7 +33,8 @@ class ProjectIndexManager:
     CACHE_FILE = ".tree-sitter-cache/project-index.json"
     HASHES_FILE = ".tree-sitter-cache/file_hashes.json"
     CRITICAL_FILE = ".tree-sitter-cache/critical_nodes.json"
-    SCHEMA_VERSION = "2"
+    # "3"：入口点与 frameworks 的派生字段变了，旧缓存必须重建（#1998）。
+    SCHEMA_VERSION = "3"
 
     # Build files that mark a directory as a self-contained project
     _BUILD_FILE_NAMES: frozenset[str] = frozenset(
@@ -107,6 +109,7 @@ class ProjectIndexManager:
                 module_descriptions=dict(data.get("module_descriptions", {})),
                 critical_nodes=list(data.get("critical_nodes", [])),
                 module_dependency_order=list(data.get("module_dependency_order", [])),
+                frameworks=list(data.get("frameworks", [])),
             )
         except (KeyError, TypeError, ValueError) as err:
             logger.warning("Malformed project index data: %s", err)
@@ -161,7 +164,8 @@ class ProjectIndexManager:
 
         root_path = Path(self.project_root)
         key_files = collect_root_key_files(root_path)
-        entry_points = find_entry_points(root_path)
+        entry_points = find_entry_points(root_path, all_files)
+        frameworks = detect_build_frameworks(root_path)
         top_level = build_top_level_structure(root_path, all_files)
 
         readme_excerpt = extract_readme_excerpt(root_path)
@@ -181,6 +185,7 @@ class ProjectIndexManager:
             readme_excerpt=readme_excerpt,
             module_descriptions=module_descriptions,
             critical_nodes=critical_nodes,
+            frameworks=frameworks,
         )
         self._persist_project_index(index, scan_roots, critical_nodes)
         return index
@@ -220,6 +225,7 @@ class ProjectIndexManager:
         readme_excerpt: str,
         module_descriptions: dict[str, str],
         critical_nodes: list[dict[str, Any]],
+        frameworks: list[str],
     ) -> ProjectIndex:
         """Construct a ``ProjectIndex`` dataclass, preserving ``created_at``."""
         existing_idx = self.load()
@@ -238,6 +244,7 @@ class ProjectIndexManager:
             readme_excerpt=readme_excerpt,
             module_descriptions=module_descriptions,
             critical_nodes=critical_nodes,
+            frameworks=frameworks,
         )
 
     def _persist_project_index(
