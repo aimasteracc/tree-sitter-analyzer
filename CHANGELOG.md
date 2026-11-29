@@ -7,6 +7,9 @@
 - **JavaScript `--table signatures` includes `obj.method = function` assignments** (#2011).
   `app.handle` and `res.send` are listed by the property name. Prototype
   assignments are not counted twice. See `docs/specs/js-member-assignment-signatures.md`.
+- **`--test-map` names the kind of a class instead of saying the symbol is missing** (#2016).
+  A class, struct, or other type that `--callers` can resolve is not a function.
+  See `docs/specs/test-map-type-names.md`.
 
 ## [3.1.4] - Unreleased (release date set at tag time)
 
