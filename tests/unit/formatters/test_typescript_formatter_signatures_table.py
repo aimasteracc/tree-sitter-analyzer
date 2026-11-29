@@ -389,17 +389,17 @@ def test_formatter_registry_typescript_signatures() -> None:
 
 
 # ---------------------------------------------------------------------------
-# 9. Error message for unsupported language enumerates supported languages
+# 9. 没有专用签名表时走共用目录（#1968）
 # ---------------------------------------------------------------------------
 
 
-def test_unsupported_language_error_enumerates_languages() -> None:
-    """When a formatter doesn't support signatures, the error must list which ones do."""
+def test_formatter_without_dedicated_signatures_renders_generic_directory() -> None:
+    # #1968：没有专用签名表的格式化器渲染共用目录，而不是列出“支持的语言”。
     from typing import Any
 
     from tree_sitter_analyzer.formatters.base_formatter import BaseTableFormatter
 
-    class _UnsupportedFmt(BaseTableFormatter):
+    class _GenericFmt(BaseTableFormatter):
         def _format_full_table(self, data: dict[str, Any]) -> str:
             return ""
 
@@ -420,23 +420,29 @@ def test_unsupported_language_error_enumerates_languages() -> None:
         def format_table(self, data: dict[str, Any], table_type: str = "full") -> str:
             return ""
 
-    fmt = _UnsupportedFmt(format_type="signatures")
-    with pytest.raises(ValueError) as exc_info:
-        fmt.format_structure({})
-    msg = str(exc_info.value)
-    # Must list at least "python" and "java" (known supported languages)
-    assert "python" in msg.lower() or "java" in msg.lower(), (
-        f"Error message must enumerate supported languages, got: {msg!r}"
+    fmt = _GenericFmt(format_type="signatures")
+    output = fmt.format_structure(
+        {
+            "methods": [
+                {
+                    "name": "open",
+                    "parameters": [],
+                    "line_range": {"start": 1, "end": 2},
+                }
+            ]
+        }
     )
+    assert "  open(0p) 1-2" in output
+    assert "next_step:" in output
 
 
-def test_unsupported_language_error_includes_typescript() -> None:
-    """After this fix, 'typescript' must appear in the supported list in the error."""
+def test_formatter_without_dedicated_signatures_names_empty_directory() -> None:
+    # #1968：空结构的共用目录要写明没有抽出签名。
     from typing import Any
 
     from tree_sitter_analyzer.formatters.base_formatter import BaseTableFormatter
 
-    class _UnsupportedFmt(BaseTableFormatter):
+    class _GenericFmt(BaseTableFormatter):
         def _format_full_table(self, data: dict[str, Any]) -> str:
             return ""
 
@@ -457,13 +463,9 @@ def test_unsupported_language_error_includes_typescript() -> None:
         def format_table(self, data: dict[str, Any], table_type: str = "full") -> str:
             return ""
 
-    fmt = _UnsupportedFmt(format_type="signatures")
-    with pytest.raises(ValueError) as exc_info:
-        fmt.format_structure({})
-    msg = str(exc_info.value)
-    assert "typescript" in msg.lower(), (
-        f"'typescript' must appear in supported-language list, got: {msg!r}"
-    )
+    fmt = _GenericFmt(format_type="signatures")
+    output = fmt.format_structure({})
+    assert "(no signatures extracted)" in output
 
 
 # ---------------------------------------------------------------------------
