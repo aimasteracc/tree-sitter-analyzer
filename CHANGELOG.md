@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **The NO1-006B receipt accepts a newer uv, and the clone lines require full history** (#1975).
+  The live uv must be at least the recorded release. `uv export` bytes are
+  rechecked only when the release matches. See `docs/specs/collector-uv-floor.md`.
 - **`--change-impact` ignores `.tsa/`, `.ast-cache/`, and `.tree-sitter-cache/`** (#1971).
   Those directories are not user changes and are not mapped to a test by
   basename. Creating `.tsa/config.json` adds them to `.git/info/exclude`.

@@ -394,7 +394,7 @@ uv run python check_quality.py --new-code-only  # 质量闸门
 ## 开发
 
 ```bash
-git clone https://github.com/aimasteracc/tree-sitter-analyzer.git
+git clone https://github.com/aimasteracc/tree-sitter-analyzer.git  # 需要完整历史，不要加 --depth
 cd tree-sitter-analyzer
 uv sync --extra all --extra mcp
 uv run pytest -q

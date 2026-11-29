@@ -399,7 +399,7 @@ uv run python check_quality.py --new-code-only  # quality gate
 ## Desarrollo
 
 ```bash
-git clone https://github.com/aimasteracc/tree-sitter-analyzer.git
+git clone https://github.com/aimasteracc/tree-sitter-analyzer.git  # historial completo; no pases --depth
 cd tree-sitter-analyzer
 uv sync --extra all --extra mcp
 uv run pytest -q                                # quick gate (bounded)

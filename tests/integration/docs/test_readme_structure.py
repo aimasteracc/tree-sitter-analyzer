@@ -332,6 +332,14 @@ class TestNoStaleFacadeToolNames:
         )
 
 
+def test_development_clone_requires_full_history() -> None:
+    """Issue #1975: 浅克隆没有 git show 需要的历史提交。"""
+    for name in ("README.md", "README_zh.md", "README_ja.md", "README.es-ES.md"):
+        text = (PROJECT_ROOT / name).read_text(encoding="utf-8")
+        clone = next(line for line in text.splitlines() if "git clone https://github.com/aimasteracc/tree-sitter-analyzer.git" in line)
+        assert "--depth" in clone
+
+
 # Issue #1972：门面在 navigate 和 lineage 执行前把 function_name 复制到 symbol。
 # README 不能再说这个别名会抛异常。
 _NAVIGATE_ALIAS_FALSE_CLAIM = {
@@ -340,6 +348,7 @@ _NAVIGATE_ALIAS_FALSE_CLAIM = {
     "README_ja.md": "例外になります",
     "README.es-ES.md": "lanza una excepción",
 }
+
 
 @pytest.mark.parametrize("readme_name,phrase", list(_NAVIGATE_ALIAS_FALSE_CLAIM.items()))
 def test_readmes_do_not_say_navigate_rejects_function_name(
