@@ -413,6 +413,21 @@ def _format_safe_to_edit_result(
     # #781: pass the (possibly escalated) verdict so summary_line AND
     # summary["verdict"] are both built from it — never a CAUTION/UNSAFE split.
     summary = build_agent_summary(workflow_context, workflow, verdict_override=verdict)
+    # #1976：最终裁决和 risk_level 必须是同一严重度。
+    risk_level = {
+        "SAFE": "safe",
+        "INFO": "safe",
+        "REVIEW": "caution",
+        "CAUTION": "caution",
+        "UNSAFE": "dangerous",
+        "ERROR": "dangerous",
+    }.get(verdict, risk)
+    summary["risk"] = risk_level
+    line = summary.get("summary_line")
+    if isinstance(line, str):
+        summary["summary_line"] = line.replace(
+            f"risk={risk} ", f"risk={risk_level} ", 1
+        )
     verification_command = summary.get("verification_command") or None
     causal_envelope = _causal_envelope(
         context, facts, certified_rel_path, verification_command
@@ -420,7 +435,7 @@ def _format_safe_to_edit_result(
     return {
         "success": True,
         "file_path": context.file_path,
-        "risk_level": risk,
+        "risk_level": risk_level,
         "verdict": verdict,
         "recommendation": recommendation,
         "agent_summary": summary,

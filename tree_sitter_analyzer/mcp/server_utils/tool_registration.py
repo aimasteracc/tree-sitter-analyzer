@@ -105,6 +105,57 @@ def register_tools(server: Any, server_instance: Any) -> None:
                 )
             ]
 
+    _mark_client_errors(server)
+
+
+def _client_call_error(text: str) -> bool:
+    """失败信封的 error 字段才是客户端写错的调用。
+
+    成功结果里的文件正文可能含有同样的词，不能拿整段文本做子串匹配。
+    """
+    import json
+
+    try:
+        body = json.loads(text)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return False
+    if not isinstance(body, dict) or body.get("success") is not False:
+        return False
+    error = body.get("error")
+    if not isinstance(error, str):
+        return False
+    return "Unknown tool:" in error or " is required" in error
+
+
+def _mark_client_errors(server: Any) -> None:
+    """#1976：未知工具和拼错的参数要让 MCP 的 isError 为真。
+
+    SDK 在处理器正常返回内容时把 isError 固定为 false。路径不存在这类
+    业务失败仍保持 false；只有失败信封的 error 字段写明客户端调用错误才翻成 true。
+    """
+    try:
+        from mcp import types
+    except ImportError:
+        return
+    handlers = getattr(server, "request_handlers", None)
+    if not isinstance(handlers, dict) or types.CallToolRequest not in handlers:
+        return
+    original = handlers[types.CallToolRequest]
+
+    async def handler(req: Any) -> Any:
+        result = await original(req)
+        root = getattr(result, "root", None)
+        if root is not None and not getattr(root, "isError", False):
+            text = ""
+            content = getattr(root, "content", None) or []
+            if content:
+                text = getattr(content[0], "text", "") or ""
+            if _client_call_error(text):
+                root.isError = True
+        return result
+
+    handlers[types.CallToolRequest] = handler
+
 
 def _start_resident(server_instance: Any) -> None:
     """RFC-0042 P1: idempotent loader start for SDKs without ``initialized`` hooks."""
