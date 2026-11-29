@@ -1054,7 +1054,9 @@ class TestJavaGetterBlastRadius:
     @pytest.mark.asyncio
     async def test_blast_radius_includes_inherited_caller(self, project):
         # #2003：Owner.toString 调用的是 this.getLastName()，必须计入爆炸半径。
-        result = await CodeGraphImpactTool(project).execute(_java_impact("blast_radius"))
+        result = await CodeGraphImpactTool(project).execute(
+            _java_impact("blast_radius")
+        )
         assert (
             result["total_affected_functions"],
             result["total_files_at_risk"],
@@ -1068,7 +1070,9 @@ class TestJavaGetterBlastRadius:
     @pytest.mark.asyncio
     async def test_blast_radius_chain_is_only_the_resolved_caller(self, project):
         # #2003：传播链只含已解析的 Owner.toString，不含无关同名方法。
-        result = await CodeGraphImpactTool(project).execute(_java_impact("blast_radius"))
+        result = await CodeGraphImpactTool(project).execute(
+            _java_impact("blast_radius")
+        )
         assert [chain["to"]["name"] for chain in result["propagation_chains"]] == [
             "toString"
         ]
@@ -1076,10 +1080,11 @@ class TestJavaGetterBlastRadius:
     @pytest.mark.asyncio
     async def test_name_only_caller_is_listed_separately(self, project):
         # #2003：无关的 u.getLastName() 只出现在未解析桶。
-        result = await CodeGraphImpactTool(project).execute(_java_impact("blast_radius"))
+        result = await CodeGraphImpactTool(project).execute(
+            _java_impact("blast_radius")
+        )
         assert [
-            (c["receiver"], c["name"], c["match"])
-            for c in result["unresolved_callers"]
+            (c["receiver"], c["name"], c["match"]) for c in result["unresolved_callers"]
         ] == [("Other", "describe", "name_only")]
         assert result["unresolved_caller_count"] == 1
 
@@ -1151,3 +1156,68 @@ class TestBlastRadiusRiskBands:
         ) == (13, 60, "critical", "CAUTION")
         assert "Low risk" not in result["next_step"]
         assert "proceed" not in result["next_step"].lower()
+
+    def test_test_file_callers_do_not_score_as_production_fan_in(self):
+        # Codex #2048 P2：十二个测试文件里的调用方不能把风险打成 critical。
+        seed = _make_func("seed", "src/seed.py")
+        callers = [_make_func(f"t{i}", f"tests/test_{i}.py", i + 1) for i in range(12)]
+        graph = MagicMock()
+        graph.resolve_targets.return_value = [seed]
+        callers_map = {seed: callers}
+        for caller in callers:
+            callers_map[caller] = []
+        graph.caller_refs_of.side_effect = lambda ref: callers_map.get(ref, [])
+        graph.callee_refs_of.return_value = []
+        graph.possible_caller_refs_of.return_value = []
+        result = _blast_radius_for_functions(graph, ["seed"])
+        assert (
+            result["risk"]["factors"]["fan_in"],
+            result["risk"]["factors"]["cross_file_callers"],
+            result["risk"]["score"],
+            result["risk"]["level"],
+            result["total_affected_functions"],
+            len(result["files_at_risk"]),
+        ) == (0, 0, 0, "low", 13, 12)
+
+    def test_seed_order_does_not_change_fan_in(self):
+        # Codex #2048 P2：五个函数调用第六个时，两种顺序的扇入都是 0。
+        seeds = [_make_func(f"f{i}", "src/mod.py", i + 1) for i in range(6)]
+        callee = seeds[5]
+        callers = seeds[:5]
+        graph = MagicMock()
+        by_name = {ref.name: [ref] for ref in seeds}
+        graph.resolve_targets.side_effect = lambda name, _file=None: by_name[name]
+        graph.caller_refs_of.side_effect = lambda ref: (
+            callers if ref == callee else []
+        )
+        graph.callee_refs_of.side_effect = lambda ref: (
+            [callee] if ref in callers else []
+        )
+        graph.possible_caller_refs_of.return_value = []
+        names = [ref.name for ref in seeds]
+        forward = _blast_radius_for_functions(graph, names)
+        reverse = _blast_radius_for_functions(graph, list(reversed(names)))
+        assert (
+            forward["risk"]["factors"]["fan_in"],
+            forward["risk"]["factors"]["fan_out"],
+            forward["risk"]["score"],
+            forward["risk"]["level"],
+        ) == (0, 0, 0, "low")
+        assert reverse["risk"] == forward["risk"]
+
+    def test_unresolved_callers_list_is_capped(self):
+        # Codex #2048 P2：未解析调用方只发出前 50 条，总数单独保留。
+        seed = _make_func("seed", "src/seed.py")
+        extras = [_make_func("other", f"src/f{i:04d}.py", 1) for i in range(60)]
+        graph = MagicMock()
+        graph.resolve_targets.return_value = [seed]
+        graph.caller_refs_of.return_value = []
+        graph.callee_refs_of.return_value = []
+        graph.possible_caller_refs_of.return_value = extras
+        result = _blast_radius_for_functions(graph, ["seed"])
+        assert len(result["unresolved_callers"]) == _MAX_LISTED
+        assert result["unresolved_caller_count"] == 60
+        assert result["unresolved_callers_truncated"] is True
+        assert [item["file"] for item in result["unresolved_callers"]] == sorted(
+            f"src/f{i:04d}.py" for i in range(60)
+        )[:_MAX_LISTED]

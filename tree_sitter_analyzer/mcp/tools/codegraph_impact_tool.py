@@ -333,77 +333,88 @@ def _blast_radius_for_functions(
     name_only_prod = 0
     max_chain_depth = 0
 
+    # 先收齐全部种子。边遍历边登记会把后面的种子算进前面的扇入，分数随顺序变化。
+    seeds: list[FunctionRef] = []
     for func_name in function_names:
-        targets = graph.resolve_targets(func_name, file_path)
-        for target in targets:
+        for target in graph.resolve_targets(func_name, file_path):
             start_key = ref_identity(target)
+            if start_key in seed_ids:
+                continue
             seed_ids.add(start_key)
             seed_files.add(target.file_path)
             all_affected.add(start_key)
+            seeds.append(target)
 
-            queue: deque[tuple[FunctionRef, int]] = deque([(target, 0)])
-            visited: set[RefIdentity] = {start_key}
+    for target in seeds:
+        start_key = ref_identity(target)
+        queue: deque[tuple[FunctionRef, int]] = deque([(target, 0)])
+        visited: set[RefIdentity] = {start_key}
 
-            while queue:
-                current, d = queue.popleft()
-                if d >= depth:
-                    continue
-                resolved, name_only = _impact_callers(graph, current)
-                name_only_ids = {ref_identity(caller) for caller in name_only}
-                # #2003：种子的同名匹配单独列出，不计入爆炸半径。
-                # 已解析节点上的同名上游仍传播（#1619）。
-                if d == 0:
-                    name_only_prod += _record_unresolved(
-                        name_only, seen_unresolved, unresolved
-                    )
-                    hop = resolved
-                else:
-                    hop = [*resolved, *name_only]
-                for caller in hop:
-                    key = ref_identity(caller)
-                    if key not in visited:
-                        visited.add(key)
-                        all_affected.add(key)
-                        if key not in seed_ids:
-                            upstream.add(key)
-                            upstream_files.add(caller.file_path)
-                        caller_set = files_at_risk.setdefault(caller.file_path, set())
-                        caller_set.add(caller.name)
-                        chain = {
+        while queue:
+            current, d = queue.popleft()
+            if d >= depth:
+                continue
+            resolved, name_only = _impact_callers(graph, current)
+            name_only_ids = {ref_identity(caller) for caller in name_only}
+            # #2003：种子的同名匹配单独列出，不计入爆炸半径。
+            # 已解析节点上的同名上游仍传播（#1619）。
+            if d == 0:
+                name_only_prod += _record_unresolved(
+                    name_only, seen_unresolved, unresolved
+                )
+                hop = resolved
+            else:
+                hop = [*resolved, *name_only]
+            for caller in hop:
+                key = ref_identity(caller)
+                if key not in visited:
+                    visited.add(key)
+                    all_affected.add(key)
+                    # 测试引用留在半径里，但不进入风险分（与 function_impact 相同）。
+                    if key not in seed_ids and not is_test_file(caller.file_path):
+                        upstream.add(key)
+                        upstream_files.add(caller.file_path)
+                    caller_set = files_at_risk.setdefault(caller.file_path, set())
+                    caller_set.add(caller.name)
+                    chain = {
+                        "from": current.to_dict(),
+                        "to": caller.to_dict(),
+                        "direction": "upstream",
+                        "depth": d + 1,
+                    }
+                    if key in name_only_ids:
+                        chain["match"] = _NAME_ONLY
+                    propagation_chains.append(chain)
+                    max_chain_depth = max(max_chain_depth, d + 1)
+                    queue.append((caller, d + 1))
+
+            for callee in graph.callee_refs_of(current):
+                key = ref_identity(callee)
+                if key not in visited:
+                    visited.add(key)
+                    all_affected.add(key)
+                    if key not in seed_ids and not is_test_file(callee.file_path):
+                        downstream.add(key)
+                        downstream_files.add(callee.file_path)
+                    callee_set = files_at_risk.setdefault(callee.file_path, set())
+                    callee_set.add(callee.name)
+                    propagation_chains.append(
+                        {
                             "from": current.to_dict(),
-                            "to": caller.to_dict(),
-                            "direction": "upstream",
+                            "to": callee.to_dict(),
+                            "direction": "downstream",
                             "depth": d + 1,
                         }
-                        if key in name_only_ids:
-                            chain["match"] = _NAME_ONLY
-                        propagation_chains.append(chain)
-                        max_chain_depth = max(max_chain_depth, d + 1)
-                        queue.append((caller, d + 1))
-
-                for callee in graph.callee_refs_of(current):
-                    key = ref_identity(callee)
-                    if key not in visited:
-                        visited.add(key)
-                        all_affected.add(key)
-                        if key not in seed_ids:
-                            downstream.add(key)
-                            downstream_files.add(callee.file_path)
-                        callee_set = files_at_risk.setdefault(callee.file_path, set())
-                        callee_set.add(callee.name)
-                        propagation_chains.append(
-                            {
-                                "from": current.to_dict(),
-                                "to": callee.to_dict(),
-                                "direction": "downstream",
-                                "depth": d + 1,
-                            }
-                        )
-                        max_chain_depth = max(max_chain_depth, d + 1)
-                        queue.append((callee, d + 1))
+                    )
+                    max_chain_depth = max(max_chain_depth, d + 1)
+                    queue.append((callee, d + 1))
 
     unresolved.sort(
-        key=lambda item: (item.get("file", ""), item.get("line", 0), item.get("name", ""))
+        key=lambda item: (
+            item.get("file", ""),
+            item.get("line", 0),
+            item.get("name", ""),
+        )
     )
     factors: dict[str, Any] = {
         "fan_in": len(upstream),
@@ -428,8 +439,9 @@ def _blast_radius_for_functions(
         "files_at_risk": {
             f: sorted(funcs) for f, funcs in sorted(files_at_risk.items())
         },
-        "unresolved_callers": unresolved,
+        "unresolved_callers": unresolved[:_MAX_LISTED],
         "unresolved_caller_count": len(unresolved),
+        "unresolved_callers_truncated": len(unresolved) > _MAX_LISTED,
         "propagation_chains": propagation_chains[:100],
         "propagation_truncated": len(propagation_chains) > 100,
         "resolution_incomplete": resolution_incomplete,
