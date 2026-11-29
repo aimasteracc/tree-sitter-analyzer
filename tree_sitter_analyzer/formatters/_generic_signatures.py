@@ -31,6 +31,11 @@ def _signature_entries(data: dict[str, Any]) -> list[dict[str, Any]]:
     return entries
 
 
+def _single_line(value: Any) -> str:
+    """把多行类型压成一行，避免一条签名被换行拆开。"""
+    return " ".join(str(value).split())
+
+
 def _as_dicts(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         return []
@@ -46,8 +51,8 @@ def _signature_line(item: dict[str, Any]) -> str:
     )
     start = line_range.get("start", item.get("start_line", 0))
     end = line_range.get("end", item.get("end_line", start))
-    return_type = item.get("return_type") or ""
-    receiver = item.get("receiver_type") or ""
+    return_type = _single_line(item.get("return_type") or "")
+    receiver = _single_line(item.get("receiver_type") or "")
     prefix = f"({receiver}) " if receiver else ""
     returned = f" →{return_type}" if return_type else ""
     return f"  {prefix}{name}{returned}({count}p) {start}-{end}"
