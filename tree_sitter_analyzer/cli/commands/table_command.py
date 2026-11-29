@@ -11,6 +11,7 @@ from typing import Any
 from ...constants import (
     get_element_type,
 )
+from ...encoding_utils import read_file_safe
 from ...output_manager import output_error
 from .base_command import BaseCommand
 from .table_command_helpers import (
@@ -18,6 +19,7 @@ from .table_command_helpers import (
     build_structure_format,
     collect_structure_elements,
     get_default_package_name,
+    parse_error_notice,
     process_parameters,
     resolve_structure_package_name,
 )
@@ -159,10 +161,20 @@ class TableCommand(BaseCommand):
             rendered: str = formatter.format_analysis_result(
                 analysis_result, table_type
             )
-            return rendered
-        formatted_data = self._convert_to_structure_format(analysis_result, language)
-        rendered_struct: str = formatter.format_structure(formatted_data)
-        return rendered_struct
+        else:
+            formatted_data = self._convert_to_structure_format(
+                analysis_result, language
+            )
+            rendered = formatter.format_structure(formatted_data)
+        source = getattr(analysis_result, "source_code", "") or ""
+        if not isinstance(source, str) or not source:
+            try:
+                # #1976：分析结果不带源码时按文件编码读，不能假定 UTF-8。
+                source, _encoding = read_file_safe(self.args.file_path)
+            except OSError:
+                source = ""
+        notice = parse_error_notice(source, language)
+        return f"{notice}{rendered}" if notice else rendered
 
     def _render_table_json(
         self,
