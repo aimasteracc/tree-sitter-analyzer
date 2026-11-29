@@ -47,6 +47,8 @@ def collect_java_type_references(tree: Any, source: str) -> list[dict[str, Any]]
         if _declared_type_parameter(node):
             continue
         name = _text(node, source)
+        if name in _type_parameter_names(node, source):
+            continue
         if not _NAME.match(name):
             continue
         point = getattr(node, "start_point", None)
@@ -182,7 +184,11 @@ def merge_lineage_references(
     bare = symbol.rsplit(".", 1)[-1]
     try:
         from .ast_cache import ASTCache
+        from .cache.fingerprint import is_ast_index_stale
 
+        # 与 _enrich_references_with_callers 相同：过期索引不并入缓存引用。
+        if is_ast_index_stale(project_root):
+            return references
         cache = ASTCache(project_root)
     except (OSError, sqlite3.Error, ValueError):
         return references
@@ -256,6 +262,43 @@ def _reference_kind(node: Any) -> str:
     return "type"
 
 
+_TYPE_PARAM_OWNERS = frozenset(
+    {
+        "class_declaration",
+        "interface_declaration",
+        "record_declaration",
+        "method_declaration",
+        "constructor_declaration",
+    }
+)
+
+
+def _type_parameter_names(node: Any, source: str) -> set[str]:
+    """外层类和方法声明的类型参数名。这些使用点不是具体类引用。"""
+    names: set[str] = set()
+    current = getattr(node, "parent", None)
+    while current is not None:
+        if getattr(current, "type", None) in _TYPE_PARAM_OWNERS:
+            params = current.child_by_field_name("type_parameters")
+            for child in getattr(params, "children", None) or []:
+                if getattr(child, "type", None) != "type_parameter":
+                    continue
+                name_node = child.child_by_field_name("name")
+                if name_node is None:
+                    # tree-sitter-java 的类型参数名没有 name 字段，取第一个类型标识。
+                    for grandchild in getattr(child, "children", None) or []:
+                        if getattr(grandchild, "type", None) == "type_identifier":
+                            name_node = grandchild
+                            break
+                if name_node is None:
+                    continue
+                text = _text(name_node, source)
+                if text:
+                    names.add(text)
+        current = getattr(current, "parent", None)
+    return names
+
+
 def _declared_type_parameter(node: Any) -> bool:
     parent = getattr(node, "parent", None)
     return parent is not None and parent.type == "type_parameter"
@@ -309,10 +352,15 @@ def _callee_full(kind: str, name: str) -> str:
 
 
 def _text(node: Any, source: str) -> str:
+    """按 tree-sitter 的 UTF-8 字节偏移取文本，不能用 Python 字符下标。"""
     start = getattr(node, "start_byte", None)
     end = getattr(node, "end_byte", None)
-    if isinstance(start, int) and isinstance(end, int) and isinstance(source, str):
-        return source[start:end]
+    if isinstance(start, int) and isinstance(end, int) and 0 <= start <= end:
+        if isinstance(source, str):
+            raw = source.encode("utf-8")
+            return raw[start:end].decode("utf-8", errors="replace")
+        if isinstance(source, (bytes, bytearray)):
+            return bytes(source[start:end]).decode("utf-8", errors="replace")
     raw = getattr(node, "text", None)
     if isinstance(raw, bytes):
         return raw.decode("utf-8", errors="replace")
@@ -340,7 +388,7 @@ def _reference_rows(
     for start in range(0, len(names), _CHUNK):
         part = names[start : start + _CHUNK]
         placeholders = ",".join("?" * len(part))
-        # ``?``-only placeholders between named prefix/suffix — B608 convention.
+        # 占位符只有 ?，前后是固定 SQL，类名走参数绑定（B608）。
         rows.extend(
             conn.execute(
                 _REF_PREFIX + placeholders + _REF_SUFFIX,

@@ -844,6 +844,38 @@ def test_navigate_owner_references_include_type_and_creation(tmp_path):
     }
 
 
+def _java_type_names(source: str) -> list[str]:
+    import tree_sitter
+    import tree_sitter_java
+
+    from tree_sitter_analyzer.java_type_references import collect_java_type_references
+
+    parser = tree_sitter.Parser(tree_sitter.Language(tree_sitter_java.language()))
+    tree = parser.parse(source.encode("utf-8"))
+    return [item["name"] for item in collect_java_type_references(tree, source)]
+
+
+def test_java_type_name_uses_utf8_offsets():
+    # #2002：中文注释之后，字节偏移不能按 Python 字符下标去切。
+    assert _java_type_names("// 中文\nclass Use { Owner value; }\n") == ["Owner"]
+
+
+def test_java_type_parameter_use_is_not_a_concrete_class():
+    # #2002：类或方法上的类型参数不是具体类引用。
+    assert (
+        _java_type_names("class Result<Value> { Value get() { return null; } }\n") == []
+    )
+    assert (
+        _java_type_names(
+            "class Box { <Value> Value get(Value value) { return value; } }\n"
+        )
+        == []
+    )
+    assert _java_type_names(
+        "class Result<Value> { Owner get() { return null; } }\n"
+    ) == ["Owner"]
+
+
 def test_navigate_owner_controller_class_literal_is_one_reference(tmp_path):
     # #2002：OwnerController.class 是 OwnerController 的一处引用。
     _index_java_owner(tmp_path, controller=True)

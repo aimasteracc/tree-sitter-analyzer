@@ -464,6 +464,24 @@ def test_owner_lineage_reference_count_matches_type_uses(tmp_path: Path):
     assert "not in the index" not in result["agent_summary"]["next_step"]
 
 
+def test_merge_lineage_references_skips_stale_index(tmp_path: Path, monkeypatch):
+    # #2002：索引过期时不并入缓存的类型引用，与调用边富集同一条新鲜度判断。
+    from tree_sitter_analyzer.cache import fingerprint
+    from tree_sitter_analyzer.java_type_references import merge_lineage_references
+
+    monkeypatch.setattr(fingerprint, "is_ast_index_stale", lambda _root: True)
+
+    def _opened(*_args, **_kwargs):
+        raise AssertionError("stale index must not be opened")
+
+    monkeypatch.setattr(
+        "tree_sitter_analyzer.ast_cache.ASTCache",
+        _opened,
+    )
+    refs = [{"file": "src/A.java", "start_line": 4, "type": "call_site"}]
+    assert merge_lineage_references(refs, str(tmp_path), "Owner") == refs
+
+
 def test_owner_controller_lineage_sees_test_file(tmp_path: Path):
     # #2002：类字面量让测试文件进入 lineage。
     _index_java_owner(tmp_path)
