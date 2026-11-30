@@ -28,6 +28,13 @@ METHODS_OUTPUT_CAP = 50
 HOTSPOTS_OUTPUT_CAP = 50
 
 
+def _annotation_name(annotation: Any) -> Any:
+    """兼容统一模型对象与 Java 插件返回的注解字典。"""
+    if isinstance(annotation, dict):
+        return annotation["name"]
+    return annotation.name
+
+
 # Tree-sitter element extraction for structure view
 # Converts unified analysis engine results into LLM-consumable dicts
 def extract_structural_overview(
@@ -76,7 +83,7 @@ def _extract_class_infos(elements: list[Any]) -> list[dict[str, Any]]:
             "visibility": cls.visibility,
             "extends": cls.extends_class,
             "implements": cls.implements_interfaces,
-            "annotations": [ann.name for ann in cls.annotations],
+            "annotations": [_annotation_name(ann) for ann in cls.annotations],
         }
         for cls in classes
     ]
@@ -101,7 +108,7 @@ def _extract_method_infos(
                 "complexity": method.complexity_score,
                 "is_constructor": method.is_constructor,
                 "is_static": method.is_static,
-                "annotations": [ann.name for ann in method.annotations],
+                "annotations": [_annotation_name(ann) for ann in method.annotations],
             }
         )
         if method.complexity_score >= _COMPLEXITY_HOTSPOT_THRESHOLD:
@@ -142,7 +149,7 @@ def _extract_field_infos(elements: list[Any]) -> list[dict[str, Any]]:
             "visibility": field.visibility,
             "is_static": field.is_static,
             "is_final": field.is_final,
-            "annotations": [ann.name for ann in field.annotations],
+            "annotations": [_annotation_name(ann) for ann in field.annotations],
         }
         for field in fields
     ]
