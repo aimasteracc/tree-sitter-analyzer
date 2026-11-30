@@ -1,5 +1,332 @@
 # AI Lessons
 
+## 2026-11 — construction 排除不能吞掉构造函数自己的调用者
+
+### Context
+
+#2013 把 `new Foo()` 记成调用边，并用 `exclusion_reason=construction` 避免未解析的
+`new` 把文件里每个方法都标成未解析。Java 的 `Owner` 和 PHP 的 `Logger` 在语料里已经有调用者。
+Newtonsoft.Json 的 `new JsonSerializer()`（包括 `JsonSerializer.Create` 内部）仍是
+`caller_count=0`，原因是 `construction`（#2030）。边上的全名是 `new JsonSerializer`，
+解析器把它当成普通名字去找，找不到就保持 unknown，排除原因再把它从调用者里拿掉。
+
+### Lessons learned
+
+1. 排除原因只该盖住解析失败的边。项目里真实存在的构造函数必须先绑上，再谈排除。
+2. `new Type` 只能绑类名和方法名都是 `Type` 的构造函数，不能绑同名自由函数。
+3. 语料里 Java 通过、C# 失败，说明语言解析器要分开测，不能用另一个语言的绿灯代替。
+
+### Required guardrail
+
+`tests/unit/test_csharp_method_resolution.py` 的
+`test_new_jsonserializer_calls_the_constructor` 索引 `new JsonSerializer()`，
+并断言这条边解析到构造函数。绑定在
+`tree_sitter_analyzer/synapse_resolver/languages/csharp.py`。
+
+## 2026-11 — 禁止某个记号出现，会误伤合法的原因字段
+
+### Context
+
+#2014 的符号搜索在排除模式后仍然能找到 `processCommand` 和 `format`。
+结果是 `success=true`、`completeness=incomplete`，`source_evidence.reason` 保持
+`CONSTRAINED_INDEX_SCOPE`。语料检查把这个记号放进 `phrases_absent`，于是整段 JSON
+里一出现它就算失败。这是检查写错了，不是搜索又坏了。
+
+### Lessons learned
+
+1. 短语缺失检查扫的是整段输出。一个合法的原因字段里带着这个词，检查就会红。
+2. 要断言的是搜索成功、找到名字、完整度是 incomplete，以及没有 `source evidence unavailable`。
+3. 产品测试已经允许这个 reason 留下。语料检查必须和那个行为一致。
+
+### Required guardrail
+
+`tests/unit/scripts/test_real_world_corpus.py` 的
+`test_symbol_search_checks_expect_incomplete_scope` 锁定
+`corpus/real_world/checks_commands.json` 里这两条检查的期望。
+顶层完整度由 `scripts/real_world_corpus/evaluate.py` 比较。
+
+## 2026-11 — SDK 自己标的 isError 不是门面信封的 isError
+
+### Context
+
+#1976 给 MCP 1.x 的 `CallToolRequest` 包了一层，客户端写错调用时把 `isError` 设为真。
+当时的测试在 MCP 1.17 上是绿的：未知动作和缺必填参数被 SDK 的 schema 校验直接拒绝，
+SDK 自己写出 `Input validation error` 并设置 `isError`。PyPI v3.1.4 的实测走的是另一条路：
+未知工具、未知动作、拼错的参数名都返回门面 JSON（`success: false`），`isError` 仍是 false。
+MCP 2.x 适配器自己构造 `CallToolResult`，默认 `isError` 为 false，而且没有那层输入校验，
+所以 1.x 包装根本不会运行。
+
+### Lessons learned
+
+1. 绿的 `isError` 测试如果只打在 SDK 校验句上，证明不了门面信封。要看客户端实际收到的结果。
+2. 有两套服务适配器时，只包其中一套不等于产品行为。2.x 的 `tools/call` 要单独设 `isError`。
+3. 判断客户端写错只能看失败信封的 `error` 字段。成功结果里的文件正文可能含有同样的词。
+
+### Required guardrail
+
+`tests/unit/mcp/test_mcp_layer_latency_1855.py` 的 `test_client_call_error_covers_unknown_action_and_bad_argument` 覆盖未知动作和拼错参数的失败信封，`test_mcp2_call_sets_is_error_for_client_mistakes` 覆盖 MCP 2.x 适配器。
+判定在 `tree_sitter_analyzer/mcp/server_utils/tool_registration.py` 的 `_client_call_error`，2.x 接线在 `tree_sitter_analyzer/mcp/_sdk_compat.py` 的 `_call_content_is_client_error`。
+
+## 2026-11 — 回执版本是采集身份，不是日后每次检查的身份
+
+### Context
+
+NO1-006B 回执把采集时的 uv 记成 `uv 0.12.3`。
+`tests/contracts/test_collect_no1_006b_baseline.py` 里的
+`test_receipt_binds_exact_collector_tool_lock_and_export` 把当前机器
+`uv --version` 的前两段和回执做相等比较，再用当前 uv 重跑 `uv export`，
+要求导出字节与回执哈希相同。uv 0.13.10 上的失败是
+`['uv', '0.13.10'] == ['uv', '0.12.3']`。回执没有被改写。错的是假设：
+产生那份回执的工具锁，被当成了以后每台机器都必须安装的同一版 uv。
+
+### Lessons learned
+
+1. 产生回执的路径必须钉死工具身份。事后核对回执的契约只要求不低于记录的发行号。
+2. 锁文件哈希绑定记录提交里的 git blob。导出字节只在当前 uv 发行号与回执相同时重算。
+3. `git show <commit>:<path>` 需要完整历史。文档写明不要 `--depth`，而不是把这些测试改成在浅克隆上通过。
+
+### Required guardrail
+
+`scripts/collect_no1_006b_baseline.py` 的 `verified_uv` 仍要求精确的 uv 版本和二进制哈希；同文件的 `uv_version_meets_floor` 是事后下限。
+`tests/contracts/test_collect_no1_006b_baseline.py` 的 `test_uv_version_floor_accepts_newer_uv_and_rejects_older_uv` 钉住下限，`test_receipt_binds_exact_collector_tool_lock_and_export` 钉住锁文件 blob。
+`tests/integration/docs/test_readme_structure.py` 的 `test_development_clone_requires_full_history` 钉住 README 里的完整克隆说明。
+
+## 2026-11 — 先读机制，再谈缺失
+
+### Context
+
+第 82 轮我用 `--change-impact --change-impact-mode branch` 分析 PR #1939，量到「focused 命令 11,308 字符」，
+立刻按「功能缺失」的框架提出：把它改成结构化批次 `focused_test_commands[]`，并试着在默认载荷里加两个
+整数提示。为此被两条既有契约拒绝（默认键集固定、默认回复字节数钉死），当时我把它记成「契约挡了我」。
+
+第 83 轮复测发现：11 KB 是**内部变量** `focused_command`（`join_verification_steps` 拼接后），
+发射出的 `focused_test_command` 只有 **580 字符**（一条 `--verify-plan <token>`），批次本来就在
+`verification_steps`（列表，15 条各约 1 KB）。
+
+第 84 轮去读机制，发现更强的性质早已存在且有测试：
+`verification_plan.attach_commands` 会把任一超长命令替换成 verify-plan token；编码失败时响应转为
+`ERROR`、清空命令字段、**保留结构化步骤**——即客户端永远不会收到跑不动的命令。
+
+### Lessons learned
+
+1. **看到可疑数字，先查机制在哪，再谈缺什么。** 顺序是：实现代码 → 已有测试 → 文档；
+   跳过这一步就会把一个「已经正确且有守卫」的东西当成缺口，并为它造冗余字段。
+2. 被契约拒绝时，先假设**契约是对的**：它往往在描述一条我还没读到的设计（本例：默认载荷的字节预算）。
+   拒绝是信息，不是障碍。
+3. 「发射面」是唯一有意义的测量对象。内部中间变量、日志里的拼串、可见列表都可能不代表客户端收到的东西
+   （本文件里已出现三次同类：可见列表、缓存语义、内部变量）。
+
+### Required guardrail
+
+先读后写的具体落点：`tree_sitter_analyzer/verification_plan.py` 的 `attach_commands`
+（超长命令 → verify-plan token；失败 → `ERROR` 且保留步骤）与
+`tests/unit/test_verification_plan.py` 的三条相关用例；
+默认载荷的字节预算由 `tests/unit/mcp/test_impact_command_dedup.py`
+（`test_realistic_diff_default_reply_size_is_pinned`）钉死，改载荷前必须先读它。
+## 2026-11 — 为便利字段收费的是热路径预算
+
+### Context
+
+第 66 轮给 `callers` 加 `expires_when: {files, index_generation}`——一个纯便利字段（让 agent
+不必重问就能判断能否复用）。实现时为了填 `index_generation`，每次回答都调用
+`resolve_index_location()` 去解析索引位置。
+
+我自己写了 4 条测试，全绿。CI 上三条**已有的**契约同时红了：
+
+| 契约 | 实际 | 含义 |
+|---|---|---|
+| `test_warm_requests_probe_nothing` | `(0, 0, 8)` 而非 `(0, 0, 0)` | 热路径多 8 次文件系统探测 |
+| `test_requests_racing_a_republish_never_mix_snapshots` | 非空 | 探测在重发布进行中读了索引状态 |
+| `test_callers_after_noop_refresh_reuse_the_graph_and_answer_identically` | 两答案不同 | no-op 刷新后世代仍变，答案不再可重用 |
+
+修法：从答案里**已经存在**的 `source_evidence.source_generation` 取值，不碰文件系统；
+读不到就 `null`（诚实：agent 仍可依赖 `files`）。
+
+### Lessons learned
+
+1. **行为测试证明功能存在，不变量测试证明它没在别处收税。** 只写前者，就会像这次一样：
+   字段正确、测试全绿、热路径悄悄多付 8 次 syscall。
+2. 加一个「便利字段」前先问：它的数据从哪来？如果答案是「再查一次」，那它就不是便利，
+   而是把成本转移到了每一次调用。
+3. `null` 往往比「查一次填上」更尊重调用方——但 `null` 必须伴随**更弱的承诺**。
+   修订（PR #1939 review）：本条原文说「作用域里已经有 `files` 可依赖」，这是错的：
+   `files` 只是答案的输入，其他任何文件里新增一处调用都会让答案失效。世代为 `null`
+   时答案就**不能**免问复用（`reusable_without_reask: false`）。省掉一次探测可以，
+   但不能把省下的证据当成还在。
+
+### Required guardrail
+
+`tree_sitter_analyzer/mcp/tools/callers_agent_fields.py` 的 `expires_when()` 只读响应内已有字段（`source_evidence` 的 `source_generation`），
+由 `tests/unit/mcp/tools/test_callers_reason_evidence.py` 固定失败路径（证据里没有世代 → `null`），
+`tests/unit/mcp/tools/test_callers_agent_fields_trust.py` 固定「世代为 `null` → `reusable_without_reask: false`」，
+并由既有的 `tests/integration/test_resident_handle.py::test_warm_requests_probe_nothing`
+与 `tests/integration/test_resident_snapshot_memo.py::test_requests_racing_a_republish_never_mix_snapshots`
+守住「热路径零探测」这条预算。
+## 2026-11 — 门禁看不见自己要看的输入
+
+### Context
+
+为了防住「文档承诺了不存在的 CLI 旗标」（第 67 轮手工发现 `--since`、`--cost`），我写了
+`tests/contracts/test_documented_cli_flags_exist.py`：抽取面向 agent 文档里反引号片段中的
+`--flag`，与真实 argparse 的旗标集合比对。写完立刻通过。
+
+然后我按仓库惯例**故意注入一个幽灵旗标**（`` `tsa --definitely-not-a-flag` ``）验证它会红——
+结果**仍然是 2 passed**。原因：我用了全文 `re.findall(r"`([^`]+)`", text)` 配对反引号，
+当文件里反引号总数为奇数时，整体配对错位，**文件末尾的片段被整个漏掉**。
+
+改成逐行配对后，契约立刻爆出 5 个**真实存在**的幽灵/误标旗标：
+`--output-file`（cli.md 把 MCP 参数写成了 CLI 旗标）、`--check`（其实是 `git diff --check`）、
+`--diff-snapshot-id`（文档本身在说它**不存在**）、`--index` / `--project`
+（属于另一个脚本 `callers_scip_manifest` 的参数）。修完文档、并把检查范围限定为
+「主 CLI 的调用片段」（`tsa …` / `python -m tree_sitter_analyzer …`，且不含其他工具名）后，
+注入探针才如期变红。
+
+### Lessons learned
+
+1. **新写的门禁必须先证明它会红**：注入一个必然违规的样例，看它是否真的失败。只看到绿色
+   说明不了任何事——它可能根本没读到输入。
+2. 全文正则配对标点（反引号、括号、引号）在奇数个时整体错位；**逐行或逐块**处理更稳。
+3. 契约的**范围要和它声称的一致**：一条「文档旗标必须存在」的检查，必须排除其他工具的旗标
+   （git/pytest/ruff/uv/npx）和非主 CLI 脚本的参数，否则只能靠巨大白名单维持绿色，那就没意义。
+
+### Required guardrail
+
+`tests/contracts/test_documented_cli_flags_exist.py`：
+`_documented_flags()` 逐行配对反引号，`_is_main_cli_claim()` 只接受主 CLI 调用片段，
+`DOCUMENTED_NON_FLAGS` 仅登记「文档明确说明不存在」的反例（另有
+`test_the_non_flag_allowlist_stays_honest` 防止白名单变成藏污纳垢处）。
+验证方式固定为一条命令：注入 `` `tsa --definitely-not-a-flag` `` 该测试必须变红。
+## 2026-11 — 生成的文档不在快速门里，漂移就只能等 CI
+
+### Context
+
+给 UQL schema 加 `if_none_match` 后，`docs/api/facade-actions.md` 少了一格。
+本地 `uv run pytest -q` 报 **2280 passed**，CI 上四个测试矩阵 job 同时红在
+`test_facade_actions_doc_matches_generator`——因为 `pytest.ini` 的 quick-gate
+`testpaths` 是显式清单，**没有包含 `tests/unit/docs`**（26 个测试，1.05 秒），
+于是"生成物是否与生成器一致"这件 1 秒能查的事，要等 6 分钟后的 CI 才发现。
+
+修复：`pytest.ini` 与 `tests/contracts/test_pytest_runtime_contract.py` 同时加入
+`tests/unit/docs`；quick gate 从 2280 变 2306 passed，总时长 36.5 秒（仍远低于 5 分钟上限）。
+
+### Lessons learned
+
+1. `testpaths` 是**选择性**清单：新目录不会自动进快速门，只有被显式加入才跑。
+   判断"本地跑过就等于没事"之前，先确认那条测试真的在收集范围里。
+2. 生成物一致性测试属于最便宜的一类门禁（1 秒），必须放在最快的循环里，
+   否则它总是在最贵的地方（CI 矩阵）被发现。
+3. 手改 schema 之后要问：有没有派生产物？（表格、skill 副本、README 计数）
+
+### Follow-up (same class, found by sweeping for it)
+
+同一类"1 秒能查却只在全面套件里跑"的检查还有两处，已一并并入快速门：
+
+- `tests/benchmarks/claims`（37 个里 32 个通过、5 个 skip，1.5 秒）：**已发布数字**
+  （README 计数、性能声明）的可执行不变量——CLAUDE.md §11 要求"任何 cost 声明必须有
+  可执行不变量"，但如果它只在全面套件跑，声明烂掉时没人会在意那个时间差；
+- `tests/integration/docs`（文档链接与结构，亚秒级）：坏链接同样属于"生成/编辑后立刻能查"。
+
+快速门：2306 → **2343 passed / 33 skipped，33.6 秒**（上限 5 分钟）。
+
+### Required guardrail
+
+`pytest.ini` 的 `testpaths` 现包含 `tests/unit/docs`、`tests/benchmarks/claims`、
+`tests/integration/docs`，三者在 `DEFAULT_QUICK_TESTPATHS`
+（`tests/contracts/test_pytest_runtime_contract.py`）中同步钉死；
+生成物漂移、已发布数字漂移、坏文档链接都在本地 40 秒内被发现。
+## 2026-11 — 局部重跑会打碎带 attempt 的 artifact 交接
+
+### Context
+
+PR #1939 的 CI 里 `Native macos Python 3.10` 报
+`Unable to download artifact(s): Artifact not found for name: native-build-<run_id>-2-<sha>`，
+而同一次 run 的 artifact 列表里 `native-macos-<run_id>-2-<sha>` 明明存在且未过期，
+`Build candidate wheel once` / `Native linux` / `Native windows` 全部成功。
+
+根因：`.github/workflows/native-install-qualification.yml` 的 artifact 名带
+`${{ github.run_attempt }}`。我先用 `gh run rerun --failed` 只重跑了失败 job，于是
+**上游 build 仍是 attempt 1 的产物，下游消费者却按 attempt 2 去取**——名字必然对不上。
+之后改成全量 `gh run rerun`（所有 job 在同一 attempt 内重启），同一 commit 立刻
+`conclusion: success`，只剩一个按设计 skip 的 job。
+
+### Lessons learned
+
+1. artifact 名里带 `run_attempt` 时，**只重跑失败 job 是不安全操作**：上游不重跑就没有新
+   attempt 的产物。要么全量重跑，要么把 attempt 从名字里去掉。
+2. 看到 `Artifact not found` 先对照同 run 的 artifact 列表：名字差一个数字（attempt）和
+   真的没有产物是两种完全不同的故障。
+3. 修 CI 之前先确认「我的操作是否制造了这个状态」——这次红灯一半是我 rerun 造成的。
+
+### Required guardrail
+
+`.github/workflows/native-install-qualification.yml` 与
+`.github/workflows/reusable-native-qualification-attestation.yml` 目前都用
+`native-build-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}` 命名；
+改法是把 `run_attempt` 从名字里去掉并在 upload 时 `overwrite: true`，或让消费者解析最新 attempt。
+在改之前，操作规范是**全量重跑**：`gh run rerun <run-id>`（不带 `--failed`）。
+## 2026-11 — 可见列表不是选择结果
+
+### Context
+
+dogfood 记录过一条 P1-4：「change-impact 的测试选择漏掉 4 个直接引用改动模块的测试文件」。
+依据是 `--change-impact` 响应里的 `tests_to_run` 列表与 `grep` 结果比对。后续三轮都在这个前提下
+做补救（文本引用通道、证据分级、20 个样本的精度抽样）。
+
+第 49 轮把 diff 与 scope 两种模式都加上 `--change-impact-include-details` 再对比，发现两者
+选择完全一致：43 个选中、30 个可见、**13 个被显示上限截断**，而那 3 个「漏掉」的文件就在
+选中集合里；响应早已用 `tests_to_run_omitted_count: 13` 标注了截断。原始测量把「可见列表」
+当成了「选择结果」，于是把显示截断误判成召回缺陷。
+
+### Lessons learned
+
+1. 断言「X 漏了 Y」之前，先确认自己读到的是完整集合还是展示投影；响应里带 `*_omitted_count`
+   时，它就是「还有更多」的强提示。
+   同类第二例（2026-11-10，第 82→83 轮）：我把 `change-impact` 的 focused 命令量成 11,308 字符并据此
+   提案「改成结构化批次」；复测发现**发射出的** `focused_test_command` 只有 580 字符（一条
+   `--verify-plan <token>`），11 KB 存在于 `verification_steps` 这个**列表**里（15 条、各约 1 KB）。
+   我量的是内部拼接变量 `focused_command`，不是客户端收到的字段。同一类错误、不同的面：
+   **测量必须对准发射面。**
+2. 一个前提如果连续几轮都在「补救」而不是「验证」，说明它本身该被重新测量，而不是继续加码。
+3. 撤回一个错误结论要写在它最初被发布的地方（这里是 dogfood 报告的测试选择小节），
+   否则后来者只会看到补救代码、看不到被推翻的前提。
+
+### Required guardrail
+
+选择性对比必须用 `--change-impact-include-details`：`tests/unit/mcp` 下的 change-impact 测试在
+默认响应上断言行为，`tests_to_run_omitted_count` 随响应返回，`docs/CODEMAPS/cli.md` 的任务表
+说明 `--change-impact-include-details` 才恢复完整列表。
+## 2026-11 — 自愈契约不能被「输入没变」的捷径绕过
+
+### Context
+
+dogfood 2026-11-09 想把 no-op 索引从 7.3 s 降到 2.6 s：当 `changed == 0` 且
+`ast_resolve_state` 指纹等于当前索引状态时跳过回填。实测确实降到了 2.6–3.2 s，
+但两个既有契约测试立刻变红：`test_fully_cached_missing_marker_reruns_every_backfill`
+和 `test_fully_cached_failed_retry_keeps_marker_clear`（PR #1253）。根因是本仓库
+`call_graph_built()` 恒为 `False`（缺 optional grammar），「缓存命中仍重跑回填」正是
+恢复 marker 的自愈路径。同一轮里我还把一个新读加进了答案路径并用 `except Exception`
+吞掉 `ReadInterrupted`，于是「被中断的读」也能给出 `complete`——被 #1873 的集成测试
+抓出。
+
+### Lessons learned
+
+1. 性能捷径要先问「它绕过的规则是谁的防线」；被两个契约测试否决时，先读它们的注释，
+   不要修改测试来迁就优化。
+2. 在答案路径上新增读时，必须让 `ReadInterrupted` 传播（或走已构建的图），否则
+   「没读到」会被当成「没有行」，重新引入 #1873 的假 `complete`。
+3. 跨 OS 的 staleness 判定不能依赖 mtime 相等：Windows 的粒度会让「仅 mtime 不同」
+   走到摘要比对，夹具里的假 `content_hash` 就会把答案误判成相反档位。
+4. 定量声明（CLI flag 数）有扫描器看守；加 flag 必须同提交内改 codemap、四份 README、
+   claim scanner 与 claim 测试，否则 CI 在四个平台一起红。
+
+### Required guardrail
+
+`tests/integration/test_callers_read_interrupt_1873.py` 覆盖「任一语句被中断都不得
+`complete`」；`tests/unit/test_call_graph_built_signal.py` 用真实 `file_content_hash`
+固定跨平台 staleness；`tests/unit/test_claim_registry.py` 与
+`benchmarks/codegraph_compare/readme_claim_scanner.py` 把 CLI 计数钉在运行时真值上；
+`scripts/check_patch_coverage.py` 强制新增行有覆盖。
+
 ## 2026-09 — A green suite can still retain request-owned resources
 
 ### Context
@@ -829,3 +1156,52 @@ dict / list / tuple / set 分发表、实参传递、属性与别名导入、dun
 模块作用域调用都不判死；死函数里的引用不会复活目标；真正未使用的函数仍被报告；
 连字符目录下的结论为 `confidence=low`，且 `scripts/_dogfood_sprint_priority.py`
 不把低置信度结论写进待办。
+
+## 2026-11 — 安装配置的可读性必须按客户端验证
+
+### Context
+
+2026-11-11 的干净 HOME 复现发现：安装器与 doctor 共用错误的 Claude Code
+`.claude/.mcp.json` 路径，VS Code 被写入 `mcpServers`，全局 Cursor 配置还固定了
+一个项目根目录。旧资格夹具也使用错误路径，所以合并测试通过并不能证明客户端会读取配置。
+
+### Lessons learned
+
+1. **路径与服务器键共同构成客户端协议。** Claude Code 项目配置是 `.mcp.json`，
+   VS Code 使用 `servers` 和 `type: stdio`，不能只验证 JSON 中存在一个条目。
+2. **项目与全局作用域必须分别测试。** 项目绝对路径写入全局 Cursor 配置会影响所有项目；
+   `${workspaceFolder}` 则应作为 VS Code 的合法占位符保留。
+3. **干净安装需要检测客户端后创建文件。** 只扫描已有文件会把刚安装的客户端全部跳过；
+   shell 未设置 MCP 配置里的环境变量也不应导致 doctor 失败。
+
+### Required guardrail
+
+`tests/unit/test_install_sh_agent_configs.py` 在隔离 HOME 与工具 PATH 中验证客户端路径、
+键、创建策略、备份、符号链接和全局 Cursor 不变；
+`tests/unit/cli/test_doctor_command.py` 验证 doctor 的对应路径、嵌套用户配置与占位符。
+`tests/contracts/test_fresh_install_qualification.py` 与
+`tests/contracts/test_outdated_uv_qualification.py` 保留失败封闭和精确配置快照检查。
+
+## 2026-11 — Installation guidance must match the runtime dependency boundary
+
+### Context
+
+安装文档把 Swift 当作 extra，并把安装脚本描述为安装 CLI；实际脚本只配置
+MCP 客户端。此次依赖修复将 Swift 和 Lua 纳入核心安装，并将 `all` 从开发环境
+改为语言语法与 MCP 依赖的集合。历史采集 receipt 中的 anthropic 是历史事实，
+不能为了当前依赖变更而重写。提示中用斜杠连接升级命令还会被响应脱敏器
+误判为路径；README 数量扫描器也会把未标识的版本与普通中文数量词当作声明。
+
+### Lessons learned
+
+1. 安装指导必须读取当前脚本，区分 MCP 注册与持久 CLI 安装。
+2. 核心依赖与 extra 的约束取交集，避免 extra 意外改变语法版本系列。
+3. 当前错误提示随依赖边界更新；历史 receipt 与锁文件保留原始证据。
+4. 安装提示须经过真实响应路径测试；README 使用扫描器认可的版本表述，不能放宽治理门禁。
+
+### Required guardrail
+
+`tests/unit/core/test_grammar_install_hints.py` 验证 Swift 和 Lua 的核心升级提示；
+`tests/contracts/test_collect_no1_006b_baseline.py` 保留历史 receipt 的校验。
+`tests/unit/test_generation_indexing.py` 验证真实提示，
+`tests/unit/test_claim_registry.py` 验证 README 全文没有未授权声明。

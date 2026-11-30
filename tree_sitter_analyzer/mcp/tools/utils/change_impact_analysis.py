@@ -15,6 +15,7 @@ from ....project_graph import BlastRadius, DependencyGraph
 from .call_graph_impact import compute_call_graph_impact
 from .change_impact_cached_graph import load_cached_dependency_graph
 from .change_impact_command_refs import command_ref
+from .change_impact_git import _path_is_excluded
 from .change_impact_index_graph import (
     dependency_graph_provenance,
     load_verified_index_graph,
@@ -110,6 +111,9 @@ def _find_test_files(
 
     mapping: dict[str, list[str]] = {}
     for changed_file in changed_files:
+        # #1971：工具目录不是用户改动，也不能按文件名去配测试。
+        if _path_is_excluded(changed_file):
+            continue
         if _is_docs_only_change(changed_file):
             mapping[changed_file] = [DOCS_ONLY_TEST_HINT]
             continue
@@ -1241,6 +1245,7 @@ def _classify_changed_files(
 
             old_proc = subprocess.run(  # nosec B603,B607
                 ["git", "show", f"HEAD:{file_path}"],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",

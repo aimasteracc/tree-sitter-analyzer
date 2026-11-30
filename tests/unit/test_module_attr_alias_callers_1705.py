@@ -198,7 +198,7 @@ def test_extractor_version_is_bumped_for_module_attribute_aliases() -> None:
     assert (
         ast_cache._AST_CACHE_EXTRACTOR_VERSION,
         indexer._AST_CACHE_EXTRACTOR_VERSION,
-    ) == (54, 54)
+    ) == (58, 58)  # v58：C# new 的类型路径和实参个数（#2030）
 
 
 def _context(tmp_path: Path, imports: list, files: dict[str, str]):

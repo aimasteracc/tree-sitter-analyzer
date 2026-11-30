@@ -1,0 +1,65 @@
+# 发布门禁：按钉死提交浅拉取知名仓库，跑行为回归。
+# 只在 release/* 推送和手动触发时跑，不进入默认 PR CI。
+
+name: Real-world corpus
+
+on:
+  push:
+    branches:
+      - "release/*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-world-corpus-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  corpus:
+    name: Real-world corpus
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Set up Python 3.11
+        run: uv python install 3.11
+        shell: bash
+
+      - name: Setup System Dependencies
+        uses: ./.github/actions/setup-system
+        with:
+          os: ubuntu-latest
+
+      - name: Install dependencies
+        run: uv sync --all-extras
+        shell: bash
+
+      - name: Cache pinned checkouts
+        uses: actions/cache@v6
+        with:
+          path: .cache/tsa-real-world-corpus
+          key: real-world-corpus-${{ hashFiles('corpus/real_world/**') }}
+          restore-keys: |
+            real-world-corpus-
+
+      - name: Run real-world corpus
+        run: make real-world-corpus
+        shell: bash
+
+      - name: Upload corpus report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: real-world-corpus-results
+          path: real-world-corpus-results.json
+          if-no-files-found: warn

@@ -1,3 +1,5 @@
+Installing TSA as a user/agent? Read llms.txt. This file is for contributors.
+
 # Agent Instructions
 
 > **Discovery path**: read this file → skim [`CLAUDE.md`](CLAUDE.md) for the locked design decisions → check [`docs/AI_LESSONS.md`](docs/AI_LESSONS.md) for a failure that already happened in the area you are about to touch → load only the [`docs/CODEMAPS/`](docs/CODEMAPS/) map matching the area you're touching. Do **not** load the full source tree blindly — the codemaps exist to keep agent context lean.
@@ -192,9 +194,10 @@ discovery path and not checked by a gate is a note to self, not a guardrail.
 **Release flow (every detail in [`GITFLOW.md`](GITFLOW.md)):**
 1. `release/v<X.Y.Z>` cut from `develop`
 2. Push triggers `.github/workflows/release-automation.yml` → test → build → publish to PyPI
-3. After PyPI is live: PR `release/v*` → `main`, tag `v<X.Y.Z>` on main, GitHub Release
-4. Merge `release/v*` → `develop` to bring back release-prep commits (version bumps, CHANGELOG)
-5. Delete `release/v<X.Y.Z>` from origin
+3. `.github/workflows/real-world-corpus.yml` must be green (`make real-world-corpus` locally). Required before tagging.
+4. PR `release/v*` → `main`, tag `v<X.Y.Z>` on main, GitHub Release
+5. Merge `release/v*` → `develop` to bring back release-prep commits (version bumps, CHANGELOG)
+6. Delete `release/v<X.Y.Z>` from origin
 
 **Enforcement layers:**
 - `.github/workflows/gitflow-guard.yml` — CI fails on a PR whose head→base pair violates the matrix

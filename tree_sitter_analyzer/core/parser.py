@@ -22,6 +22,23 @@ from ..language_loader import get_loader, grammar_install_hint, is_grammar_insta
 logger = logging.getLogger(__name__)
 
 
+def tree_is_only_an_error(root: Any) -> bool:
+    """整棵树没有成功的构造，只剩错误或注释。
+
+    夹杂的 ERROR 节点不够：文件里仍有函数或类型时，表格和健康检查都要继续分析。
+    """
+    saw_error = False
+    for child in getattr(root, "children", []) or []:
+        kind = getattr(child, "type", "")
+        if getattr(child, "is_missing", False) or kind == "ERROR":
+            saw_error = True
+            continue
+        if "comment" in kind:
+            continue
+        return False
+    return saw_error and bool(getattr(root, "has_error", False))
+
+
 def _collect_error_nodes(node: Any, errors: list[dict[str, Any]]) -> None:
     """Recursively walk a tree-sitter node, appending ERROR nodes to ``errors``.
 

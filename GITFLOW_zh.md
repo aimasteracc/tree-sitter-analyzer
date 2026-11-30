@@ -114,7 +114,17 @@ gitGraph
     # 验证PyPI包是否成功发布：
     # pip install tree-sitter-analyzer==1.0.0 --dry-run
     ```
-5.  **PyPI 发布成功后，合并到 `main` 和 `develop`**:
+5.  **真实仓库回归门禁（打标签之前必须通过）**:
+    推送 `release/*` 会同时启动
+    [`.github/workflows/real-world-corpus.yml`](.github/workflows/real-world-corpus.yml)。
+    在该工作流变绿之前，不要把发布分支合并进 `main`，也不要打版本标签。
+    本地运行同一套检查：
+
+    ```bash
+    make real-world-corpus
+    ```
+
+6.  **PyPI 发布成功后，合并到 `main` 和 `develop`**:
     ```bash
     # 切换到 main 分支并合并
     git checkout main
@@ -127,7 +137,7 @@ gitGraph
     git merge release/v1.0.0
     git push origin develop
     ```
-6.  **创建GitHub Release**:
+7.  **创建GitHub Release**:
     ```bash
     # 创建临时的release消息文件（避免编码和符号错误）
     cat > release_message.md << 'EOF'
@@ -154,7 +164,7 @@ gitGraph
     # 删除临时文件
     rm release_message.md
     ```
-7.  **删除 `release` 分支**:
+8.  **删除 `release` 分支**:
     ```bash
     # 删除本地分支
     git branch -d release/v1.0.0

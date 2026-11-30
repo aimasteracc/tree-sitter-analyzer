@@ -8,6 +8,7 @@ if TYPE_CHECKING:
 from ...models import Function
 from ._function import (
     extract_arrow_function,
+    extract_assigned_member_function,
     extract_function,
     extract_generator_function,
     extract_method,
@@ -71,6 +72,19 @@ class JavaScriptFunctionExtractionMixin:
     ) -> Function | None:
         """Extract a prototype-assignment method: ``X.prototype.m = function(){}``."""
         return extract_prototype_method(
+            node,
+            self._extract_parameters,
+            self._extract_jsdoc_for_line,
+            self._calculate_complexity_optimized,
+            self._get_node_text_optimized,
+            self.framework_type,
+        )
+
+    def _extract_assigned_member_function_optimized(
+        self, node: "tree_sitter.Node"
+    ) -> Function | None:
+        """提取 ``obj.method = function``，原型赋值除外。"""
+        return extract_assigned_member_function(
             node,
             self._extract_parameters,
             self._extract_jsdoc_for_line,

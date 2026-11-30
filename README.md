@@ -1,6 +1,7 @@
 # 🌳 Tree-sitter Analyzer
+<!-- mcp-name: io.github.aimasteracc/tree-sitter-analyzer -->
 
-**English** | **[日本語](README_ja.md)** | **[简体中文](README_zh.md)**
+**English** | **[日本語](README_ja.md)** | **[简体中文](README_zh.md)** | **[Español](README.es-ES.md)**
 
 [![PyPI](https://img.shields.io/pypi/v/tree-sitter-analyzer.svg)](https://pypi.org/project/tree-sitter-analyzer/) [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://python.org) [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![Coverage](https://codecov.io/gh/aimasteracc/tree-sitter-analyzer/branch/main/graph/badge.svg)](https://codecov.io/gh/aimasteracc/tree-sitter-analyzer) [![Stars](https://img.shields.io/github/stars/aimasteracc/tree-sitter-analyzer.svg?style=social)](https://github.com/aimasteracc/tree-sitter-analyzer) [![Works with Claude Code · Cursor · MCP](https://img.shields.io/badge/works%20with-Claude%20Code%20%C2%B7%20Cursor%20%C2%B7%20MCP-6f42c1.svg)](#supported-agents)
 
@@ -10,12 +11,18 @@ TSA indexes your codebase with tree-sitter and serves correct call graphs, symbo
 
 **Why it's different:**
 * **Cross-language bindings are gated by language family.** A name match alone does not create a cross-language edge, and the gates that enforce this are executable tests rather than a convention.
-* **Built agent-native.** 8 MCP tools provide structured JSON output and verdict envelopes, with CLI access and curated workflows.
+* **Built agent-native.** 8 MCP tools (plus `set_project_path`) provide structured JSON output and verdict envelopes, with CLI access and curated workflows.
 * **Broad and correctly classified.** The [generated support-depth inventory](#supported-languages) distinguishes pipeline evidence from unverified cross-file behavior.
 
 > Upgrading from v1.x? See [docs/MIGRATION.md](docs/MIGRATION.md).
 
 ---
+
+## Demo
+
+https://github.com/user-attachments/assets/0b1c0a85-2f70-47ab-b09e-acc68d253cac
+
+Narrated English demo: TSA indexes its own repository, then shows callers, blast radius, and miswire-audit. 8 MCP tools. Download: [video](docs/assets/tsa-demo-30s-en.mp4) · [Subtitles](docs/assets/tsa-demo-30s-en.srt)
 
 ## Get Started
 
@@ -27,7 +34,7 @@ TSA indexes your codebase with tree-sitter and serves correct call graphs, symbo
 curl -fsSL https://raw.githubusercontent.com/aimasteracc/tree-sitter-analyzer/main/install.sh | bash
 ```
 
-Auto-installs `uv` if missing, detects Claude Desktop / Claude Code / Cursor / VS Code, and writes the MCP entry. Run `tree-sitter-analyzer --doctor` to verify.
+Installs or updates `uv >=0.11.0` when needed. For detected clients it configures project-level Claude Code `.mcp.json`, Cursor `.cursor/mcp.json`, and VS Code `.vscode/mcp.json` (`servers`); it updates an existing global Claude Desktop config and prints a Codex block when Codex is detected. Existing entries are merged with backups. It does not install the CLI. Verify with `TREE_SITTER_PROJECT_ROOT="$PWD" uvx --from tree-sitter-analyzer tree-sitter-analyzer --doctor`.
 
 > **Bootstrap trust:** for convenience, the command above downloads and executes the official `uv` installer when `uv` is missing or outdated. That installer is mutable and **not content-bound**; TSA warns before downloading it to a temporary file over TLS and performs a strict post-install version check. To avoid this unverified bootstrap, install `uv >= 0.11.0` manually first, or use the secure opt-out (which exits with manual-install instructions when bootstrap is needed):
 > ```bash
@@ -37,20 +44,26 @@ Auto-installs `uv` if missing, detects Claude Desktop / Claude Code / Cursor / V
 
 Install command for **Claude Code**:
 
-
 ```bash
-claude mcp add tree-sitter-analyzer \
+claude mcp add tree-sitter-analyzer --scope project \
   --env TREE_SITTER_PROJECT_ROOT="$PWD" \
   -- uvx --from "tree-sitter-analyzer[mcp]" tree-sitter-analyzer-mcp
 ```
 
-Restart your agent, then say: *"Run the `index` tool with action=status."*
-CLI equivalent (no agent needed): `tree-sitter-analyzer --codegraph-status`
+**Guided alternative** (project-scoped, never writes to your home directory; idempotent: an existing `tree-sitter-analyzer` entry is never overwritten, malformed config files are left untouched, no network access; options: `--setup-agents claude-code,cursor,vscode`, `--setup-no-index`):
+
+```bash
+uvx --from tree-sitter-analyzer tree-sitter-analyzer setup                # dry run: lists the exact files it would change
+uvx --from tree-sitter-analyzer tree-sitter-analyzer setup --setup-yes    # apply: .mcp.json + .claude/skills, warm index, print overview
+```
+
+Build the index once: `uvx --from "tree-sitter-analyzer[mcp]" tree-sitter-analyzer --project-root "$PWD" --full-index`. Restart your agent, then say: *"Run the `index` tool with action=status."* — expect `indexed: true`
+CLI equivalent (no agent needed): `uvx --from tree-sitter-analyzer tree-sitter-analyzer --codegraph-status`
 
 > **PyPI / uvx users — install skills:** the `tsa-*` skills are bundled in the wheel. Copy them once with:
 > ```bash
-> tree-sitter-analyzer --install-skills              # into ./.claude/skills/ (this project)
-> tree-sitter-analyzer --install-skills-global       # into ~/.claude/skills/ (all projects)
+> uvx --from tree-sitter-analyzer tree-sitter-analyzer --install-skills              # into ./.claude/skills/ (this project)
+> uvx --from tree-sitter-analyzer tree-sitter-analyzer --install-skills-global       # into ~/.claude/skills/ (all projects)
 > ```
 > Git-clone users already have them under `.claude/skills/` — no action needed.
 
@@ -65,13 +78,13 @@ CLI equivalent (no agent needed): `tree-sitter-analyzer --codegraph-status`
 # see https://docs.astral.sh/uv/ for alternative manual installation methods.
 curl -LsSf https://astral.sh/uv/install.sh | sh        # macOS / Linux
 powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"  # Windows
-
 ```
 
 #### 2. Install Tree-sitter Analyzer
 
 ```bash
 # Standalone install (persistent CLI command):
+# [all] = every language grammar + MCP extras (no dev tools)
 uv tool install "tree-sitter-analyzer[all,mcp]"
 # — or skip installing entirely: the MCP entry below runs via uvx on demand.
 # Inside a uv-managed Python project, use: uv add "tree-sitter-analyzer[all,mcp]"
@@ -93,8 +106,9 @@ See **[Supported Agents](#supported-agents)**. Most clients want this MCP server
 }
 ```
 
-After restart: *"Run the `index` tool with action=status."*
-CLI equivalent (no agent needed): `tree-sitter-analyzer --codegraph-status`
+Build the index once: `uvx --from "tree-sitter-analyzer[mcp]" tree-sitter-analyzer --project-root "$PWD" --full-index`.
+After restart: *"Run the `index` tool with action=status."* — expect `indexed: true`
+CLI equivalent (no agent needed): `uvx --from tree-sitter-analyzer tree-sitter-analyzer --codegraph-status`
 
 **Check resolver behavior on your own repository** — no install required:
 
@@ -107,7 +121,6 @@ It reports possible cross-language name collisions so you can inspect resolver b
 ---
 
 ## Why Tree-sitter Analyzer
-
 * **Structured output.** MCP responses use standard JSON envelopes; payload behavior is guarded by response contract tests.
 * **Verdict envelopes.** Every response carries `verdict: SAFE | CAUTION | UNSAFE | INFO | REVIEW | WARN | ERROR | NOT_FOUND`, so orchestrators branch on outcomes without re-prompting.
 * **Project health grading (A–F).** TSA grades projects across size, complexity, coverage, duplication, dependencies, structure, and git hotspots.
@@ -118,7 +131,6 @@ It reports possible cross-language name collisions so you can inspect resolver b
 ---
 
 ## Key Features
-
 ### Pre-indexed code intelligence
 
 An agent's cost is dominated by turns, not by the size of each reply: every extra
@@ -134,7 +146,7 @@ asking.
 | Find a symbol by name | `search` action=symbol | relevance-ranked matches (FTS5 + BM25) |
 | Fetch related symbols with their relationship map | `structure` action=explore | the requested symbols and how they connect |
 | Is the index usable right now? | `index` action=status | coverage, staleness, and edge count |
-| Build or refresh the call graph | `index` action=auto / action=full / action=sync | index state after the run |
+| Build or refresh the call graph | `index` action=full (first run) / action=sync (after edits) | index state after the run |
 | Which tests does this change touch? | `--affected FILE...` (CLI) | transitively affected tests |
 
 ### Capabilities beyond code navigation
@@ -171,7 +183,7 @@ TSA ships curated workflows under `.claude/skills/tsa-*/`:
 
 Each skill ships an `allowed-tools` subset + procedure recipe + decision-surface schema, so the agent doesn't have to triage 8 tools on every question.
 
-### 367 CLI flags
+### 375 CLI flags
 
 Highlights:
 
@@ -192,13 +204,12 @@ tree-sitter-analyzer --uml class                  # Mermaid UML class diagram
 
 TSA performs indexed code search and live source verification in process. No ripgrep or fd installation is required.
 
-`search-content` and `find-and-grep` have been removed on develop. See the
+`search-content` and `find-and-grep` were removed in version 1.30.0. See the
 [migration guide](docs/MIGRATION.md) and [`CLI codemap`](docs/CODEMAPS/cli.md).
 
 ---
 
 ## Quantitative claim governance
-
 Public benchmark, performance, or competitive numbers are emitted only from the
 provenance-bound registry in
 [`benchmarks/codegraph_compare/claim_registry.json`](benchmarks/codegraph_compare/claim_registry.json).
@@ -216,7 +227,6 @@ capabilities, not measured superiority claims.
 ---
 
 ## How It Works
-
 ```
 Source code → tree-sitter parse → SQLite + FTS5 index (.ast-cache/index.db)
                                          ↓
@@ -228,33 +238,37 @@ Source code → tree-sitter parse → SQLite + FTS5 index (.ast-cache/index.db)
                               MCP client / CLI consumer
 ```
 
-The 8 MCP tools expose indexed queries and direct source analysis.
+The 8 MCP tools expose indexed queries and direct source analysis (plus `set_project_path`).
 Build the AST index explicitly before indexed symbol/context queries with
-`tree-sitter-analyzer --ast-cache --ast-cache-mode index --format json`. Refresh
+`tree-sitter-analyzer --full-index --format json`. Refresh
 it after source changes with `index` action=sync. Indexed queries reuse cached
 AST data; automatic warming is specific to individual tools.
 
 ---
 
 ## Supported Agents
+<details>
+<summary><b>Codex CLI</b></summary>
+
+`~/.codex/config.toml`:
+```toml
+[mcp_servers.tree-sitter-analyzer]
+command = "uvx"
+args = ["--from", "tree-sitter-analyzer[mcp]", "tree-sitter-analyzer-mcp"]
+env = { TREE_SITTER_PROJECT_ROOT = "/absolute/path/to/your/project" }
+```
+</details>
 
 <details>
 <summary><b>📘 Claude Code</b> (recommended)</summary>
 
 ```bash
-claude mcp add tree-sitter-analyzer \
+claude mcp add tree-sitter-analyzer --scope project \
   --env TREE_SITTER_PROJECT_ROOT="$PWD" \
   -- uvx --from "tree-sitter-analyzer[mcp]" tree-sitter-analyzer-mcp
 ```
 
 Verify: `claude mcp list`. The bundled `tsa-*` skills auto-discover from `.claude/skills/`.
-
-**PyPI / uvx users** — install the bundled skills once with:
-```bash
-tree-sitter-analyzer --install-skills              # into ./.claude/skills/ (this project)
-tree-sitter-analyzer --install-skills-global       # into ~/.claude/skills/ (all projects)
-```
-Git-clone users already have them — no action needed.
 </details>
 
 <details>
@@ -297,7 +311,7 @@ Create `.vscode/mcp.json` (note: `servers`, not `mcpServers`):
 <details>
 <summary><b>🖱 Cursor / Cline / Continue / Roo Code</b></summary>
 
-All read the same `mcpServers` schema as Claude Desktop. Cursor: **Settings → MCP**. Cline: MCP panel → Edit settings. Continue: `~/.continue/config.json` under `experimental.modelContextProtocolServers`. Roo Code: MCP panel → Edit MCP Settings.
+All read the same `mcpServers` schema as Claude Desktop. Cursor: project `.cursor/mcp.json`. Cline: MCP panel → Edit settings. Continue: `~/.continue/config.json` under `experimental.modelContextProtocolServers`. Roo Code: MCP panel → Edit MCP Settings.
 </details>
 
 <details>
@@ -337,12 +351,11 @@ MCP client config (the project root inside the container is the mount point `/wo
 ```
 </details>
 
-> ⚠️ `TREE_SITTER_PROJECT_ROOT` must be **absolute**. The server enforces a security boundary against escapes via `SecurityValidator`.
+> ⚠️ `TREE_SITTER_PROJECT_ROOT`: If set, it must be absolute. If unset, the server uses its working directory. Do not put it in a global (all-projects) config — every project would point at the same repository.
 
 ---
 
 ## Supported Languages
-
 <!-- BEGIN GENERATED LANGUAGE SUPPORT INVENTORY -->
 Generated from runtime registries; see [`docs/CODEMAPS/languages.md`](docs/CODEMAPS/languages.md) for the full capability matrix. **22 plugins**: 13 pipeline-registered, 3 index-admitted, 0 call-dispatch-only, 5 data/markup, 1 scaffold. `pipeline_registered` is registration evidence, not positive cross-file binding proof.
 `pipeline_registered`: C, C++, C#, Go, Java, JavaScript, Kotlin, PHP, Python, Ruby, Rust, Swift, TypeScript | `index_admitted`: Bash, Lua, Scala | `call_dispatch_only`:  | `data_markup`: CSS, HTML, Markdown, SQL, YAML | `scaffold`: JSON
@@ -384,8 +397,8 @@ uv run python check_quality.py --new-code-only  # quality gate
 
 | Symptom | Fix |
 |---|---|
-| `unsupported language` on `.swift / .kt / .rb / .php / .cs` | Update to a current supported release — the missing-language gap was patched in commit `50e99a8f`. Grammar modules for extras-gated languages are not bundled in the base install; run `pip install "tree-sitter-analyzer[swift]"` (or `kotlin`, `ruby`, `php`, `csharp`) to add them. |
-| MCP server doesn't appear in client | `TREE_SITTER_PROJECT_ROOT` must be an **absolute path** (e.g. `$(pwd)` or `/home/user/project`); a relative path causes the server to resolve against the wrong directory. Restart the client after editing. Run `tree-sitter-analyzer --doctor` to verify. |
+| `unsupported language` on `.swift / .kt / .rb / .php / .cs` | Swift and Lua ship with the core install, as do all other supported language grammars. Upgrade with `pip install -U tree-sitter-analyzer` or `uv tool upgrade tree-sitter-analyzer`; no language extra is required. |
+| MCP server doesn't appear in client | `TREE_SITTER_PROJECT_ROOT` must be an **absolute path** (e.g. `$(pwd)` or `/home/user/project`); a relative path causes the server to resolve against the wrong directory. Restart the client after editing. Run `TREE_SITTER_PROJECT_ROOT="$PWD" uvx --from tree-sitter-analyzer tree-sitter-analyzer --doctor` to verify. |
 | `database is locked` | Stop any other process holding `.ast-cache/index.db`; if persistent, `rm -rf .ast-cache && tree-sitter-analyzer --full-index`. |
 | Slow first call or missing index | Some tools warm the index automatically. Run `--full-index` upfront before indexed queries. |
 | Agent picks the wrong tool | Use a `tsa-*` skill (`/tsa-graph`, `/tsa-find`, ...) — each skill restricts the visible tool set to its dedicated workflow. |
@@ -395,7 +408,7 @@ uv run python check_quality.py --new-code-only  # quality gate
 ## Development
 
 ```bash
-git clone https://github.com/aimasteracc/tree-sitter-analyzer.git
+git clone https://github.com/aimasteracc/tree-sitter-analyzer.git  # full history; do not pass --depth
 cd tree-sitter-analyzer
 uv sync --extra all --extra mcp
 uv run pytest -q                                # quick gate (bounded)
@@ -413,7 +426,7 @@ Scope statements that would otherwise read as marketing. They are collected here
 
 `nav action=navigate` inlines the body of every definition it matches and reports no truncation. A symbol name shared by classes in multiple files therefore returns the entire reference set in the same response. Use `search action=symbol` to disambiguate first, or `nav action=callers` / `action=callees`, which honor `limit` and set `truncated`.
 
-`symbol` and `function_name` are both accepted by `callers`, `callees`, and `impact`. `navigate` and `lineage` require `symbol`; passing `function_name` to them raises instead of returning a verdict envelope.
+`symbol` and `function_name` are both accepted by `callers`, `callees`, `impact`, `navigate`, and `lineage`. Either name returns a verdict envelope.
 
 ### Platform Scope Of Snapshot Evidence
 
@@ -436,7 +449,7 @@ are disabled. Native Windows qualification for the new capture path has not been
 performed; a local capability test is not a substitute for it.
 
 The per-file `certified_at` state is not a replacement for full snapshot authority.
-`partial_at` persistent history is **not implemented or included in this PR**.
+`partial_at` persistent history is **not implemented**.
 An incomplete or unverifiable projection cannot authorize a certified consumer.
 
 ### Pulse / TQL / Semantic Query

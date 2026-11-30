@@ -1,0 +1,283 @@
+[
+  {
+    "id": "sig-python",
+    "project": "py-requests",
+    "issue": "1968",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "signatures"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "signatures format not supported"
+      ]
+    },
+    "file": "src/requests/api.py"
+  },
+  {
+    "id": "sig-express-application",
+    "project": "js-express",
+    "issue": "2011",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "signatures"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "signatures format not supported"
+      ],
+      "names_present": [
+        "handle",
+        "use",
+        "init"
+      ]
+    },
+    "file": "lib/application.js"
+  },
+  {
+    "id": "sig-express-response",
+    "project": "js-express",
+    "issue": "2011",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "signatures"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "signatures format not supported"
+      ],
+      "names_present": [
+        "send",
+        "json"
+      ]
+    },
+    "file": "lib/response.js"
+  },
+  {
+    "id": "sig-typescript",
+    "project": "ts-zod",
+    "issue": "1968",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "signatures"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "signatures format not supported"
+      ]
+    },
+    "file_glob": "packages/zod/**/*.ts"
+  },
+  {
+    "id": "sig-go",
+    "project": "go-gin",
+    "issue": "1968",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "signatures"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "signatures format not supported"
+      ]
+    },
+    "file": "context.go"
+  },
+  {
+    "id": "sig-rust",
+    "project": "rust-ripgrep",
+    "issue": "1968",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "signatures"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "signatures format not supported"
+      ]
+    },
+    "file_glob": "crates/**/*.rs"
+  },
+  {
+    "id": "sig-java",
+    "project": "java-petclinic",
+    "issue": "1968",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "signatures"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "signatures format not supported"
+      ]
+    },
+    "file_glob": "src/main/**/*.java"
+  },
+  {
+    "id": "sig-csharp",
+    "project": "cs-newtonsoft",
+    "issue": "1968",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "signatures"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "signatures format not supported"
+      ]
+    },
+    "file": "Src/Newtonsoft.Json/JsonConvert.cs"
+  },
+  {
+    "id": "sig-c",
+    "project": "c-redis",
+    "issue": "1968",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "signatures"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "signatures format not supported"
+      ]
+    },
+    "file": "src/object.c"
+  },
+  {
+    "id": "sig-cpp",
+    "project": "cpp-fmt",
+    "issue": "1968",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "signatures"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "signatures format not supported"
+      ]
+    },
+    "file": "src/fmt.cc"
+  },
+  {
+    "id": "sig-ruby",
+    "project": "ruby-sinatra",
+    "issue": "1968",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "signatures"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "signatures format not supported"
+      ]
+    },
+    "file_glob": "lib/**/*.rb"
+  },
+  {
+    "id": "sig-php",
+    "project": "php-monolog",
+    "issue": "1968",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "signatures"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "signatures format not supported"
+      ]
+    },
+    "file": "src/Monolog/Logger.php"
+  },
+  {
+    "id": "sig-kotlin",
+    "project": "kt-ktlint",
+    "issue": "1968",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "signatures"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "signatures format not supported"
+      ]
+    },
+    "file_glob": "**/*.kt"
+  },
+  {
+    "id": "sig-swift",
+    "project": "swift-alamofire",
+    "issue": "1968",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "signatures"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "signatures format not supported"
+      ]
+    },
+    "file_glob": "**/*.swift"
+  },
+  {
+    "id": "sig-scala",
+    "project": "scala-cask",
+    "issue": "1968",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "signatures"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "signatures format not supported"
+      ]
+    },
+    "file_glob": "**/*.scala"
+  },
+  {
+    "id": "sig-bash",
+    "project": "c-redis",
+    "issue": "1968",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "signatures"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "signatures format not supported"
+      ]
+    },
+    "file": "scripts/build.sh"
+  }
+]

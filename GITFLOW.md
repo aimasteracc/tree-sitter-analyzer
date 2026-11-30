@@ -107,7 +107,17 @@ The project recommends using automated release workflows, but the manual process
     git checkout release/v1.0.0
     git push origin release/v1.0.0
     ```
-4.  **After PyPI release completion, merge to `main` and `develop`**:
+4.  **Real-world corpus gate (required before tagging)**:
+    Pushing `release/*` also starts
+    [`.github/workflows/real-world-corpus.yml`](.github/workflows/real-world-corpus.yml).
+    Do not merge that branch into `main`, and do not create the version tag,
+    until the workflow is green. Run the same suite locally with:
+
+    ```bash
+    make real-world-corpus
+    ```
+
+5.  **After PyPI release completion, merge to `main` and `develop`**:
     ```bash
     # Switch to main branch and merge
     git checkout main
@@ -120,7 +130,7 @@ The project recommends using automated release workflows, but the manual process
     git merge release/v1.0.0
     git push origin develop
     ```
-5.  **Create GitHub Release**:
+6.  **Create GitHub Release**:
     ```bash
     # Create temporary release message file (avoid encoding and symbol errors)
     cat > release_message.md << 'EOF'
@@ -147,7 +157,7 @@ The project recommends using automated release workflows, but the manual process
     # Delete temporary file
     rm release_message.md
     ```
-6.  **Delete `release` branch**:
+7.  **Delete `release` branch**:
     ```bash
     # Delete local branch
     git branch -d release/v1.0.0

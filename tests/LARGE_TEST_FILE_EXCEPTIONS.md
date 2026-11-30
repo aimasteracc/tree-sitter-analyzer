@@ -39,6 +39,7 @@ match reality or CI fails). The threshold is 800 lines.
 | 990 | `tests/unit/languages/test_python_plugin.py` | |
 | 988 | `tests/unit/languages/test_php_plugin.py` | |
 | 984 | `tests/unit/languages/test_c_plugin.py` | |
+| 973 | `tests/unit/test_call_path.py` | tracked: #1967 — search-budget regressions stay in the existing call-path suite (T-1); temporary growth past 800. Follow-up must split by behavior under the controlled migration contract. |
 | 969 | `tests/unit/mcp/test_tools/test_get_code_outline_tool.py` | |
 | 968 | `tests/unit/test_semantic_classify_tool.py` | |
 | 953 | `tests/unit/mcp/tools/test_edit_facade_snapshot_routes.py` | |
@@ -47,17 +48,22 @@ match reality or CI fails). The threshold is 800 lines.
 | 932 | `tests/unit/mcp/tools/test_nav_facade_test_map.py` | |
 | 901 | `tests/unit/languages/test_html_plugin_advanced.py` | |
 | 893 | `tests/unit/test_health_scorer.py` | |
+| 891 | `tests/unit/mcp/tools/test_callers_reason_evidence.py` | tracked: #1939 (etag/delta/absence coverage) |
 | 873 | `tests/unit/mcp/test_query_symbol_search_scenarios.py` | |
 | 866 | `tests/unit/languages/test_css_plugin.py` | |
 | 848 | `tests/unit/test_edge_store.py` | |
 | 847 | `tests/unit/test_ast_diff_scenarios.py` | |
+| 843 | `tests/unit/test_index_symbol_projection.py` | 
 | 833 | `tests/unit/test_codegraph_impact_tool.py` | |
 | 823 | `tests/unit/mcp/tools/test_pulse_tool.py` | tracked: #1414 — two warm-index admission regressions stay with the existing Pulse suite (T-1); temporary growth from 791 lines. Follow-up must split by behavior under the controlled migration contract, preserving all cases and mutation evidence. |
 | 830 | `tests/unit/test_symbol_search_tool.py` | tracked: #1561 - the certification-bound degrade regression stays with the existing search-symbol suite (T-1); temporary growth from 798 lines. Follow-up must split by behavior under the controlled migration contract. |
 | 822 | `tests/unit/cli/test_install_skills.py` | |
 | 821 | `tests/unit/test_wire_owner_contract.py` | |
-| 814 | `tests/unit/languages/test_java_formatter.py` | |
+| 819 | `tests/unit/test_ast_cache_index_project.py` | tracked: #1939 (record lifecycle + inheritance coverage) |
+| 816 | `tests/unit/languages/test_java_formatter.py` | |
+| 820 | `tests/unit/test_handle_hotspot.py` | tracked: #1971 — linked-worktree exclude regressions stay in the existing hotspot suite (T-1); temporary growth past 800. Follow-up must split by behavior under the controlled migration contract. |
 | 814 | `tests/unit/languages/test_csharp_plugin_elements.py` | |
+| 801 | `tests/unit/mcp/tools/test_callers_completeness.py` | tracked: #1969 — the module-level unresolved caller stays in the existing completeness suite (T-1); temporary growth past 800 lines. |
 
 ## Exception Policy
 

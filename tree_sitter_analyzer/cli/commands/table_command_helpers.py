@@ -255,3 +255,27 @@ def _process_type_prefix_parameter(param: str) -> dict[str, str]:
     if not param_type or not param_name:
         return {"name": param, "type": "Any"}
     return {"name": param_name, "type": param_type}
+
+
+def _tree_is_only_an_error(root: Any) -> bool:
+    """与 ``safe-to-edit`` / ``file-health`` 共用同一整文件错误判定。"""
+    from ...core.parser import tree_is_only_an_error
+
+    return tree_is_only_an_error(root)
+
+
+def parse_error_notice(source_code: str, language: str) -> str:
+    """#1976：文件本身没解析出任何构造时，表格正文要写出 parse error。
+
+    语法树里夹杂的 ERROR 节点不够：CSS/SQL 样例仍能抽出表格，不能当成整文件语法错误。
+    """
+    if not isinstance(source_code, str) or not source_code or not language:
+        return ""
+    from ...core.parser import Parser
+
+    parsed = Parser().parse_code(source_code, language)
+    tree = parsed.tree
+    root = getattr(tree, "root_node", None) if tree is not None else None
+    if root is not None and _tree_is_only_an_error(root):
+        return "Parse error: the file has a syntax error.\n"
+    return ""

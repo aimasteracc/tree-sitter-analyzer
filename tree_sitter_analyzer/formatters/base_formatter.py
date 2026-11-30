@@ -113,16 +113,14 @@ class BaseTableFormatter(BaseFormatter):
         if self.format_type == "full":
             result = self._format_full_table(structure_data)
         elif self.format_type == "signatures":
-            # Lightweight directory mode: name →returnType(Np) L-L per method.
-            # Delegates to the mixin if available; raises with the sorted list of
-            # languages that DO support signatures (#449: error must be enumerable).
-            if not hasattr(self, "_format_signatures_table"):
-                _SIGNATURES_SUPPORTED = sorted(["java", "python", "typescript"])
-                raise ValueError(
-                    "signatures format not supported for this language formatter; "
-                    f"supported languages: {', '.join(_SIGNATURES_SUPPORTED)}"
-                )
-            result = self._format_signatures_table(structure_data)
+            # 有专用签名表的语言继续用自己的实现。其余语言走共用目录（#1968），
+            # 不再对 --help 首页上的命令报 “not supported”。
+            if hasattr(self, "_format_signatures_table"):
+                result = self._format_signatures_table(structure_data)
+            else:
+                from ._generic_signatures import format_generic_signatures_table
+
+                result = format_generic_signatures_table(structure_data)
         else:
             raise ValueError(f"Unsupported format type: {self.format_type}")
 

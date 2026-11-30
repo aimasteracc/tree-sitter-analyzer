@@ -119,15 +119,34 @@ async def test_incomplete_when_a_caller_exists_beside_an_unresolved_edge(
 
 
 @pytest.mark.asyncio
+async def test_name_only_sites_are_review_not_absence(tool_with_edges, monkeypatch) -> None:
+    """Issue #2015：符号已定义且只有仅同名调用点时，不能回答 NOT_FOUND。"""
+    from tree_sitter_analyzer.call_graph_possible import PossibleEdgesMixin
+
+    def _possible(self, func_name, file_path=None):
+        return [{"name": "helper", "file": "a.py", "line": 4, "match": "name_only"}]
+
+    monkeypatch.setattr(PossibleEdgesMixin, "possible_callers_of", _possible)
+    tool, _conn = tool_with_edges
+    result = await _call(tool)
+
+    assert result["target_defined"] is True
+    assert result["caller_count"] == 0
+    assert result["name_only_inbound"] == 1
+    assert result["verdict"] == "REVIEW"
+
+
+@pytest.mark.asyncio
 async def test_unknown_never_reports_absence(tool_with_edges) -> None:
-    """The case RFC-0028 §1 names: today's ``NOT_FOUND`` over an unresolved edge."""
+    """Issue #1969：符号已定义时，未解析入边不能用 NOT_FOUND 表示不存在。"""
     tool, conn = tool_with_edges
     _insert_call(conn, **_UNPLACED, resolution="unknown")
     conn.commit()
 
     result = await _call(tool)
 
-    assert (result["verdict"], result["caller_count"]) == ("NOT_FOUND", 0)
+    assert result["target_defined"] is True
+    assert (result["verdict"], result["caller_count"]) == ("REVIEW", 0)
     assert result["completeness"] == "unknown"
     # The epistemic status rides beside the existing verdict, which stays legal:
     # no ninth member is added to a closed cross-surface vocabulary.
@@ -713,6 +732,18 @@ async def test_excluded_sites_and_unresolved_sites_are_complements(
         (10, "list.append", "builtin_receiver")
     ]
     assert excluded[0]["classification"] == "excluded"
+
+
+def test_constructor_text_cannot_target_a_file_method() -> None:
+    """#2013：``new Type`` 是构造，不是对本文件方法的未解析调用。"""
+    from tree_sitter_analyzer.graph.edge_store import (
+        _can_target_local_symbol,
+        exclusion_reason,
+    )
+
+    for callee in ("new Foo", "new Ns.Box", "new Container"):
+        assert exclusion_reason(callee) == "construction"
+        assert _can_target_local_symbol(callee) is False
 
 
 def test_exclusion_reason_is_the_single_decision_point() -> None:

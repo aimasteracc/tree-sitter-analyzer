@@ -247,6 +247,10 @@ def _compute_risk_score(
         level = "medium"
     else:
         level = "low"
+    # #1969：同名匹配不是完整解析。低风险会让 agent 直接改核心方法。
+    resolution_incomplete = bool(name_only_fan_in) and level == "low"
+    if resolution_incomplete:
+        level = "unknown"
 
     # RFC-0014 Phase A: always surface test counts; lists behind include_tests opt-in.
     tests_bucket: dict[str, Any] = {
@@ -264,6 +268,7 @@ def _compute_risk_score(
         "function": func_name,
         "file": target.file_path,
         "tests": tests_bucket,
+        "resolution_incomplete": resolution_incomplete,
     }
     if ambiguous:
         # Do NOT emit a confident verdict — the picked candidate may not be the
@@ -571,6 +576,17 @@ class CodeGraphImpactTool(BaseMCPTool):
                 "(e.g. nav action=impact mode=risk_score "
                 "function_name=execute file_path=path/to/file.py)."
             )
+        elif result.get("resolution_incomplete") or result.get("risk", {}).get(
+            "resolution_incomplete"
+        ):
+            # #1969：符号在索引里，但调用没有解析完。不能说低风险、也不能说找不到。
+            verdict = "REVIEW"
+            next_step = (
+                "Resolution is incomplete, so this is not a low-risk change. "
+                "Name-only callers are not evidence that the blast radius is small."
+            )
+            if "verdict=" in summary_line:
+                summary_line = summary_line.rsplit("verdict=", 1)[0] + "verdict=REVIEW"
         elif result.get("file_path_mismatch") or result.get("risk", {}).get(
             "file_path_mismatch"
         ):
