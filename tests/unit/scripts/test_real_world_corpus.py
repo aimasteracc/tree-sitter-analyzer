@@ -284,9 +284,7 @@ def test_name_prefix_does_not_count() -> None:
 
 def test_completeness_must_match_the_top_level_value() -> None:
     result = _result(payload={"success": True, "completeness": "complete"})
-    assert evaluate(result, {"completeness": "incomplete"}) == [
-        "completeness complete"
-    ]
+    assert evaluate(result, {"completeness": "incomplete"}) == ["completeness complete"]
 
 
 def test_missing_completeness_is_reported() -> None:

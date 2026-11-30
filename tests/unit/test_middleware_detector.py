@@ -254,9 +254,9 @@ class TestSpringInterceptorRegistration:
             """,
         )
         mws = MiddlewareDetector(str(tmp_path)).detect_all()
-        assert [(mw.middleware_name, mw.middleware_type, mw.framework) for mw in mws] == [
-            ("LocaleChangeInterceptor", "handler_interceptor", "spring")
-        ]
+        assert [
+            (mw.middleware_name, mw.middleware_type, mw.framework) for mw in mws
+        ] == [("LocaleChangeInterceptor", "handler_interceptor", "spring")]
         assert mws[0].line_number == 6
 
     def test_handler_interceptor_implementation_stays_visible(self, tmp_path):

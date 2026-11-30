@@ -150,7 +150,9 @@ def _load_go_facts(ctx: Any) -> None:
                     and values
                     and all(isinstance(item, str) for item in values)
                 ):
-                    results.setdefault(file_path, {}).setdefault(name, []).append(values)
+                    results.setdefault(file_path, {}).setdefault(name, []).append(
+                        values
+                    )
     ctx._go_packages = packages
     ctx._go_result_index = results
     ctx._go_facts_loaded = True
@@ -192,7 +194,9 @@ def _go_package_result(
     return None
 
 
-def _go_package_method(ctx: Any, caller_file: str, receiver_type: str, method: str) -> Any:
+def _go_package_method(
+    ctx: Any, caller_file: str, receiver_type: str, method: str
+) -> Any:
     """同包里，这个类型上唯一的同名方法。"""
     from ..synapse_resolver import ResolvedCallee
 
@@ -230,7 +234,9 @@ def _resolve_go_typed_receiver(row: Any, ctx: Any) -> Any:
             receiver_type = _go_package_result(ctx, row["caller_file"], factory, index)
     if not isinstance(receiver_type, str) or not receiver_type:
         return None
-    return _go_package_method(ctx, row["caller_file"], receiver_type, row["callee_name"])
+    return _go_package_method(
+        ctx, row["caller_file"], receiver_type, row["callee_name"]
+    )
 
 
 def _resolve_module_attribute(row: Any, ctx: Any) -> Any:

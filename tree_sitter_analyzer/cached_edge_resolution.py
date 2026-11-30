@@ -225,9 +225,7 @@ class CachedEdgeResolver:
             # #2003：Java 的裸调用是 this.m()。Python MRO 没有 Java 方法，
             # 子类里调用父类方法时确定边会丢，影响分析只剩同名匹配。
             if own is None:
-                own = self._java_inherited_method(
-                    caller_file, caller_class, base_name
-                )
+                own = self._java_inherited_method(caller_file, caller_class, base_name)
             if own is not None:
                 possible = [ref for ref in certain + possible if ref != own]
                 certain = [own]

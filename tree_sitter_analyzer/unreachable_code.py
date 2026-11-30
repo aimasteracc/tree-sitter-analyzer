@@ -305,7 +305,12 @@ def _report_unreachable_after_terminal(
         text = raw.decode("utf-8", "replace").lstrip()
     elif isinstance(raw, str):
         text = raw.lstrip()
-    if text == "}" or text.startswith("} catch") or text.startswith("} else") or text.startswith("} finally"):
+    if (
+        text == "}"
+        or text.startswith("} catch")
+        or text.startswith("} else")
+        or text.startswith("} finally")
+    ):
         return
     start_line = child.start_point[0] + 1
     end_line = child.end_point[0] + 1

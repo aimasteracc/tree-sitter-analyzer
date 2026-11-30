@@ -337,7 +337,9 @@ class TestJavaClosingBraceIsNotUnreachable:
 
     def test_else_on_closing_brace_line_is_not_reported(self, tmp_path):
         # #1996
-        code = "class T { int f(boolean x) { if (x) { return 1; } else { return 2; } } }\n"
+        code = (
+            "class T { int f(boolean x) { if (x) { return 1; } else { return 2; } } }\n"
+        )
         _assert_java_clean(tmp_path, "Else.java", code, 1)
 
     def test_catch_on_closing_brace_line_is_not_reported(self, tmp_path):

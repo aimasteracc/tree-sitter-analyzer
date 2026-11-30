@@ -118,7 +118,7 @@ async def test_plan_rename_on_java_only_project_is_validation(tool_with_root, tm
     # Trial #1988：Java 项目上的 plan_rename 应是语言校验，不是内部错误。
     (tmp_path / "Owner.java").write_text(
         "package p;\npublic class Owner {\n"
-        "  public String getName() { return \"o\"; }\n}\n",
+        '  public String getName() { return "o"; }\n}\n',
         encoding="utf-8",
     )
     result = await tool_with_root.execute(
@@ -134,7 +134,9 @@ async def test_plan_rename_on_java_only_project_is_validation(tool_with_root, tm
     assert result["errors"] == [
         "plan_rename supports Python only; this project has no Python source files"
     ]
-    assert (tmp_path / "Owner.java").read_text(encoding="utf-8").startswith("package p;")
+    assert (
+        (tmp_path / "Owner.java").read_text(encoding="utf-8").startswith("package p;")
+    )
 
 
 @pytest.mark.asyncio

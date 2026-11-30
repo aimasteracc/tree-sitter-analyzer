@@ -454,7 +454,9 @@ def _batch_next_step(risk: str, truncated: bool, error_count: int) -> str:
         return "Fix invalid batch entries, then rerun only failed sections."
     if risk == "medium":
         return "Inspect the highest-value sections first, then narrow follow-up reads."
-    return "Use the extracted sections to continue with query_code or search action=text."
+    return (
+        "Use the extracted sections to continue with query_code or search action=text."
+    )
 
 
 def _batch_stop_condition(risk: str) -> str:

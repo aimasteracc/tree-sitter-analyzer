@@ -1096,9 +1096,7 @@ def _argument_count(node: Any) -> int:
     if args is None:
         return 0
     return sum(
-        1
-        for child in args.children
-        if child.type not in {",", "(", ")", "comment"}
+        1 for child in args.children if child.type not in {",", "(", ")", "comment"}
     )
 
 
@@ -1509,9 +1507,7 @@ def _go_record_factory_binding(
         return
     func = call.child_by_field_name("function")
     callee = _node_text_value(func) if func is not None else ""
-    if any(
-        start <= call.start_byte <= end for start, end in shadows.get(callee, ())
-    ):
+    if any(start <= call.start_byte <= end for start, end in shadows.get(callee, ())):
         return
     types = signatures.get(callee) or []
     targets = left.children if left.type == "expression_list" else [left]
@@ -1566,7 +1562,11 @@ def _go_receiver_rebind_line(method_node: Any, source: str, name: str) -> int | 
     found: int | None = None
 
     def _binds(node: Any) -> bool:
-        if node.type in {"short_var_declaration", "assignment_statement", "range_clause"}:
+        if node.type in {
+            "short_var_declaration",
+            "assignment_statement",
+            "range_clause",
+        }:
             left = node.child_by_field_name("left")
             targets = (
                 left.children

@@ -538,7 +538,10 @@ def _go_factory_caller_files(
             continue
         new_payload = _go_payload(new_row[0] if new_row is not None else None)
         old_payload = _go_payload(old_rows.get(path))
-        factories = (_go_receiverless_results(old_payload) | _go_receiverless_results(new_payload)) & names
+        factories = (
+            _go_receiverless_results(old_payload)
+            | _go_receiverless_results(new_payload)
+        ) & names
         package = new_payload.get("go_package") or old_payload.get("go_package")
         if not factories or not isinstance(package, str) or not package:
             continue
@@ -552,7 +555,10 @@ def _go_factory_caller_files(
         payload = _go_payload(row["symbols_json"])
         package = payload.get("go_package")
         if isinstance(package, str) and package:
-            packages[str(row["file_path"])] = (_go_directory_of(str(row["file_path"])), package)
+            packages[str(row["file_path"])] = (
+                _go_directory_of(str(row["file_path"])),
+                package,
+            )
     callers: set[str] = set()
     for row in conn.execute(
         "SELECT file_path, metadata FROM edges WHERE kind = 'calls' "
@@ -562,7 +568,9 @@ def _go_factory_caller_files(
             metadata = json.loads(row["metadata"] or "{}")
         except (TypeError, ValueError):
             continue
-        factory = metadata.get("receiver_factory") if isinstance(metadata, dict) else None
+        factory = (
+            metadata.get("receiver_factory") if isinstance(metadata, dict) else None
+        )
         if not isinstance(factory, str) or not factory:
             continue
         caller = str(row["file_path"])
