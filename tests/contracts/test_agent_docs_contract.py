@@ -267,7 +267,7 @@ def test_cli_codemap_flag_count_matches_the_real_parser() -> None:
 
 _LESSONS_PATH = PROJECT_ROOT / "docs" / "AI_LESSONS.md"
 
-#: 合并资源生命周期、认证读取、索引遍历、信任路线图、约束容量与验证选择教训，只读连接不等于只读文件教训，以及导航图须绑定索引身份教训后实测为 23 条；#1631 版本保留上限教训后为 ；#1998 浅层扫描与下一步动作 教训后为 40 条；#1998 浅层扫描与下一步动作后为 40 条；新增教训时必须同步更新。
+#: 合并资源生命周期、认证读取、索引遍历、信任路线图、约束容量与验证选择教训，只读连接不等于只读文件教训，以及导航图须绑定索引身份教训后实测为 23 条；#1631 版本保留上限教训后为 25 条；#1998 浅层扫描与下一步动作教训后为 40 条；新增教训时必须同步更新。
 _LESSON_ENTRY_COUNT = 40
 
 _LESSON_SECTIONS = ("### Context", "### Lessons learned", "### Required guardrail")
