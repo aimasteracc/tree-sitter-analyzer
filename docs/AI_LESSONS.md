@@ -1,5 +1,27 @@
 # AI Lessons
 
+## 2026-11 — 1 毫秒超时和 sleep 赛跑，主线程一挂起就判错
+
+### Context
+
+#2031 的 macOS CI 上 `test_project_graph_timeout_does_not_populate_scope` 失败。
+测试把依赖图预算改成 1 ms，构建线程 `sleep(0.03)`。负载高时主线程在
+`join` 之前被挂起超过 30 ms，构建先结束，`is_alive()` 为假，半成品图被写成
+本次评分作用域里的结果。同目录里另一个测试已经改成事件同步（macos-latest
+3.13，run 40095395832），这一处仍留在墙钟上，所以又红了一次。
+
+### Lessons learned
+
+1. 超时比 sleep 短，仍然是竞态：比较的是 join 之后的时间，不包含 join 之前的挂起。
+2. 不要把 1 ms 调大来掩盖。要让构建一直停着，直到超时判定已经记下。
+3. 判定函数可以替换。生产路径仍是 `join` 加 `is_alive`，测试只宣告超时。
+
+### Required guardrail
+
+`tree_sitter_analyzer/bounded_graph_build.py` 的 `_await_timeout` 是唯一的超时判定。
+`tests/unit/test_health_scorer.py` 的
+`test_project_graph_timeout_does_not_populate_scope` 替换它，并断言收到的预算是
+10.0、作用域仍是空字典。
 ## 2026-11 — 门面未声明的整数上限会以字符串进入切片
 
 ### Context
