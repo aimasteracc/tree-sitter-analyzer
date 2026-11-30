@@ -79,8 +79,13 @@ def collect_root_key_files(root_path: Path) -> list[str]:
     ]
 
 
-def find_entry_points(root_path: Path) -> list[str]:
-    """Scan the project root (up to 3 levels) for known entry-point files."""
+_JAVA_MAIN_RE = re.compile(r"public\s+static\s+void\s+main\s*\(")
+
+
+def find_entry_points(
+    root_path: Path, source_files: list[str] | None = None
+) -> list[str]:
+    """扫描根目录附近的已知入口文件，并补充 Java 的 main 方法。"""
     found: list[str] = []
     for entry_name in _ENTRY_POINT_NAMES:
         candidate = root_path / entry_name
@@ -95,6 +100,9 @@ def find_entry_points(root_path: Path) -> list[str]:
     except OSError:
         pass
 
+    files = source_files if source_files is not None else list_files([str(root_path)])
+    found.extend(_java_main_entries(root_path, files))
+
     # Deduplicate while preserving order
     seen: set[str] = set()
     result: list[str] = []
@@ -103,6 +111,59 @@ def find_entry_points(root_path: Path) -> list[str]:
             seen.add(ep)
             result.append(ep)
     return result
+
+
+def _java_main_entries(root_path: Path, source_files: list[str]) -> list[str]:
+    """返回 ``ClassName.main``。跳过 ``src/test`` 下的 Java 文件。"""
+    root_resolved = root_path.resolve()
+    hits: list[tuple[str, str]] = []
+    for raw in source_files:
+        path = Path(raw)
+        if path.suffix.lower() != ".java":
+            continue
+        absolute = path if path.is_absolute() else root_resolved / path
+        try:
+            rel = absolute.resolve().relative_to(root_resolved).as_posix()
+        except (OSError, ValueError):
+            continue
+        if "/src/test/" in f"/{rel}":
+            continue
+        try:
+            text = absolute.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if _JAVA_MAIN_RE.search(text) is None:
+            continue
+        hits.append((rel, f"{absolute.stem}.main"))
+    hits.sort()
+    return [label for _, label in hits]
+
+
+def detect_build_frameworks(root_path: Path) -> list[str]:
+    """从根目录的 Maven/Gradle 构建文件识别 Spring Boot、Spring、JUnit。"""
+    pom = _read_build_text(root_path / "pom.xml")
+    gradle = "\n".join(
+        _read_build_text(root_path / name)
+        for name in ("build.gradle", "build.gradle.kts")
+    )
+    found: list[str] = []
+    if "spring-boot" in pom:
+        found.append("Spring Boot")
+    if "spring" in gradle:
+        found.append("Spring")
+    if "junit" in pom or "junit" in gradle:
+        found.append("JUnit")
+    return found
+
+
+def _read_build_text(path: Path) -> str:
+    """读取构建文件并转成小写。缺失或不可读时返回空串。"""
+    if not path.is_file():
+        return ""
+    try:
+        return path.read_text(encoding="utf-8", errors="replace").lower()
+    except OSError:
+        return ""
 
 
 def _scan_subdir_entry_points(root_path: Path, subdir: Path) -> list[str]:

@@ -16,8 +16,12 @@ import pytest
 
 from tree_sitter_analyzer.mcp.tools.get_project_summary_tool import (
     GetProjectSummaryTool,
+    _build_project_summary_line,
 )
-from tree_sitter_analyzer.mcp.utils.project_index import ProjectIndexManager
+from tree_sitter_analyzer.mcp.utils.project_index import (
+    ProjectIndex,
+    ProjectIndexManager,
+)
 
 
 @pytest.fixture
@@ -184,4 +188,91 @@ async def test_project_without_entry_point_recommends_indexed_structure(tmp_path
     assert (
         result["agent_summary"]["next_step"]
         == "structure action=sitemap for a per-directory view"
+    )
+
+
+def _write_maven_app(tmp_path: Path) -> None:
+    """最小 Maven 工程：src/main/java 下的 main，加上 spring-boot 父 POM。"""
+    app = tmp_path / "src" / "main" / "java" / "p" / "App.java"
+    app.parent.mkdir(parents=True)
+    app.write_text(
+        "package p;\n\n"
+        "public class App {\n"
+        "    public static void main(String[] args) {\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "pom.xml").write_text(
+        "<project>\n"
+        "  <parent>\n"
+        "    <artifactId>spring-boot-starter-parent</artifactId>\n"
+        "  </parent>\n"
+        "</project>\n",
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.asyncio
+async def test_java_main_is_card_entry_point(tmp_path: Path) -> None:
+    # Issue #1998: public static void main 必须出现在名片入口里。
+    _write_maven_app(tmp_path)
+    tool = GetProjectSummaryTool(project_root=str(tmp_path))
+    result = await tool.execute({"format": "json", "force_refresh": True})
+    assert result["entry_points"] == ["App.main"]
+
+
+@pytest.mark.asyncio
+async def test_pom_spring_boot_is_detected(tmp_path: Path) -> None:
+    # Issue #1998: pom.xml 中的 spring-boot 标记识别为 Spring Boot。
+    _write_maven_app(tmp_path)
+    tool = GetProjectSummaryTool(project_root=str(tmp_path))
+    result = await tool.execute({"format": "json", "force_refresh": True})
+    assert result["frameworks"] == ["Spring Boot"]
+
+
+@pytest.mark.asyncio
+async def test_maven_card_next_step_names_structure_outline(tmp_path: Path) -> None:
+    # Issue #1998: next_step 必须指向现存动作，不能再写 get_code_outline。
+    _write_maven_app(tmp_path)
+    tool = GetProjectSummaryTool(project_root=str(tmp_path))
+    result = await tool.execute({"format": "json", "force_refresh": True})
+    assert result["agent_summary"]["next_step"] == "structure action=outline App.main"
+
+
+@pytest.mark.asyncio
+async def test_gradle_detects_spring_and_junit(tmp_path: Path) -> None:
+    # Issue #1998: build.gradle 里的 spring 与 junit 做粗粒度识别。
+    (tmp_path / "build.gradle").write_text(
+        "plugins { id 'org.springframework.boot' version '3.2.0' }\n"
+        "dependencies { testImplementation "
+        "'org.junit.jupiter:junit-jupiter:5.10.0' }\n",
+        encoding="utf-8",
+    )
+    tool = GetProjectSummaryTool(project_root=str(tmp_path))
+    result = await tool.execute({"format": "json", "force_refresh": True})
+    assert result["frameworks"] == ["Spring", "JUnit"]
+
+
+def test_critical_node_next_step_names_structure_outline() -> None:
+    # Issue #1998: 有关键类时，下一步仍使用 structure action=outline。
+    index = ProjectIndex(
+        project_root="/tmp/petclinic",
+        created_at=0.0,
+        updated_at=0.0,
+        file_count=50,
+        language_distribution={"java": 50},
+        top_level_structure=[],
+        key_files=["pom.xml"],
+        entry_points=["PetClinicApplication.main"],
+        custom_notes="",
+        schema_version="3",
+        readme_excerpt="",
+        module_descriptions={},
+        critical_nodes=[{"name": "BaseEntity"}],
+    )
+    _, next_step = _build_project_summary_line(index, "/tmp/petclinic")
+    assert next_step == (
+        "structure action=outline BaseEntity "
+        "for the most-referenced file's structure"
     )
