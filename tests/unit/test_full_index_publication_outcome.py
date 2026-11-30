@@ -231,6 +231,35 @@ async def test_full_index_fails_before_indexing_when_candidates_exceed_the_cap(
 
 
 @pytest.mark.asyncio
+async def test_over_cap_rerun_refuses_before_allocating_a_private_generation(
+    tmp_path, monkeypatch
+):
+    # #1990 / 本 PR 的 Codex 评审（Finding 2）：已有发布版本时，超上限的重跑必须在
+    # ``store.begin()``（复制整份已发布库）之前拒绝，而不是建库之后才拒绝。
+    from tree_sitter_analyzer.cache.generation_store import GenerationStore
+    from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
+
+    (tmp_path / "a.py").write_text("def a():\n    return 1\n", encoding="utf-8")
+    tool = CodeGraphFullIndexTool(str(tmp_path))
+    first = await tool.execute({"max_files": 2})
+    assert first["published"] is True
+
+    begins: list[str] = []
+
+    def begin(self, candidate):
+        begins.append(str(self.root))
+        return original(self, candidate)
+
+    original = GenerationStore.begin
+    monkeypatch.setattr(GenerationStore, "begin", begin)
+    (tmp_path / "b.py").write_text("def b():\n    return 2\n", encoding="utf-8")
+    second = await tool.execute({"max_files": 1})
+
+    assert second["error_code"] == "INDEX_MAX_FILES_EXCEEDED"
+    assert begins == []
+
+
+@pytest.mark.asyncio
 async def test_recursion_error_publishes_the_other_files(tmp_path, monkeypatch):
     # #1991：一个文件的 RecursionError 不撤销其余健康文件的发布。
     from tree_sitter_analyzer.ast_cache import ASTCache
