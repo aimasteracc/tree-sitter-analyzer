@@ -146,7 +146,8 @@ _warned_extensions: set[str] = set()
 # v55：Kotlin 裸调用 / this 调用在边 metadata 中记录隐式接收者范围 kotlin_scope（#1926）。
 # v57：同一文件的 Go 函数返回值绑定接收者，旧索引必须重抽（#2009）。
 # v58：C# new 记下类型路径和实参个数，用来选择构造函数（#2030）。
-_AST_CACHE_EXTRACTOR_VERSION = 58
+# v59：Java 类型引用、对象创建、类字面量写入 references 边（#2002）。
+_AST_CACHE_EXTRACTOR_VERSION = 59
 # #1673：写入方核验符号投影的期限（秒）。未核完会被当作不精确并重写全部投影，
 # 因此写入方不使用读者的 5 秒期限；与认证盖戳的期限（120 秒）一致。
 _WRITER_PROJECTION_SECONDS = 120.0

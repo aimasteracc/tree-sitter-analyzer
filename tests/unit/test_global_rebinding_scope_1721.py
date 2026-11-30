@@ -180,4 +180,4 @@ def test_extractor_version_is_bumped_for_module_rebinds() -> None:
     assert (
         ast_cache._AST_CACHE_EXTRACTOR_VERSION,
         indexer._AST_CACHE_EXTRACTOR_VERSION,
-    ) == (58, 58)  # v58：C# new 的类型路径和实参个数（#2030）
+    ) == (59, 59)  # v59：Java 类型引用写入 references 边（#2002）

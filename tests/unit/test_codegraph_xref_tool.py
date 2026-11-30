@@ -174,3 +174,66 @@ class TestXRefFileModeAgentSummary:
         )
         semantics = result.get("agent_summary", {}).get("count_semantics", "")
         assert "file_dependent_count" in semantics
+
+
+def _index_java_owner(tmp_path) -> None:
+    """#2002 夹具。"""
+    from tree_sitter_analyzer.ast_cache import ASTCache
+
+    files = {
+        "src/main/java/p/Owner.java": (
+            "package p;\n"
+            "public class Owner {\n"
+            "    private String firstName;\n"
+            "    public String getFirstName() { return firstName; }\n"
+            "}\n"
+        ),
+        "src/main/java/p/OwnerController.java": (
+            "package p;\n"
+            "public class OwnerController {\n"
+            "    public Owner findOwner(int id) {\n"
+            "        Owner owner = new Owner();\n"
+            "        return owner;\n"
+            "    }\n"
+            "}\n"
+        ),
+        "src/test/java/p/OwnerControllerTests.java": (
+            "package p;\n"
+            "import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;\n"
+            "@WebMvcTest(OwnerController.class)\n"
+            "public class OwnerControllerTests {}\n"
+        ),
+    }
+    for rel, text in files.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    cache = ASTCache(str(tmp_path))
+    cache.index_project(max_files=50)
+    cache.close()
+
+
+@pytest.mark.asyncio
+async def test_xref_owner_dependent_is_controller_only(tmp_path):
+    # #2002：Owner 的文件依赖只有控制器，定义文件不计。
+    _index_java_owner(tmp_path)
+    result = await CodeGraphXRefTool(str(tmp_path)).execute(
+        {"mode": "symbol", "symbol": "Owner", "output_format": "json"}
+    )
+    assert result["file_dependent_count"] == 1
+    assert result["file_dependents"] == [
+        {"file": "src/main/java/p/OwnerController.java"}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_xref_owner_controller_dependent_is_test_file(tmp_path):
+    # #2002：OwnerController.class 使测试文件成为唯一文件依赖。
+    _index_java_owner(tmp_path)
+    result = await CodeGraphXRefTool(str(tmp_path)).execute(
+        {"mode": "symbol", "symbol": "OwnerController", "output_format": "json"}
+    )
+    assert result["file_dependent_count"] == 1
+    assert result["file_dependents"] == [
+        {"file": "src/test/java/p/OwnerControllerTests.java"}
+    ]

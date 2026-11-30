@@ -735,6 +735,11 @@ def write_graph_edges_for_file(
             )
         )
 
+    # #2002：Java 类型引用不是调用边，与 CALLS 分开写入。
+    from ..java_type_references import reference_edges
+
+    edges.extend(reference_edges(rel_path, symbols))
+
     resolve_specifier = _import_specifier_resolver(conn, language)
     for raw in imports or []:
         text, line = _parse_import_raw(raw)
