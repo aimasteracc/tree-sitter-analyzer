@@ -19,6 +19,7 @@ from ...call_graph import CachedCallGraph, CallGraph, FunctionRef
 from ...call_graph_binding import RefIdentity, ref_identity
 from ...dead_code_analyzer import filter_value_referenced, is_entry_point
 from ...utils import setup_logger
+from ._validators import coerce_integer_argument
 from .base_tool import BaseMCPTool
 from .dead_code_answer import (
     NO_FUNCTIONS,
@@ -146,10 +147,23 @@ class CodeGraphOverviewTool(BaseMCPTool):
     async def execute(self, arguments: dict[str, Any]) -> dict[str, Any]:
         self.validate_arguments(arguments)
 
-        max_entry_points = arguments.get("max_entry_points", 30)
-        max_hubs = arguments.get("max_hubs", 20)
-        max_dead = arguments.get("max_dead", 20)
-        max_coupled_files = arguments.get("max_coupled_files", 15)
+        # #2005：门面把未声明的上限以字符串传入，直接切片会抛 TypeError。
+        try:
+            max_entry_points = coerce_integer_argument(
+                arguments, "max_entry_points", 30
+            )
+            max_hubs = coerce_integer_argument(arguments, "max_hubs", 20)
+            max_dead = coerce_integer_argument(arguments, "max_dead", 20)
+            max_coupled_files = coerce_integer_argument(
+                arguments, "max_coupled_files", 15
+            )
+        except ValueError as exc:
+            return {
+                "success": False,
+                "error": str(exc),
+                "error_type": "validation",
+                "verdict": "ERROR",
+            }
         output_format = arguments.get("output_format", "json")
 
         graph = self.get_call_graph()

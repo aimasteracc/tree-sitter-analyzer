@@ -384,7 +384,7 @@ def _summary_next_step(
         return "Use surrounding lines if the column slice lacks enough context."
     if content_format == "json":
         return "Use line metadata to choose the next exact range or query_code target."
-    return "Inspect the content, then use query_code or CC Grep tool for related code."
+    return "Inspect the content, then use query_code or search action=text for related code."
 
 
 def _summary_suggested_tool(
@@ -397,7 +397,7 @@ def _summary_suggested_tool(
         return "extract_code_section"
     if lines_extracted <= 25:
         return "query_code"
-    # search_content は廃止済み。テキスト検索には CC 組み込みの Grep tool を使用。
+    # search_content 已废弃。文本搜索用 search action=text。
     return "query_code"
 
 
@@ -454,7 +454,7 @@ def _batch_next_step(risk: str, truncated: bool, error_count: int) -> str:
         return "Fix invalid batch entries, then rerun only failed sections."
     if risk == "medium":
         return "Inspect the highest-value sections first, then narrow follow-up reads."
-    return "Use the extracted sections to continue with query_code or CC Grep tool."
+    return "Use the extracted sections to continue with query_code or search action=text."
 
 
 def _batch_stop_condition(risk: str) -> str:

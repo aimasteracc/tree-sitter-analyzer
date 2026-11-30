@@ -1,5 +1,27 @@
 # AI Lessons
 
+## 2026-11 — 门面未声明的整数上限会以字符串进入切片
+
+### Context
+
+#812 修过 `search action=content` 把数字字符串当字符序列切分的问题。
+content 动作后来删了，同一类缺陷留在 `health action=overview`：
+`max_entry_points: "80"` 进到 `[:limit]`，抛出
+`TypeError: slice indices must be integers`。恢复提示不点名参数。
+`"abc"` 同样漏出 TypeError。`search action=query` 把目录 `file_path`
+收成 `IsADirectoryError`，分类成 `internal`。
+
+### Lessons learned
+
+1. 门面 `additionalProperties: true` 会转发内层声明了、公共 schema 没标类型的整数。模型按字符串发送。
+2. 切片和 `range` 之前要共用一个转换函数。转换失败的正文必须带参数名，并说明需要整数。
+3. 查询 DSL 按文件执行。目录是校验错误，不能把异常类名当作唯一正文。
+
+### Required guardrail
+
+`tree_sitter_analyzer/mcp/tools/_validators.py` 的 `coerce_integer` 是唯一转换实现。
+`tests/unit/test_codegraph_overview_tool.py` 锁定 overview 的数字字符串和非法字符串。
+`tests/unit/mcp/test_query_tool.py` 锁定目录 `file_path` 的校验错误。
 ## 2026-11 — 20480 预算要按补完信封后的 JSON 计算
 
 ### Context

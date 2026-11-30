@@ -361,7 +361,11 @@ class TestBuildNextStepsTestMixin:
             },
         ]
         steps = tool._build_next_steps(results, "test.py", "methods")
-        assert any("Grep" in s or "grep" in s for s in steps)
+        # #2005：下一步必须指向本服务的 search action=text，不能指向外部 Grep。
+        assert steps == [
+            "extract_code_section(file_path='test.py', start_line=1, end_line=3) to read 'doWork'",
+            "Use search action=text once per literal query: 'doWork', 'process'",
+        ]
 
     def test_named_results_with_function_query_suggests_search(self, tool):
         results = [
@@ -374,7 +378,12 @@ class TestBuildNextStepsTestMixin:
             },
         ]
         steps = tool._build_next_steps(results, "test.py", "functions")
-        assert any("Grep" in s or "grep" in s for s in steps)
+        # #2005
+        assert steps == [
+            "extract_code_section(file_path='test.py', start_line=1, end_line=3) to read 'handler'",
+            "Try other query keys to discover more elements in this file",
+            "Use search action=text with query 'handler' to find these names",
+        ]
 
     def test_unnamed_results_no_search_suggestion(self, tool):
         results = [
@@ -386,7 +395,7 @@ class TestBuildNextStepsTestMixin:
             },
         ]
         steps = tool._build_next_steps(results, "test.py", "methods")
-        # search_content is deprecated; CC Grep guidance should not reference it
+        # search_content 已废弃，提示不得再指向它。#2005
         assert not any("search_content" in s for s in steps)
 
     def test_non_method_function_query_no_search(self, tool):

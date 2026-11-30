@@ -182,3 +182,61 @@ class TestCategorizeQueriesCoverage(
     """Coverage for _categorize_queries remaining branches."""
 
     pass
+
+
+@pytest.mark.asyncio
+async def test_query_directory_file_path_is_a_validation_error(tmp_path: Path) -> None:
+    """#2005：目录 file_path 是校验错误，DSL 按文件执行。"""
+    from tree_sitter_analyzer.mcp.tools.search_facade import build_search_facade
+
+    package = tmp_path / "pkg"
+    package.mkdir()
+    (package / "mod.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    facade = build_search_facade(str(tmp_path))
+    result = await facade.execute(
+        {
+            "action": "query",
+            "file_path": str(package),
+            "query_key": "functions",
+            "output_format": "json",
+        }
+    )
+    assert result["success"] is False
+    assert result["error_type"] == "validation"
+    assert result["error"] == "file_path must be a file; the DSL runs per file"
+    assert "IsADirectoryError" not in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_query_without_file_path_is_a_validation_error(tmp_path: Path) -> None:
+    """#2005：缺 file_path 仍要求 file_path 或 symbol，且归类为校验错误。"""
+    from tree_sitter_analyzer.mcp.server_utils.error_recovery import (
+        build_agent_friendly_error,
+    )
+    from tree_sitter_analyzer.mcp.tools.search_facade import build_search_facade
+
+    facade = build_search_facade(str(tmp_path))
+    with pytest.raises(Exception, match="file_path or symbol is required") as exc:
+        await facade.execute(
+            {"action": "query", "query_key": "functions", "output_format": "json"}
+        )
+    payload = build_agent_friendly_error("search", exc.value, arguments={})
+    assert payload["error_type"] == "validation"
+    assert "file_path or symbol is required" in payload["error"]
+
+
+def test_empty_query_next_step_uses_search_text() -> None:
+    """#2005：空结果的 next_step 指向本服务的 search action=text。"""
+    from tree_sitter_analyzer.mcp.tools.query_helpers import build_query_agent_summary
+
+    summary = build_query_agent_summary(
+        file_path="OwnerController.java",
+        language="java",
+        query="(method_declaration)",
+        count=0,
+        elapsed_ms=1.0,
+        truncated=False,
+    )
+    assert summary["next_step"] == (
+        "Try a broader query_key, or use search action=text to find the symbol by text."
+    )

@@ -25,6 +25,7 @@ from ...call_graph_binding import RefIdentity, ref_identity
 from ...utils import setup_logger
 from ..utils.format_helper import apply_output_format_to_response
 from ._response_builder import build_error, build_response
+from ._validators import coerce_integer_argument
 from .base_tool import BaseMCPTool
 from .codegraph_visualization_hub import (
     CodeGraphVisualizationHub,
@@ -147,12 +148,15 @@ class CodeGraphVisualizeTool(BaseMCPTool):
             raise ValueError("file_path is required when mode=file")
         if mode == "function" and not arguments.get("function"):
             raise ValueError("function is required when mode=function")
-        max_edges = arguments.get("max_edges", _MAX_EDGES_DEFAULT)
-        if not isinstance(max_edges, int) or max_edges < 1:
-            raise ValueError("max_edges must be a positive integer")
-        depth = arguments.get("depth", _MAX_DEPTH_DEFAULT)
-        if not isinstance(depth, int) or depth < 1:
-            raise ValueError("depth must be a positive integer")
+        # #2005：图的边数和深度会进入切片，数字字符串先转成 int。
+        for key, default in (
+            ("max_edges", _MAX_EDGES_DEFAULT),
+            ("depth", _MAX_DEPTH_DEFAULT),
+        ):
+            parsed = coerce_integer_argument(arguments, key, default)
+            if parsed < 1:
+                raise ValueError(f"{key} must be a positive integer")
+            arguments[key] = parsed
         visualization_format = arguments.get("visualization_format", "mermaid")
         if visualization_format not in _VISUALIZATION_FORMATS:
             raise ValueError(
