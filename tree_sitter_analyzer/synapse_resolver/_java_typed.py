@@ -217,6 +217,66 @@ def _declares_anywhere(
     return False
 
 
+def load_java_call_context(conn: Any) -> tuple[JavaTypeIndex, JavaResolverContext]:
+    """从索引连接构建 Java 类型索引与解析上下文（一次构图共用）。"""
+    from ._imports import ImportEntry
+    from ._java_context import build_java_context
+
+    index = JavaTypeIndex()
+    _load(conn, index)
+    file_symbols = {
+        file_path: [(name, "class", 0) for name in classes]
+        for file_path, classes in index.classes.items()
+    }
+    imports_by_file: dict[str, list[ImportEntry]] = {}
+    rows = conn.execute(
+        "SELECT file_path, module_path, local_name, is_star, line "
+        "FROM ast_imports WHERE language = 'java'"
+    ).fetchall()
+    for row in rows:
+        file_path = str(row[0])
+        imports_by_file.setdefault(file_path, []).append(
+            ImportEntry(
+                file_path=file_path,
+                language="java",
+                module_path=str(row[1] or ""),
+                local_name=str(row[2] or ""),
+                is_star=bool(row[3]),
+                line=int(row[4] or 0),
+            )
+        )
+    context = build_java_context(
+        imports_by_file,
+        file_symbols,
+        {},
+        {},
+        dict.fromkeys(file_symbols, "java"),
+    )
+    return index, context
+
+
+def java_inherited_method(
+    index: JavaTypeIndex,
+    jctx: JavaResolverContext,
+    caller_file: str,
+    caller_class: str,
+    method: str,
+) -> tuple[str, str, int] | None:
+    """#2003：外围类没有 ``method`` 时，继承链上唯一项目定义的文件、类与行。
+
+    外围类自己的方法、重载、静态导入的同名方法都返回 None，留给既有绑定。
+    """
+    if jctx.static_imports_by_file.get(caller_file, {}).get(method):
+        return None
+    hit = find_method((caller_file, caller_class), method, jctx, index)
+    if hit is None:
+        return None
+    def_file, _symbol_id, owner, line = hit
+    if def_file == caller_file and owner == caller_class:
+        return None
+    return def_file, owner, line
+
+
 def resolve_java_typed_receiver(
     hint: dict[str, Any] | None,
     method: str,
@@ -253,7 +313,9 @@ def resolve_java_typed_receiver(
 __all__ = [
     "JavaTypeIndex",
     "find_method",
+    "java_inherited_method",
     "java_type_index",
+    "load_java_call_context",
     "resolve_java_typed_receiver",
     "resolve_type",
 ]
