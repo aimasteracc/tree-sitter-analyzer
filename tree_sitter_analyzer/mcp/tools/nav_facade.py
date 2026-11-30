@@ -307,6 +307,8 @@ _NAV_DESCRIPTION = (
     "functions (codegraph_impact equivalent). "
     "Risk score computed from PRODUCTION edges only; tests bucket "
     "(test_callers_count, test_callees_count) always present. "
+    "Default blast_radius JSON stays within 20480 bytes (totals stay exact; "
+    "truncated=true and omitted_sections name the cut lists). "
     "Params: mode (function_impact|blast_radius|risk_score), "
     "function_name, function_names, file_path, depth, "
     "include_tests (bool, default false — when true adds "

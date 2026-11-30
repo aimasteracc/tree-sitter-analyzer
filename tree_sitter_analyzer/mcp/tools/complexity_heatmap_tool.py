@@ -150,7 +150,13 @@ class CodeGraphComplexityHeatmapTool(BaseMCPTool):
         else:
             result = self._execute_function(arguments)
 
-        return apply_output_format_to_response(result, output_format)
+        # #2007：项目热力图的默认 JSON 在序列化边界裁到 20480 字节。
+        return apply_output_format_to_response(
+            result,
+            output_format,
+            response_budget="heatmap",
+            arguments=arguments,
+        )
 
     def _execute_project(self, arguments: dict[str, Any]) -> dict[str, Any]:
         assert self.project_root is not None, "project_root required"

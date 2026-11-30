@@ -745,7 +745,14 @@ class CodeGraphImpactTool(BaseMCPTool):
 
         from ..utils.format_helper import apply_output_format_to_response
 
-        return apply_output_format_to_response(response, output_format)
+        # #2007：blast_radius 的传播链是超预算的部分；其它模式保持原列表。
+        budget = "blast_radius" if mode == "blast_radius" else None
+        return apply_output_format_to_response(
+            response,
+            output_format,
+            response_budget=budget,
+            arguments=arguments,
+        )
 
     def _function_impact(
         self,
