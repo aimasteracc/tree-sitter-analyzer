@@ -180,4 +180,4 @@ def test_extractor_version_is_bumped_for_module_rebinds() -> None:
     assert (
         ast_cache._AST_CACHE_EXTRACTOR_VERSION,
         indexer._AST_CACHE_EXTRACTOR_VERSION,
-    ) == (59, 59)  # v59：Java 类型引用写入 references 边（#2002）
+    ) == (60, 60)  # v60：Go 跨文件工厂返回值与 Java 类型引用（#2029 / #2002）

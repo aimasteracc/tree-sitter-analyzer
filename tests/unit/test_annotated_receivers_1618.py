@@ -240,7 +240,7 @@ def test_extractor_version_is_bumped_for_receiver_hints() -> None:
         indexer._AST_CACHE_EXTRACTOR_VERSION,
         # v40 引入接收者线索；v41（#1669）在其上停止按唯一方法名绑定。
         # v42（#1670）在其上记录改名导入的来源。
-    ) == (59, 59)  # v59：Java 类型引用写入 references 边（#2002）
+    ) == (60, 60)  # v60：Go 跨文件工厂返回值与 Java 类型引用（#2029 / #2002）
 
 
 @pytest.mark.asyncio

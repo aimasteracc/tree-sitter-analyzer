@@ -1,5 +1,28 @@
 # AI Lessons
 
+## 2026-11 — 同文件能解析，不代表语料里的调用边已经接上
+
+### Context
+
+#2009 把 gin 的 `c, _ := CreateTestContext(w); c.Next()` 收成同文件返回类型绑定。
+单元测试把 `CreateTestContext` 和 `Next` 写在同一个文件里，57 号抽取版本之后全绿。
+真实 gin 里 `CreateTestContext` 在 `test_helpers.go`，`Next` 在 `context.go`，调用在
+`context_test.go`。`make real-world-corpus` 的 `gin-callers-next` 仍是
+`verdict=REVIEW`、`caller_count=0`（#2029）。同文件的测试碰不到这条边。
+
+### Lessons learned
+
+1. 调用边的修复要用触发它的文件布局做回归，不能把定义和调用并进一个测试文件。
+2. 接收者类型已经写在边上时，解析不能只查调用方自己的文件。Go 的方法定义通常在另一个文件。
+3. 语料门禁报的失败是产品行为。同文件测试变绿不等于这条语料检查会过。
+
+### Required guardrail
+
+`tests/unit/test_call_graph_ast_a.py` 的 `test_go_cross_file_factory_resolves_next`
+用三个文件索引 `CreateTestContext` 的返回值，并断言 `Next` 解析到定义它的文件。
+跨文件的工厂名写在 `tree_sitter_analyzer/cache/call_edges.py`，
+解析在 `tree_sitter_analyzer/cache/synapse.py`。
+
 ## 2026-11 — 1 毫秒超时和 sleep 赛跑，主线程一挂起就判错
 
 ### Context
