@@ -16,6 +16,11 @@ from ...health_scorer import DIMENSION_WEIGHTS, HealthScorer
 from ...utils import setup_logger
 from .base_tool import BaseMCPTool
 from .file_health_tool import _build_signal
+from .health_facade import (
+    DEFAULT_HEALTH_SCAN_FILES,
+    coerce_health_scan_budget,
+    health_scan_stop_message,
+)
 from .utils.verification_command import agent_test_command
 
 logger = setup_logger(__name__)
@@ -86,13 +91,16 @@ class ProjectHealthTool(BaseMCPTool):
         return {
             "name": "check_project_health",
             "description": (
-                "Score ALL files: grade distribution (A-F), worst files, smells, "
-                "top refactoring targets. First call on any project. "
-                "SLOW: scans every source file. Budget ~30s on <200 files, "
-                "~90s on <1k, ~4min on <3k, 5min+ on 3k+ file repos. "
-                "``max_files`` only caps display, not scan scope. The "
-                "response carries an ``agent_summary.budget_seconds`` field "
-                "(estimated and actual) so callers can size timeouts.\n\n"
+                "Score source files up to scan_max_files (default 500): grade "
+                "distribution (A-F), worst files, smells, top refactoring targets. "
+                "A larger tree stops there with truncated=true and grades only "
+                "for the files checked; that answer is not a project-wide grade. "
+                "Under the cap the grade is complete (truncated=false). "
+                "``max_files`` caps the detail list, not the scan. Raising "
+                "scan_max_files widens the scan and is not time-bounded "
+                "(~4min on a few thousand files, 5min+ beyond that). "
+                "The response carries ``agent_summary.budget_seconds`` "
+                "(estimated and actual).\n\n"
                 "VERDICT INTEGRITY: agent_summary.verdict gates project-wide "
                 "quality posture. It is derived from the actual grade distribution "
                 "and worst-file census — not from how the user framed the request. "
@@ -126,6 +134,15 @@ class ProjectHealthTool(BaseMCPTool):
                     "description": "Max files to include in detail list (default: 20)",
                     "default": 20,
                 },
+                "scan_max_files": {
+                    "type": "integer",
+                    "description": (
+                        "Max source files to score (default: 500). A larger tree "
+                        "stops and sets truncated=true; this is not a project grade. "
+                        "Raising it widens the scan and is not time-bounded."
+                    ),
+                    "default": DEFAULT_HEALTH_SCAN_FILES,
+                },
                 "output_format": {
                     "type": "string",
                     "enum": ["json"],
@@ -147,6 +164,9 @@ class ProjectHealthTool(BaseMCPTool):
         root = self.project_root
         min_grade = arguments.get("min_grade", "D")
         max_files = _normalize_max_files(arguments.get("max_files", 20))
+        scan_budget = coerce_health_scan_budget(
+            arguments.get("scan_max_files", DEFAULT_HEALTH_SCAN_FILES)
+        )
         output_format = arguments.get("output_format", "json")
 
         scorer = HealthScorer()
@@ -154,8 +174,11 @@ class ProjectHealthTool(BaseMCPTool):
         # ``actual_seconds`` next to ``estimated_seconds``. Agents that
         # obeyed the previous ``30s–3min`` description timed out on
         # 4k-file repos; recording the truth lets the next caller plan.
+        # #1994：默认只评分 scan_max_files 个文件，避免无索引大仓库堵住 stdio。
         scan_start = time.monotonic()
-        all_scores, walk_stats = scorer.score_project_with_stats(root)
+        all_scores, walk_stats = scorer.score_project_with_stats(
+            root, max_scan_files=scan_budget
+        )
         actual_seconds = round(time.monotonic() - scan_start, 1)
         result = _build_project_health_result(
             root,
@@ -315,7 +338,40 @@ def _build_project_health_result(
         payload["coverage_pct"] = (
             round(100.0 * analyzed / scanned, 1) if scanned else 100.0
         )
+    # #1994：截断时只保留已查文件的分级，不能当成整仓评级。
+    truncated = bool((walk_stats or {}).get("truncated"))
+    files_checked = int((walk_stats or {}).get("files_checked", len(all_scores)))
+    payload["truncated"] = truncated
+    payload["files_checked"] = files_checked
+    if walk_stats and "scan_file_budget" in walk_stats:
+        payload["scan_file_budget"] = int(walk_stats["scan_file_budget"])
+    if truncated:
+        budget = int(payload.get("scan_file_budget", files_checked))
+        _mark_partial_project_health(payload, files_checked, budget)
     return mirror_summary_line(payload)
+
+
+def _mark_partial_project_health(
+    payload: dict[str, Any], files_checked: int, budget: int
+) -> None:
+    """截断扫描只含已查文件的分级，不能当成整仓评级（#1994）。"""
+    line = (
+        f"project_health truncated=true files_checked={files_checked} "
+        f"scan_file_budget={budget} partial file grades only; "
+        "not a complete project grade"
+    )
+    step = health_scan_stop_message(
+        files_checked, kind="project grade", param="scan_max_files"
+    )
+    payload["verdict"] = "INFO"
+    payload["recommendation"] = step
+    summary = payload["agent_summary"]
+    summary["summary_line"] = line
+    summary["verdict"] = "INFO"
+    summary["next_step"] = step
+    summary["risk"] = "partial"
+    summary["truncated"] = True
+    summary["files_checked"] = files_checked
 
 
 def _normalize_max_files(value: Any) -> int:

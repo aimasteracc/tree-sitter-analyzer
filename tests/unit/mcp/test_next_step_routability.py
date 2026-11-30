@@ -133,8 +133,9 @@ def test_the_harvest_is_not_vacuous() -> None:
     # exclude_globs 提示新增 2 个常量，188 -> 190。
     # #1999: test_gap 的 next_step 改为赋给变量，两条 f-string 各含 2 个常量，188 -> 192。
     # #1958：死代码的“没有发现”拆成两条常量（死函数 vs 导入/变量），188 -> 190。
-    assert len(harvest) == 195, (
-        f"expected 195 next_step string constants, harvested {len(harvest)}; "
+    # #1994：概览和死代码把 next_step 改成具名赋值，截断说明进入采集，188 -> 193。
+    assert len(harvest) == 200, (
+        f"expected 200 next_step string constants, harvested {len(harvest)}; "
         "update this constant if the phrasing changed, otherwise the AST walk is "
         "no longer matching how next_step is assigned"
     )

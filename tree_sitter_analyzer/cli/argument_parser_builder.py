@@ -102,7 +102,7 @@ CLI_EPILOG = (
     "Health  (per-file or project-wide grading):\n"
     "  tree-sitter-analyzer file.py --file-health           A-F health grade + signal + smells\n"
     "  tree-sitter-analyzer file-health file.py             Agent-friendly alias for --file-health\n"
-    "  tree-sitter-analyzer --project-health                Score ALL project files\n"
+    "  tree-sitter-analyzer --project-health                Score project files (500-file budget)\n"
     "  tree-sitter-analyzer --watch-health                  Daemon: alert when health grades drop\n"
     "\n"
     "Edit safety  (risk + impact before/after a change):\n"
