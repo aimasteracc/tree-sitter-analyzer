@@ -103,18 +103,25 @@ def parse_and_write(
     )
 
     # 即使不是冻结文件，也不能重新走路径/mtime 缓存，取回与当前摘要不符的旧树。
-    result = cache.parser.parse_code(source_code, language, filename=abs_path)
+    from .publication_policy import stable_failure
+
+    try:
+        result = cache.parser.parse_code(source_code, language, filename=abs_path)
+    except RecursionError:
+        # #1991：单文件递归溢出是稳定失败，其余文件仍可发布。
+        return stable_failure(rel_path, "RecursionError while parsing", content_hash)
     if not result.success:
         # 解析器拒绝这份字节（如缺语法）属稳定失败，不冻结其余文件的发布（#1554）。
-        from .publication_policy import stable_failure
-
         return stable_failure(
             rel_path, result.error_message or "parse failed", content_hash
         )
-    symbols = _extract_symbols(result.tree, source_code, language)
-    imports = _extract_imports(symbols)
-    structure = _extract_structure(symbols)
-    call_edges = _extract_call_edges(result.tree, source_code, language, symbols)
+    try:
+        symbols = _extract_symbols(result.tree, source_code, language)
+        imports = _extract_imports(symbols)
+        structure = _extract_structure(symbols)
+        call_edges = _extract_call_edges(result.tree, source_code, language, symbols)
+    except RecursionError:
+        return stable_failure(rel_path, "RecursionError while extracting", content_hash)
     indexed_at = datetime.now(timezone.utc).isoformat()
     conn.execute(
         "INSERT OR REPLACE INTO ast_index "

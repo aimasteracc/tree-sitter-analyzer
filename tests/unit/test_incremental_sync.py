@@ -764,6 +764,57 @@ class TestRecursionErrorHandling:
         assert "deep_nest" in detail["file"]
         assert detail.get("error_type") == "RecursionError"
 
+    def test_recursion_error_is_a_stable_failure(self, project, cache):
+        # #1991：同一字节上的 RecursionError 是稳定单文件失败，允许发布其余文件。
+        from tree_sitter_analyzer.cache.publication_policy import (
+            FAILURE_KIND,
+            STABLE,
+            publishable_sync,
+        )
+
+        src = project / "src"
+        (src / "deep.py").write_text("x = 1\n", encoding="utf-8")
+        original_index_file = cache.index_file
+
+        def _boom(path, language=None):
+            if str(path).endswith("deep.py"):
+                raise RecursionError("maximum recursion depth exceeded")
+            return original_index_file(path, language)
+
+        sync = IncrementalSync(cache)
+        with patch.object(cache, "index_file", side_effect=_boom):
+            result = sync.sync()
+
+        detail = next(item for item in result.details if item.get("status") == "error")
+        assert detail[FAILURE_KIND] == STABLE
+        assert detail["error_type"] == "RecursionError"
+        assert detail["file"] == "src/deep.py"
+        assert publishable_sync(result, permanent_cleanup=False) is True
+
+    def test_value_error_is_not_a_stable_failure(self, project, cache):
+        # #1991：ValueError 仍是临时失败，不能按稳定失败发布。
+        from tree_sitter_analyzer.cache.publication_policy import (
+            FAILURE_KIND,
+            publishable_sync,
+        )
+
+        src = project / "src"
+        (src / "bad.py").write_text("x = 1\n", encoding="utf-8")
+        original_index_file = cache.index_file
+
+        def _boom(path, language=None):
+            if str(path).endswith("bad.py"):
+                raise ValueError("transient")
+            return original_index_file(path, language)
+
+        sync = IncrementalSync(cache)
+        with patch.object(cache, "index_file", side_effect=_boom):
+            result = sync.sync()
+
+        detail = next(item for item in result.details if item.get("status") == "error")
+        assert FAILURE_KIND not in detail
+        assert publishable_sync(result, permanent_cleanup=False) is False
+
 
 class TestAnyExceptionDoesNotAbortSync:
     """Issue #806: non-RecursionError per-file exceptions must not abort the whole sync."""
