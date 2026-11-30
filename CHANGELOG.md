@@ -2,8 +2,6 @@
 
 ## [Unreleased]
 
-## [3.1.5] - Unreleased (release date set at tag time)
-
 ### Fixed
 
 - **`--dead-code` / `health action=dead` and the `codegraph_overview` dead-code section no longer answer "No dead code found" without evidence** (#1958).
@@ -18,6 +16,101 @@
   `codegraph_overview` adds `dead_code_next_step`; with no index its
   `dead_code_status` is `unknown`, and with 0 functions the overview is
   `INSUFFICIENT_EVIDENCE`. The #1941 certification is unchanged.
+- **`health action=unreachable` no longer reports Java closing braces as unreachable code** (#1996).
+  A `}`, and a `}` that shares its line with `catch`, `else`, or `finally`,
+  are structural tokens. A real statement after `return` or `throw` is still
+  reported.
+- **`health action=dead` binds Java unused imports by simple name** (#1997).
+  `import jakarta.persistence.Entity` counts as used by `@Entity`. JDK and
+  static imports take part, so an unused `java.util.Map` is reported, and a
+  qualified `@jakarta.persistence.Table` does not cover a simple import.
+- **`project action=overview` counts Java sources under `src/main/java`, and `project action=card` names Java entry points and frameworks** (#1998).
+  The default scan depth is 20 and a scan that still stops early says so.
+  `public static void main` is an entry point, Spring Boot is detected from
+  `pom.xml`, and the card's `next_step` names `structure action=outline`
+  instead of the removed `get_code_outline`.
+- **`health action=test_gap` on Java uses method names and real test evidence** (#1999).
+  A return type is no longer a method name, a method that tests call is
+  covered, the class suggestion follows the project's `XTests` convention,
+  and the test command follows the build file instead of `pytest`. A run
+  that only sampled part of the project says so.
+- **`structure action=class_detail` reports Java `@Override`, fields, and the full inheritance chain** (#2000).
+  `toString` with `@Override` is an override although `Object` is not in the
+  project, fields are listed with their types, and a leaf class sees methods
+  from every ancestor. `structure action=signatures` keeps
+  `@PathVariable(name = "ownerId") Integer ownerId` as one parameter.
+- **`health action=routes` composes Spring class-level prefixes and names handlers** (#2001).
+  A class-level `@RequestMapping` is a prefix and no longer a phantom `GET`
+  route, `@GetMapping({ "/vets" })` keeps its pattern, `handler_name` is the
+  method name, and `mode=lookup` finds a URL under its class prefix.
+- **Java type, `new`, and class-literal references are indexed** (#2002).
+  `nav action=navigate mode=references`, `xref`, and `lineage` now see a
+  return type, `new Owner()`, and `OwnerController.class`; the reference
+  metadata `reference_kind` is `type`, `object_creation`, or `class_literal`.
+  Extractor version is 60, so existing indexes are re-extracted.
+- **`nav action=impact mode=blast_radius` follows resolved callers only** (#2003).
+  Name-only matches no longer inflate the radius, and the radius carries the
+  same risk bands as `function_impact`. A Java bare call such as
+  `getLastName()` inside `Owner.toString` binds to `Person.getLastName`.
+- **`nav action=callees` and `callee_tree` accept an absolute `file_path` inside the project** (#2004).
+  The path is reduced to its repository-relative form before the lookup;
+  a path outside the project still fails with the project-boundary error.
+- **Facade integer limits coerce numeric strings, and a directory `file_path` on `search action=query` is a validation error** (#2005).
+  `max_entry_points="80"` equals `80`, a value that is not a number names
+  the parameter instead of raising `TypeError`, and the query hint no longer
+  names another client's grep tool.
+- **`health action=scale` reads Java and PHP annotation dictionaries** (#2006).
+  A method with `@Override` no longer raises `AttributeError` in the
+  structural overview or the detailed analysis.
+- **Default project-wide JSON stays within 20480 bytes** (#2007).
+  `health overview`, `dead`, `heatmap`, `unreachable`, `test_gap`, and
+  `nav impact blast_radius` drop nested dumps first and then shorten
+  lower-priority lists; counts stay exact and the answer says that it was
+  reduced. When a caller raises a `max_*` and the body is still over the
+  budget, the rows stay and `output_budget.exceeded` is `true`.
+- **`search action=text` skips a file over the per-file byte budget and keeps searching** (#1995).
+  The file is named in `skipped_files`. `exclude_globs` matches the
+  project-relative path, and a string instead of a list is a validation
+  error that names the parameter.
+- **Unindexed health scans stop at 500 files** (#1994).
+  `health action=project`, `overview`, and `dead` return what they checked
+  with `truncated: true` and `files_checked`, and `next_step` names
+  `index action=full`. An indexed project is not capped. MCP widens the
+  budget with `scan_max_files` or `max_files`; the CLI flags are
+  `--project-health-scan-max-files`, `--codegraph-overview-max-files`, and
+  `--dead-code-max-files`.
+- **`--full-index` names the file cap and fails before writing when the cap is exceeded** (#1990).
+  A run with more candidate files than `--full-index-max-files` returns
+  `INDEX_MAX_FILES_EXCEEDED` with the discovered count, the cap, and the
+  flag, before a generation is created. A certification failure names its
+  check and fields in `certification_error_details`.
+- **One file that hits `RecursionError` no longer discards the whole full index** (#1991).
+  The file is a stable failure with `failure_kind: stable`; the other files
+  publish with `completeness: incomplete`.
+- **`--full-index` reports progress on stderr, and short `--help` shows the file cap** (#1993).
+  Extract and write emit one stderr line per 100 files, such as
+  `full-index: extract 100/300 files, elapsed 0.1s`; the JSON stays on
+  stdout.
+- **Go method calls on a cross-file factory result are bound** (#2029).
+  `c, _ := CreateTestContext(w); c.Next()` resolves `Next` when
+  `CreateTestContext` is declared in another file of the same package.
+  Extractor version is 60.
+- **`edit action=plan_rename` on a project without Python source is a validation error** (#1988).
+  The answer is `plan_rename supports Python only; this project has no
+  Python source files` instead of `error_type: internal`.
+- **`health action=middleware` detects Spring interceptor registrations** (#1988).
+  tree-sitter-java stores `implements` under `super_interfaces`; a class
+  that implements `HandlerInterceptor` or `Filter` and its
+  `registry.addInterceptor(...)` registration are both reported.
+- **The dependency-graph build timeout is decided in one place** (#2031).
+  `build_within` decides the timeout in `_await_timeout`, so a build that is
+  still running when its budget expires always reports the timeout instead of
+  populating the scope.
+
+## [3.1.5] - Unreleased (release date set at tag time)
+
+### Fixed
+
 - **Go methods on a same-file function result are bound** (#2009, follow-up to #1969).
   `c, _ := CreateTestContext()` then `c.Next()` uses `Context` when
   `CreateTestContext` is declared in the same file. See `docs/specs/go-receiver-calls.md`.
