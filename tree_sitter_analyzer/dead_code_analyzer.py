@@ -400,9 +400,13 @@ def find_unused_imports(
         if not result or not result.tree:
             continue
 
-        imports: list[dict[str, Any]] = []
         root_node = result.tree.root_node
-        walk_imports(root_node, source, language, imports)
+        if language == "java":
+            # #1997：绑定简单名。@Name 的标识符算使用。星号导入不另定策略。
+            imports = _java_import_records(root_node, source)
+        else:
+            imports = []
+            walk_imports(root_node, source, language, imports)
 
         if not imports:
             continue
@@ -431,6 +435,58 @@ def find_unused_imports(
 
     results.sort(key=lambda x: (x.file, x.line))
     return results
+
+
+def _java_import_records(root: Any, source: str) -> list[dict[str, Any]]:
+    """收集 Java import。普通导入按简单名；非标准库星号导入仍按首段。"""
+    from .import_extractors._java import (
+        _is_java_stdlib_path,
+        _strip_java_import_keywords,
+    )
+
+    records: list[dict[str, Any]] = []
+
+    def visit(node: Any) -> None:
+        if getattr(node, "type", None) == "import_declaration":
+            raw = _node_text(node, source).strip()
+            record = _java_import_record(
+                node, raw, _strip_java_import_keywords, _is_java_stdlib_path
+            )
+            if record is not None:
+                records.append(record)
+        for child in getattr(node, "children", []):
+            visit(child)
+
+    visit(root)
+    return records
+
+
+def _java_import_record(
+    node: Any,
+    raw: str,
+    strip_keywords: Any,
+    is_stdlib: Any,
+) -> dict[str, Any] | None:
+    """一条 Java import 的未使用检查记录。标准库和静态星号维持不报告。"""
+    if not raw.startswith("import"):
+        return None
+    path = strip_keywords(raw)
+    if not path:
+        return None
+    if ".*" in raw:
+        # 标准库星号和静态星号原本不会按类名报告；第三方星号仍走首段。
+        if raw.startswith("import static") or is_stdlib(path):
+            return None
+        return {
+            "module_name": path,
+            "names": [],
+            "line": node.start_point[0] + 1,
+        }
+    return {
+        "module_name": path,
+        "names": [path.rsplit(".", 1)[-1]],
+        "line": node.start_point[0] + 1,
+    }
 
 
 def _check_import_unused(
@@ -553,6 +609,7 @@ def _walk_identifiers(
     if skip_import_subtrees and "import" in n.type:
         return
     if n.type in _IDENTIFIER_NODE_TYPES:
+        # #1997：@Name 的名字也是 identifier，算作对导入简单名的使用。
         text = _node_text(n, source)
         if text:
             result.append((text, n.start_point[0] + 1))
