@@ -7,6 +7,11 @@ These functions have no dependency on ASTCache instance state.
 from __future__ import annotations
 
 import os
+import sys
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 
@@ -103,6 +108,83 @@ def _make_error_entry(rel_path: str, reason: str) -> dict[str, Any]:
 # "stall". Committing every _COMMIT_BATCH_SIZE files caps the dirty-page set.
 _COMMIT_BATCH_SIZE = 500
 
+# #1993：完整索引的缓存仍写在项目内的 .ast-cache/。这里只控制 stderr 进度。
+_INDEX_PROGRESS: ContextVar[bool] = ContextVar("tsa_full_index_progress", default=False)
+#: 每这么多个已完成文件打一行。30k 文件约 300 行，而不是每文件一行。
+INDEX_PROGRESS_STRIDE = 100
+
+
+def index_progress_enabled() -> bool:
+    """当前完整索引是否应把进度写到 stderr。"""
+    return _INDEX_PROGRESS.get()
+
+
+@contextmanager
+def report_index_progress() -> Iterator[None]:
+    """打开完整索引的 stderr 进度，离开时恢复原值。"""
+    token = _INDEX_PROGRESS.set(True)
+    try:
+        yield
+    finally:
+        _INDEX_PROGRESS.reset(token)
+
+
+def progress_mark(
+    files_done: int, files_total: int, stride: int, last_mark: int
+) -> int | None:
+    """跨过步长或到达最后一文件时，返回本次应报告的已完成数。"""
+    if stride <= 0 or files_total <= 0 or files_done <= 0 or files_done > files_total:
+        return None
+    if files_done <= last_mark:
+        return None
+    crossed = (files_done // stride) * stride
+    if files_done == files_total or crossed > last_mark:
+        return files_done
+    return None
+
+
+class IndexProgress:
+    """按固定步长把「已索引文件数 / 已用时间」写到 stderr。"""
+
+    def __init__(
+        self,
+        phase: str,
+        files_total: int,
+        *,
+        stride: int = INDEX_PROGRESS_STRIDE,
+        stream: Any | None = None,
+        started: float | None = None,
+    ) -> None:
+        self.phase = phase
+        self.files_total = files_total
+        self.stride = stride
+        self.stream = sys.stderr if stream is None else stream
+        self.started = time.monotonic() if started is None else started
+        self.last_mark = 0
+        self.writes = 0
+
+    @classmethod
+    def if_enabled(cls, phase: str, files_total: int) -> IndexProgress | None:
+        """未打开进度或没有文件时不创建记录器。"""
+        if files_total <= 0 or not index_progress_enabled():
+            return None
+        return cls(phase, files_total)
+
+    def update(self, files_done: int) -> bool:
+        """在步长边界或最后一文件写一行。返回是否写了。"""
+        mark = progress_mark(files_done, self.files_total, self.stride, self.last_mark)
+        if mark is None:
+            return False
+        self.last_mark = mark
+        elapsed = time.monotonic() - self.started
+        self.stream.write(
+            f"full-index: {self.phase} {mark}/{self.files_total} files, "
+            f"elapsed {elapsed:.1f}s\n"
+        )
+        self.stream.flush()
+        self.writes += 1
+        return True
+
 
 def _commit_index_results(
     conn: Any,
@@ -124,16 +206,19 @@ def _commit_index_results(
     """
     pending = 0
     pending_results: list[dict[str, Any]] = []
+    # 写入阶段是单核长尾；按步长报告，不改变提交批次。
+    progress = IndexProgress.if_enabled("write", len(results))
     conn.execute("BEGIN")
     try:
-        for r in results:
-            if result_guard is not None and not result_guard(r):
-                continue
-            _process_one_index_result(
-                r, stats, insert_fn, indexed_at, activation_enabled
-            )
-            pending += 1
-            pending_results.append(r)
+        for done, r in enumerate(results, start=1):
+            if result_guard is None or result_guard(r):
+                _process_one_index_result(
+                    r, stats, insert_fn, indexed_at, activation_enabled
+                )
+                pending += 1
+                pending_results.append(r)
+            if progress is not None:
+                progress.update(done)
             if pending >= batch_size:
                 if batch_guard is not None:
                     batch_guard(pending_results)
