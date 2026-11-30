@@ -236,6 +236,46 @@ class TestLookup:
         assert mws[0].middleware_name == "apiAuth"
 
 
+class TestSpringInterceptorRegistration:
+    def test_add_interceptor_new_is_a_handler_interceptor(self, tmp_path):
+        # Trial #1988：框架类不在项目内时，注册点仍应被看见。
+        _write_fixture(
+            tmp_path,
+            "src/main/java/p/WebConfiguration.java",
+            """\
+            package p;
+
+            public class WebConfiguration implements WebMvcConfigurer {
+                @Override
+                public void addInterceptors(InterceptorRegistry registry) {
+                    registry.addInterceptor(new LocaleChangeInterceptor());
+                }
+            }
+            """,
+        )
+        mws = MiddlewareDetector(str(tmp_path)).detect_all()
+        assert [(mw.middleware_name, mw.middleware_type, mw.framework) for mw in mws] == [
+            ("LocaleChangeInterceptor", "handler_interceptor", "spring")
+        ]
+        assert mws[0].line_number == 6
+
+    def test_handler_interceptor_implementation_stays_visible(self, tmp_path):
+        _write_fixture(
+            tmp_path,
+            "src/main/java/p/AuditInterceptor.java",
+            """\
+            package p;
+
+            public class AuditInterceptor implements HandlerInterceptor {
+                public boolean preHandle() { return true; }
+            }
+            """,
+        )
+        mws = MiddlewareDetector(str(tmp_path)).detect_all()
+        assert [mw.middleware_name for mw in mws] == ["AuditInterceptor"]
+        assert mws[0].middleware_type == "handler_interceptor"
+
+
 class TestSourceWalk:
     def test_excludes_hidden_work_dirs(self, tmp_path):
         _write_fixture(
