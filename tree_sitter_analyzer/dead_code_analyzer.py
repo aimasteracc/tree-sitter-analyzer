@@ -463,8 +463,6 @@ def _java_import_record(
     """一条 Java import 的未使用检查记录。标准库和静态星号维持不报告。"""
     # 本 PR 的 Codex 评审：节点原文夹着注释和空白，名字、星号、static 只取 AST。
     segments = [text for text, _ in _collect_identifiers(node, source, "java")]
-    if not segments:
-        return None
     child_types = {child.type for child in node.children}
     path = ".".join(segments)
     if "asterisk" in child_types:
