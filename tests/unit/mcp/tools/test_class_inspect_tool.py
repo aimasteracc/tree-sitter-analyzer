@@ -1372,3 +1372,15 @@ class TestPythonInheritedMethodOrderCodexReview:
         )
         r = _python_detail_of_source(tmp_path, "inconsistent.py", source, "C")
         assert r["inherited_methods"] == [{"name": "run", "defined_in": "A"}]
+
+    def test_external_base_is_a_leaf_in_the_c3_order(self, tmp_path: Path) -> None:
+        """本 PR 的 Codex 评审：索引外的基类（dict）只参与排序，没有已索引的方法。"""
+        source = _PY_DIAMOND.replace(
+            "class Child(Left, Right):\n    pass\n",
+            "class Child(dict, Left, Right):\n    pass\n",
+        )
+        r = _python_detail_of_source(tmp_path, "external_base.py", source, "Child")
+        assert r["inherited_methods"] == [
+            {"name": "left_only", "defined_in": "Left"},
+            {"name": "run", "defined_in": "Root"},
+        ]
