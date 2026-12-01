@@ -408,6 +408,7 @@ class TestSpringInterceptorRegistryScope:
             public class RegistryConfig {
                 public InterceptorRegistry registry() {
                     InterceptorRegistry registry = new InterceptorRegistry();
+                    int retries = 0;
                     registry.addInterceptor(new AuditInterceptor());
                     return registry;
                 }
