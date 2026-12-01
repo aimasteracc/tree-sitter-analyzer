@@ -108,9 +108,9 @@ def _java_type_base_name(type_node: Any) -> str | None:
     （本 PR 的 Codex 评审）。限定名（``java.io.Serializable``）原样返回。
     """
     node = type_node
-    while node is not None and node.type in ("generic_type", "array_type"):
-        node = node.children[0] if node.children else None
-    if node is None or node.type not in ("type_identifier", "scoped_type_identifier"):
+    while node.type in ("generic_type", "array_type"):
+        node = node.children[0]
+    if node.type not in ("type_identifier", "scoped_type_identifier"):
         return None
     name: str = node.text.decode()
     return name
@@ -125,26 +125,15 @@ def _registry_names_in_method(method_node: Any) -> set[str]:
             continue
         type_node = node.child_by_field_name("type")
         name_node = node.child_by_field_name("name")
-        if (
-            type_node is not None
-            and name_node is not None
-            and _java_type_base_name(type_node) == _SPRING_INTERCEPTOR_REGISTRY
-        ):
+        if _java_type_base_name(type_node) == _SPRING_INTERCEPTOR_REGISTRY:
             names.add(name_node.text.decode())
     body = method_node.child_by_field_name("body")
     for node in walk(body) if body is not None else []:
         if node.type != "local_variable_declaration":
             continue
         type_node = node.child_by_field_name("type")
-        declarator = node.child_by_field_name("declarator")
-        name_node = (
-            declarator.child_by_field_name("name") if declarator is not None else None
-        )
-        if (
-            type_node is not None
-            and name_node is not None
-            and _java_type_base_name(type_node) == _SPRING_INTERCEPTOR_REGISTRY
-        ):
+        name_node = node.child_by_field_name("declarator").child_by_field_name("name")
+        if _java_type_base_name(type_node) == _SPRING_INTERCEPTOR_REGISTRY:
             names.add(name_node.text.decode())
     return names
 
@@ -171,27 +160,21 @@ def _registered_spring_interceptors(root: Any, file_path: str) -> list[Middlewar
             name_node = node.child_by_field_name("name")
             receiver = node.child_by_field_name("object")
             if (
-                name_node is None
-                or name_node.text.decode() != "addInterceptor"
+                name_node.text.decode() != "addInterceptor"
                 or receiver is None
                 or receiver.type != "identifier"
                 or receiver.text.decode() not in registry_names
             ):
                 continue
-            arguments = node.child_by_field_name("arguments")
-            if arguments is None:
-                continue
-            for arg in arguments.children:
+            for arg in node.child_by_field_name("arguments").children:
                 if arg.type != "object_creation_expression":
                     continue
-                type_node = arg.child_by_field_name("type")
-                if type_node is None or type_node.type != "type_identifier":
-                    continue
+                type_name = _java_type_base_name(arg.child_by_field_name("type")) or ""
                 found.append(
                     MiddlewareInfo(
                         http_method="*",
                         url_pattern="/*",
-                        middleware_name=type_node.text.decode(),
+                        middleware_name=type_name.rsplit(".", 1)[-1],
                         middleware_type="handler_interceptor",
                         file_path=file_path,
                         line_number=node.start_point[0] + 1,

@@ -418,3 +418,88 @@ class TestSpringInterceptorRegistryScope:
         assert [(mw.middleware_name, mw.middleware_type) for mw in mws] == [
             ("AuditInterceptor", "handler_interceptor")
         ]
+
+
+class TestSpringInterceptorRegistrationShapes:
+    """本 PR（#2034）的 Codex 评审后续：注册点的各种接收者与实参形状。"""
+
+    def _names(self, tmp_path, body: str) -> list[str]:
+        _write_fixture(
+            tmp_path,
+            "src/main/java/p/Shapes.java",
+            "package p;\npublic class Shapes {\n" + textwrap.dedent(body) + "}\n",
+        )
+        return [
+            mw.middleware_name for mw in MiddlewareDetector(str(tmp_path)).detect_all()
+        ]
+
+    def test_bare_call_without_receiver_is_not_a_registration(self, tmp_path):
+        assert (
+            self._names(
+                tmp_path,
+                """
+                void go(InterceptorRegistry registry) {
+                    addInterceptor(new AuditInterceptor());
+                }
+                """,
+            )
+            == []
+        )
+
+    def test_this_receiver_is_not_a_registry_variable(self, tmp_path):
+        assert (
+            self._names(
+                tmp_path,
+                """
+                void go(InterceptorRegistry registry) {
+                    this.addInterceptor(new AuditInterceptor());
+                }
+                """,
+            )
+            == []
+        )
+
+    def test_existing_instance_argument_is_not_a_new_registration(self, tmp_path):
+        assert (
+            self._names(
+                tmp_path,
+                """
+                void go(InterceptorRegistry registry, AuditInterceptor audit) {
+                    registry.addInterceptor(audit);
+                }
+                """,
+            )
+            == []
+        )
+
+    def test_fully_qualified_new_is_reported_by_simple_name(self, tmp_path):
+        assert self._names(
+            tmp_path,
+            """
+            void go(InterceptorRegistry registry) {
+                registry.addInterceptor(
+                    new org.springframework.web.servlet.i18n.LocaleChangeInterceptor());
+            }
+            """,
+        ) == ["LocaleChangeInterceptor"]
+
+    def test_abstract_registry_method_without_body_finds_nothing(self, tmp_path):
+        assert (
+            self._names(
+                tmp_path,
+                """
+                abstract void addInterceptors(InterceptorRegistry registry);
+                """,
+            )
+            == []
+        )
+
+    def test_primitive_parameter_is_not_a_registry(self, tmp_path):
+        assert self._names(
+            tmp_path,
+            """
+            void go(int count, InterceptorRegistry registry) {
+                registry.addInterceptor(new AuditInterceptor());
+            }
+            """,
+        ) == ["AuditInterceptor"]
