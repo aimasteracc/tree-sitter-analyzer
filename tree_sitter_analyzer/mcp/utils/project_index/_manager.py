@@ -230,6 +230,11 @@ class ProjectIndexManager:
         """Construct a ``ProjectIndex`` dataclass, preserving ``created_at``."""
         existing_idx = self.load()
         created_at = existing_idx.created_at if existing_idx else now
+        # 派生字段可以重建，用户手写的备注不能丢：旧版 schema 的索引被拒绝加载时，
+        # 直接从磁盘上的文件取回备注（本 PR 的 Codex 评审）。
+        notes = (
+            existing_idx.custom_notes if existing_idx else self._recover_custom_notes()
+        )
         return ProjectIndex(
             project_root=self.project_root,
             created_at=created_at,
@@ -239,13 +244,25 @@ class ProjectIndexManager:
             top_level_structure=top_level,
             key_files=key_files,
             entry_points=entry_points,
-            custom_notes=existing_idx.custom_notes if existing_idx else "",
+            custom_notes=notes,
             schema_version=self.SCHEMA_VERSION,
             readme_excerpt=readme_excerpt,
             module_descriptions=module_descriptions,
             critical_nodes=critical_nodes,
             frameworks=frameworks,
         )
+
+    def _recover_custom_notes(self) -> str:
+        """从磁盘上的索引文件取回 ``custom_notes``，不看 schema 版本。"""
+        if not self._cache_path.exists():
+            return ""
+        try:
+            with self._cache_path.open("r", encoding="utf-8") as fh:
+                data: Any = json.load(fh)
+        except (OSError, json.JSONDecodeError):
+            return ""
+        notes = data.get("custom_notes") if isinstance(data, dict) else None
+        return notes if isinstance(notes, str) else ""
 
     def _persist_project_index(
         self,

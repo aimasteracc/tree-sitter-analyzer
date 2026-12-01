@@ -219,7 +219,8 @@ async def test_java_main_is_card_entry_point(tmp_path: Path) -> None:
     _write_maven_app(tmp_path)
     tool = GetProjectSummaryTool(project_root=str(tmp_path))
     result = await tool.execute({"format": "json", "force_refresh": True})
-    assert result["entry_points"] == ["App.main"]
+    # 入口点是 outline 能直接用的源文件路径，不是方法标签（本 PR 的 Codex 评审）。
+    assert result["entry_points"] == ["src/main/java/p/App.java"]
 
 
 @pytest.mark.asyncio
@@ -237,7 +238,9 @@ async def test_maven_card_next_step_names_structure_outline(tmp_path: Path) -> N
     _write_maven_app(tmp_path)
     tool = GetProjectSummaryTool(project_root=str(tmp_path))
     result = await tool.execute({"format": "json", "force_refresh": True})
-    assert result["agent_summary"]["next_step"] == "structure action=outline App.main"
+    assert result["agent_summary"]["next_step"] == (
+        "structure action=outline src/main/java/p/App.java"
+    )
 
 
 @pytest.mark.asyncio
@@ -264,7 +267,9 @@ def test_critical_node_next_step_names_structure_outline() -> None:
         language_distribution={"java": 50},
         top_level_structure=[],
         key_files=["pom.xml"],
-        entry_points=["PetClinicApplication.main"],
+        entry_points=[
+            "src/main/java/org/springframework/samples/petclinic/PetClinicApplication.java"
+        ],
         custom_notes="",
         schema_version="3",
         readme_excerpt="",
@@ -273,6 +278,5 @@ def test_critical_node_next_step_names_structure_outline() -> None:
     )
     _, next_step = _build_project_summary_line(index, "/tmp/petclinic")
     assert next_step == (
-        "structure action=outline BaseEntity "
-        "for the most-referenced file's structure"
+        "structure action=outline BaseEntity for the most-referenced file's structure"
     )

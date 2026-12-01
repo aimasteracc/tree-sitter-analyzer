@@ -114,7 +114,11 @@ def find_entry_points(
 
 
 def _java_main_entries(root_path: Path, source_files: list[str]) -> list[str]:
-    """返回 ``ClassName.main``。跳过 ``src/test`` 下的 Java 文件。"""
+    """返回含 ``public static void main`` 的 Java 源文件的相对路径。跳过 ``src/test``。
+
+    入口点是下一步 ``structure action=outline`` 直接用的 ``file_path``，outline 不做
+    符号解析，所以不能只给 ``App.main`` 这样的方法标签（本 PR 的 Codex 评审）。
+    """
     root_resolved = root_path.resolve()
     hits: list[tuple[str, str]] = []
     for raw in source_files:
@@ -136,7 +140,7 @@ def _java_main_entries(root_path: Path, source_files: list[str]) -> list[str]:
             continue
         hits.append((rel, f"{absolute.stem}.main"))
     hits.sort()
-    return [label for _, label in hits]
+    return [rel for rel, _label in hits]
 
 
 def detect_build_frameworks(root_path: Path) -> list[str]:
