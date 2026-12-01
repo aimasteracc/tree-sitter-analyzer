@@ -11,11 +11,11 @@
 1. 爆炸半径和风险分只数已解析调用。同名匹配可以单独列出，不能进入 `total_affected_functions`，也不能单独支撑 “proceed with edit”。
 2. `blast_radius` 必须和 `function_impact` 共用同一套分档。没有等级的回退会把任意计数读成低风险。
 3. 只有同名匹配、没有任何已解析上下游时，风险应说未解析，而不是给出精确的 low。
-4. 测试文件里的调用方可以留在爆炸半径里，但不能进入 fan_in 或 cross_file_callers。多函数请求要先收齐全部种子再累计风险，否则分数随 `function_names` 的顺序变化。未解析调用方列表与 `function_impact` 一样只发出有限的头部，完整数量单独给出。
+4. 测试文件里的调用方可以留在爆炸半径里，但不能进入 fan_in 或 cross_file_callers。多函数请求要先收齐全部种子再累计风险，否则分数随 `function_names` 的顺序变化。未解析调用方列表与 `function_impact` 一样只发出有限的头部，完整数量单独给出。判断“未解析”时同样只看生产代码里的同名匹配：测试文件里的同名匹配只留在列表里，不能把等级翻成 unknown。
 
 ### Required guardrail
 
-`tests/unit/test_codegraph_impact_tool.py` 的 `TestJavaGetterBlastRadius` 与 `TestBlastRadiusRiskBands` 钉住继承调用、无关同名桶、十二个已解析调用方的分档、测试调用方不计分、种子顺序和未解析列表上限。分档在 `tree_sitter_analyzer/mcp/tools/codegraph_impact_tool.py` 的 `_score_impact_factors`，半径在同文件的 `_blast_radius_for_functions`。Java 裸调用绑定在 `tree_sitter_analyzer/cached_edge_resolution.py` 的 `_java_inherited_method`。
+`tests/unit/test_codegraph_impact_tool.py` 的 `TestJavaGetterBlastRadius` 与 `TestBlastRadiusRiskBands` 钉住继承调用、无关同名桶、十二个已解析调用方的分档、测试调用方不计分、测试文件里的同名匹配不翻等级、种子顺序和未解析列表上限。分档在 `tree_sitter_analyzer/mcp/tools/codegraph_impact_tool.py` 的 `_score_impact_factors`，半径在同文件的 `_blast_radius_for_functions`。Java 裸调用绑定在 `tree_sitter_analyzer/cached_edge_resolution.py` 的 `_java_inherited_method`。
 
 ## 2026-11 — SDK 自己标的 isError 不是门面信封的 isError
 

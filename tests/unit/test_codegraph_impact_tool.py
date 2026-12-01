@@ -1187,9 +1187,7 @@ class TestBlastRadiusRiskBands:
         graph = MagicMock()
         by_name = {ref.name: [ref] for ref in seeds}
         graph.resolve_targets.side_effect = lambda name, _file=None: by_name[name]
-        graph.caller_refs_of.side_effect = lambda ref: (
-            callers if ref == callee else []
-        )
+        graph.caller_refs_of.side_effect = lambda ref: callers if ref == callee else []
         graph.callee_refs_of.side_effect = lambda ref: (
             [callee] if ref in callers else []
         )
@@ -1221,3 +1219,19 @@ class TestBlastRadiusRiskBands:
         assert [item["file"] for item in result["unresolved_callers"]] == sorted(
             f"src/f{i:04d}.py" for i in range(60)
         )[:_MAX_LISTED]
+
+    def test_test_only_name_only_caller_keeps_low_level(self):
+        # 本 PR 的 Codex 评审 #2048 P2（发现 1 残留）：唯一的同名匹配在测试文件里时，
+        # 等级必须与 function_impact 的 _compute_risk_score 一致，仍是 low。
+        seed = _make_func("seed", "src/seed.py")
+        test_only = _make_func("t_seed", "tests/test_seed.py", 3)
+        graph = MagicMock()
+        graph.resolve_targets.return_value = [seed]
+        graph.caller_refs_of.return_value = []
+        graph.callee_refs_of.return_value = []
+        graph.possible_caller_refs_of.return_value = [test_only]
+        result = _blast_radius_for_functions(graph, ["seed"])
+        assert (
+            result["risk"]["level"],
+            result["risk"]["resolution_incomplete"],
+        ) == ("low", False)

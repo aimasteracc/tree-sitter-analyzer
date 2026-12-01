@@ -426,9 +426,10 @@ def _blast_radius_for_functions(
     if name_only_prod:
         factors["name_only_callers"] = name_only_prod
     score, level = _score_impact_factors(factors)
-    # 没有任何已解析的上下游、只剩同名匹配时，不能说低风险。
+    # 没有任何已解析的上下游、只剩生产代码里的同名匹配时，不能说低风险。
+    # 测试文件里的同名匹配与 function_impact 一样不算证据，只留在列表里。
     resolution_incomplete = (
-        bool(unresolved) and not upstream and not downstream and level == "low"
+        name_only_prod > 0 and not upstream and not downstream and level == "low"
     )
     if resolution_incomplete:
         level = "unknown"
