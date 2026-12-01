@@ -392,3 +392,50 @@ def test_read_capacity_skip_keeps_other_matches(tmp_path, monkeypatch) -> None:
     assert [(item.file, item.reason) for item in report.skipped_files] == [
         ("big.py", "SOURCE_FILE_BUDGET_EXCEEDED")
     ]
+
+
+def test_absolute_exclusion_spares_the_scope_relative_twin(tmp_path) -> None:
+    # 本 PR 的 Codex 评审：绝对路径的 exclude 归一后只排除它指向的项目文件，
+    # 不能因为 scope 相对名相同而把 src/A.py 也排掉。
+    source = tmp_path / "src"
+    source.mkdir()
+    (tmp_path / "A.py").write_text("needle\n", encoding="utf-8")
+    (source / "A.py").write_text("needle\n", encoding="utf-8")
+
+    report = search_text(
+        _request(tmp_path, root="src", exclude_globs=(str(tmp_path / "A.py"),))
+    )
+
+    assert [hit.file for hit in report.hits] == ["src/A.py"]
+
+
+def test_absolute_exclusion_still_excludes_the_named_file(tmp_path) -> None:
+    # 本 PR 的 Codex 评审：指向 scope 内文件的绝对路径照常排除。
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "A.py").write_text("needle\n", encoding="utf-8")
+
+    report = search_text(
+        _request(tmp_path, root="src", exclude_globs=(str(source / "A.py"),))
+    )
+
+    assert report.hits == ()
+
+
+def test_no_hit_guidance_names_the_skipped_files(tmp_path) -> None:
+    # 本 PR 的 Codex 评审：有文件因超限没被搜索时，不能断言匹配行不存在。
+    from tree_sitter_analyzer.mcp.tools.text_search_tool import TextSearchTool
+
+    _write_oversized_vocab(tmp_path)
+
+    result = asyncio.run(
+        TextSearchTool(str(tmp_path)).execute({"query": "markAllocationIdAsInSync"})
+    )
+
+    assert result["verdict"] == "NOT_FOUND"
+    assert result["next_step"] == (
+        "No matching line in the 0 file(s) searched; "
+        "skipped_files were not searched: big.vocab.json. "
+        "Absence is not established for them; narrow root/globs to files within "
+        "the per-file limit or read them in bounded pieces."
+    )
