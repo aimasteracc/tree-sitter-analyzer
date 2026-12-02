@@ -1285,3 +1285,23 @@ MCP 客户端。此次依赖修复将 Swift 和 Lua 纳入核心安装，并将 
 `tests/contracts/test_collect_no1_006b_baseline.py` 保留历史 receipt 的校验。
 `tests/unit/test_generation_indexing.py` 验证真实提示，
 `tests/unit/test_claim_registry.py` 验证 README 全文没有未授权声明。
+
+## 2026-11 — 没有函数不是没有死代码
+
+### Context
+
+#1955 把不可达代码在范围内 0 个函数、或调用方证据无法认证时的答案改成
+`unknown` / `INSUFFICIENT_EVIDENCE`。#1958 在死代码入口又出现同一类答案：
+根目录不对、`path` 匹配不到、只有测试文件、或没有索引时，工具仍回答
+“没有死代码”。那是证据没读到，不是分析完成。
+
+### Lessons learned
+
+1. “没有发现”只在分析过函数并且调用方证据能够认证时成立。范围内 0 个函数是 `NO_FUNCTIONS`，不是干净结果。
+2. 同一条证据契约已经在不可达代码上修过一次。下一个“零结果”入口要先对照那条契约，而不是再报一次干净。
+3. 有证据的答案必须写明覆盖了多少函数和文件。写不出这两个数，答案就是 `unknown`。
+
+### Required guardrail
+
+`tree_sitter_analyzer/mcp/tools/dead_code_answer.py` 把零函数、空范围、仅测试、无索引和认证预算耗尽写成 `INSUFFICIENT_EVIDENCE`。
+`tests/unit/mcp/test_dead_code_evidence.py` 的 `test_none_found_names_counts` 钉住有证据的 `none_found`，零函数用例钉住 `NO_FUNCTIONS`。
