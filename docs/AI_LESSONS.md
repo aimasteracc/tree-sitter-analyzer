@@ -1,5 +1,19 @@
 # AI Lessons
 
+## 2026-11 — 规模概览必须接受真实的 Java 注解形状
+
+### Context
+
+在 #2006 中，Java 插件返回包含 `name` 键的注解字典，而结构概览对类、方法和字段的注解访问 `ann.name`。真实的 `@Override` 方法因此触发 `AttributeError`；只有空注解列表或对象替身的测试没有覆盖这个生产数据形状。
+
+### Lessons learned
+
+1. 消费层要同时兼容现有注解对象和 Java 插件字典，不要为修复输出而改变提取器的公开返回形状。
+2. 用真实 Java 解析路径测试接口边界，避免把插件结果全部替换成理想化的对象模拟。
+
+### Required guardrail
+
+`tests/unit/mcp/test_tools/test_analyze_scale_core.py` 中的 `test_issue_2006_java_dict_annotations_are_reported` 使用真实的 Java 方法注解并精确断言输出名称。修改注解消费逻辑时运行该回归和 change-impact 给出的验证命令，并执行补丁覆盖率检查。
 ## 2026-11 — 浅层扫描不能当成整个项目，下一步必须用现存动作
 
 ### Context
