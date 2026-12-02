@@ -145,7 +145,12 @@ class UnreachableCodeTool(BaseMCPTool):
             return {"success": False, "error": str(exc)}
 
         response = self._build_project_response(scan, output_format)
-        return response
+        # #2007：项目扫描结果在序列化边界裁体积，不改扫描范围。
+        from ..utils.response_size_budget import apply_response_size_budget
+
+        return apply_response_size_budget(
+            response, profile="unreachable", arguments=arguments
+        )
 
     def _build_file_response(
         self, result: UnreachableCodeResult, output_format: str

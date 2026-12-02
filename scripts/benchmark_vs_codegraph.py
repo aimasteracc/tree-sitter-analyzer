@@ -129,7 +129,7 @@ def benchmark_search_symbol(query_text: str, expected: list[str]) -> BenchmarkRe
         else []
     )
 
-    # Step 2: CC Grep tool (1 tool call) — search_content は廃止済み
+    # Step 2: search action=text (1 tool call) — search_content 已废弃
     result.tool_calls += 1
 
     # Step 3: find_references for key symbols (1-3 tool calls)

@@ -76,6 +76,21 @@ class TestWorkerIndexFile:
         # Either parse_failed or io_error — the key is it doesn't crash.
         assert result["status"] in ("parse_failed", "io_error", "ok")
 
+    def test_recursion_error_is_a_stable_parse_failure(self, tmp_path, monkeypatch):
+        # #1991：一个文件递归溢出不能让整个索引运行失败。
+        import tree_sitter_analyzer.cache.extraction as extraction
+
+        def _boom(*_args, **_kwargs):
+            raise RecursionError("maximum recursion depth exceeded")
+
+        monkeypatch.setattr(extraction, "_extract_symbols", _boom)
+        source = tmp_path / "deep.py"
+        source.write_text("def ok():\n    return 1\n", encoding="utf-8")
+        result = _worker_index_file((str(source), str(tmp_path), "python"))
+        assert result["status"] == "parse_failed"
+        assert result["reason"] == "RecursionError while extracting"
+        assert result["rel_path"] == "deep.py"
+
     def test_returns_ok_for_valid_python(self, tmp_path):
         """Valid Python file → status 'ok' with symbol data."""
         f = tmp_path / "module.py"

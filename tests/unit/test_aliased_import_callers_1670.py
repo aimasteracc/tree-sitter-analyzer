@@ -177,7 +177,7 @@ def test_extractor_version_is_bumped_for_alias_resolution() -> None:
     assert (
         ast_cache._AST_CACHE_EXTRACTOR_VERSION,
         indexer._AST_CACHE_EXTRACTOR_VERSION,
-    ) == (59, 59)  # v59：Go 跨文件工厂返回值与 C# 构造实参（#2029 / #2030）
+    ) == (60, 60)  # v60：Java 类型引用（#2002）叠在 Go/C# 的 v59 上
 
 
 def test_import_binding_masks_only_accounted_aliases() -> None:

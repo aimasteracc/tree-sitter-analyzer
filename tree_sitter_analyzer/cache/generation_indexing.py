@@ -368,7 +368,11 @@ async def run_full_index(
             scope.certification_max_files, scope.effective_excludes
         )
 
-    from ..mcp.tools.full_index_outcome import published_result, unpublished_result
+    from ..mcp.tools.full_index_outcome import (
+        published_result,
+        truncated_full_index_result,
+        unpublished_result,
+    )
 
     try:
         store = project_store(root, scope)
@@ -377,6 +381,9 @@ async def run_full_index(
         return _publication_error(exc, root, "candidate_discovery")
     entered = False
     try:
+        if candidate.snapshot.truncated_by_max_files:
+            # #1990：超过上限时不建库、不索引，并点名发现数、上限和开关。
+            return truncated_full_index_result(candidate.snapshot)
         try:
             selector = store.begin(candidate)
         except (OSError, ValueError, RuntimeError) as exc:

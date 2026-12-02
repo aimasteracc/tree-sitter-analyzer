@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [3.1.7] - Unreleased (release date set at tag time)
+
+### Fixed
+
+- **`--dead-code` / `health action=dead` refuses a clean answer without evidence** (#1958).
+  An empty scope, tests only, or no index is `success: false` with `error_code: INSUFFICIENT_EVIDENCE`.
+- **Blast radius stays on resolved callers** (#2003).
+  A test-only name match does not drop the level, and the list is bounded.
+- **Full index names a file-cap refusal and a certification failure** (#1990, #1991).
+  The refused index is not written. A failed check is named instead of a bare certification error.
+- **Full index prints progress on stderr** (related to #1993).
+  `--help` shows the file cap. This does not change the cold-index time or memory of a 30k-file tree.
+- **Java type names, `new`, and class literals are indexed as references** (#2002).
+  Navigate, xref, and lineage can follow them. The AST cache extractor version is 60.
+- **Facade integer limits accept numeric strings and reject a directory `file_path`** (#2005).
+  A value that is not an integer names the parameter.
+- **Default project JSON stays within 20480 bytes after the success envelope** (#2007).
+  The budget is measured on the envelope that the server actually returns.
+- **Unindexed health scans stop at 500 files** (related to #1994).
+  `health action=project`, overview, and dead code set `truncated` and `files_checked`, and the next step says the scan stopped. Passing a larger `max_files` is not time-bounded.
+- **The dependency-graph timeout test no longer races a 1 ms budget against `sleep`** (follow-up to #2031).
+  The scorer reads an injected clock.
+
 ## [3.1.6] - Unreleased (release date set at tag time)
 
 ### Fixed
@@ -25,6 +48,18 @@
 
 ### Fixed
 
+- **`--dead-code` / `health action=dead` and the `codegraph_overview` dead-code section no longer answer "No dead code found" without evidence** (#1958).
+  An empty root, a `path` that matches no function, a scope of only test
+  files, and a project whose callers evidence cannot certify any candidate
+  (no index, or the certification budget exhausted) now answer
+  `success: false`, `status: unknown`, `error_code: INSUFFICIENT_EVIDENCE`
+  with `insufficient_evidence_reason` (`NO_FUNCTIONS`, `EMPTY_SCOPE`,
+  `TESTS_ONLY`, `NO_INDEX`, `CERTIFICATION_BUDGET`) and a `next_step` naming
+  the CLI and MCP command for that cause. A known answer carries `status`
+  (`dead_code_found` / `none_found`) and the functions and files analyzed.
+  `codegraph_overview` adds `dead_code_next_step`; with no index its
+  `dead_code_status` is `unknown`, and with 0 functions the overview is
+  `INSUFFICIENT_EVIDENCE`. The #1941 certification is unchanged.
 - **Go methods on a same-file function result are bound** (#2009, follow-up to #1969).
   `c, _ := CreateTestContext()` then `c.Next()` uses `Context` when
   `CreateTestContext` is declared in the same file. See `docs/specs/go-receiver-calls.md`.

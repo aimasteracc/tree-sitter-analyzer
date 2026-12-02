@@ -713,3 +713,534 @@ def test_uql_compact_rows_smaller_than_full_detail() -> None:
     # #1798: the full-detail evidence handle now carries the request's
     # `"file_path": "src/a.py"` (+25 bytes); unique names are no longer sent unscoped.
     assert (len(json.dumps(compact)), len(json.dumps(full))) == (1251, 4082)
+
+
+# ── #2007：项目级默认 JSON 不得超过 pi 的 20480 字节 ─────────────────────────
+#
+# 服务器按 json.dumps(indent=2, ensure_ascii=False) 下发。默认裁掉嵌套明细并
+# 缩短低优先级列表，分析总数保持原值，已列出的计数改成最终长度；调用方把
+# max_* 提到默认值以上时不裁行，只在仍然超预算时写 output_budget。
+# 字节数含 ensure_canonical_success_envelope 补上的字段。
+
+
+def _wire_bytes(payload: dict) -> int:
+    """与 MCP 服务器 _json_dumps 相同的 UTF-8 字节数。"""
+    return len(json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"))
+
+
+def _overview_over_budget() -> dict:
+    """#2007：带 caller_files / top_targets 的概览，未裁剪时超过 20480。"""
+    hubs = []
+    for index in range(30):
+        hubs.append(
+            {
+                "name": f"hub_{index:02d}",
+                "file": f"src/mod_{index:02d}/Service.java",
+                "line": 10 + index,
+                "caller_count": 40 - index,
+                "caller_file_count": 25,
+                "caller_files": [
+                    f"src/callers/c{index:02d}_{caller:02d}.java"
+                    for caller in range(25)
+                ],
+                "caller_files_truncated": False,
+            }
+        )
+    summary_line = "120 functions, 4 certified dead"
+    return {
+        "success": True,
+        "verdict": "REVIEW",
+        "summary_line": summary_line,
+        "agent_summary": {
+            "summary_line": summary_line,
+            "next_step": "dead_code lists only certified functions.",
+            "verdict": "REVIEW",
+        },
+        "project_root": "/repo",
+        "summary": {
+            "function_count": 120,
+            "call_edge_count": 400,
+            "file_count": 50,
+            "entry_point_count": 40,
+            "dead_code_count": 4,
+            "max_call_depth": 6,
+        },
+        "entry_points": [
+            {
+                "name": f"entry_{index:03d}",
+                "file": f"src/api/E{index:03d}.java",
+                "line": index + 1,
+                "language": "java",
+                "callee_count": index % 5,
+            }
+            for index in range(40)
+        ],
+        "hub_functions": hubs,
+        "dead_code": [],
+        "possibly_dead": [
+            {
+                "name": f"maybe_{index:02d}",
+                "file": f"src/dead/M{index:02d}.java",
+                "line": index + 1,
+                "language": "java",
+            }
+            for index in range(20)
+        ],
+        "module_coupling": [
+            {
+                "file": f"src/couple/C{index:02d}.java",
+                "outgoing_calls": 50 - index,
+                "target_files": 5,
+                "top_targets": [
+                    [f"src/t{target}.java", target + 1] for target in range(5)
+                ],
+            }
+            for index in range(15)
+        ],
+    }
+
+
+def _apply_budget(payload: dict, profile: str, arguments: dict | None = None) -> dict:
+    from tree_sitter_analyzer.mcp.utils.response_size_budget import (
+        apply_response_size_budget,
+    )
+
+    return apply_response_size_budget(payload, profile=profile, arguments=arguments)
+
+
+def test_response_budget_constant_matches_pi_limit() -> None:
+    """#2007：预算常量就是 pi 的 20480，并且按服务器的缩进 JSON 计字节。"""
+    from tree_sitter_analyzer.mcp.server_utils.tool_registration import _json_dumps
+    from tree_sitter_analyzer.mcp.utils.response_size_budget import (
+        MCP_OUTPUT_MAX_BYTES,
+        mcp_response_bytes,
+    )
+
+    sample = {"ok": True, "rows": ["a", "b"]}
+    assert MCP_OUTPUT_MAX_BYTES == 20480
+    assert mcp_response_bytes(sample) == len(_json_dumps(sample).encode("utf-8"))
+
+
+def test_overview_default_json_is_under_20480_and_smaller() -> None:
+    """#2007：默认概览夹具原先超预算，裁剪后不超过 20480 且更小。"""
+    raw = _overview_over_budget()
+    budgeted = _apply_budget(raw, "overview", {})
+    raw_bytes = _wire_bytes(raw)
+    budgeted_bytes = _wire_bytes(budgeted)
+    assert budgeted_bytes <= 20480
+    assert budgeted_bytes < raw_bytes
+    # 实测 2026-11-29：未裁 47914 B，裁后 16255 B（indent=2 UTF-8）。
+    assert raw_bytes == 47914
+    assert budgeted_bytes == 16255
+
+
+def test_overview_default_keeps_hubs_and_exact_omitted_sections() -> None:
+    """#2007：枢纽与计数留下，嵌套 caller_files / top_targets 按精确条数删掉。"""
+    raw = _overview_over_budget()
+    budgeted = _apply_budget(raw, "overview", {})
+    note = (
+        "Default JSON is capped at 20480 bytes; raise max_entry_points, "
+        "max_hubs, max_dead, or max_coupled_files to list more, and a body "
+        "over that cap sets output_budget.exceeded."
+    )
+    assert budgeted["truncated"] is True
+    assert "output_budget" not in budgeted
+    assert budgeted["summary"] == {
+        "function_count": 120,
+        "call_edge_count": 400,
+        "file_count": 50,
+        "entry_point_count": 40,
+        "dead_code_count": 4,
+        "max_call_depth": 6,
+    }
+    assert len(budgeted["hub_functions"]) == 30
+    assert budgeted["hub_functions"][0]["name"] == "hub_00"
+    assert budgeted["hub_functions"][0]["caller_count"] == 40
+    assert budgeted["hub_functions"][0]["caller_files_truncated"] is True
+    assert "caller_files" not in budgeted["hub_functions"][0]
+    assert len(budgeted["possibly_dead"]) == 20
+    assert len(budgeted["entry_points"]) == 40
+    assert budgeted["omitted_sections"] == {
+        "caller_files": {"total": 750, "listed": 0, "omitted": 750},
+        "top_targets": {"total": 75, "listed": 0, "omitted": 75},
+    }
+    assert budgeted["agent_summary"]["next_step"] == (
+        "dead_code lists only certified functions. " + note
+    )
+    assert len(raw["hub_functions"][0]["caller_files"]) == 25
+    assert raw["hub_functions"][0]["caller_files_truncated"] is False
+
+
+def test_explicit_default_max_hubs_still_trims_overview() -> None:
+    """#2007：显式传入默认 max_hubs=20 不是加长，仍然裁嵌套明细。"""
+    budgeted = _apply_budget(_overview_over_budget(), "overview", {"max_hubs": 20})
+    assert budgeted["truncated"] is True
+    assert "output_budget" not in budgeted
+    assert "caller_files" not in budgeted["hub_functions"][0]
+
+
+def test_raised_max_hubs_sets_output_budget_and_keeps_rows() -> None:
+    """#2007：max_hubs 超过默认时保留全部 caller_files，并精确标记超额。"""
+    raw = _overview_over_budget()
+    budgeted = _apply_budget(raw, "overview", {"max_hubs": 21})
+    assert budgeted["output_budget"] == {"limit_bytes": 20480, "exceeded": True}
+    assert "omitted_sections" not in budgeted
+    assert "truncated" not in budgeted
+    assert len(budgeted["hub_functions"]) == 30
+    assert len(budgeted["hub_functions"][0]["caller_files"]) == 25
+    assert budgeted["summary"]["function_count"] == 120
+
+
+def test_under_budget_payload_is_not_rewritten() -> None:
+    """#2007：未超过 20480 的回答不加标记，对象保持原样。"""
+    payload = {"success": True, "verdict": "INFO", "summary": {"function_count": 1}}
+    assert _apply_budget(payload, "overview", {"max_hubs": 100}) is payload
+
+
+def test_heatmap_default_drops_top_functions_and_keeps_counts() -> None:
+    """#2007：热力图留下每个文件的计数，删掉嵌套 top_functions。"""
+    files = [
+        {
+            "file": f"src/m{index:02d}.java",
+            "language": "java",
+            "function_count": 12,
+            "total_complexity": 40,
+            "avg_complexity": 3.3,
+            "max_complexity": 20,
+            "top_functions": [
+                {"name": f"fn_{fn}", "line": fn, "complexity": 20 - fn, "risk": "high"}
+                for fn in range(5)
+            ],
+        }
+        for index in range(60)
+    ]
+    raw = {
+        "success": True,
+        "verdict": "REVIEW",
+        "total_files_analyzed": 60,
+        "total_functions": 720,
+        "file_heatmaps": files,
+        "agent_summary": {
+            "summary_line": "heatmap",
+            "verdict": "REVIEW",
+            "next_step": "Start with the hottest file.",
+        },
+    }
+    budgeted = _apply_budget(raw, "heatmap", {})
+    assert _wire_bytes(raw) > _wire_bytes(budgeted)
+    assert _wire_bytes(budgeted) <= 20480
+    assert budgeted["truncated"] is True
+    assert budgeted["total_functions"] == 720
+    assert budgeted["total_files_analyzed"] == 60
+    assert len(budgeted["file_heatmaps"]) == 60
+    assert budgeted["file_heatmaps"][0]["function_count"] == 12
+    assert "top_functions" not in budgeted["file_heatmaps"][0]
+    assert budgeted["omitted_sections"] == {
+        "top_functions": {"total": 300, "listed": 0, "omitted": 300},
+    }
+    assert budgeted["agent_summary"]["next_step"].endswith("output_budget.exceeded.")
+
+
+def test_dead_default_drops_callee_dumps_and_keeps_counts() -> None:
+    """#2007：死函数条目留下，dead_callees 明细按精确条数删掉。"""
+    rows = [
+        {
+            "name": f"dead_{index:02d}",
+            "file": f"src/d{index:02d}.java",
+            "line": index + 1,
+            "dead_callee_count": 15,
+            "dead_callees": [
+                f"callee_{index:02d}_{callee:02d}" for callee in range(15)
+            ],
+        }
+        for index in range(40)
+    ]
+    raw = {
+        "success": True,
+        "verdict": "REVIEW",
+        "truncated": False,
+        "stats": {"total_dead_functions_transitive": 40, "dead_functions_listed": 40},
+        "dead_functions": rows,
+        "next_step": "Review the 40 candidate(s).",
+    }
+    budgeted = _apply_budget(raw, "dead", {})
+    assert _wire_bytes(budgeted) <= 20480
+    assert _wire_bytes(raw) > _wire_bytes(budgeted)
+    assert budgeted["truncated"] is True
+    assert budgeted["stats"]["total_dead_functions_transitive"] == 40
+    assert len(budgeted["dead_functions"]) == 40
+    assert budgeted["dead_functions"][0]["dead_callee_count"] == 15
+    assert "dead_callees" not in budgeted["dead_functions"][0]
+    assert budgeted["omitted_sections"] == {
+        "dead_callees": {"total": 600, "listed": 0, "omitted": 600},
+    }
+
+
+def test_unreachable_default_keeps_block_total_and_head_file() -> None:
+    """#2007：不可达块的总数不变，结果列表从头部保留并精确报告省略条数。"""
+    block = {
+        "file": "same.java",
+        "function": "run",
+        "start_line": 1,
+        "end_line": 4,
+        "reason": "after return " + ("x" * 80),
+        "severity": "high",
+    }
+    results = [
+        {
+            "file": f"src/main/java/org/example/C{index:02d}.java",
+            "language": "java",
+            "functions_analyzed": 10,
+            "unreachable_count": 12,
+            "unreachable_blocks": [dict(block, function=f"run_{n}") for n in range(12)],
+            "errors": 0,
+        }
+        for index in range(25)
+    ]
+    raw = {
+        "success": True,
+        "verdict": "REVIEW",
+        "files_analyzed": 25,
+        "total_unreachable_blocks": 300,
+        "truncated": False,
+        "results": results,
+        "next_step": "Review the unreachable blocks.",
+    }
+    budgeted = _apply_budget(raw, "unreachable", {})
+    section = budgeted["omitted_sections"]["results"]
+    assert _wire_bytes(raw) > _wire_bytes(budgeted)
+    assert _wire_bytes(budgeted) <= 20480
+    assert budgeted["truncated"] is True
+    assert budgeted["total_unreachable_blocks"] == 300
+    assert budgeted["files_analyzed"] == 25
+    assert budgeted["results"][0]["file"] == "src/main/java/org/example/C00.java"
+    assert section["total"] == 25
+    assert section["listed"] == len(budgeted["results"])
+    assert section["omitted"] == 25 - section["listed"]
+    # 实测 2026-11-29：25 个文件里留下前 5 个，块总数仍是 300。
+    assert section["listed"] == 5
+
+
+def test_test_gap_default_fits_and_keeps_gap_count() -> None:
+    """#2007：默认缺口回答不超过 20480，gap_count 仍是裁剪前的精确总数。"""
+    gaps = [
+        {
+            "name": f"gap_{index:03d}",
+            "kind": "method",
+            "file": f"src/main/java/org/example/G{index:03d}.java",
+            "line": index + 1,
+            "complexity": 30 - (index % 5),
+            "priority": "critical",
+            "reason": "no test names this symbol",
+            "suggestion": "Add a unit test covering " + ("branch " * 30),
+        }
+        for index in range(60)
+    ]
+    raw = {
+        "success": True,
+        "verdict": "WARN",
+        "gap_count": 60,
+        "returned_gaps": 60,
+        "gaps": gaps,
+        "agent_summary": {
+            "summary_line": "60 gaps",
+            "verdict": "WARN",
+            "next_step": "Write tests for the highest-priority gaps first.",
+        },
+    }
+    budgeted = _apply_budget(raw, "test_gap", {})
+    section = budgeted["omitted_sections"]["gaps"]
+    assert _wire_bytes(raw) > _wire_bytes(budgeted)
+    assert _wire_bytes(budgeted) <= 20480
+    assert budgeted["gap_count"] == 60
+    assert budgeted["returned_gaps"] == len(budgeted["gaps"])
+    assert budgeted["gaps"][0]["name"] == "gap_000"
+    assert section == {
+        "total": 60,
+        "listed": len(budgeted["gaps"]),
+        "omitted": 60 - len(budgeted["gaps"]),
+    }
+    # 实测 2026-11-29：60 个缺口里留下前 40 个，gap_count 仍是 60。
+    assert section["listed"] == 40
+
+
+def test_dead_budget_fits_after_the_server_envelope() -> None:
+    """#2007：信封补上 summary_line 和 agent_summary 之后仍不超过 20480。
+
+    裁剪前的清单计数要改成最终列出的条数，分析总数保持不变。
+    """
+    from tree_sitter_analyzer.mcp.server_utils.error_recovery import (
+        ensure_canonical_success_envelope,
+    )
+    from tree_sitter_analyzer.mcp.utils.response_size_budget import (
+        _PROFILE_TOOL_NAME,
+        mcp_response_bytes,
+    )
+
+    imports = [
+        {
+            "file": f"src/main/java/org/example/I{index:02d}.java",
+            "import_statement": (
+                f"import com.example.unused.Type{index:02d}; // " + ("unused " * 40)
+            ),
+            "line": index + 1,
+        }
+        for index in range(50)
+    ]
+    raw = {
+        "success": True,
+        "verdict": "REVIEW",
+        "mode": "unused_imports",
+        "stats": {"total_unused_imports": 50, "unused_imports_listed": 50},
+        "unused_imports": imports,
+        "next_step": (
+            "Review the 50 candidate(s) — static analysis can miss dynamic "
+            "refs (reflection, plugins, __all__). " + ("evidence " * 30)
+        ),
+    }
+    budgeted = _apply_budget(raw, "dead", {})
+    sent = ensure_canonical_success_envelope(_PROFILE_TOOL_NAME["dead"], dict(budgeted))
+    assert mcp_response_bytes(sent) <= 20480
+    assert "output_budget" not in budgeted
+    assert budgeted["stats"]["total_unused_imports"] == 50
+    assert budgeted["stats"]["unused_imports_listed"] == len(budgeted["unused_imports"])
+    # 实测 2026-11-29：50 条长 import 在补完信封后留下前 44 条。
+    assert budgeted["stats"]["unused_imports_listed"] == 44
+
+
+def test_raised_max_gaps_keeps_sixty_and_sets_output_budget() -> None:
+    """#2007：max_gaps=60 是加长请求，60 条都在，超额标记精确。"""
+    gaps = [
+        {
+            "name": f"gap_{index:03d}",
+            "file": f"src/main/java/org/example/G{index:03d}.java",
+            "suggestion": "Add a unit test covering " + ("branch " * 30),
+        }
+        for index in range(60)
+    ]
+    raw = {
+        "success": True,
+        "verdict": "WARN",
+        "gap_count": 60,
+        "gaps": gaps,
+    }
+    budgeted = _apply_budget(raw, "test_gap", {"max_gaps": 60})
+    assert budgeted["output_budget"] == {"limit_bytes": 20480, "exceeded": True}
+    assert "omitted_sections" not in budgeted
+    assert len(budgeted["gaps"]) == 60
+    assert budgeted["gap_count"] == 60
+    assert len(raw["gaps"]) == 60
+
+
+def test_blast_radius_default_keeps_totals_and_reports_omitted_chains() -> None:
+    """#2007：爆炸半径的总数不变，传播链从头部缩短并精确计数。"""
+    chains = [
+        {
+            "from": {
+                "name": f"from_{index:03d}",
+                "file": f"src/main/java/org/example/from/F{index:03d}.java",
+                "line": index + 1,
+                "language": "java",
+            },
+            "to": {
+                "name": f"to_{index:03d}",
+                "file": f"src/main/java/org/example/to/T{index:03d}.java",
+                "line": index + 1,
+                "language": "java",
+            },
+            "direction": "upstream",
+            "depth": 1,
+        }
+        for index in range(100)
+    ]
+    raw = {
+        "success": True,
+        "verdict": "INFO",
+        "mode": "blast_radius",
+        "next_step": "Low risk change — proceed with edit.",
+        "seed_functions": ["getLastName"],
+        "total_affected_functions": 140,
+        "total_files_at_risk": 20,
+        "files_at_risk": {
+            f"src/f{index:02d}.java": [f"fn{fn}" for fn in range(3)]
+            for index in range(20)
+        },
+        "propagation_chains": chains,
+        "propagation_truncated": True,
+        "agent_summary": {
+            "summary_line": "impact: blast_radius affected_functions=140",
+            "verdict": "INFO",
+            "next_step": "Low risk change — proceed with edit.",
+        },
+    }
+    budgeted = _apply_budget(raw, "blast_radius", {})
+    section = budgeted["omitted_sections"]["propagation_chains"]
+    assert _wire_bytes(raw) > _wire_bytes(budgeted)
+    assert _wire_bytes(budgeted) <= 20480
+    assert budgeted["truncated"] is True
+    assert budgeted["total_affected_functions"] == 140
+    assert budgeted["total_files_at_risk"] == 20
+    assert budgeted["seed_functions"] == ["getLastName"]
+    assert len(budgeted["files_at_risk"]) == 20
+    assert budgeted["propagation_chains"][0]["from"]["name"] == "from_000"
+    assert section == {
+        "total": 100,
+        "listed": len(budgeted["propagation_chains"]),
+        "omitted": 100 - len(budgeted["propagation_chains"]),
+    }
+    assert section["listed"] == 48
+    assert budgeted["next_step"].endswith(
+        "nav action=impact mode=function_impact for its callers."
+    )
+
+
+def test_health_help_documents_the_20480_byte_cap() -> None:
+    """#2007：health 的 help 正文写明 20480 与可加长的 max_*。"""
+    from tree_sitter_analyzer.mcp.tools.health_facade import build_health_facade
+
+    sentence = (
+        "Project-wide defaults (overview, heatmap, dead, unreachable, test_gap) "
+        "stay within 20480 bytes (truncated=true, omitted_sections names the cut); "
+        "raise max_entry_points, max_hubs, max_dead, max_coupled_files, max_files, "
+        "max_imports, max_variables, or max_gaps to keep a longer list, and a body "
+        "over 20480 bytes then sets output_budget.exceeded."
+    )
+    assert sentence in build_health_facade(None).full_description()
+
+
+def test_nav_help_documents_blast_radius_byte_cap() -> None:
+    """#2007：nav impact 的 help 正文写明 blast_radius 的 20480 字节默认。"""
+    from tree_sitter_analyzer.mcp.tools.nav_facade import build_nav_facade
+
+    sentence = (
+        "Default blast_radius JSON stays within 20480 bytes (totals stay exact; "
+        "truncated=true and omitted_sections name the cut lists)."
+    )
+    assert sentence in build_nav_facade(None).full_description()
+
+
+def test_overview_execute_requests_the_size_budget(tmp_path, monkeypatch) -> None:
+    """#2007：overview 的 execute 把响应交给 overview 预算，而不是只测辅助函数。"""
+    import asyncio
+
+    from tree_sitter_analyzer.mcp.tools.codegraph_overview_tool import (
+        CodeGraphOverviewTool,
+    )
+    from tree_sitter_analyzer.mcp.utils import response_size_budget as budget_mod
+
+    seen: dict[str, object] = {}
+    real = budget_mod.apply_response_size_budget
+
+    def spy(payload: dict, *, profile: str, arguments: dict | None = None) -> dict:
+        seen["profile"] = profile
+        seen["arguments"] = arguments
+        return real(payload, profile=profile, arguments=arguments)
+
+    monkeypatch.setattr(budget_mod, "apply_response_size_budget", spy)
+    # #1958：空项目没有证据，overview 答 unknown；有一个函数才能比较成功答复。
+    (tmp_path / "mod.py").write_text("def f():\n    return 1\n", encoding="utf-8")
+    tool = CodeGraphOverviewTool(str(tmp_path))
+    result = asyncio.run(tool.execute({}))
+    assert seen == {"profile": "overview", "arguments": {}}
+    assert result["success"] is True
+    assert result["summary"]["function_count"] == 1

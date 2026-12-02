@@ -58,6 +58,8 @@ _ERROR_DETAIL_FIELDS = (
     "reason",
     "error_message",
     "error",
+    "failure_kind",
+    "content_hash",
 )
 _WINDOWS_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:[/\\]")
 

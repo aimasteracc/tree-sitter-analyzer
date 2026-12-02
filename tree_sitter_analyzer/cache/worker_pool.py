@@ -227,6 +227,7 @@ def run_pool(
     chunksize: int = 8,
     first_result_seconds: float | None = None,
     result_seconds: float | None = None,
+    on_completed: Callable[[int, int], None] | None = None,
 ) -> list[Any]:
     """``Pool.imap_unordered`` with isolated standard handles and liveness bounds.
 
@@ -252,6 +253,8 @@ def run_pool(
             bound = first if not results else later
             try:
                 results.extend(iterator.next(timeout=bound))
+                if on_completed is not None:
+                    on_completed(len(results), len(items))
             except PoolTimeout:
                 pool.terminate()
                 raise WorkerPoolStalled(

@@ -473,6 +473,12 @@ class SymbolLineageTool(BaseMCPTool):
         references = _enrich_references_with_callers(
             references, str(self.project_root), symbol
         )
+        # #2002：索引里的 Java 类型引用与 navigate 使用同一批边。
+        from ...java_type_references import merge_lineage_references
+
+        references = merge_lineage_references(
+            references, str(self.project_root), symbol
+        )
 
         return definitions, references
 

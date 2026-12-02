@@ -305,10 +305,16 @@ class HealthScorer:
             part in self._EXCLUDE_DIRS or part.startswith(".") for part in rel_parts
         )
 
-    def _iter_source_files(self, root: Path) -> tuple[list[Path], int]:
-        """Return source files and a count of pruned generated/hidden dirs."""
+    def _iter_source_files(
+        self, root: Path, *, max_files: int | None = None
+    ) -> tuple[list[Path], int]:
+        """返回源文件，以及剪掉的生成目录 / 隐藏目录数量。
+
+        #1994：``max_files`` 非空时多收 1 个就停，调用方据此判断截断。
+        """
         files: list[Path] = []
         pruned_dirs = 0
+        stop_at = None if max_files is None else max_files + 1
         for dirpath, dirnames, filenames in os.walk(root):
             kept_dirs: list[str] = []
             for name in dirnames:
@@ -322,6 +328,8 @@ class HealthScorer:
                     continue
                 if Path(filename).suffix.lower() in self.source_extensions:
                     files.append(Path(dirpath) / filename)
+                    if stop_at is not None and len(files) >= stop_at:
+                        return files, pruned_dirs
         return files, pruned_dirs
 
     def score_project(
@@ -348,6 +356,7 @@ class HealthScorer:
         project_root: str,
         *,
         use_cache: bool = True,
+        max_scan_files: int | None = None,
     ) -> tuple[list[HealthScore], dict[str, Any]]:
         """
         Score all source files AND return walker coverage statistics.
@@ -406,7 +415,18 @@ class HealthScorer:
         try:
             from concurrent.futures import ThreadPoolExecutor, as_completed
 
-            files, pruned_directories = self._iter_source_files(root)
+            # 未设上限时保持原签名，测试替身仍按 ``(root)`` 接收。
+            if max_scan_files is None:
+                files, pruned_directories = self._iter_source_files(root)
+            else:
+                files, pruned_directories = self._iter_source_files(
+                    root, max_files=max_scan_files
+                )
+            # #1994：多收的那一个只用来发现“后面还有文件”，不评分。
+            truncated = False
+            if max_scan_files is not None and len(files) > max_scan_files:
+                files = files[:max_scan_files]
+                truncated = True
             file_order = {str(path): index for index, path in enumerate(files)}
             cold_paths = {
                 str(f)
@@ -480,6 +500,10 @@ class HealthScorer:
                 "scoring_failed": scoring_failed,
             },
         }
+        if max_scan_files is not None:
+            stats["truncated"] = truncated
+            stats["files_checked"] = scanned - excluded_files
+            stats["scan_file_budget"] = max_scan_files
         return results, stats
 
     def _score_file_with_cache(

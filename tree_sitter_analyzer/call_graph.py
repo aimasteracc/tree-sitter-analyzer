@@ -175,16 +175,39 @@ class CallGraph(PossibleEdgesMixin):
         self._imported_names: dict[str, dict[str, str]] = {}
         self._module_to_file: dict[str, str] = {}
         self._callee_resolver: CalleeResolver | None = None
+        # #1994：build(max_files=) 记下实际纳入的文件，供健康扫描说明截断。
+        self._scan_truncated = False
+        self._files_checked = 0
+        self._checked_rels: tuple[str, ...] = ()
 
-    def build(self, *, source_files: Collection[str] | None = None) -> None:
-        """扫描项目并构图。传入 source_files 时只解析这些文件，不再遍历整库。"""
+    def build(
+        self,
+        *,
+        source_files: Collection[str] | None = None,
+        max_files: int | None = None,
+    ) -> None:
+        """扫描项目并构图。
+
+        传入 source_files 时只解析这些文件，不再遍历整库。
+        #1994：``max_files`` 非空且源文件更多时只解析这些文件，并标截断。
+        """
         if self._built:
             return
 
+        truncated = False
         if source_files is None:
-            all_files = self._iter_source_files(SUPPORTED_EXTS)
+            # 未设上限时保持原签名，路径替身仍按 ``(exts)`` 接收。
+            if max_files is None:
+                all_files = self._iter_source_files(SUPPORTED_EXTS)
+            else:
+                all_files = self._iter_source_files(SUPPORTED_EXTS, max_files=max_files)
+            if max_files is not None and len(all_files) > max_files:
+                all_files = all_files[:max_files]
+                truncated = True
         else:
             all_files = self._paths_from_selection(source_files)
+        self._scan_truncated = truncated
+        self._files_checked = len(all_files)
 
         rel_to_abs: dict[str, str] = {}
         for f in all_files:
@@ -195,6 +218,7 @@ class CallGraph(PossibleEdgesMixin):
                 rel_to_abs[rel] = str(f)
             except ValueError:
                 continue
+        self._checked_rels = tuple(rel_to_abs)
 
         parser = Parser()
 
@@ -307,9 +331,15 @@ class CallGraph(PossibleEdgesMixin):
             selected.append(resolved)
         return selected
 
-    def _iter_source_files(self, supported_exts: AbstractSet[str]) -> list[Path]:
-        """返回源文件，并剪掉生成目录与隐藏工作目录。"""
+    def _iter_source_files(
+        self, supported_exts: AbstractSet[str], *, max_files: int | None = None
+    ) -> list[Path]:
+        """返回源文件，并剪掉生成目录和隐藏目录。
+
+        #1994：``max_files`` 非空时多收 1 个就停，调用方据此判断截断。
+        """
         files: list[Path] = []
+        stop_at = None if max_files is None else max_files + 1
         for root, dirs, names in os.walk(self.project_root):
             dirs[:] = [
                 name
@@ -321,6 +351,8 @@ class CallGraph(PossibleEdgesMixin):
                     continue
                 if Path(name).suffix.lower() in supported_exts:
                     files.append(Path(root) / name)
+                    if stop_at is not None and len(files) >= stop_at:
+                        return files
         return files
 
     def _collect_import_map(
@@ -707,6 +739,21 @@ class CallGraph(PossibleEdgesMixin):
         """Return True after :meth:`build` has been called at least once."""
         return bool(self._built)
 
+    @property
+    def scan_truncated(self) -> bool:
+        """本次 ``build`` 是否因文件预算提前停止（#1994）。"""
+        return self._scan_truncated
+
+    @property
+    def files_checked(self) -> int:
+        """本次 ``build`` 实际纳入的源文件数（#1994）。"""
+        return self._files_checked
+
+    @property
+    def checked_rels(self) -> tuple[str, ...]:
+        """本次 ``build`` 纳入的仓库相对路径（#1994）。"""
+        return self._checked_rels
+
     def find_enclosing_func(
         self,
         file_funcs: dict,
@@ -793,6 +840,29 @@ class CallGraph(PossibleEdgesMixin):
         return candidates
 
 
+def _indexed_rel_paths(cache: Any) -> tuple[str, ...] | None:
+    """已索引文件的路径。读不到 ``ast_index`` 时返回 None。"""
+    get_conn = getattr(cache, "get_conn", None)
+    if not callable(get_conn):
+        return None
+    try:
+        rows = get_conn().execute("SELECT file_path FROM ast_index").fetchall()
+    except sqlite3.OperationalError as exc:
+        # 中断表示这批路径没读完。吞掉后会把不完整清单当成已检查范围（#1873）。
+        if "interrupt" in str(exc).lower():
+            raise
+        return None
+    except (sqlite3.Error, AttributeError, TypeError, OSError):
+        return None
+    seen: dict[str, None] = {}
+    for row in rows:
+        raw = row["file_path"] if isinstance(row, sqlite3.Row) else row[0]
+        path = str(raw or "")
+        if path:
+            seen.setdefault(path, None)
+    return tuple(seen)
+
+
 class CachedCallGraph(CallGraph):
     """
     CallGraph built from pre-indexed AST cache (SQLite).
@@ -822,8 +892,15 @@ class CachedCallGraph(CallGraph):
         self._incremental: dict[str, Any] | None = None
         self._incremental_stats: dict[str, Any] = {}
         self._hierarchy_loader: _LazyHierarchy | None = None
+        # 文件清单只在健康扫描读取时查询。调用方答案不读它，不能在构图时多发一条可被吞掉的语句（#1873）。
+        self._index_inventory_pending = False
 
-    def build(self, *, source_files: Collection[str] | None = None) -> None:
+    def build(
+        self,
+        *,
+        source_files: Collection[str] | None = None,
+        max_files: int | None = None,
+    ) -> None:
         if self._built:
             return
 
@@ -835,7 +912,46 @@ class CachedCallGraph(CallGraph):
             with _cyclic_gc_paused():
                 self._build_from_cache()
         if not self._built and self._fallback:
-            super().build(source_files=source_files)
+            super().build(source_files=source_files, max_files=max_files)
+            return
+        # 索引构图覆盖已索引文件，不按无索引的文件预算截断（#1994）。
+        # 没有函数的源文件也在 ast_index 里，不能只数 _functions。
+        # _build_from_cache 会改 _built；方法开头的判断不能代表这里。
+        if not bool(getattr(self, "_built", False)):
+            return
+        self._index_inventory_pending = True
+
+    def _ensure_index_inventory(self) -> None:
+        """健康扫描读取范围时再查已索引文件，调用方构图不发这条语句。"""
+        if not self._index_inventory_pending:
+            return
+        indexed = _indexed_rel_paths(self._cache)
+        self._index_inventory_pending = False
+        if indexed is None:
+            indexed = tuple(
+                dict.fromkeys(ref.file_path for ref in self._functions if ref.file_path)
+            )
+        self._scan_truncated = False
+        self._files_checked = len(indexed)
+        self._checked_rels = indexed
+
+    @property
+    def scan_truncated(self) -> bool:
+        """本次构图是否因文件预算提前停止（#1994）。"""
+        self._ensure_index_inventory()
+        return self._scan_truncated
+
+    @property
+    def files_checked(self) -> int:
+        """本次构图实际纳入的源文件数（#1994）。"""
+        self._ensure_index_inventory()
+        return self._files_checked
+
+    @property
+    def checked_rels(self) -> tuple[str, ...]:
+        """本次构图纳入的仓库相对路径（#1994）。"""
+        self._ensure_index_inventory()
+        return self._checked_rels
 
     def close(self) -> None:
         if self._cache is not None and hasattr(self._cache, "close"):

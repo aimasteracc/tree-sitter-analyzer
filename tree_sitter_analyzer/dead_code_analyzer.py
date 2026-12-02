@@ -18,7 +18,7 @@ and the core parser for import/variable extraction.
 from __future__ import annotations
 
 import os
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -135,6 +135,14 @@ class DeadCodeResult:
     unused_imports: list[UnusedImport]
     unreferenced_variables: list[UnreferencedVariable]
     stats: dict[str, int] = field(default_factory=dict)
+    #: ``{文件: 定义的函数数}``，让答案能说明覆盖了多少（#1958）。
+    function_files: dict[str, int] = field(default_factory=dict)
+    #: 调用图来自 AST 索引；没有索引时调用方证据无法认证。
+    indexed: bool = False
+    #: #1994：调用图是否因文件预算提前停止。
+    truncated: bool = False
+    #: #1994：调用图实际纳入的源文件数。
+    files_checked: int = 0
 
 
 def find_transitive_dead_code(
@@ -311,7 +319,18 @@ def _reference_index(
         return None
     if not Path(project_root).is_dir():
         return None
-    return build_reference_index(project_root, graph.function_refs(), candidates)
+    # #1994：图已按文件预算截断时，引用扫描只看已纳入的文件，不再走完整棵树。
+    only_rels = None
+    if getattr(graph, "scan_truncated", False):
+        rels = getattr(graph, "checked_rels", None)
+        if rels:
+            only_rels = rels
+    return build_reference_index(
+        project_root,
+        graph.function_refs(),
+        candidates,
+        only_rels=only_rels,
+    )
 
 
 def filter_value_referenced(
@@ -741,6 +760,7 @@ def analyze_dead_code(
     include_unused_imports: bool = True,
     include_variables: bool = True,
     max_files: int = 500,
+    scan_max_files: int | None = None,
 ) -> DeadCodeResult:
     """
     Comprehensive dead code analysis.
@@ -760,6 +780,13 @@ def analyze_dead_code(
             graph = CallGraph(project_root)
     except Exception:
         graph = CallGraph(project_root)
+
+    # #1994：无索引时按 scan_max_files 停住。有索引的缓存图不截断。
+    # 必须先 build，否则 function_refs() 会以无上限的 build() 扫完整棵树。
+    if isinstance(graph, CachedCallGraph):
+        graph.build()
+    else:
+        graph.build(max_files=scan_max_files)
 
     dead_funcs = find_transitive_dead_code(
         graph,
@@ -783,6 +810,7 @@ def analyze_dead_code(
         )
 
     graph_summary = graph.summary()
+    function_files = Counter(func.file_path for func in graph.function_refs())
 
     return DeadCodeResult(
         dead_functions=dead_funcs,
@@ -795,4 +823,8 @@ def analyze_dead_code(
             "unreferenced_variables": len(unref_vars),
             "total_call_edges": graph_summary.get("call_edge_count", 0),
         },
+        function_files=dict(function_files),
+        indexed=isinstance(graph, CachedCallGraph),
+        truncated=bool(getattr(graph, "scan_truncated", False)),
+        files_checked=int(getattr(graph, "files_checked", 0)),
     )

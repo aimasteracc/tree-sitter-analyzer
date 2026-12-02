@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from operator import itemgetter
@@ -124,10 +125,15 @@ class CachedEdgeResolver:
         )
         #: #1763：定义是否嵌套在同文件另一个函数之内。
         self._nested_memo: dict[FunctionRef, bool] = {}
+        #: #2003：Java 继承调用的类型索引，一次构图只建一次。
+        self._java_call_context: tuple[Any, Any] | None = None
+        self._java_call_context_loaded = False
 
     def release_memos(self) -> None:
         """#1657：构图结束后释放记忆（全局兜底列表约占数十 MB），之后不再记忆。"""
         self._static_memo = None
+        self._java_call_context = None
+        self._java_call_context_loaded = False
         self._resolver.release_global_memo()
 
     @property
@@ -216,6 +222,10 @@ class CachedEdgeResolver:
             own = own_class_target(certain + possible, qualifier, caller_class)
             if own is None:
                 own = self._inherited_target(caller_file, caller_class, base_name)
+            # #2003：Java 的裸调用是 this.m()。Python MRO 没有 Java 方法，
+            # 子类里调用父类方法时确定边会丢，影响分析只剩同名匹配。
+            if own is None:
+                own = self._java_inherited_method(caller_file, caller_class, base_name)
             if own is not None:
                 possible = [ref for ref in certain + possible if ref != own]
                 certain = [own]
@@ -411,6 +421,49 @@ class CachedEdgeResolver:
                 present.add(ref)
                 merged.append(ref)
         return merged
+
+    def _java_inherited_method(
+        self, caller_file: str, caller_class: str, base_name: str
+    ) -> FunctionRef | None:
+        """#2003：Java 子类里的裸 ``m()`` 绑定到继承链上唯一的项目方法。"""
+        if not caller_file.endswith(".java") or not caller_class or not base_name:
+            return None
+        bundle = self._java_resolution_context()
+        if bundle is None:
+            return None
+        from .synapse_resolver._java_typed import java_inherited_method
+
+        found = java_inherited_method(*bundle, caller_file, caller_class, base_name)
+        if found is None:
+            return None
+        def_file, owner, line = found
+        matches = [
+            ref
+            for ref in self._functions_by_name.get(base_name, [])
+            if ref.file_path == def_file
+            and ref.receiver == owner
+            and ref.start_line == line
+        ]
+        return matches[0] if len(matches) == 1 else None
+
+    def _java_resolution_context(self) -> tuple[Any, Any] | None:
+        """索引上的 Java 类型上下文；没有缓存或读库失败时不绑定。"""
+        if self._java_call_context_loaded:
+            return self._java_call_context
+        self._java_call_context_loaded = True
+        subclasses = self._subclasses
+        cache = getattr(subclasses, "_cache", None) if subclasses is not None else None
+        getter = getattr(cache, "get_conn", None)
+        if not callable(getter):
+            return None
+        try:
+            from .synapse_resolver._java_typed import load_java_call_context
+
+            self._java_call_context = load_java_call_context(getter())
+        except (OSError, sqlite3.Error, TypeError, ValueError):
+            # 缺表或读库失败：没有类型证据就不绑定，构图继续。
+            return None
+        return self._java_call_context
 
     def _inherited_target(
         self, caller_file: str, caller_class: str, base_name: str
