@@ -299,4 +299,8 @@ def _extract_call_edges(
         anonymous = anonymous_subclasses(tree.root_node)
         if anonymous:
             symbols["java_anonymous"] = anonymous
+        # #2002：类型引用、new、类字面量写入符号 JSON，随后落成 references 边。
+        from ..java_type_references import store_java_type_references
+
+        store_java_type_references(symbols, tree, source_code)
     return extract_call_edges(tree, source_code, language)

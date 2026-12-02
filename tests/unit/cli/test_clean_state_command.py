@@ -62,6 +62,7 @@ def test_removes_present_directory(tmp_path: Path, capsys) -> None:
 
 @pytest.mark.timeout(90)
 @pytest.mark.asyncio
+@pytest.mark.timeout(90)
 async def test_removes_cache_holding_sealed_generation(tmp_path: Path, capsys) -> None:
     # 覆盖轴曾在默认 30s 墙钟内杀掉这次真实的单文件完整索引
     # （actions run 46280105977）。本地调用约 0.14s，放宽的是被挂起的墙钟。

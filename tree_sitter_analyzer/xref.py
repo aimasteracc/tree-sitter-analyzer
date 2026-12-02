@@ -381,8 +381,17 @@ class XRefEngine:
         )
         rows = self._inbound_edge_rows(conn, names, file_path, _fd_prefix, _fd_suffix)
         # Distinct caller files across chunks, deterministically ordered, capped.
-        caller_files = sorted({row["caller_file"] for row in rows})
-        return [{"file": cf} for cf in caller_files[:50]]
+        caller_files = {row["caller_file"] for row in rows}
+        # #2002：Java 类型引用按包和 import 解析，定义文件不计为依赖。
+        from .java_type_references import resolved_reference_files
+
+        class_names = [
+            symbol["name"]
+            for symbol in self._file_symbols(conn, file_path)
+            if symbol.get("kind") == "class" and symbol.get("name")
+        ]
+        caller_files.update(resolved_reference_files(conn, file_path, class_names))
+        return [{"file": cf} for cf in sorted(caller_files)[:50]]
 
     def _file_symbols(
         self,

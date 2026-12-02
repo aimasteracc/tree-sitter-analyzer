@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
@@ -780,3 +781,134 @@ async def test_navigate_hierarchy_sees_new_caller_after_in_server_refresh(tmp_pa
         "new_caller",
         "old_caller",
     ]
+
+
+def _index_java_owner(tmp_path, *, controller: bool) -> None:
+    """#2002 夹具：Owner，以及可选的控制器和测试。"""
+    from tree_sitter_analyzer.ast_cache import ASTCache
+
+    files = {
+        "src/main/java/p/Owner.java": (
+            "package p;\n"
+            "public class Owner {\n"
+            "    private String firstName;\n"
+            "    public String getFirstName() { return firstName; }\n"
+            "}\n"
+        ),
+    }
+    if controller:
+        files["src/main/java/p/OwnerController.java"] = (
+            "package p;\n"
+            "public class OwnerController {\n"
+            "    public Owner findOwner(int id) {\n"
+            "        Owner owner = new Owner();\n"
+            "        return owner;\n"
+            "    }\n"
+            "}\n"
+        )
+        files["src/test/java/p/OwnerControllerTests.java"] = (
+            "package p;\n"
+            "import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;\n"
+            "@WebMvcTest(OwnerController.class)\n"
+            "public class OwnerControllerTests {}\n"
+        )
+    for rel, text in files.items():
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    cache = ASTCache(str(tmp_path))
+    cache.index_project(max_files=50)
+    cache.close()
+
+
+def test_navigate_owner_references_include_type_and_creation(tmp_path):
+    # #2002：返回类型、变量类型、new Owner() 正好 3 处，都在控制器里。
+    _index_java_owner(tmp_path, controller=True)
+    result = asyncio.run(
+        CodeGraphNavigateTool(str(tmp_path)).execute(
+            {"symbol": "Owner", "mode": "references", "output_format": "json"}
+        )
+    )
+    refs = result["references"]
+    assert refs["found"] is True
+    assert refs["reference_count"] == 3
+    assert sorted(
+        (item["line"], item["reference_type"]) for item in refs["references"]
+    ) == [
+        (3, "type"),
+        (4, "object_creation"),
+        (4, "type"),
+    ]
+    assert {item["file"] for item in refs["references"]} == {
+        "src/main/java/p/OwnerController.java"
+    }
+
+
+def _java_type_names(source: str) -> list[str]:
+    import tree_sitter
+    import tree_sitter_java
+
+    from tree_sitter_analyzer.java_type_references import collect_java_type_references
+
+    parser = tree_sitter.Parser(tree_sitter.Language(tree_sitter_java.language()))
+    tree = parser.parse(source.encode("utf-8"))
+    return [item["name"] for item in collect_java_type_references(tree, source)]
+
+
+def test_java_type_name_uses_utf8_offsets():
+    # #2002：中文注释之后，字节偏移不能按 Python 字符下标去切。
+    assert _java_type_names("// 中文\nclass Use { Owner value; }\n") == ["Owner"]
+
+
+def test_java_type_parameter_use_is_not_a_concrete_class():
+    # #2002：类或方法上的类型参数不是具体类引用。
+    assert (
+        _java_type_names("class Result<Value> { Value get() { return null; } }\n") == []
+    )
+    assert (
+        _java_type_names(
+            "class Box { <Value> Value get(Value value) { return value; } }\n"
+        )
+        == []
+    )
+    assert _java_type_names(
+        "class Result<Value> { Owner get() { return null; } }\n"
+    ) == ["Owner"]
+
+
+def test_navigate_owner_controller_class_literal_is_one_reference(tmp_path):
+    # #2002：OwnerController.class 是 OwnerController 的一处引用。
+    _index_java_owner(tmp_path, controller=True)
+    result = asyncio.run(
+        CodeGraphNavigateTool(str(tmp_path)).execute(
+            {
+                "symbol": "OwnerController",
+                "mode": "references",
+                "output_format": "json",
+            }
+        )
+    )
+    refs = result["references"]
+    assert refs["found"] is True
+    assert refs["reference_count"] == 1
+    assert refs["references"][0]["file"] == "src/test/java/p/OwnerControllerTests.java"
+    assert refs["references"][0]["line"] == 3
+    assert refs["references"][0]["reference_type"] == "class_literal"
+
+
+def test_navigate_zero_refs_does_not_say_symbol_missing(tmp_path):
+    # #2002：解析到定义但没有引用时，不能提示符号不在索引里。
+    _index_java_owner(tmp_path, controller=False)
+    result = asyncio.run(
+        CodeGraphNavigateTool(str(tmp_path)).execute(
+            {"symbol": "Owner", "mode": "references", "output_format": "json"}
+        )
+    )
+    assert result["references"]["definition_count"] == 1
+    assert result["references"]["reference_count"] == 0
+    assert result["references"]["found"] is False
+    assert result["verdict"] == "INFO"
+    assert result["agent_summary"]["next_step"] == (
+        "Use nav action=callers/callees for the call graph, "
+        "or nav action=impact for blast-radius analysis."
+    )

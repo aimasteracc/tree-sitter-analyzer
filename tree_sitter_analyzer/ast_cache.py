@@ -87,7 +87,8 @@ from ._ast_cache_query_mixin import ASTCacheQueryMixin
 # v58：同包其他文件的 Go 函数返回值，以及函数字面量参数上的方法调用（#2029）。
 # v58：C# new 记下类型路径和实参个数，用来选择构造函数（#2030）。
 # v59：上面两条 v58 来自不同分支。合并后的索引同时包含两边，58 号缓存必须重抽。
-_AST_CACHE_EXTRACTOR_VERSION = 59
+# v60：Java 类型引用、对象创建、类字面量写入 references 边（#2002）。v59 已用于 Go/C#，两边同时进索引时必须再升一版。
+_AST_CACHE_EXTRACTOR_VERSION = 60
 
 # Preserve the historical public exception identity after implementation split.
 SchemaIntegrityError.__module__ = __name__

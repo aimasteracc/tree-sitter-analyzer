@@ -392,6 +392,13 @@ class SymbolResolver:
         references: list[ReferenceLocation] = []
         seen: set[tuple[str, int]] = set()
         conn = self._cache.get_conn()
+        type_sites = self._java_type_sites(conn, short_name)
+        # #2002：new 已有对象创建引用时，不再把构造调用边再计一次。
+        creation_files = {
+            site["file"]
+            for site in type_sites
+            if site["reference_type"] == "object_creation"
+        }
         try:
             rows = conn.execute(
                 """SELECT callee_name,
@@ -405,6 +412,13 @@ class SymbolResolver:
                 (short_name,),
             ).fetchall()
             for row in rows:
+                full_name = str(row["callee_full"] or "")
+                if (
+                    row["language"] == "java"
+                    and full_name.startswith("new ")
+                    and row["caller_file"] in creation_files
+                ):
+                    continue
                 key = (row["caller_file"], row["caller_line"])
                 if key not in seen:
                     seen.add(key)
@@ -428,7 +442,32 @@ class SymbolResolver:
             if key not in seen:
                 seen.add(key)
                 references.append(ref)
+        for site in type_sites:
+            references.append(
+                ReferenceLocation(
+                    file=site["file"],
+                    name=site["enclosing"] or site["name"],
+                    kind="type",
+                    line=site["line"],
+                    end_line=site["line"],
+                    language=site["language"],
+                    reference_type=site["reference_type"],
+                )
+            )
         return references
+
+    def _java_type_sites(
+        self, conn: sqlite3.Connection, name: str
+    ) -> list[dict[str, Any]]:
+        """读取 Java 类型引用。旧库没有该列时按调用边继续。"""
+        try:
+            from .java_type_references import load_reference_sites
+
+            return load_reference_sites(conn, name)
+        except sqlite3.OperationalError:
+            if getattr(self._cache, "strict_sql_errors", False):
+                raise
+            return []
 
     def _find_import_references(self, name: str) -> list[ReferenceLocation]:
         if self._import_map is None:
