@@ -112,6 +112,12 @@ Its JSON result reports reconciled discovery/selection/processing counts and
 warns with `changed_during_run` details when a selected file changes while the
 operation is in progress.
 
+The index cache lives in `.ast-cache/` inside the project. The first time TSA
+creates it in a git working tree, it appends `.tsa/`, `.ast-cache/` and
+`.tree-sitter-cache/` to `.git/info/exclude` (local to the clone; no tracked file
+changes), so the caches do not show up in `git status`. `--setup` writes the same
+entries.
+
 `file-health` JSON and TOON responses include an `agent_summary` with the weakest
 dimension and score plus the first actionable smell, its line, symbol, and detail
 when those can be inferred, so an agent can jump straight to the right function
