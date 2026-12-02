@@ -68,8 +68,9 @@
     "expect": {
       "exit_code": 0,
       "success": true,
+      "completeness": "incomplete",
       "phrases_absent": [
-        "CONSTRAINED_INDEX_SCOPE"
+        "source evidence unavailable"
       ],
       "names_present": [
         "processCommand"
@@ -88,8 +89,9 @@
     "expect": {
       "exit_code": 0,
       "success": true,
+      "completeness": "incomplete",
       "phrases_absent": [
-        "CONSTRAINED_INDEX_SCOPE"
+        "source evidence unavailable"
       ],
       "names_present": [
         "format"
@@ -307,6 +309,22 @@
     "expect": {
       "is_error": false,
       "success": true
+    }
+  },
+  {
+    "id": "petclinic-spring-interceptor",
+    "project": "java-petclinic",
+    "issue": "1988",
+    "kind": "cli",
+    "argv": [
+      "--detect-middleware"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "success": true,
+      "phrases_present": [
+        "LocaleChangeInterceptor"
+      ]
     }
   }
 ]

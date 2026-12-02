@@ -9,7 +9,7 @@ Tree-sitter AST parsing:
       Django (MIDDLEWARE list in settings), FastAPI (@app.middleware)
 - JavaScript/TypeScript: Express (app.use(), router.use())
 - Java: Spring (@ControllerAdvice, @ExceptionHandler, Filter impls,
-      HandlerInterceptor impls)
+      HandlerInterceptor impls, addInterceptor(new Type()) 注册)
 
 CodeGraph parity: extends route detection to cover the full request pipeline.
 """
@@ -97,16 +97,92 @@ class MiddlewareInfo:
         }
 
 
-def _collect_generic_type_names(child: Any, interfaces: list[str]) -> None:
-    """Append type_identifier names from a generic_type AST node to *interfaces*.
+#: Spring 注册点所在的注册表类型；只有它的参数或局部变量才把 ``addInterceptor`` 变成注册。
+_SPRING_INTERCEPTOR_REGISTRY = "InterceptorRegistry"
 
-    Extracted from MiddlewareDetector._java_class_implements to remove the
-    for→if nesting that pushed sc.text.decode() leaves to depth 22 inside
-    the class method.
+
+def _java_type_base_name(type_node: Any) -> str | None:
+    """类型节点的外层名字；不进入泛型实参。
+
+    ``Supplier<Filter>`` 的外层类型是 ``Supplier``，``Filter`` 只是类型实参
+    （本 PR 的 Codex 评审）。限定名（``java.io.Serializable``）原样返回。
     """
-    for sc in child.children:
-        if sc.type == "type_identifier":
-            interfaces.append(sc.text.decode())
+    node = type_node
+    while node.type in ("generic_type", "array_type"):
+        node = node.children[0]
+    if node.type not in ("type_identifier", "scoped_type_identifier"):
+        return None
+    name: str = node.text.decode()
+    return name
+
+
+def _registry_names_in_method(method_node: Any) -> set[str]:
+    """方法里类型为 ``InterceptorRegistry`` 的参数名和局部变量名。"""
+    names: set[str] = set()
+    parameters = method_node.child_by_field_name("parameters")
+    for node in walk(parameters) if parameters is not None else []:
+        if node.type != "formal_parameter":
+            continue
+        type_node = node.child_by_field_name("type")
+        name_node = node.child_by_field_name("name")
+        if _java_type_base_name(type_node) == _SPRING_INTERCEPTOR_REGISTRY:
+            names.add(name_node.text.decode())
+    body = method_node.child_by_field_name("body")
+    for node in walk(body) if body is not None else []:
+        if node.type != "local_variable_declaration":
+            continue
+        type_node = node.child_by_field_name("type")
+        name_node = node.child_by_field_name("declarator").child_by_field_name("name")
+        if _java_type_base_name(type_node) == _SPRING_INTERCEPTOR_REGISTRY:
+            names.add(name_node.text.decode())
+    return names
+
+
+def _registered_spring_interceptors(root: Any, file_path: str) -> list[MiddlewareInfo]:
+    """记录 ``registry.addInterceptor(new Type())`` 注册的 Spring 拦截器。
+
+    框架类不在项目里时，``implements HandlerInterceptor`` 扫不到；
+    ``WebMvcConfigurer.addInterceptors`` 里的 ``new`` 才是注册点（trial #1988）。
+    只认 ``InterceptorRegistry`` 类型的参数或局部变量做接收者：OkHttp 的
+    ``Builder.addInterceptor`` 等同名方法不是 Spring 注册点（本 PR 的 Codex 评审）。
+    """
+    found: list[MiddlewareInfo] = []
+    for method in walk(root):
+        if method.type != "method_declaration":
+            continue
+        registry_names = _registry_names_in_method(method)
+        if not registry_names:
+            continue
+        body = method.child_by_field_name("body")
+        for node in walk(body) if body is not None else []:
+            if node.type != "method_invocation":
+                continue
+            name_node = node.child_by_field_name("name")
+            receiver = node.child_by_field_name("object")
+            if (
+                name_node.text.decode() != "addInterceptor"
+                or receiver is None
+                or receiver.type != "identifier"
+                or receiver.text.decode() not in registry_names
+            ):
+                continue
+            for arg in node.child_by_field_name("arguments").children:
+                if arg.type != "object_creation_expression":
+                    continue
+                type_name = _java_type_base_name(arg.child_by_field_name("type")) or ""
+                found.append(
+                    MiddlewareInfo(
+                        http_method="*",
+                        url_pattern="/*",
+                        middleware_name=type_name.rsplit(".", 1)[-1],
+                        middleware_type="handler_interceptor",
+                        file_path=file_path,
+                        line_number=node.start_point[0] + 1,
+                        framework="spring",
+                        language="java",
+                    )
+                )
+    return found
 
 
 class MiddlewareDetector:
@@ -399,6 +475,7 @@ class MiddlewareDetector:
         results.extend(self._scan_spring_controller_advice(root, rel))
         results.extend(self._scan_spring_filters(root, rel))
         results.extend(self._scan_spring_interceptors(root, rel))
+        results.extend(_registered_spring_interceptors(root, rel))
         return results
 
     def _scan_spring_controller_advice(
@@ -560,17 +637,17 @@ class MiddlewareDetector:
         return "<unknown>"
 
     def _java_class_implements(self, class_node: Any) -> list[str]:
+        # tree-sitter-java 把 implements 放在 super_interfaces 里，不是类声明的直接子节点。
         interfaces: list[str] = []
-        in_implements = False
         for child in class_node.children:
-            if child.type == "implements":
-                in_implements = True
+            if child.type != "super_interfaces":
                 continue
-            if in_implements:
-                if child.type == "type_identifier":
-                    interfaces.append(child.text.decode())
-                elif child.type == "generic_type":
-                    _collect_generic_type_names(child, interfaces)
-                elif child.type == "{":
-                    break
+            for type_list in child.children:
+                if type_list.type != "type_list":
+                    continue
+                for type_node in type_list.children:
+                    # 只取每个接口的外层类型；泛型实参不是实现的接口。
+                    base_name = _java_type_base_name(type_node)
+                    if base_name is not None:
+                        interfaces.append(base_name)
         return interfaces

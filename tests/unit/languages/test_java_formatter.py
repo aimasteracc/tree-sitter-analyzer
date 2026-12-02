@@ -487,8 +487,6 @@ class TestFormatFullTable:
         assert isinstance(result, str)
 
 
-
-
 # ---------------------------------------------------------------------------
 # Method row formatting
 # ---------------------------------------------------------------------------
@@ -522,8 +520,6 @@ class TestMethodFormatting:
         result = _FMT._create_full_signature(method)
         assert "String" in result
         assert "void" in result
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -749,6 +745,56 @@ class TestJavaSignaturesMode:
         fmt = JavaTableFormatter(format_type="signatures")
         output = fmt.format_structure(_make_simple_data(package="org.apache.lucene"))
         assert "org.apache.lucene" in output
+
+    def test_find_owner_annotated_parameters_keep_name_and_type(self, tmp_path):
+        """#2000：signatures 的 findOwner 参数是 ownerId: Integer 与 page: int。"""
+        import asyncio
+
+        from tree_sitter_analyzer.mcp.tools.analyze_code_structure_tool import (
+            AnalyzeCodeStructureTool,
+        )
+
+        source = (
+            "package p;\n"
+            "import org.springframework.web.bind.annotation.GetMapping;\n"
+            "import org.springframework.web.bind.annotation.PathVariable;\n"
+            "import org.springframework.web.bind.annotation.RequestParam;\n"
+            "public class OwnerController {\n"
+            '    @GetMapping("/owners/{ownerId}")\n'
+            "    public String findOwner("
+            '@PathVariable(name = "ownerId", required = false) Integer ownerId,\n'
+            '                            @RequestParam(defaultValue = "1") int page) {\n'
+            '        return "owners/ownerDetails";\n'
+            "    }\n"
+            "}\n"
+        )
+        path = tmp_path / "OwnerController.java"
+        path.write_text(source, encoding="utf-8")
+        tool = AnalyzeCodeStructureTool(project_root=str(tmp_path))
+        response = asyncio.run(
+            tool.execute(
+                {
+                    "file_path": str(path),
+                    "format_type": "signatures",
+                    "language": "java",
+                }
+            )
+        )
+        find_owner = next(
+            item for item in response["methods"] if item["name"] == "findOwner"
+        )
+        assert find_owner["parameters"] == [
+            {
+                "name": "ownerId",
+                "type": "Integer",
+                "annotations": ['@PathVariable(name = "ownerId", required = false)'],
+            },
+            {
+                "name": "page",
+                "type": "int",
+                "annotations": ['@RequestParam(defaultValue = "1")'],
+            },
+        ]
 
 
 # ---------------------------------------------------------------------------

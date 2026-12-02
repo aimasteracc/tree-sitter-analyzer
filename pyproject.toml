@@ -108,7 +108,7 @@ cpp = ["tree-sitter-cpp>=0.23.4,<0.25.0"]
 rust = ["tree-sitter-rust>=0.20.0,<0.25.0"]
 go = ["tree-sitter-go>=0.20.0,<0.25.0"]
 markdown = ["tree-sitter-markdown>=0.3.1"]
-graph = ["ladybug>=0.17.1,<0.22.0"]
+graph = ["ladybug>=0.17.1,<0.23.0"]
 html = ["tree-sitter-html>=0.23.0,<0.25.0"]  # HTML DOM analysis with element classification
 css = ["tree-sitter-css>=0.23.0,<0.25.0"]   # CSS selector and property analysis with specificity calculation
 sql = ["tree-sitter-sql>=0.3.11,<0.4.0"]   # SQL language support for database schema analysis
@@ -192,7 +192,7 @@ dev = [
     "hypothesis>=6.0.0",
     "black>=24.0.0",
     "ruff>=0.5.0",
-    "mypy==2.4.0",
+    "mypy==2.4.1",
     "isort>=8.0.1",
     "types-psutil>=5.9.0",
     "memory-profiler>=0.61.0",
@@ -264,7 +264,7 @@ full = [
     "pytest-timeout>=2.4.0",
     "black>=24.0.0",
     "ruff>=0.5.0",
-    "mypy==2.4.0",
+    "mypy==2.4.1",
     "isort>=8.0.1",
     "types-psutil>=5.9.0",
     "memory-profiler>=0.61.0",
@@ -732,7 +732,7 @@ dev = [
     "types-jsonschema",
     "types-PyYAML",
     "types-cachetools",
-    "mypy==2.4.0",
+    "mypy==2.4.1",
     "hypothesis>=6.0.0",
     "pytest-xdist>=3.8.0",
     "pytest-timeout>=2.4.0",

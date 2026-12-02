@@ -63,7 +63,7 @@ third-party trees.
 | #2011 | express signatures include `handle` / `use` / `init` and `send` / `json` |
 | #2012 | redis `src/object.c`, fmt `src/fmt.cc`, Newtonsoft `JsonConvert.cs`: `--safe-to-edit` and `--file-health` are not `ERROR` and do not say the file fails to parse |
 | #2013 | `new Owner` / `new JsonSerializer` / `new Logger` are caller edges |
-| #2014 | `--symbol-search` still finds `processCommand` (redis) and `format` (fmt) as a result entry after the exclude pattern. The echoed `query` field does not count |
+| #2014 | `--symbol-search` still finds `processCommand` (redis) and `format` (fmt) as a result entry after the exclude pattern. Search succeeds with `completeness=incomplete`. `source_evidence.reason` may stay `CONSTRAINED_INDEX_SCOPE`. The check fails on `source evidence unavailable`, not on that reason. The echoed `query` field does not count |
 | #2015 | gin `--callers Next` is not `NOT_FOUND` |
 | #2016 | `--test-map` on `Owner`, `JSONFile`, and `IndentationRule` does not say `symbol not found:` |
 
