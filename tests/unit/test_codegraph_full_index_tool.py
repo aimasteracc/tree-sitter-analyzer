@@ -27,7 +27,7 @@ def tool():
 
 @pytest.fixture
 def tool_with_root(tmp_path):
-    (tmp_path / "app.py").write_text("def hello():\n    pass\n")
+    (tmp_path / "app.py").write_text("def hello():\n    pass\n", encoding="utf-8")
     return CodeGraphFullIndexTool(str(tmp_path))
 
 
@@ -51,8 +51,8 @@ def _cache_file_paths(project_root) -> set[str]:
 def test_snapshot_report_intersects_phase_processed_files(tmp_path):
     first = tmp_path / "a.py"
     second = tmp_path / "b.py"
-    first.write_text("a = 1\n")
-    second.write_text("b = 1\n")
+    first.write_text("a = 1\n", encoding="utf-8")
+    second.write_text("b = 1\n", encoding="utf-8")
     snapshot = CodeGraphFullIndexTool(str(tmp_path))._build_candidate_snapshot(
         10,
         frozenset(),
@@ -571,8 +571,8 @@ class TestExecute:
 
     async def test_full_mode_max_files_bounds_both_phases(self, tmp_path):
         # Incident 2026-07-26: sync re-indexed files beyond the requested cap.
-        (tmp_path / "a.py").write_text("a = 1\n")
-        (tmp_path / "b.py").write_text("b = 2\n")
+        (tmp_path / "a.py").write_text("a = 1\n", encoding="utf-8")
+        (tmp_path / "b.py").write_text("b = 2\n", encoding="utf-8")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
 
         result = await full_tool.execute(
@@ -605,7 +605,7 @@ class TestExecute:
 
     async def test_over_cap_rerun_keeps_the_published_index(self, tmp_path):
         # #1990：再次撞上限时不能删掉已经发布的那一代。
-        (tmp_path / "a.py").write_text("a = 1\n")
+        (tmp_path / "a.py").write_text("a = 1\n", encoding="utf-8")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
         first = await full_tool.execute(
             {
@@ -617,7 +617,7 @@ class TestExecute:
         )
         assert first["success"] is True
         assert _cache_total_files(tmp_path) == 1
-        (tmp_path / "b.py").write_text("b = 2\n")
+        (tmp_path / "b.py").write_text("b = 2\n", encoding="utf-8")
         second = await full_tool.execute(
             {
                 "mode": "full",
@@ -634,7 +634,7 @@ class TestExecute:
         self, tmp_path
     ):
         # PR #1253 review 3759391272: terminal force results stop the pipeline.
-        (tmp_path / "app.py").write_text("value = 1\n")
+        (tmp_path / "app.py").write_text("value = 1\n", encoding="utf-8")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
 
         with (
@@ -662,7 +662,7 @@ class TestExecute:
         self, tmp_path
     ):
         # PR #1253 P1: full mode never falls back to a second pathname owner.
-        (tmp_path / "app.py").write_text("value = 1\n")
+        (tmp_path / "app.py").write_text("value = 1\n", encoding="utf-8")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
 
         with (
@@ -689,7 +689,7 @@ class TestExecute:
         # PR #1253: unsupported root leases preserve the Windows legacy data plane.
         import tree_sitter_analyzer.indexing_candidate_materialization as materialization
 
-        (tmp_path / "app.py").write_text("value = 1\n")
+        (tmp_path / "app.py").write_text("value = 1\n", encoding="utf-8")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
         monkeypatch.setattr(
             materialization,
@@ -711,7 +711,7 @@ class TestExecute:
         # PR #1253 thread 3763401188: AST duration must not expire handoff evidence.
         import tree_sitter_analyzer.indexing_candidate_materialization as materialization
 
-        (tmp_path / "app.py").write_text("value = 1\n")
+        (tmp_path / "app.py").write_text("value = 1\n", encoding="utf-8")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
         snapshot = full_tool._build_candidate_snapshot(
             20_000, frozenset(), materialize=True
@@ -767,7 +767,7 @@ class TestExecute:
         os.name != "posix", reason="GH-1253: requires POSIX root rename"
     )
     async def test_full_mode_root_swap_before_handoff_check_aborts(self, tmp_path):
-        (tmp_path / "app.py").write_text("value = 1\n")
+        (tmp_path / "app.py").write_text("value = 1\n", encoding="utf-8")
         displaced = tmp_path.with_name(f"{tmp_path.name}-displaced")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
 
@@ -797,7 +797,7 @@ class TestExecute:
         # rejected by the independent visible-hierarchy validation.
         import tree_sitter_analyzer.indexing_candidate_materialization as materialization
 
-        (tmp_path / "app.py").write_text("value = 1\n")
+        (tmp_path / "app.py").write_text("value = 1\n", encoding="utf-8")
         displaced = tmp_path.with_name(f"{tmp_path.name}-displaced")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
         real_check = materialization.index_candidate_snapshot_is_materialized
@@ -807,7 +807,7 @@ class TestExecute:
             assert real_check(snapshot, deadline=deadline) is True
             tmp_path.rename(displaced)
             tmp_path.mkdir()
-            (tmp_path / "sentinel").write_text("replacement\n")
+            (tmp_path / "sentinel").write_text("replacement\n", encoding="utf-8")
             return True
 
         def ast_phase(*_args, _cache=None, **_kwargs):
@@ -909,8 +909,8 @@ class TestExecute:
         import tree_sitter_analyzer.incremental_sync as incremental_sync_module
         import tree_sitter_analyzer.mcp.tools.full_index_tool as full_index_module
 
-        (tmp_path / "a.py").write_text("a = 1\n")
-        (tmp_path / "b.py").write_text("b = 2\n")
+        (tmp_path / "a.py").write_text("a = 1\n", encoding="utf-8")
+        (tmp_path / "b.py").write_text("b = 2\n", encoding="utf-8")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
 
         with (
@@ -954,7 +954,7 @@ class TestExecute:
     async def test_cached_snapshot_completeness_does_not_trigger_another_walk(
         self, tmp_path
     ):
-        (tmp_path / "app.py").write_text("value = 1\n")
+        (tmp_path / "app.py").write_text("value = 1\n", encoding="utf-8")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
         await full_tool.execute(
             {
@@ -981,7 +981,7 @@ class TestExecute:
         assert result["candidate_snapshot"]["phase_totals_reconciled"] is True
 
     async def test_both_index_phases_receive_the_same_snapshot_object(self, tmp_path):
-        (tmp_path / "app.py").write_text("value = 1\n")
+        (tmp_path / "app.py").write_text("value = 1\n", encoding="utf-8")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
         received = []
 
@@ -1042,7 +1042,7 @@ class TestExecute:
             "tree_sitter_analyzer.cache.generation_store._PATH_ONLY_SOURCE", path_only
         )
         path = tmp_path / "app.py"
-        path.write_text("value = 1\n")
+        path.write_text("value = 1\n", encoding="utf-8")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
         snapshot = full_tool._build_candidate_snapshot(
             10,
@@ -1113,7 +1113,7 @@ class TestExecute:
     )
     async def test_mutation_between_phases_is_skipped_and_reported(self, tmp_path):
         path = tmp_path / "app.py"
-        path.write_text("value = 1\n")
+        path.write_text("value = 1\n", encoding="utf-8")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
         assert (await full_tool.execute({"mode": "full"}))["published"] is True
         from tree_sitter_analyzer.cache.generation_routing import resolve_index_path
@@ -1123,7 +1123,7 @@ class TestExecute:
 
         def ast_then_mutate(*args, **kwargs):
             phase = original_ast_phase(*args, **kwargs)
-            path.write_text("value = 200\n")
+            path.write_text("value = 200\n", encoding="utf-8")
             return phase
 
         with patch.object(
@@ -1174,10 +1174,10 @@ class TestExecute:
 
     async def test_default_exclude_is_not_reintroduced_by_sync(self, tmp_path):
         # Incident 2026-07-26: sync reintroduced a default-excluded corpus file.
-        (tmp_path / "app.py").write_text("app = 1\n")
+        (tmp_path / "app.py").write_text("app = 1\n", encoding="utf-8")
         golden = tmp_path / "tests" / "golden"
         golden.mkdir(parents=True)
-        (golden / "corpus_bad.py").write_text("bad = 1\n")
+        (golden / "corpus_bad.py").write_text("bad = 1\n", encoding="utf-8")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
 
         await full_tool.execute(
@@ -1192,10 +1192,10 @@ class TestExecute:
 
     async def test_custom_exclude_is_not_reintroduced_by_sync(self, tmp_path):
         # Incident 2026-07-26: sync reintroduced a custom-excluded source file.
-        (tmp_path / "app.py").write_text("app = 1\n")
+        (tmp_path / "app.py").write_text("app = 1\n", encoding="utf-8")
         src = tmp_path / "src"
         src.mkdir()
-        (src / "skip.py").write_text("skip = 1\n")
+        (src / "skip.py").write_text("skip = 1\n", encoding="utf-8")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
 
         await full_tool.execute(
@@ -1211,10 +1211,10 @@ class TestExecute:
 
     async def test_no_default_excludes_indexes_golden_file(self, tmp_path):
         # Incident 2026-07-26: both phases must share the custom-only scope.
-        (tmp_path / "app.py").write_text("app = 1\n")
+        (tmp_path / "app.py").write_text("app = 1\n", encoding="utf-8")
         golden = tmp_path / "tests" / "golden"
         golden.mkdir(parents=True)
-        (golden / "corpus_allowed.py").write_text("allowed = 1\n")
+        (golden / "corpus_allowed.py").write_text("allowed = 1\n", encoding="utf-8")
         full_tool = CodeGraphFullIndexTool(str(tmp_path))
 
         await full_tool.execute(
@@ -1421,7 +1421,7 @@ async def test_full_orchestration_stamps_manifest_exactly_once(tmp_path):
     # PR #1253 review 3755736551: intermediate engines must not re-certify.
     import tree_sitter_analyzer.index_snapshot_schema as schema
 
-    (tmp_path / "sample.py").write_text("value = 1\n")
+    (tmp_path / "sample.py").write_text("value = 1\n", encoding="utf-8")
     tool = CodeGraphFullIndexTool(str(tmp_path))
     with patch.object(
         schema,
@@ -1648,7 +1648,7 @@ async def test_full_index_accepts_configured_symlink_root(tmp_path):
     # PR #1253 review 3761093597: canonicalize once before no-follow traversal.
     real_root = tmp_path / "real"
     real_root.mkdir()
-    (real_root / "sample.py").write_text("value = 1\n")
+    (real_root / "sample.py").write_text("value = 1\n", encoding="utf-8")
     link_root = tmp_path / "configured-root"
     link_root.symlink_to(real_root, target_is_directory=True)
 
@@ -1727,7 +1727,7 @@ async def test_incremental_scope_change_prunes_newly_excluded_rows(tmp_path):
     # PR #1253: a newly excluded file cannot survive in primary or graph rows.
     keep = tmp_path / "keep.py"
     drop = tmp_path / "drop.py"
-    keep.write_text("def keep():\n    return 1\n")
+    keep.write_text("def keep():\n    return 1\n", encoding="utf-8")
     drop.write_text("def drop():\n    return keep()\n")
     tool = CodeGraphFullIndexTool(str(tmp_path))
     first = await tool.execute(

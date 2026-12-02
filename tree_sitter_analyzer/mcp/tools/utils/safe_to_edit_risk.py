@@ -70,7 +70,7 @@ def build_checklist(
         )
     if edit_type == "rename":
         raw.append(
-            "After rename: use CC Grep tool with old_name to find all references"
+            "After rename: use search action=text with old_name to find all references"
         )
     if edit_type == "refactor":
         raw.append("Keep public API signatures unchanged during refactor")
@@ -195,7 +195,7 @@ def _add_edit_type_factor(
         factors.append(
             {
                 "factor": "rename_risk",
-                "detail": "Rename requires updating all importers - use CC Grep tool first",
+                "detail": "Rename requires updating all importers - use search action=text first",
                 "severity": "caution",
             }
         )

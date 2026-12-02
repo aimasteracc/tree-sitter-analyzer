@@ -11,6 +11,7 @@ from ...text_search import (
     TextSearchRequest,
     search_text_bounded,
 )
+from ._validators import coerce_integer
 from .base_tool import BaseMCPTool
 from .search_defaults import DEFAULT_TEXT_SEARCH_LIMIT, MAX_TEXT_SEARCH_LIMIT
 
@@ -105,7 +106,12 @@ class TextSearchTool(BaseMCPTool):
                 for value in values
             ):
                 raise ValueError(f"{name} contains an invalid glob")
-        limit = arguments.get("limit", DEFAULT_TEXT_SEARCH_LIMIT)
+        # #2005：limit 已声明为 integer，模型仍可能传 "80"。
+        raw_limit = arguments.get("limit", DEFAULT_TEXT_SEARCH_LIMIT)
+        if not isinstance(raw_limit, int):
+            raw_limit = coerce_integer(raw_limit, "limit")
+            arguments["limit"] = raw_limit
+        limit = raw_limit
         if (
             isinstance(limit, bool)
             or not isinstance(limit, int)
@@ -144,9 +150,14 @@ class TextSearchTool(BaseMCPTool):
         try:
             self.validate_arguments(arguments)
         except ValueError as exc:
-            return self._error_response(
+            response = self._error_response(
                 error_query, "INVALID_ARGUMENT", message=str(exc)
             )
+            # 整数转换失败必须点名 limit，不能只留错误码。#2005
+            # 错误正文由 _error_response 的 message 统一给出，这里只补错误类型。
+            if str(exc).startswith("limit:"):
+                response["error_type"] = "validation"
+            return response
         if not self.project_root:
             return self._error_response(error_query, "PROJECT_ROOT_NOT_SET")
         raw_project_root = Path(self.project_root)

@@ -175,7 +175,19 @@ class CodeGraphSymbolSearchTool(BaseMCPTool):
         return True
 
     async def execute(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        self.validate_arguments(arguments)
+        try:
+            self.validate_arguments(arguments)
+        except ValueError as exc:
+            text = str(exc)
+            # #2005：limit 字符串非法时返回点名参数的校验错误，而不是 TypeError。
+            if "an integer is required" in text or text.startswith("limit must be"):
+                return {
+                    "success": False,
+                    "error": text,
+                    "error_type": "validation",
+                    "verdict": "ERROR",
+                }
+            raise
 
         cache = self._get_cache()
         if self.project_root is None:  # pragma: no cover - _get_cache 已拒绝

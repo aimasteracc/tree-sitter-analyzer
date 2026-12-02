@@ -815,7 +815,7 @@ def _index_java_owner(tmp_path, *, controller: bool) -> None:
     for rel, text in files.items():
         path = tmp_path / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
     cache = ASTCache(str(tmp_path))
     cache.index_project(max_files=50)
     cache.close()

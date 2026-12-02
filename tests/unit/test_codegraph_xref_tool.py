@@ -71,7 +71,7 @@ class TestExecute:
         assert result.get("mode") == "symbol"
 
     async def test_file_mode_field_in_response(self, tool_with_root, tmp_path):
-        (tmp_path / "app.py").write_text("def foo():\n    pass\n")
+        (tmp_path / "app.py").write_text("def foo():\n    pass\n", encoding="utf-8")
         result = await tool_with_root.execute(
             {"mode": "file", "file_path": "app.py", "output_format": "json"}
         )
@@ -95,7 +95,7 @@ class TestXRefFileModeAgentSummary:
 
     async def test_file_mode_response_has_agent_summary(self, tool_with_root, tmp_path):
         """agent_summary must be present in file mode response."""
-        (tmp_path / "mod.py").write_text("def foo():\n    pass\n")
+        (tmp_path / "mod.py").write_text("def foo():\n    pass\n", encoding="utf-8")
         result = await tool_with_root.execute(
             {"mode": "file", "file_path": "mod.py", "output_format": "json"}
         )
@@ -105,7 +105,7 @@ class TestXRefFileModeAgentSummary:
         self, tool_with_root, tmp_path
     ):
         """agent_summary.count_semantics must be present and explain the three counts."""
-        (tmp_path / "mod.py").write_text("def foo():\n    pass\n")
+        (tmp_path / "mod.py").write_text("def foo():\n    pass\n", encoding="utf-8")
         result = await tool_with_root.execute(
             {"mode": "file", "file_path": "mod.py", "output_format": "json"}
         )
@@ -120,7 +120,7 @@ class TestXRefFileModeAgentSummary:
         # does NOT run. The agent_summary we add must therefore carry the
         # canonical verdict + summary_line itself — not just count_semantics —
         # or consumers branching on agent_summary break on the direct path.
-        (tmp_path / "mod.py").write_text("def foo():\n    pass\n")
+        (tmp_path / "mod.py").write_text("def foo():\n    pass\n", encoding="utf-8")
         result = await tool_with_root.execute(
             {"mode": "file", "file_path": "mod.py", "output_format": "json"}
         )
@@ -135,7 +135,7 @@ class TestXRefFileModeAgentSummary:
         # TOP-LEVEL summary_line, which the MCP post-hook would normally mirror.
         # On the direct execute() path the post-hook never runs, so the tool must
         # set the top-level summary_line itself (not only inside agent_summary).
-        (tmp_path / "mod.py").write_text("def foo():\n    pass\n")
+        (tmp_path / "mod.py").write_text("def foo():\n    pass\n", encoding="utf-8")
         result = await tool_with_root.execute(
             {"mode": "file", "file_path": "mod.py", "output_format": "json"}
         )
@@ -146,7 +146,7 @@ class TestXRefFileModeAgentSummary:
         self, tool_with_root, tmp_path
     ):
         """count_semantics must explain caller_count (function-level call sites)."""
-        (tmp_path / "mod.py").write_text("def foo():\n    pass\n")
+        (tmp_path / "mod.py").write_text("def foo():\n    pass\n", encoding="utf-8")
         result = await tool_with_root.execute(
             {"mode": "file", "file_path": "mod.py", "output_format": "json"}
         )
@@ -157,7 +157,7 @@ class TestXRefFileModeAgentSummary:
         self, tool_with_root, tmp_path
     ):
         """count_semantics must explain import_dependent_count (files importing this module)."""
-        (tmp_path / "mod.py").write_text("def foo():\n    pass\n")
+        (tmp_path / "mod.py").write_text("def foo():\n    pass\n", encoding="utf-8")
         result = await tool_with_root.execute(
             {"mode": "file", "file_path": "mod.py", "output_format": "json"}
         )
@@ -168,7 +168,7 @@ class TestXRefFileModeAgentSummary:
         self, tool_with_root, tmp_path
     ):
         """count_semantics must explain file_dependent_count (files with call edges)."""
-        (tmp_path / "mod.py").write_text("def foo():\n    pass\n")
+        (tmp_path / "mod.py").write_text("def foo():\n    pass\n", encoding="utf-8")
         result = await tool_with_root.execute(
             {"mode": "file", "file_path": "mod.py", "output_format": "json"}
         )
@@ -207,7 +207,7 @@ def _index_java_owner(tmp_path) -> None:
     for rel, text in files.items():
         path = tmp_path / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
     cache = ASTCache(str(tmp_path))
     cache.index_project(max_files=50)
     cache.close()
