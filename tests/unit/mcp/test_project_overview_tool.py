@@ -746,3 +746,59 @@ def test_load_gitignore_unreadable_returns_none(tmp_path, monkeypatch) -> None:
 
     monkeypatch.setattr(builtins, "open", boom)
     assert _load_gitignore_patterns(tmp_path) is None
+
+
+# Issue #1998: src/main/java 下的包路径超过默认深度 5，浅层 html/yaml 会挤掉 Java。
+_PETCLINIC_JAVA_COUNT = 8
+
+
+def _write_petclinic_shape(tmp_path) -> None:
+    """写出深层 Java 源码，并保留少量 html / yaml / markdown。"""
+    package = "src/main/java/org/springframework/samples/petclinic/owner"
+    for index in range(_PETCLINIC_JAVA_COUNT):
+        _write(tmp_path, f"{package}/Pet{index}.java", f"class Pet{index} {{}}\n")
+    _write(tmp_path, "src/main/resources/templates/welcome.html", "<p>hi</p>\n")
+    _write(tmp_path, "src/main/resources/templates/error.html", "<p>err</p>\n")
+    _write(tmp_path, "src/main/resources/application.yml", "server:\n  port: 8080\n")
+    _write(tmp_path, "README.md", "# Pet\n")
+
+
+def test_petclinic_shaped_tree_counts_every_java_file(tmp_path) -> None:
+    # Issue #1998: 概览必须数全 src/main/java 下的 Java，同时保留资源文件。
+    _write_petclinic_shape(tmp_path)
+    tool = ProjectOverviewTool(project_root=str(tmp_path))
+    result = _run(tool.execute({"output_format": "json"}))
+    assert result["summary"]["by_language"] == {
+        "java": _PETCLINIC_JAVA_COUNT,
+        "html": 2,
+        "markdown": 1,
+        "yaml": 1,
+    }
+
+
+def test_petclinic_shaped_tree_scan_is_complete(tmp_path) -> None:
+    # Issue #1998: 默认深度能覆盖这棵树时，结果必须标成完整扫描。
+    _write_petclinic_shape(tmp_path)
+    tool = ProjectOverviewTool(project_root=str(tmp_path))
+    result = _run(tool.execute({"output_format": "json"}))
+    assert result["summary"]["scan_scope"] == "complete"
+
+
+def test_petclinic_shaped_tree_top_language_is_java(tmp_path) -> None:
+    # Issue #1998: Java 文件多于 html/markdown 时，top_language 必须是 java。
+    _write_petclinic_shape(tmp_path)
+    tool = ProjectOverviewTool(project_root=str(tmp_path))
+    result = _run(tool.execute({"output_format": "json"}))
+    assert result["agent_summary"]["top_language"] == "java"
+
+
+def test_shallow_depth_labels_the_partial_scan(tmp_path) -> None:
+    # Issue #1998: 显式浅层深度裁掉的结果必须标明是样本，不能假装是整个项目。
+    _write_petclinic_shape(tmp_path)
+    tool = ProjectOverviewTool(project_root=str(tmp_path))
+    result = _run(tool.execute({"output_format": "json", "max_depth": 5}))
+    assert result["summary"]["scan_scope"] == "depth_limited"
+    assert result["agent_summary"]["summary_line"] == (
+        "project_overview source_files=4 languages=3 "
+        "top_language=html scan_scope=depth_limited"
+    )

@@ -225,6 +225,107 @@ class TestFindUnusedImports:
         assert find_unused_imports(str(tmp_path)) == []
 
 
+def _java_unused(tmp_path, source: str):
+    """返回单个 Java 文件的未使用导入。"""
+    (tmp_path / "Owner.java").write_text(source, encoding="utf-8")
+    return [
+        (item.file, item.line, item.import_text, item.unused_names)
+        for item in find_unused_imports(str(tmp_path))
+    ]
+
+
+class TestJavaUnusedImports:
+    def test_annotation_use_counts_as_import_use(self, tmp_path) -> None:
+        # #1997：@Entity 使用了 jakarta.persistence.Entity。
+        source = "package p;\nimport jakarta.persistence.Entity;\n@Entity\nclass O {}\n"
+        assert _java_unused(tmp_path, source) == []
+
+    def test_annotation_with_arguments_counts_as_use(self, tmp_path) -> None:
+        # #1997：带参数的 @Valid 同样算使用。
+        source = (
+            'package p;\nimport jakarta.validation.Valid;\n@Valid("x")\nclass O {}\n'
+        )
+        assert _java_unused(tmp_path, source) == []
+
+    def test_qualified_annotation_does_not_cover_sibling_import(self, tmp_path) -> None:
+        # #1997：限定名注解不算另一个简单名的使用。
+        source = (
+            "package p;\nimport jakarta.persistence.Entity;\n"
+            '@jakarta.persistence.Table(name = "t")\nclass O {}\n'
+        )
+        assert _java_unused(tmp_path, source) == [
+            ("Owner.java", 2, "jakarta.persistence.Entity", ["Entity"])
+        ]
+
+    def test_unused_stdlib_import_reports_simple_name(self, tmp_path) -> None:
+        # #1997：未使用的 java.util.Map 绑定简单名 Map。
+        source = "package p;\nimport java.util.Map;\nclass O {}\n"
+        assert _java_unused(tmp_path, source) == [
+            ("Owner.java", 2, "java.util.Map", ["Map"])
+        ]
+
+    def test_used_stdlib_type_not_flagged(self, tmp_path) -> None:
+        # #1997：List<String> 使用了 java.util.List。
+        source = "package p;\nimport java.util.List;\nclass O { List<String> pets; }\n"
+        assert _java_unused(tmp_path, source) == []
+
+    def test_used_static_import_not_flagged(self, tmp_path) -> None:
+        # #1997：静态导入的成员被调用则不算未使用。
+        source = (
+            "package p;\nimport static org.junit.Assert.assertEquals;\n"
+            "class O { void t() { assertEquals(1, 1); } }\n"
+        )
+        assert _java_unused(tmp_path, source) == []
+
+    def test_unused_static_import_reports_member_name(self, tmp_path) -> None:
+        # #1997：未使用的静态导入报告成员简单名。
+        source = (
+            "package p;\nimport static org.junit.Assert.assertEquals;\nclass O {}\n"
+        )
+        assert _java_unused(tmp_path, source) == [
+            ("Owner.java", 2, "org.junit.Assert.assertEquals", ["assertEquals"])
+        ]
+
+    def test_stdlib_wildcard_import_not_reported(self, tmp_path) -> None:
+        # #1997：import java.util.* 维持既有策略，不另报。
+        source = "package p;\nimport java.util.*;\nclass O { String name; }\n"
+        assert _java_unused(tmp_path, source) == []
+
+    def test_third_party_wildcard_keeps_first_segment(self, tmp_path) -> None:
+        # #1997：非标准库星号导入仍按抽取器首段绑定。
+        source = "package p;\nimport com.example.*;\nclass O {}\n"
+        assert _java_unused(tmp_path, source) == [
+            ("Owner.java", 2, "com.example", ["com"])
+        ]
+
+    def test_static_wildcard_not_reported(self, tmp_path) -> None:
+        # #1997：静态星号导入维持原样，不按类名另报。
+        source = "package p;\nimport static org.junit.Assert.*;\nclass O {}\n"
+        assert _java_unused(tmp_path, source) == []
+
+    def test_comment_inside_import_not_part_of_simple_name(self, tmp_path) -> None:
+        # 本 PR 的 Codex 评审：import 内的块注释不能混进简单名。
+        source = (
+            "package p;\nimport java.util.List /* collection */;\n"
+            "class O { List<String> pets; }\n"
+        )
+        assert _java_unused(tmp_path, source) == []
+
+    def test_whitespace_around_dots_not_part_of_simple_name(self, tmp_path) -> None:
+        # 本 PR 的 Codex 评审：点号两侧的空白不能混进简单名。
+        source = (
+            "package p;\nimport java.util . Map;\nclass O { Map<String, String> m; }\n"
+        )
+        assert _java_unused(tmp_path, source) == []
+
+    def test_whitespace_before_star_keeps_first_segment(self, tmp_path) -> None:
+        # 本 PR 的 Codex 评审：星号前的空白不改变第三方星号导入的首段策略。
+        source = "package p;\nimport com.example. *;\nclass O {}\n"
+        assert _java_unused(tmp_path, source) == [
+            ("Owner.java", 2, "com.example", ["com"])
+        ]
+
+
 # ---------------------------------------------------------------------------
 # find_unreferenced_variables
 # ---------------------------------------------------------------------------
