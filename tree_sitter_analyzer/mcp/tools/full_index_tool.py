@@ -400,8 +400,11 @@ class CodeGraphFullIndexTool(BaseMCPTool):
 
     async def execute(self, arguments: dict[str, Any]) -> dict[str, Any]:
         from ...cache.generation_indexing import run_full_index
+        from ...cache.helpers import report_index_progress
 
-        return await run_full_index(self, arguments)
+        # #1993：长时间索引把进度写到 stderr。缓存仍在项目内的 .ast-cache/。
+        with report_index_progress():
+            return await run_full_index(self, arguments)
 
     async def _execute_in_place(
         self,

@@ -59,6 +59,13 @@ def test_short_help_names_index_step_and_full_reference() -> None:
     assert "usage:" in text
 
 
+def test_short_help_lists_full_index_max_files() -> None:
+    # Issue #1993: 短帮助必须列出 --full-index-max-files，不能只出现在 --help-all。
+    text = format_agent_help()
+    assert text.count("--full-index-max-files") == 1
+    assert "--full-index-max-files" in _flags()
+
+
 @pytest.mark.parametrize("flag", ["-h", "--help"])
 def test_help_flag_prints_short_help(flag: str, capsys) -> None:
     code, out, _err = _run_parser([flag], capsys)
