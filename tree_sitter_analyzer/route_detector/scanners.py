@@ -18,12 +18,17 @@ from typing import TYPE_CHECKING, Any
 # Django lives in ``django_urls`` (#1650); re-exported for existing importers.
 from .django_urls import scan_django_urls as scan_django_urls
 from .helpers import (
-    extract_annotation_value,
+    annotation_simple_name,
+    class_request_prefix,
+    enclosing_of_type,
     extract_template_string,
     find_keyword,
     function_name_after_decorator,
+    java_declaration_name,
+    join_spring_paths,
     method_after_annotation,
     parse_methods_list,
+    spring_string_values,
     unquote,
     unquote_java_string,
     walk,
@@ -540,47 +545,46 @@ _SPRING_ANNOTATION_MAP = {
 def scan_spring_annotations(
     root: Any, file_path: str, route_info_cls: type
 ) -> list[Any]:
+    """扫描 Spring 映射。类级 ``@RequestMapping`` 只作前缀，不单独成路由。"""
     routes: list[Any] = []
     for node in walk(root):
-        if node.type != "marker_annotation" and node.type != "annotation":
+        if node.type not in ("marker_annotation", "annotation"):
             continue
-        name_node = node.child_by_field_name("name")
-        if name_node is None:
+        simple_name = annotation_simple_name(node)
+        if simple_name is None:
             continue
-        ann_name = name_node.text.decode()
-        simple_name = ann_name.rsplit(".", 1)[-1]
+        method_node = enclosing_of_type(node, "method_declaration")
+        # Issue #2001: 类上的 @RequestMapping 是前缀，不是一条 GET。
+        if simple_name == "RequestMapping" and method_node is None:
+            continue
         http_method = _SPRING_ANNOTATION_MAP.get(simple_name)
-        if not http_method:
-            # r37dv (dogfood): flatten nesting 6 → 4 via early-continue.
+        if http_method is None:
             if simple_name != "RequestMapping":
                 continue
-            http_method, url_pattern = parse_request_mapping(node)
-            if url_pattern is None:
+            http_method, _url = parse_request_mapping(node)
+        paths = spring_string_values(node)
+        if not paths:
+            if simple_name == "RequestMapping":
                 continue
+            paths = [""]
+        class_node = enclosing_of_type(node, "class_declaration")
+        prefix = class_request_prefix(class_node) if class_node is not None else ""
+        if method_node is not None:
+            handler = java_declaration_name(method_node)
+        else:
+            handler = method_after_annotation(node)
+        for path in paths:
             routes.append(
                 route_info_cls(
                     http_method=http_method,
-                    url_pattern=url_pattern,
-                    handler_name=method_after_annotation(node),
+                    url_pattern=join_spring_paths(prefix, path),
+                    handler_name=handler,
                     file_path=file_path,
                     line_number=node.start_point[0] + 1,
                     framework="spring",
                     language="java",
                 )
             )
-            continue
-        url_pattern = extract_annotation_value(node) or ""
-        routes.append(
-            route_info_cls(
-                http_method=http_method,
-                url_pattern=url_pattern,
-                handler_name=method_after_annotation(node),
-                file_path=file_path,
-                line_number=node.start_point[0] + 1,
-                framework="spring",
-                language="java",
-            )
-        )
     return routes
 
 

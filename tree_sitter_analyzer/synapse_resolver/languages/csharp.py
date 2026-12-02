@@ -43,6 +43,8 @@ the package ``__init__`` wraps it into a ``ResolvedCallee``.
 
 from __future__ import annotations
 
+import json
+import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -101,22 +103,71 @@ class CSharpResolverContext:
     class_methods_thunk: Callable[[], dict[str, Any]] | None = None
     # Memoised result of ``class_methods_thunk`` (None until first use).
     _class_methods: dict[str, Any] | None = field(default=None, repr=False)
+    # 构造函数索引要用符号行。没有连接时 ``new`` 保持 unknown。
+    conn: Any = None
+    line_idx: dict[tuple[str, str, int], int] | None = None
+    _ctor_index: dict[str, dict[str, list[tuple[int, int]]]] | None = field(
+        default=None, repr=False
+    )
 
-    def member_owner_class_count(self, file_path: str, method_name: str) -> int:
-        """Return how many classes in ``file_path`` define ``method_name``.
-
-        Drives the conservative member-call gate: a ``this``/``base`` call may
-        bind a same-file ``method`` only when this count is exactly 1. A count of
-        0 (owner-class map silent on the name) means "no ambiguity evidence" and
-        the plain same-file lookup stands. The thunk is materialised lazily and
-        memoised, so non-member workloads never pay for it.
-        """
+    def class_methods(self) -> dict[str, Any]:
+        """文件 → 类名 → 方法名 → 符号 id。第一次使用时才展开。"""
         if self.class_methods_thunk is None:
-            return 0
+            return {}
         if self._class_methods is None:
             self._class_methods = self.class_methods_thunk() or {}
-        per_class = self._class_methods.get(file_path, {})
+        return self._class_methods
+
+    def member_owner_class_count(self, file_path: str, method_name: str) -> int:
+        """这个文件里有几个类定义了同名方法。
+
+        ``this`` / ``base`` 只有在恰好一个类拥有该方法时才绑定。0 表示没有歧义证据。
+        """
+        per_class = self.class_methods().get(file_path, {})
         return sum(1 for methods in per_class.values() if method_name in methods)
+
+    def constructors(self) -> dict[str, dict[str, list[tuple[int, int]]]]:
+        """文件 → 类型名 → 该类型每个构造函数的 (符号 id, 参数个数)。"""
+        if self._ctor_index is not None:
+            return self._ctor_index
+        built: dict[str, dict[str, list[tuple[int, int]]]] = {}
+        conn = self.conn
+        line_idx = self.line_idx or {}
+        if conn is not None:
+            try:
+                rows = conn.execute(
+                    "SELECT file_path, symbols_json FROM ast_index"
+                ).fetchall()
+            except (TypeError, AttributeError, sqlite3.Error):
+                rows = []
+            for row in rows:
+                file_path = str(row["file_path"])
+                owner_lang = self.file_languages.get(file_path, "")
+                if owner_lang and not languages_compatible(_CSHARP_LANG, owner_lang):
+                    continue
+                try:
+                    payload = json.loads(row["symbols_json"] or "{}")
+                except (TypeError, ValueError):
+                    continue
+                for symbol in payload.get("symbols") or []:
+                    type_name = symbol.get("class")
+                    method_name = symbol.get("name")
+                    if (
+                        symbol.get("kind") != "method"
+                        or not isinstance(type_name, str)
+                        or method_name != type_name
+                    ):
+                        continue
+                    symbol_id = line_idx.get(
+                        (file_path, type_name, int(symbol.get("line") or 0))
+                    )
+                    if symbol_id is None:
+                        continue
+                    built.setdefault(file_path, {}).setdefault(type_name, []).append(
+                        (int(symbol_id), _param_count(str(symbol.get("params") or "")))
+                    )
+        self._ctor_index = built
+        return built
 
 
 def build_csharp_context(
@@ -126,6 +177,8 @@ def build_csharp_context(
     file_symbols: dict[str, Any],
     global_name_table: dict[str, Any],
     file_class_methods: Callable[[], dict[str, Any]],  # lazy thunk
+    conn: Any = None,
+    line_idx: dict[tuple[str, str, int], int] | None = None,
     **_ignored: Any,
 ) -> CSharpResolverContext | None:
     """Build the C# context, or ``None`` when no C# file is indexed.
@@ -144,6 +197,8 @@ def build_csharp_context(
         global_name_table=global_name_table,
         file_languages=file_languages,
         class_methods_thunk=file_class_methods,
+        conn=conn,
+        line_idx=line_idx,
     )
 
 
@@ -209,6 +264,68 @@ def _project_owns(ctx: CSharpResolverContext, simple: str) -> bool:
         if not owner_lang or languages_compatible(_CSHARP_LANG, owner_lang):
             return True
     return False
+
+
+def _param_count(params: str) -> int:
+    """参数列表里的参数个数。尖括号和括号里的逗号不算。"""
+    text = params.strip()
+    if text.startswith("(") and text.endswith(")"):
+        text = text[1:-1].strip()
+    if not text:
+        return 0
+    depth = 0
+    count = 1
+    for char in text:
+        if char in "<([{":
+            depth += 1
+        elif char in ">)]}":
+            depth = max(0, depth - 1)
+        elif char == "," and depth == 0:
+            count += 1
+    return count
+
+
+def resolve_csharp_construction(row: Any, ctx: CSharpResolverContext) -> Any:
+    """#2030：``new Type`` 只在实参个数唯一对应一个构造函数时绑定。
+
+    限定名（``new System.Text.StringBuilder``）无法证明属于项目类型，保持 unknown。
+    同文件优先。否则项目里恰好一个同元数构造函数才跨文件绑定。
+    """
+    from .. import ResolvedCallee
+
+    text = str(row["callee_full"] or "").strip()
+    unknown = ResolvedCallee(None, "unknown", "")
+    if not text.startswith("new "):
+        return None
+    type_name = text[4:].strip().rsplit(".", 1)[-1]
+    if not type_name:
+        return unknown
+    try:
+        metadata = json.loads(row["metadata"] or "{}")
+    except (TypeError, ValueError):
+        metadata = {}
+    if not isinstance(metadata, dict):
+        metadata = {}
+    constructed = metadata.get("constructed_type")
+    if isinstance(constructed, str) and "." in constructed:
+        return unknown
+    argument_count = metadata.get("argument_count")
+    if not isinstance(argument_count, int) or isinstance(argument_count, bool):
+        return unknown
+    matches: list[tuple[str, int]] = []
+    for file_path, types in ctx.constructors().items():
+        for symbol_id, params in types.get(type_name, ()):
+            if params == argument_count:
+                matches.append((file_path, symbol_id))
+    caller_file = str(row["caller_file"])
+    local = [item for item in matches if item[0] == caller_file]
+    if len(local) == 1:
+        return ResolvedCallee(local[0][1], "local", local[0][0])
+    if len(local) > 1:
+        return unknown
+    if len(matches) == 1:
+        return ResolvedCallee(matches[0][1], "project", matches[0][0])
+    return unknown
 
 
 def resolve_csharp_callee(
