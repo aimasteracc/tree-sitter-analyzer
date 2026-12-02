@@ -57,6 +57,19 @@ _ERROR_RECOVERY_HINTS: list[tuple[str, str, str, str]] = [
         "",
     ),
     (
+        # Trial #1988：Java 等非 Python 项目上的 plan_rename 是校验失败。
+        "plan_rename supports python",
+        "validation",
+        "plan_rename is Python-only. It previews a unique module-level function or class. It does not rename Java or other languages.",
+        "",
+    ),
+    (
+        "non-python references are unsupported",
+        "validation",
+        "plan_rename is Python-only. A non-Python file contains this name, so the preview stops instead of skipping that file.",
+        "",
+    ),
+    (
         "unsupported language",
         "language_unsupported",
         "The file extension is not recognized. Check supported languages with --show-supported-languages.",

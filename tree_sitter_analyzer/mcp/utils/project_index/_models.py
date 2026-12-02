@@ -256,3 +256,4 @@ class ProjectIndex:
     module_descriptions: dict[str, str]
     critical_nodes: list[dict[str, Any]] = field(default_factory=list)
     module_dependency_order: list[str] = field(default_factory=list)
+    frameworks: list[str] = field(default_factory=list)

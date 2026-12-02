@@ -31,6 +31,21 @@ def _write_py(tmp_path: Path, name: str, code: str) -> str:
     return str(src)
 
 
+def _write_java(tmp_path: Path, name: str, code: str) -> str:
+    """写入 Java 源文件并返回路径。"""
+    src = tmp_path / name
+    src.write_text(textwrap.dedent(code), encoding="utf-8")
+    return str(src)
+
+
+def _assert_java_clean(tmp_path: Path, name: str, code: str, functions: int) -> None:
+    """断言该 Java 文件被分析，且不可达块数量为 0。"""
+    result = analyze_file_unreachable(_write_java(tmp_path, name, code))
+    assert result.errors == 0
+    assert result.functions_analyzed == functions
+    assert result.unreachable_blocks == []
+
+
 # ---------------------------------------------------------------------------
 # Unit tests for pure helpers (no I/O, no tree-sitter)
 # ---------------------------------------------------------------------------
@@ -291,6 +306,52 @@ class TestAnalyzeFileUnreachable:
         result = analyze_file_unreachable(path)
         assert result.unreachable_blocks
         assert result.unreachable_blocks[0].severity == "warning"
+
+
+class TestJavaClosingBraceIsNotUnreachable:
+    """#1996: 闭合花括号不是 return/throw 之后的死代码。"""
+
+    def test_issue_sample_has_no_unreachable_blocks(self, tmp_path):
+        # #1996
+        sample = (
+            "package p;\n\npublic class Id {\n    private Integer id;\n\n"
+            "    public Integer getId() { return id; }\n\n"
+            "    public void check(int x) {\n        if (x < 0) {\n"
+            '            throw new IllegalArgumentException("x");\n        }\n    }\n}\n'
+        )
+        _assert_java_clean(tmp_path, "Id.java", sample, 2)
+
+    def test_statement_after_return_is_still_reported(self, tmp_path):
+        # #1996: 真实语句仍要报告，闭合花括号不算
+        source = (
+            "public class T {\n    public int f() {\n        return 1;\n"
+            "        int dead = 2;\n        return dead;\n    }\n}\n"
+        )
+        result = analyze_file_unreachable(_write_java(tmp_path, "Dead.java", source))
+        assert result.errors == 0
+        found = [
+            (block.start_line, block.end_line, block.function_name)
+            for block in result.unreachable_blocks
+        ]
+        assert found == [(4, 4, "f"), (5, 5, "f")]
+
+    def test_else_on_closing_brace_line_is_not_reported(self, tmp_path):
+        # #1996
+        code = "class T { int f(boolean x) { if (x) { return 1; } else { return 2; } } }\n"
+        _assert_java_clean(tmp_path, "Else.java", code, 1)
+
+    def test_catch_on_closing_brace_line_is_not_reported(self, tmp_path):
+        # #1996
+        code = "class T { int f() { try { return 1; } catch (Exception e) { return 2; } } }\n"
+        _assert_java_clean(tmp_path, "Catch.java", code, 1)
+
+    def test_finally_on_closing_brace_line_is_not_reported(self, tmp_path):
+        # #1996
+        code = (
+            'class T { void f() { try { throw new IllegalArgumentException("x"); }'
+            " finally { int y = 1; } } }\n"
+        )
+        _assert_java_clean(tmp_path, "Finally.java", code, 1)
 
 
 class TestAnalyzeProjectUnreachable:

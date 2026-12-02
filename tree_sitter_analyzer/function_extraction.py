@@ -1072,6 +1072,46 @@ def _simple_type_name(node: Any, source: str) -> str | None:
     return found
 
 
+def _argument_count(node: Any) -> int:
+    """实参个数。括号和逗号不算。"""
+    args = node.child_by_field_name("arguments")
+    if args is None:
+        return 0
+    return sum(
+        1
+        for child in args.children
+        if child.type not in {",", "(", ")", "comment"}
+    )
+
+
+def _constructed_type_text(node: Any, source: str) -> str | None:
+    """构造表达式的类型路径，保留命名空间，丢掉类型参数。"""
+    return _type_path(_creation_type_node(node), source)
+
+
+def _type_path(node: Any, source: str) -> str | None:
+    if node is None:
+        return None
+    if node.type in ("identifier", "type_identifier", "name"):
+        text = _node_text(node, source).strip()
+        return text or None
+    named = node.child_by_field_name("name")
+    if named is not None and named.type != "type_argument_list":
+        found = _type_path(named, source)
+        if found and node.type in ("generic_name", "nullable_type"):
+            return found
+    parts: list[str] = []
+    for child in getattr(node, "children", []) or []:
+        if child.type in ("type_argument_list", "type_arguments", ".", "::"):
+            continue
+        found = _type_path(child, source)
+        if found:
+            parts.append(found)
+    if not parts:
+        return None
+    return ".".join(parts)
+
+
 def _call_info_creation(node: Any, source: str) -> dict[str, Any] | None:
     """``new Foo()`` 记成对简单类名的调用，接收者为空。"""
     name = _simple_type_name(_creation_type_node(node), source)
@@ -1091,7 +1131,14 @@ def _call_info_creation(node: Any, source: str) -> dict[str, Any] | None:
 def extract_call(node: Any, source: str, language: str) -> dict[str, Any] | None:
     """Extract call target info from a call node."""
     if getattr(node, "type", None) == "object_creation_expression":
-        return _call_info_creation(node, source)
+        info = _call_info_creation(node, source)
+        if info is not None and language == "csharp":
+            # #2030：限定名和实参个数用来选择构造函数，不改调用名。
+            info["argument_count"] = _argument_count(node)
+            constructed = _constructed_type_text(node, source)
+            if constructed:
+                info["constructed_type"] = constructed
+        return info
     handler = _CALL_DISPATCH.get(language)
     if handler is None:
         return None

@@ -468,3 +468,31 @@ class TestStructureConversionOfDefaults:
 
         assert _parse_string_parameter("") is None
         assert _parse_string_parameter("   ") is None
+
+
+def test_path_variable_parameter_keeps_name_and_type():
+    """#2000：注解括号里的等号不能把 @PathVariable 参数名切进 default。"""
+    from tree_sitter_analyzer.mcp.tools.analyze_code_structure_helpers import (
+        _parse_string_parameter,
+    )
+
+    assert _parse_string_parameter(
+        '@PathVariable(name = "ownerId", required = false) Integer ownerId'
+    ) == {
+        "name": "ownerId",
+        "type": "Integer",
+        "annotations": ['@PathVariable(name = "ownerId", required = false)'],
+    }
+
+
+def test_request_param_parameter_keeps_name_and_type():
+    """#2000：注解括号里的等号不能把 @RequestParam 参数名切进 default。"""
+    from tree_sitter_analyzer.mcp.tools.analyze_code_structure_helpers import (
+        _parse_string_parameter,
+    )
+
+    assert _parse_string_parameter('@RequestParam(defaultValue = "1") int page') == {
+        "name": "page",
+        "type": "int",
+        "annotations": ['@RequestParam(defaultValue = "1")'],
+    }

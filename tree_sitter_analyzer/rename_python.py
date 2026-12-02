@@ -37,16 +37,27 @@ def plan_python(root: str, old: str, new: str) -> tuple[list[Any], dict[str, byt
     definitions: list[
         tuple[Path, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]
     ] = []
+    py_files: list[Path] = []
+    other_files: list[Path] = []
     for filename in _walk_source_files(root):
         path = Path(filename).resolve()
         if not path.is_relative_to(base):
             raise ValueError("Source path is outside project root")
-        if path.suffix != ".py":
-            if re.search(
-                rb"\b" + re.escape(old.encode("utf-8")) + rb"\b", path.read_bytes()
-            ):
-                raise ValueError("Potential non-Python references are unsupported")
-            continue
+        if path.suffix == ".py":
+            py_files.append(path)
+        else:
+            other_files.append(path)
+    if not py_files and other_files:
+        # Trial #1988：只有非 Python 源文件时这是语言限制，不是内部失败。
+        raise ValueError(
+            "plan_rename supports Python only; this project has no Python source files"
+        )
+    for path in other_files:
+        if re.search(
+            rb"\b" + re.escape(old.encode("utf-8")) + rb"\b", path.read_bytes()
+        ):
+            raise ValueError("Potential non-Python references are unsupported")
+    for path in py_files:
         raw, text, encoding = read_source(path)
         tree = ast.parse(text, filename=str(path))
         sources[path] = (raw, text, encoding, tree)

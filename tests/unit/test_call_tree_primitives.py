@@ -277,3 +277,157 @@ class TestNavFacadeTreeActions:
         enum = defn["inputSchema"]["properties"]["action"]["enum"]
         assert "callee_tree" in enum
         assert "caller_tree" in enum
+
+
+# ---------------------------------------------------------------------------
+# #2004：项目内绝对路径与仓库相对路径必须命中同一被调用方
+# ---------------------------------------------------------------------------
+
+_JAVA_A = """\
+package p;
+public class A {
+    public String a() { return b() + "!"; }
+    public String b() { return "b"; }
+}
+"""
+_JAVA_REL = "src/main/java/p/A.java"
+
+
+@pytest.fixture
+async def indexed_java_a(tmp_path: Path) -> Path:
+    """最小 Java 工程：``a()`` 调用 ``b()``，并建成带调用边的索引。"""
+    from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
+
+    source = tmp_path / _JAVA_REL
+    source.parent.mkdir(parents=True)
+    source.write_text(_JAVA_A, encoding="utf-8")
+    indexed = await CodeGraphFullIndexTool(str(tmp_path)).execute(
+        {"mode": "full", "max_files": 20}
+    )
+    assert indexed["published"] is True
+    return tmp_path
+
+
+def _outside_java(project: Path) -> Path:
+    """项目目录之外的同名源文件。"""
+    outside = project.parent / f"outside-{project.name}" / "A.java"
+    outside.parent.mkdir(parents=True)
+    outside.write_text(_JAVA_A, encoding="utf-8")
+    return outside
+
+
+@pytest.mark.asyncio
+async def test_callees_relative_path_returns_callee_b(indexed_java_a: Path) -> None:
+    # #2004：仓库相对路径应列出唯一被调用方 b。
+    from tree_sitter_analyzer.mcp.tools.callees_tool import CodeGraphCalleesTool
+
+    result = await CodeGraphCalleesTool(str(indexed_java_a)).execute(
+        {
+            "function_name": "a",
+            "file_path": _JAVA_REL,
+            "include_bodies": False,
+            "output_format": "json",
+        }
+    )
+    assert result["callee_count"] == 1
+    assert [entry["name"] for entry in result["callees"]] == ["b"]
+    assert result["callees"][0]["file"] == _JAVA_REL
+
+
+@pytest.mark.asyncio
+async def test_callees_absolute_path_returns_callee_b(indexed_java_a: Path) -> None:
+    # #2004：同一文件的绝对路径不得答成「不在索引中」。
+    from tree_sitter_analyzer.mcp.tools.callees_tool import CodeGraphCalleesTool
+
+    absolute = str(indexed_java_a / _JAVA_REL)
+    result = await CodeGraphCalleesTool(str(indexed_java_a)).execute(
+        {
+            "function_name": "a",
+            "file_path": absolute,
+            "include_bodies": False,
+            "output_format": "json",
+        }
+    )
+    assert result["verdict"] == "INFO"
+    assert result["callee_count"] == 1
+    assert [entry["name"] for entry in result["callees"]] == ["b"]
+    assert result["callees"][0]["file"] == _JAVA_REL
+    assert "not in the index" not in result.get("next_step", "")
+
+
+@pytest.mark.asyncio
+async def test_callee_tree_relative_path_node_count(indexed_java_a: Path) -> None:
+    # #2004：相对路径的 callee_tree 只有一个节点 b。
+    from tree_sitter_analyzer.mcp.tools._call_tree_tool import CodeGraphCalleeTreeTool
+
+    result = await CodeGraphCalleeTreeTool(str(indexed_java_a)).execute(
+        {
+            "symbol": "a",
+            "file_path": _JAVA_REL,
+            "max_depth": 2,
+            "output_format": "json",
+        }
+    )
+    assert result["node_count"] == 1
+    assert [child["name"] for child in result["tree"]["root"]["children"]] == ["b"]
+
+
+@pytest.mark.asyncio
+async def test_callee_tree_absolute_path_node_count_matches(
+    indexed_java_a: Path,
+) -> None:
+    # #2004：绝对路径的 node_count 与相对路径相同。
+    from tree_sitter_analyzer.mcp.tools._call_tree_tool import CodeGraphCalleeTreeTool
+
+    absolute = str(indexed_java_a / _JAVA_REL)
+    result = await CodeGraphCalleeTreeTool(str(indexed_java_a)).execute(
+        {
+            "symbol": "a",
+            "file_path": absolute,
+            "max_depth": 2,
+            "output_format": "json",
+        }
+    )
+    assert result["verdict"] == "INFO"
+    assert result["node_count"] == 1
+    assert [child["name"] for child in result["tree"]["root"]["children"]] == ["b"]
+
+
+@pytest.mark.asyncio
+async def test_callees_outside_project_path_is_a_clear_error(
+    indexed_java_a: Path,
+) -> None:
+    # #2004：项目外路径保持明确错误，不能说成符号不在索引中。
+    from tree_sitter_analyzer.mcp.tools.callees_tool import CodeGraphCalleesTool
+
+    outside = str(_outside_java(indexed_java_a))
+    with pytest.raises(ValueError, match="project") as caught:
+        await CodeGraphCalleesTool(str(indexed_java_a)).execute(
+            {
+                "function_name": "a",
+                "file_path": outside,
+                "include_bodies": False,
+                "output_format": "json",
+            }
+        )
+    assert "not in the index" not in str(caught.value)
+
+
+@pytest.mark.asyncio
+async def test_callee_tree_outside_project_path_is_a_clear_error(
+    indexed_java_a: Path,
+) -> None:
+    # #2004：callee_tree 对项目外路径同样拒绝，而不是返回空树。
+    from tree_sitter_analyzer.mcp.tools._call_tree_tool import CodeGraphCalleeTreeTool
+
+    outside = str(_outside_java(indexed_java_a))
+    with pytest.raises(ValueError, match="project") as caught:
+        await CodeGraphCalleeTreeTool(str(indexed_java_a)).execute(
+            {
+                "symbol": "a",
+                "file_path": outside,
+                "max_depth": 2,
+                "output_format": "json",
+            }
+        )
+    assert "not in the index" not in str(caught.value)

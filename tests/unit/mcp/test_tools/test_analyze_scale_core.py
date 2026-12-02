@@ -206,6 +206,31 @@ class TestAnalyzeScaleToolExtractStructuralOverview:
         assert overview["imports"][0]["statement"] == "import os"
 
 
+# 回归测试：#2006，真实 Java 注解的字典形状。
+class TestAnalyzeScaleToolJavaAnnotations:
+    @pytest.mark.asyncio
+    async def test_issue_2006_java_dict_annotations_are_reported(self, tmp_path):
+        """验证 Java 注解字典可被规模概览读取。"""
+        java_file = tmp_path / "Example.java"
+        java_file.write_text(
+            "public class Example {\n"
+            "    @Override\n"
+            '    public String toString() { return "Example"; }\n'
+            "}\n",
+            encoding="utf-8",
+        )
+        tool = AnalyzeScaleTool(project_root=str(tmp_path))
+
+        result = await tool.execute(
+            {"file_path": str(java_file), "language": "java", "include_guidance": False}
+        )
+
+        assert result["success"] is True
+        assert result["structural_overview"]["methods"][0]["annotations"] == [
+            "Override"
+        ]
+
+
 class TestAnalyzeScaleToolGenerateLLMGuidance:
     """Tests for _generate_llm_guidance method."""
 
