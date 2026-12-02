@@ -64,6 +64,15 @@ def detect_default_test_command(project_root: str | Path | None) -> DefaultTestC
     )
 
 
+def agent_test_command(project_root: str | Path | None) -> str:
+    """返回已探测到的测试命令。
+
+    有 mvnw / gradlew 时用包装脚本；只有 pom.xml 或 build.gradle 时保留
+    ``mvn test`` / ``gradle test``，不指向不存在的包装脚本。Python 仍返回 pytest。
+    """
+    return detect_default_test_command(project_root).command
+
+
 def certified_default_test_command(
     file_path: str,
 ) -> DefaultTestCommand | None:
