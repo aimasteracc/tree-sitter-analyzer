@@ -186,7 +186,7 @@ class CodeGraphCalleesTool(CodeGraphRelationToolMixin, BaseMCPTool):
         self, arguments: dict[str, Any], bound_cache: Any, source_reader: Any
     ) -> dict[str, Any]:
         func_name = arguments["function_name"]
-        file_path = arguments.get("file_path")
+        file_path = self._file_path_for_index(arguments.get("file_path"))
         output_format = arguments.get("output_format", "json")
         include_activation = bool(arguments.get("include_activation", False))
         include_bodies = bool(arguments.get("include_bodies", True))
