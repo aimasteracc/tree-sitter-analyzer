@@ -178,7 +178,7 @@ def test_extractor_version_is_bumped_for_unique_name_binding() -> None:
     assert (
         ast_cache._AST_CACHE_EXTRACTOR_VERSION,
         indexer._AST_CACHE_EXTRACTOR_VERSION,
-) == (60, 60)  # v60：Java 类型引用（#2002）叠在 Go/C# 的 v59 上
+    ) == (60, 60)  # v60：Java 类型引用（#2002）叠在 Go/C# 的 v59 上
 
 
 @pytest.mark.parametrize(
