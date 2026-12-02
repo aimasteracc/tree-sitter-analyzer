@@ -70,8 +70,14 @@ async def test_removes_cache_holding_sealed_generation(tmp_path: Path, capsys) -
     from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
 
     (tmp_path / "a.py").write_text("def saved(): return 1\n", encoding="utf-8")
-    built = await CodeGraphFullIndexTool(str(tmp_path)).execute({"mode": "full"})
-    assert built["published"] is True
+    built: dict[str, object] = {}
+    for _attempt in (1, 2):
+        # 覆盖率轴上发布租约会等满 30 秒后返回 INDEX_WRITER_BUSY（run 46817011267）。
+        # 这是可重试的忙，不是这份单文件索引没有发布。
+        built = await CodeGraphFullIndexTool(str(tmp_path)).execute({"mode": "full"})
+        if built["published"] is True or built.get("error_code") != "INDEX_WRITER_BUSY":
+            break
+    assert built["published"] is True, (built.get("error_code"), built.get("error"))
     capsys.readouterr()
 
     exit_code = run_clean_state(_args(tmp_path), _capture_errors().append)

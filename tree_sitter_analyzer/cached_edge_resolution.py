@@ -225,9 +225,7 @@ class CachedEdgeResolver:
             # #2003：Java 的裸调用是 this.m()。Python MRO 没有 Java 方法，
             # 子类里调用父类方法时确定边会丢，影响分析只剩同名匹配。
             if own is None:
-                own = self._java_inherited_method(
-                    caller_file, caller_class, base_name
-                )
+                own = self._java_inherited_method(caller_file, caller_class, base_name)
             if own is not None:
                 possible = [ref for ref in certain + possible if ref != own]
                 certain = [own]
@@ -524,6 +522,17 @@ class CachedEdgeResolver:
             # #1670：`g()` 经 `from m import f as g` 解析，按目标的真实名字 `f` 绑定。
             # #1705：`owner.g()` 经模块 `owner` 的改名再导出解析，同样按 `f` 绑定。
             base_name = str(alias_name)
+        if resolution in _PROJECT_RESOLUTIONS and full_name.startswith("new "):
+            # #2030：new Type 已经解析到构造函数。callee_full 以 new 开头，
+            # 按字面名字找不到方法，要用类型名收窄到该类的构造函数。
+            type_name = str(edge.get("callee_name") or "").strip()
+            if type_name:
+                resolved_file = str(edge.get("callee_resolved_file") or "")
+                constructed = self._persisted_targets(
+                    type_name, type_name, resolved_file, caller_file
+                )
+                if constructed is not None:
+                    return constructed
         if resolution in _PROJECT_RESOLUTIONS:
             resolved_file = str(edge.get("callee_resolved_file") or "")
             persisted = self._persisted_targets(
