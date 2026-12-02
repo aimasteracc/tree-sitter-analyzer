@@ -130,14 +130,15 @@ def test_the_harvest_is_not_vacuous() -> None:
     # PR-4: the useful-unknowns hints add 1, 186 -> 187.
     # #1969: incomplete name-only impact adds 1 next_step, 187 -> 188.
     # #2044 的名片下一步改用 structure action=outline：188 -> 187。
+    # #2044 去掉了 get_code_outline/read_partial 的提示：187 -> 187。
     assert len(harvest) == 187, (
         f"expected 187 next_step string constants, harvested {len(harvest)}; "
         "update this constant if the phrasing changed, otherwise the AST walk is "
         "no longer matching how next_step is assigned"
     )
     tokens = _vocabulary_tokens(harvest)
-    assert len(tokens) == 15, (
-        f"expected 15 route-name tokens across {len(harvest)} strings, found "
+    assert len(tokens) == 14, (
+        f"expected 14 route-name tokens across {len(harvest)} strings, found "
         f"{len(tokens)}; update this constant if the vocabulary changed, "
         "otherwise the tokenizer has drifted and the invariant below no longer "
         "constrains anything"
