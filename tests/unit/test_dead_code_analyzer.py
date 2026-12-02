@@ -227,7 +227,7 @@ class TestFindUnusedImports:
 
 def _java_unused(tmp_path, source: str):
     """返回单个 Java 文件的未使用导入。"""
-    (tmp_path / "Owner.java").write_text(source)
+    (tmp_path / "Owner.java").write_text(source, encoding="utf-8")
     return [
         (item.file, item.line, item.import_text, item.unused_names)
         for item in find_unused_imports(str(tmp_path))
@@ -302,6 +302,28 @@ class TestJavaUnusedImports:
         # #1997：静态星号导入维持原样，不按类名另报。
         source = "package p;\nimport static org.junit.Assert.*;\nclass O {}\n"
         assert _java_unused(tmp_path, source) == []
+
+    def test_comment_inside_import_not_part_of_simple_name(self, tmp_path) -> None:
+        # 本 PR 的 Codex 评审：import 内的块注释不能混进简单名。
+        source = (
+            "package p;\nimport java.util.List /* collection */;\n"
+            "class O { List<String> pets; }\n"
+        )
+        assert _java_unused(tmp_path, source) == []
+
+    def test_whitespace_around_dots_not_part_of_simple_name(self, tmp_path) -> None:
+        # 本 PR 的 Codex 评审：点号两侧的空白不能混进简单名。
+        source = (
+            "package p;\nimport java.util . Map;\nclass O { Map<String, String> m; }\n"
+        )
+        assert _java_unused(tmp_path, source) == []
+
+    def test_whitespace_before_star_keeps_first_segment(self, tmp_path) -> None:
+        # 本 PR 的 Codex 评审：星号前的空白不改变第三方星号导入的首段策略。
+        source = "package p;\nimport com.example. *;\nclass O {}\n"
+        assert _java_unused(tmp_path, source) == [
+            ("Owner.java", 2, "com.example", ["com"])
+        ]
 
 
 # ---------------------------------------------------------------------------
