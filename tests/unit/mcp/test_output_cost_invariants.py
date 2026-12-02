@@ -1237,8 +1237,10 @@ def test_overview_execute_requests_the_size_budget(tmp_path, monkeypatch) -> Non
         return real(payload, profile=profile, arguments=arguments)
 
     monkeypatch.setattr(budget_mod, "apply_response_size_budget", spy)
+    # #1958：空项目没有证据，overview 答 unknown；有一个函数才能比较成功答复。
+    (tmp_path / "mod.py").write_text("def f():\n    return 1\n", encoding="utf-8")
     tool = CodeGraphOverviewTool(str(tmp_path))
     result = asyncio.run(tool.execute({}))
     assert seen == {"profile": "overview", "arguments": {}}
     assert result["success"] is True
-    assert result["summary"]["function_count"] == 0
+    assert result["summary"]["function_count"] == 1
