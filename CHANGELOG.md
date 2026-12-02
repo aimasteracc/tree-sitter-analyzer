@@ -2,6 +2,29 @@
 
 ## [Unreleased]
 
+## [3.1.7] - Unreleased (release date set at tag time)
+
+### Fixed
+
+- **`--dead-code` / `health action=dead` refuses a clean answer without evidence** (#1958).
+  An empty scope, tests only, or no index is `success: false` with `error_code: INSUFFICIENT_EVIDENCE`.
+- **Blast radius stays on resolved callers** (#2003).
+  A test-only name match does not drop the level, and the list is bounded.
+- **Full index names a file-cap refusal and a certification failure** (#1990, #1991).
+  The refused index is not written. A failed check is named instead of a bare certification error.
+- **Full index prints progress on stderr** (related to #1993).
+  `--help` shows the file cap. This does not change the cold-index time or memory of a 30k-file tree.
+- **Java type names, `new`, and class literals are indexed as references** (#2002).
+  Navigate, xref, and lineage can follow them. The AST cache extractor version is 60.
+- **Facade integer limits accept numeric strings and reject a directory `file_path`** (#2005).
+  A value that is not an integer names the parameter.
+- **Default project JSON stays within 20480 bytes after the success envelope** (#2007).
+  The budget is measured on the envelope that the server actually returns.
+- **Unindexed health scans stop at 500 files** (related to #1994).
+  `health action=project`, overview, and dead code set `truncated` and `files_checked`, and the next step says the scan stopped. Passing a larger `max_files` is not time-bounded.
+- **The dependency-graph timeout test no longer races a 1 ms budget against `sleep`** (follow-up to #2031).
+  The scorer reads an injected clock.
+
 ## [3.1.6] - Unreleased (release date set at tag time)
 
 ### Fixed
