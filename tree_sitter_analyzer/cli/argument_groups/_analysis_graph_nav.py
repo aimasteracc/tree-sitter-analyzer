@@ -69,6 +69,15 @@ def _add_mcp_graph_nav_options(parser: argparse.ArgumentParser) -> None:
         help="Max coupled files in --codegraph-overview output (default: 15)",
     )
     parser.add_argument(
+        "--codegraph-overview-max-files",
+        type=int,
+        default=500,
+        help=(
+            "Max source files --codegraph-overview scans when no AST index "
+            "exists (default: 500). Raising it is not time-bounded"
+        ),
+    )
+    parser.add_argument(
         "--callers",
         help="Find all functions that call the given function (CodeGraph parity). "
         "Shorthand for --call-graph callers --call-graph-function",
@@ -474,6 +483,15 @@ def _add_mcp_graph_nav_options(parser: argparse.ArgumentParser) -> None:
         type=int,
         default=50,
         help="Max dead function candidates (default: 50)",
+    )
+    parser.add_argument(
+        "--dead-code-max-files",
+        type=int,
+        default=500,
+        help=(
+            "Max source files --dead-code scans when no AST index exists "
+            "(default: 500). Raising it is not time-bounded"
+        ),
     )
     parser.add_argument(
         "--dead-code-path",

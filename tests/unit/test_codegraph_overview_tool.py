@@ -398,3 +398,50 @@ def test_health_facade_types_overview_integer_caps() -> None:
     props = build_health_facade(project_root=None).get_tool_schema()["properties"]
     for name in ("max_entry_points", "max_hubs", "max_dead", "max_coupled_files"):
         assert props[name]["type"] == "integer"
+
+
+def _write_py_modules(root: Path, count: int) -> None:
+    """#1994：写出 ``count`` 个带函数的源文件。"""
+    for index in range(count):
+        (root / f"mod_{index}.py").write_text(
+            f"def kept_{index}():\n    return {index}\n",
+            encoding="utf-8",
+        )
+
+
+def test_overview_default_scan_file_budget_is_500() -> None:
+    """#1994：overview 的默认文件预算是 500。"""
+    default = CodeGraphOverviewTool().get_tool_schema()["properties"]["max_files"][
+        "default"
+    ]
+    assert default == 500
+
+
+@pytest.mark.asyncio
+async def test_overview_scan_stops_at_exact_file_cap(tmp_path: Path) -> None:
+    """#1994：超过上限时恰好检查上限个文件，并标明这不是完整概览。"""
+    _write_py_modules(tmp_path, 4)
+    result = await CodeGraphOverviewTool(str(tmp_path)).execute(
+        {"max_files": 2, "output_format": "json"}
+    )
+
+    assert result["success"] is True
+    assert result["truncated"] is True
+    assert result["files_checked"] == 2
+    assert result["verdict"] == "INFO"
+    assert "not a complete overview" in result["summary_line"]
+    assert "Scan stopped" in result["agent_summary"]["next_step"]
+    assert "index action=full" in result["agent_summary"]["next_step"]
+
+
+@pytest.mark.asyncio
+async def test_overview_under_scan_cap_is_complete(tmp_path: Path) -> None:
+    """#1994：不超过默认上限的树不标 truncated。"""
+    _write_py_modules(tmp_path, 2)
+    result = await CodeGraphOverviewTool(str(tmp_path)).execute(
+        {"output_format": "json"}
+    )
+
+    assert result["truncated"] is False
+    assert result["files_checked"] == 2
+    assert result["summary"]["file_count"] == 2

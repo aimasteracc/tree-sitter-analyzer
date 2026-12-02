@@ -82,6 +82,23 @@ class TestCachedCallGraphBuild:
         finally:
             cache.close()
 
+    def test_indexed_constant_file_counts_as_checked(self, tmp_path):
+        # #1994：索引里没有函数的文件也算 files_checked，不能只数有函数的文件。
+        (tmp_path / "kept.py").write_text(
+            "def kept():\n    return 1\n", encoding="utf-8"
+        )
+        (tmp_path / "constants.py").write_text("VALUE = 1\n", encoding="utf-8")
+        cache = ASTCache(str(tmp_path))
+        try:
+            cache.index_file(str(tmp_path / "kept.py"), "python")
+            cache.index_file(str(tmp_path / "constants.py"), "python")
+            graph = CachedCallGraph(str(tmp_path), cache=cache, fallback=False)
+            graph.build()
+            assert graph.files_checked == 2
+            assert set(graph.checked_rels) == {"constants.py", "kept.py"}
+        finally:
+            cache.close()
+
 
 class TestCachedCallGraphQueries:
     def test_callers_of(self, project_with_calls, cached_index):

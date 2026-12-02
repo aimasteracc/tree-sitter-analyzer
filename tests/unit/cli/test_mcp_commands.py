@@ -251,6 +251,7 @@ def _args(**overrides: Any) -> Namespace:
             {
                 "min_grade": "C",
                 "max_files": 30,
+                "scan_max_files": 500,
                 "output_format": "json",
             },
         ),
@@ -424,9 +425,47 @@ def test_project_health_cli_forwards_requested_max_files(monkeypatch) -> None:
         "arguments": {
             "min_grade": "C",
             "max_files": 7,
+            "scan_max_files": 500,
             "output_format": "json",
         },
     }
+
+
+def _forwarded(argv: list[str]) -> dict[str, Any]:
+    from tree_sitter_analyzer.cli.commands.mcp_command_helpers import (
+        find_selected_mcp_command,
+    )
+
+    args = create_argument_parser().parse_args(argv)
+    spec = find_selected_mcp_command(args, mcp_commands.MCP_COMMAND_SPECS)
+    return spec.build_tool_args(args, "json")
+
+
+def test_project_health_cli_forwards_scan_max_files() -> None:
+    """#1994：--project-health-scan-max-files 进入 scan_max_files，而不是停在 500。"""
+    assert (
+        _forwarded(["--project-health", "--project-health-scan-max-files", "1200"])[
+            "scan_max_files"
+        ]
+        == 1200
+    )
+
+
+def test_codegraph_overview_cli_forwards_scan_max_files() -> None:
+    """#1994：--codegraph-overview-max-files 进入 overview 的 max_files。"""
+    assert (
+        _forwarded(["--codegraph-overview", "--codegraph-overview-max-files", "800"])[
+            "max_files"
+        ]
+        == 800
+    )
+
+
+def test_dead_code_cli_forwards_scan_max_files() -> None:
+    """#1994：--dead-code-max-files 进入 dead code 的 max_files。"""
+    assert (
+        _forwarded(["--dead-code", "--dead-code-max-files", "900"])["max_files"] == 900
+    )
 
 
 def test_parser_readiness_cli_forwards_language_option(monkeypatch) -> None:

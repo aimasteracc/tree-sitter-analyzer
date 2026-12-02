@@ -311,6 +311,7 @@ def _handle_health_check(
             {
                 "min_grade": getattr(args, "min_grade", "D"),
                 "max_files": getattr(args, "max_files", 30),
+                "scan_max_files": getattr(args, "project_health_scan_max_files", 500),
                 "output_format": _tool_output_format(args),
             },
             project_root=project_root,
