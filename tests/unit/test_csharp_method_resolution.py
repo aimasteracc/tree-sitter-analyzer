@@ -564,6 +564,29 @@ class TestRealIndexIntegration:
         finally:
             cache.close()
 
+    def test_new_jsonserializer_is_a_graph_caller(self, tmp_path) -> None:
+        """Issue #2030：调用图要列出 ``new JsonSerializer()``，不能只写在边上。"""
+        from tree_sitter_analyzer.call_graph import CachedCallGraph
+
+        source = (
+            "namespace Newtonsoft.Json {\n"
+            "  public class JsonSerializer {\n"
+            "    public JsonSerializer() {}\n"
+            "    public static JsonSerializer Create() {\n"
+            "      return new JsonSerializer();\n"
+            "    }\n"
+            "  }\n"
+            "}\n"
+        )
+        project = tmp_path / "proj"
+        cache, _cs_ctx = _index_and_build(tmp_path, {"JsonSerializer.cs": source})
+        try:
+            graph = CachedCallGraph(str(project), cache=cache, fallback=False)
+            names = {item["name"] for item in graph.callers_of("JsonSerializer.JsonSerializer")}
+            assert names == {"Create"}
+        finally:
+            cache.close()
+
     def test_new_jsonserializer_calls_the_constructor(self, tmp_path) -> None:
         """Issue #2030：``new JsonSerializer()`` 是构造函数的调用者。"""
         source = (
