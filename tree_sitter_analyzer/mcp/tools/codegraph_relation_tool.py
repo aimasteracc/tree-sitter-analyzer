@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
 from typing import Any
@@ -241,6 +242,30 @@ class CodeGraphRelationToolMixin:
         self._call_graph = None
         self._data_source = "unknown"
         self._graph_index_identity = None
+
+    def _file_path_for_index(self, file_path: str | None) -> str | None:
+        """把项目内的绝对 ``file_path`` 收成索引使用的仓库相对路径。
+
+        #2004：索引用仓库相对路径比较调用方文件。绝对路径不经这一步时，
+        ``callees`` / ``callee_tree`` 会把已索引的符号答成「不在索引中」。
+        相对路径原样返回。项目外路径沿用 ``resolve_and_validate_file_path``
+        （与 health / structure 相同）的明确错误，不另写一套解析器。
+        """
+        if (
+            not isinstance(file_path, str)
+            or not file_path
+            or not os.path.isabs(file_path)
+        ):
+            return file_path
+        from .base_tool import BaseMCPTool
+
+        if not isinstance(self, BaseMCPTool):
+            return file_path
+        resolved = self.resolve_and_validate_file_path(file_path)
+        relative = self.path_resolver.get_relative_path(resolved).replace("\\", "/")
+        if os.path.isabs(relative) or relative.startswith("../") or relative == "..":
+            raise ValueError(f"file_path is outside the project: {file_path}")
+        return relative
 
     def _try_get_cache(self) -> Any:
         try:
