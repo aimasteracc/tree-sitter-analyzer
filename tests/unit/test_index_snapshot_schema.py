@@ -524,3 +524,54 @@ class TestFingerprintDeadlineConfig:
 
         monkeypatch.delenv("TSA_FINGERPRINT_DEADLINE_SECONDS", raising=False)
         assert _fingerprint_deadline_seconds() == 120.0
+
+
+def test_fingerprint_budgets_scale_beyond_the_floor():
+    """#1992：基础预算覆盖到 2000 个文件，之外每个文件追加 512 行、256 KiB。"""
+    from tree_sitter_analyzer.index_snapshot_schema import fingerprint_budgets
+
+    base = (2_000_000, 512 * 1024 * 1024)
+    assert fingerprint_budgets(None) == base
+    assert fingerprint_budgets(2_000) == base
+    assert fingerprint_budgets(29_907) == (
+        2_000_000 + 27_907 * 512,
+        512 * 1024 * 1024 + 27_907 * 256 * 1024,
+    )
+
+
+def test_stamp_deadline_grows_with_indexed_files(monkeypatch):
+    """#1992：未配置时，超出基础范围的文件每千个追加 25 秒；配置值仍然优先。"""
+    from tree_sitter_analyzer import index_snapshot_schema as schema
+
+    monkeypatch.delenv("TSA_FINGERPRINT_DEADLINE_SECONDS", raising=False)
+    assert schema._fingerprint_deadline_seconds() == 120.0
+    assert schema._fingerprint_deadline_seconds(2_000) == 120.0
+    assert schema._fingerprint_deadline_seconds(42_000) == 120.0 + 40 * 25.0
+    monkeypatch.setenv("TSA_FINGERPRINT_DEADLINE_SECONDS", "30")
+    assert schema._fingerprint_deadline_seconds(42_000) == 30.0
+
+
+def test_index_fingerprint_budget_follows_the_indexed_file_count(monkeypatch):
+    """#1992：同一个库，文件数已知时按扩展预算放行，文件数未知时按基础预算拒绝。"""
+    from tree_sitter_analyzer import index_snapshot_schema as schema
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute(
+        "CREATE TABLE ast_index (file_path TEXT PRIMARY KEY, content_hash TEXT)"
+    )
+    conn.executemany(
+        "INSERT INTO ast_index VALUES (?, 'x')", [(f"f{i}.py",) for i in range(3)]
+    )
+    conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, value TEXT)")
+    conn.executemany("INSERT INTO items VALUES (?, 'v')", [(i,) for i in range(12)])
+    monkeypatch.setattr(schema, "_FINGERPRINT_BUDGET_FLOOR_FILES", 1)
+    monkeypatch.setattr(schema, "_FINGERPRINT_ROWS_PER_FILE", 10)
+    monkeypatch.setattr(schema, "_FINGERPRINT_ROW_BUDGET", 5)
+    monkeypatch.setattr(schema, "_FINGERPRINT_BYTE_BUDGET", 1_000_000)
+
+    # 3 个文件：5 + 2 × 10 = 25 行，15 行放行。
+    assert schema.index_fingerprint(conn, "/root").startswith("sha256:")
+    # 文件数未知：基础预算只有 5 行。
+    monkeypatch.setattr(schema, "indexed_file_count", lambda _conn: None)
+    with pytest.raises(RuntimeError, match="INDEX_FINGERPRINT_BUDGET"):
+        schema.index_fingerprint(conn, "/root")

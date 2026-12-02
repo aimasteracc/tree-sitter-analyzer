@@ -1278,10 +1278,11 @@ def test_capture_phases_share_one_absolute_deadline(tmp_path, monkeypatch):
         assert deadline == 10.0
         now[0] += 6.0
 
-    def fingerprint(_connection, _root, *, deadline):
+    def fingerprint(_connection, _root, *, deadline, file_count=None):
         phases.append("fingerprint")
         # #1634：可入备忘录的指纹按整段预算算完；捕获本身仍在 10 秒处判超时。
-        assert deadline == now[0] + owner._fingerprint_deadline_seconds()
+        # #1992：单文件项目在基础覆盖范围内，期限与原来相同。
+        assert deadline == now[0] + owner._fingerprint_deadline_seconds(file_count)
         now[0] += 5.0
         return "sha256:" + "0" * 64
 

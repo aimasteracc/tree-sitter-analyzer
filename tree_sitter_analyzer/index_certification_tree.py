@@ -131,19 +131,24 @@ def _ordered_select(table: RootedTable, where: str = "") -> str:
 class _Budget:
     """与 ``index_fingerprint`` 相同的行数与字节预算（跨表累计）。"""
 
-    def __init__(self) -> None:
+    def __init__(self, file_count: int | None = None) -> None:
         self.rows = 0
         self.bytes = 0
+        #: #1992：预算随已索引文件数扩展（见 ``fingerprint_budgets``）。
+        self.file_count = file_count
+
+    @property
+    def budgets(self) -> tuple[int, int]:
+        from .index_snapshot_schema import fingerprint_budgets
+
+        return fingerprint_budgets(self.file_count)
 
     def charge(self, rows: int, size: int) -> None:
-        from .index_snapshot_schema import (
-            _FINGERPRINT_BYTE_BUDGET,
-            _FINGERPRINT_ROW_BUDGET,
-        )
+        row_budget, byte_budget = self.budgets
 
         self.rows += rows
         self.bytes += size
-        if self.rows > _FINGERPRINT_ROW_BUDGET or self.bytes > _FINGERPRINT_BYTE_BUDGET:
+        if self.rows > row_budget or self.bytes > byte_budget:
             raise RuntimeError("INDEX_FINGERPRINT_BUDGET")
 
 
@@ -163,7 +168,9 @@ def _hash_table(
     )
 
     quoted = tuple(_quote_identifier(c) for c in table.columns)
-    rows, size = _preflight_table_rows(conn, table.name, quoted, deadline)
+    rows, size = _preflight_table_rows(
+        conn, table.name, quoted, deadline, budget.budgets
+    )
     budget.charge(rows, size)
     index = table.columns.index(GROUP_COLUMN) if table.grouped else -1
     leaves: dict[bytes, bytes] = {}
@@ -197,10 +204,15 @@ def _hash_table(
     return leaves
 
 
-def full_tree(conn: sqlite3.Connection, *, deadline: float) -> CertificationTree:
-    """从数据库内容完整计算认证树（每张根内表一次有序扫描）。"""
+def full_tree(
+    conn: sqlite3.Connection, *, deadline: float, file_count: int | None = None
+) -> CertificationTree:
+    """从数据库内容完整计算认证树（每张根内表一次有序扫描）。
+
+    ``file_count``（#1992）：已索引文件数，决定行数与字节预算；None 时用基础预算。
+    """
     tables = rooted_tables(conn, deadline)
-    budget = _Budget()
+    budget = _Budget(file_count)
     tree = CertificationTree(tables)
     for table in tables:
         tree.leaves[table.name] = _hash_table(conn, table, deadline, budget)
@@ -225,9 +237,17 @@ def fold_root(root: str, tree: CertificationTree, deadline: float) -> str:
     return ROOT_PREFIX + digest.hexdigest()
 
 
-def certification_root(conn: sqlite3.Connection, root: str, *, deadline: float) -> str:
+def certification_root(
+    conn: sqlite3.Connection,
+    root: str,
+    *,
+    deadline: float,
+    file_count: int | None = None,
+) -> str:
     """数据库内容的完整认证根（读者与校验者使用）。"""
-    return fold_root(root, full_tree(conn, deadline=deadline), deadline)
+    return fold_root(
+        root, full_tree(conn, deadline=deadline, file_count=file_count), deadline
+    )
 
 
 def store_leaves(conn: sqlite3.Connection, tree: CertificationTree) -> None:
