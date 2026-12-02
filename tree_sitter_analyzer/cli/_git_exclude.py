@@ -69,3 +69,11 @@ def _exclude_tool_dirs(project_root: str) -> None:
         exclude.write_bytes(existing + prefix + b"\n".join(missing) + b"\n")
     except OSError:
         return
+
+
+def keep_tool_dirs_out_of_git_status(project_root: str) -> None:
+    """缓存目录创建后的统一入口（#1993）：写不进 git 配置时静默保持原样。"""
+    try:
+        _exclude_tool_dirs(project_root)
+    except Exception:  # nosec B110 - git 配置不可写不影响索引
+        return

@@ -216,24 +216,12 @@ class ASTCache(
             raise
 
     def _exclude_tool_dirs_from_git_status(self) -> None:
-        """#1993：第一次在 git 工作树里建缓存时，把工具目录写进 ``.git/info/exclude``。
-
-        索引缓存写在项目根下；不排除的话，一次索引就在 ``git status`` 里留下
-        ``.ast-cache/`` 和 ``.tree-sitter-cache/``。只追加本地 git 配置，不改仓库文件，
-        与 ``--init`` 走同一个实现；写不进去不影响索引。
-        """
+        """#1993：第一次在 git 工作树里建缓存时，把工具目录写进 ``.git/info/exclude``。"""
         if self._read_only:
             return
-        import logging
+        from .cli._git_exclude import keep_tool_dirs_out_of_git_status
 
-        try:
-            from .cli._git_exclude import _exclude_tool_dirs
-
-            _exclude_tool_dirs(self.project_root)
-        except Exception:  # nosec B110 - git 配置不可写时保持原样
-            logging.getLogger(__name__).debug(
-                "could not update .git/info/exclude", exc_info=True
-            )
+        keep_tool_dirs_out_of_git_status(self.project_root)
 
     def __del__(self) -> None:
         """Release pinned cache resources when callers omit explicit cleanup."""
