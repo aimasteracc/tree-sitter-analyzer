@@ -329,19 +329,26 @@ def _unquote(literal: str) -> object:
 
 
 def commitment(
-    conn: sqlite3.Connection, root: str, *, deadline: float
+    conn: sqlite3.Connection,
+    root: str,
+    *,
+    deadline: float,
+    file_count: int | None = None,
 ) -> tuple[str, CertificationTree]:
-    """盖章用的认证根与认证树：能证明增量有效时只重算脏组，否则完整重算。"""
+    """盖章用的认证根与认证树：能证明增量有效时只重算脏组，否则完整重算。
+
+    ``file_count``（#1992）：已索引文件数，决定完整重算时的行数与字节预算。
+    """
     try:
-        decision, tree = _incremental(conn, root, deadline)
+        decision, tree = _incremental(conn, root, deadline, file_count)
         index = fold_root(root, tree, deadline) if tree is not None else None
         if index is None or tree is None:
-            tree = full_tree(conn, deadline=deadline)
+            tree = full_tree(conn, deadline=deadline, file_count=file_count)
             index = fold_root(root, tree, deadline)
             _ensure_stale_triggers(conn, tree.tables)
             _record_full(conn)
         elif _verify_due(conn):
-            full = full_tree(conn, deadline=deadline)
+            full = full_tree(conn, deadline=deadline, file_count=file_count)
             full_index = fold_root(root, full, deadline)
             if full_index != index:
                 _MISMATCHES.append(f"{root}: {decision.reason}")
@@ -361,7 +368,10 @@ def commitment(
 
 
 def _incremental(
-    conn: sqlite3.Connection, root: str, deadline: float
+    conn: sqlite3.Connection,
+    root: str,
+    deadline: float,
+    file_count: int | None = None,
 ) -> tuple[CertificationDecision, CertificationTree | None]:
     state = _ARMED.get(id(conn))
     if state is None or _token(conn, "arm") != state.token:
@@ -394,7 +404,9 @@ def _incremental(
         if not table.grouped or len(groups) > DENSE_FRACTION * max(
             1, len(leaves[table.name])
         ):
-            tree.leaves[table.name] = _hash_table(conn, table, deadline, _Budget())
+            tree.leaves[table.name] = _hash_table(
+                conn, table, deadline, _Budget(file_count)
+            )
             continue
         for value in groups:
             _rehash_group(conn, table, value, tree, deadline)

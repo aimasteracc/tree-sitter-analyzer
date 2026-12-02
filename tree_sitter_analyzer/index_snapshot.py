@@ -54,6 +54,7 @@ from .index_snapshot_schema import (
     MANIFEST_VERSIONS,
     _fingerprint_deadline_seconds,
     index_fingerprint,
+    indexed_file_count,
     validate_snapshot_schema,
 )
 from .index_snapshot_schema import (
@@ -167,19 +168,26 @@ def _index_fingerprint_with_deadline(
     """
     if version == 3:
         root_key = (*memo_key, CERTIFICATION_ROOT_MEMO_TAG) if memo_key else None
+        # #1992：预算与期限随已索引文件数扩展，与写者盖章时同一口径。
+        files = indexed_file_count(connection)
 
         def compute_root() -> str:
             budget = memo_compute_deadline(
-                root_key, deadline, _clock(), _fingerprint_deadline_seconds()
+                root_key, deadline, _clock(), _fingerprint_deadline_seconds(files)
             )
-            return certification_root(connection, root, deadline=budget)
+            return certification_root(
+                connection, root, deadline=budget, file_count=files
+            )
 
         return memoized_index_fingerprint(root_key, compute_root)
 
     def compute() -> str:
         # #1634：入表的指纹按整段预算算完，避免每次捕获都在期限处重算。
         budget = memo_compute_deadline(
-            memo_key, deadline, _clock(), _fingerprint_deadline_seconds()
+            memo_key,
+            deadline,
+            _clock(),
+            _fingerprint_deadline_seconds(indexed_file_count(connection)),
         )
         try:
             return index_fingerprint(connection, root, deadline=budget)
@@ -269,7 +277,10 @@ def _copy_projection_evidence(
         evidence_fts5 = sqlite_compile_supports_fts5(evidence)
         # #1634：与指纹相同，入表的判定按整段预算算完。
         budget = memo_compute_deadline(
-            memo_key, deadline, _clock(), _fingerprint_deadline_seconds()
+            memo_key,
+            deadline,
+            _clock(),
+            _fingerprint_deadline_seconds(indexed_file_count(connection)),
         )
         projection_exact = memoized_projection_exact(
             memo_key,
