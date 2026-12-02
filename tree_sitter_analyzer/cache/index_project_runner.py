@@ -424,6 +424,12 @@ def run_index_project(
             if snapshot_entries is not None
             else None
         )
+        from . import write as _write
+
+        # #1993：提交循环只写入未解析的边。循环开始时库里一条带解析的边都没有，
+        # 逐文件的入边查询就不可能命中任何行；整轮跳过查询（改动文件照常登记），
+        # 省掉随边数二次增长的重置。
+        cold_commit = not force and not _write.any_resolved_call_edges(conn)
         _ast_cache_mod._commit_index_results(
             conn,
             results,
@@ -434,6 +440,7 @@ def run_index_project(
                 conn,
                 extractor_version=_AST_CACHE_EXTRACTOR_VERSION,
                 invalidate_affected_resolutions=not force,
+                skip_incoming_reset=cold_commit,
             ),
             indexed_at,
             activation_enabled,

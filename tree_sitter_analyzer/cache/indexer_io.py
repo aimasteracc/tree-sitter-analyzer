@@ -481,6 +481,7 @@ def insert_index_row(
     extractor_version: int,
     include_activation: bool = True,
     invalidate_affected_resolutions: bool = True,
+    skip_incoming_reset: bool = False,
 ) -> None:
     """Write one worker result to SQLite (main table + optional FTS5)."""
     rel_path = r["rel_path"]
@@ -512,6 +513,7 @@ def insert_index_row(
         r["symbol_rows"],
         cache.fts5_available,
         invalidate_affected_resolutions=invalidate_affected_resolutions,
+        skip_incoming=skip_incoming_reset,
     )
     call_edges = json.loads(r.get("call_edges_json", "[]"))
     imports_list = json.loads(r.get("imports_json", "[]"))
