@@ -8,14 +8,14 @@
     "source": "github"
   },
   "websiteUrl": "https://github.com/aimasteracc/tree-sitter-analyzer#readme",
-  "version": "3.1.6",
+  "version": "3.1.7",
   "license": "MIT",
   "packages": [
     {
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "tree-sitter-analyzer",
-      "version": "3.1.6",
+      "version": "3.1.7",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
