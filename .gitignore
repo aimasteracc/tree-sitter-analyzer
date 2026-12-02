@@ -434,6 +434,9 @@ coverage.json
 mutants/
 html/mutmut/
 
+# Real-world corpus gate report (checkouts live under .cache/)
+real-world-corpus-results.json
+
 # Local validation / benchmark / dogfood artifacts — NEVER commit
 .codegraph/
 .rhizome/

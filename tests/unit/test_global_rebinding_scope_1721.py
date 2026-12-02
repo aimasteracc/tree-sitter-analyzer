@@ -180,4 +180,4 @@ def test_extractor_version_is_bumped_for_module_rebinds() -> None:
     assert (
         ast_cache._AST_CACHE_EXTRACTOR_VERSION,
         indexer._AST_CACHE_EXTRACTOR_VERSION,
-    ) == (57, 57)  # v57：同一文件的 Go 函数返回值（#2009）
+    ) == (59, 59)  # v59：Go 跨文件工厂返回值与 C# 构造实参（#2029 / #2030）

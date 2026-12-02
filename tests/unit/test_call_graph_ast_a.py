@@ -308,6 +308,55 @@ class TestWalkTree:
         assert nxt["receiver"] == "c"
         assert nxt["receiver_type"] == "Context"
 
+    def test_go_missing_factory_keeps_the_function_name(self):
+        """Issue #2029：工厂不在本文件时，边上留下函数名和返回值序号。"""
+        source = (
+            "package gin\n\n"
+            "func test() {\n"
+            "\tc, _ := CreateTestContext()\n"
+            "\tc.Next()\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        nxt = next(call for call in calls if call["name"] == "Next")
+        assert nxt.get("receiver_type") is None
+        assert nxt["receiver_factory"] == "CreateTestContext"
+        assert nxt["receiver_result_index"] == 0
+
+    def test_go_func_literal_param_types_the_call(self):
+        """Issue #2029：函数字面量的参数类型盖过外层工厂。"""
+        source = (
+            "package gin\n\n"
+            "type Context struct{}\n"
+            "func test() {\n"
+            "\tc, _ := CreateTestContext()\n"
+            "\t_ = func(c *Context) { c.Next() }\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        nxt = next(call for call in calls if call["name"] == "Next")
+        assert nxt["receiver_type"] == "Context"
+        assert "receiver_factory" not in nxt
+
+    def test_go_local_declaration_hides_the_parameter_type(self):
+        """Codex #2031：参数被局部声明挡住后，不再沿用参数类型。"""
+        source = (
+            "package gin\n\n"
+            "type Context struct{}\n"
+            "type Other struct{}\n"
+            "func f(c *Context) {\n"
+            "\tc := Other{}\n"
+            "\tc.Next()\n"
+            "}\n"
+        )
+        root, src = _parse_source(source, "go")
+        _, calls = _walk_tree(root, src, "go")
+        nxt = next(call for call in calls if call["name"] == "Next")
+        assert nxt.get("receiver_type") is None
+        assert "receiver_factory" not in nxt
+
     def test_go_blank_result_is_not_a_binding(self):
         """Issue #2009：空白标识符不是绑定。"""
         source = (
@@ -503,7 +552,8 @@ class TestWalkTree:
         root, src = _parse_source(source, "go")
         _, calls = _walk_tree(root, src, "go")
         run = next(call for call in calls if call["name"] == "Run")
-        assert run.get("receiver_type") is None
+        # #2029：字面量自己的参数类型生效，外层 Command 不沿用。
+        assert run.get("receiver_type") == "Other"
 
     def test_go_method_receiver_type_extracted(self):
         source = (
@@ -603,3 +653,147 @@ class TestWalkTree:
         defs, calls = _walk_tree(root, src, "python")
         assert defs == []
         assert calls == []
+
+
+def test_go_cross_file_factory_resolves_next(tmp_path: Path) -> None:
+    """Issue #2029：另一个文件的 CreateTestContext 返回值上的 Next 能解析到定义。"""
+    from tree_sitter_analyzer.ast_cache import ASTCache
+
+    project = tmp_path / "gin"
+    project.mkdir()
+    (project / "context.go").write_text(
+        "package gin\n\ntype Context struct{}\n\nfunc (c *Context) Next() {}\n",
+        encoding="utf-8",
+    )
+    (project / "helpers.go").write_text(
+        "package gin\n\nfunc CreateTestContext() (c *Context, err error) { return }\n",
+        encoding="utf-8",
+    )
+    (project / "context_test.go").write_text(
+        "package gin\n\nfunc TestNext() {\n\tc, _ := CreateTestContext()\n\tc.Next()\n}\n",
+        encoding="utf-8",
+    )
+    cache = ASTCache(str(project))
+    try:
+        cache.index_project(max_files=10)
+        conn = cache.get_conn()
+        row = conn.execute(
+            "SELECT callee_resolution, callee_resolved_file FROM edges "
+            "WHERE kind = 'calls' AND callee_name = 'Next'"
+        ).fetchone()
+        assert row is not None
+        assert row["callee_resolution"] == "project"
+        assert row["callee_resolved_file"] == "context.go"
+    finally:
+        cache.close()
+
+
+def test_go_external_test_package_does_not_hide_next(tmp_path: Path) -> None:
+    """Codex #2031：同目录的 gin_test 不是 gin，不能让 gin 里的 Next 失去调用者。"""
+    from tree_sitter_analyzer.ast_cache import ASTCache
+
+    project = tmp_path / "gin"
+    project.mkdir()
+    (project / "context.go").write_text(
+        "package gin\n\ntype Context struct{}\n\nfunc (c *Context) Next() {}\n",
+        encoding="utf-8",
+    )
+    (project / "helpers.go").write_text(
+        "package gin\n\nfunc CreateTestContext() (c *Context, err error) { return }\n",
+        encoding="utf-8",
+    )
+    (project / "context_test.go").write_text(
+        "package gin\n\nfunc TestNext() {\n\tc, _ := CreateTestContext()\n\tc.Next()\n}\n",
+        encoding="utf-8",
+    )
+    (project / "external_test.go").write_text(
+        "package gin_test\n\ntype Context struct{}\n\n"
+        "func (c *Context) Next() {}\n"
+        "func CreateTestContext() (c *Context, err error) { return }\n",
+        encoding="utf-8",
+    )
+    cache = ASTCache(str(project))
+    try:
+        cache.index_project(max_files=10)
+        row = cache.get_conn().execute(
+            "SELECT callee_resolution, callee_resolved_file FROM edges "
+            "WHERE kind = 'calls' AND callee_name = 'Next' AND caller_name = 'TestNext'"
+        ).fetchone()
+        assert row is not None
+        assert row["callee_resolution"] == "project"
+        assert row["callee_resolved_file"] == "context.go"
+    finally:
+        cache.close()
+
+
+def test_go_method_does_not_supply_a_bare_factory_result(tmp_path: Path) -> None:
+    """Codex #2031：同名方法不是裸函数调用的返回类型。"""
+    from tree_sitter_analyzer.ast_cache import ASTCache
+
+    project = tmp_path / "pkg"
+    project.mkdir()
+    (project / "context.go").write_text(
+        "package p\n\ntype Context struct{}\n\nfunc (c *Context) Next() {}\n",
+        encoding="utf-8",
+    )
+    (project / "helpers.go").write_text(
+        "package p\n\nfunc Create() *Context { return nil }\n"
+        "type Builder struct{}\nfunc (b *Builder) Create() *Builder { return b }\n",
+        encoding="utf-8",
+    )
+    (project / "use.go").write_text(
+        "package p\n\nfunc Use() {\n\tc := Create()\n\tc.Next()\n}\n",
+        encoding="utf-8",
+    )
+    cache = ASTCache(str(project))
+    try:
+        cache.index_project(max_files=10)
+        row = cache.get_conn().execute(
+            "SELECT callee_resolution, callee_resolved_file FROM edges "
+            "WHERE kind = 'calls' AND callee_name = 'Next' AND caller_name = 'Use'"
+        ).fetchone()
+        assert row is not None
+        assert row["callee_resolution"] == "project"
+        assert row["callee_resolved_file"] == "context.go"
+    finally:
+        cache.close()
+
+
+def test_go_factory_return_change_rebinds_next(tmp_path: Path) -> None:
+    """Codex #2031：工厂返回类型变了之后，已解析的 Next 边要跟着变。"""
+    from tree_sitter_analyzer.ast_cache import ASTCache
+
+    project = tmp_path / "pkg"
+    project.mkdir()
+    (project / "types.go").write_text(
+        "package p\n\ntype Context struct{}\n\nfunc (c *Context) Next() {}\n"
+        "type Other struct{}\n\nfunc (o *Other) Next() {}\n",
+        encoding="utf-8",
+    )
+    (project / "helpers.go").write_text(
+        "package p\n\nfunc Create() *Context { return nil }\n",
+        encoding="utf-8",
+    )
+    (project / "use.go").write_text(
+        "package p\n\nfunc Use() {\n\tc := Create()\n\tc.Next()\n}\n",
+        encoding="utf-8",
+    )
+    cache = ASTCache(str(project))
+    try:
+        cache.index_project(max_files=10)
+        (project / "helpers.go").write_text(
+            "package p\n\nfunc Create() *Other { return nil }\n",
+            encoding="utf-8",
+        )
+        from tree_sitter_analyzer.incremental_sync import IncrementalSync
+
+        IncrementalSync(cache).sync(max_files=10)
+        row = cache.get_conn().execute(
+            "SELECT s.line FROM edges e "
+            "JOIN ast_symbol_rows s ON s.id = e.callee_symbol_id "
+            "WHERE e.kind = 'calls' AND e.callee_name = 'Next' AND e.caller_name = 'Use'"
+        ).fetchone()
+        assert row is not None
+        assert row["line"] == 8
+    finally:
+        cache.close()

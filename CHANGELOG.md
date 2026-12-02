@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [3.1.6] - Unreleased (release date set at tag time)
+
+### Fixed
+
+- **Go `Next` calls on a cross-file factory result are bound** (#2029, follow-up to #2009).
+  `c, _ := CreateTestContext(w); c.Next()` resolves when `CreateTestContext` and `Next` live in other files of the same package.
+- **C# `new JsonSerializer()` is a caller of the constructor** (#2030, follow-up to #2013).
+  The call graph lists `JsonSerializer.Create` and the other zero-argument constructions. A qualified `new` stays unresolved.
+- **`--detect-middleware` sees a Spring interceptor stored in a local variable** (#1988).
+  `LocaleChangeInterceptor interceptor = new LocaleChangeInterceptor(); registry.addInterceptor(interceptor)` is reported. An interceptor passed in as a parameter is not a new registration.
+- **`health action=scale` reads Java annotation names from dictionaries** (#2006).
+  `@Override` no longer raises `AttributeError` on a dict annotation.
+- **`project action=overview` counts Java sources below depth 5** (PR #2044).
+  A scan that still stops early is `scan_scope=depth_limited`.
+- **`search action=text` skips a file over the per-file budget** (PR #2045).
+  The rest of the search continues, and the skipped file is named.
+- **Java navigation reports overrides, unused imports, class detail, and Spring routes** (PRs #2043, #2039, #2038, #2035, #2037).
+  Closing braces are not unreachable code. `--callees` accepts an absolute `file_path` (PR #2041). `test_gap` names the Java test and its command (PR #2046).
+
 ## [3.1.5] - Unreleased (release date set at tag time)
 
 ### Fixed

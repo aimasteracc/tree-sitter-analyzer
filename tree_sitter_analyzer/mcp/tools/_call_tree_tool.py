@@ -190,6 +190,9 @@ class _CallTreeBase(CodeGraphRelationToolMixin, BaseMCPTool):
 
         symbol = str(arguments.get("symbol") or arguments.get("function_name") or "")
         file_path = arguments.get("file_path")
+        # #2004：callee_tree 与 callees 共用索引相对路径；caller_tree 不在此次范围。
+        if self._direction == "callees":
+            file_path = self._file_path_for_index(file_path)
         max_depth = int(arguments.get("max_depth", _call_tree.DEFAULT_MAX_DEPTH))
         max_nodes = int(arguments.get("max_nodes", _call_tree.DEFAULT_MAX_NODES))
         output_format = arguments.get("output_format", "json")

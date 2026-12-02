@@ -206,6 +206,60 @@ class TestAnalyzeScaleToolExtractStructuralOverview:
         assert overview["imports"][0]["statement"] == "import os"
 
 
+# 回归测试：#2006，真实 Java 注解的字典形状。
+class TestAnalyzeScaleToolJavaAnnotations:
+    @pytest.mark.asyncio
+    async def test_issue_2006_java_dict_annotations_are_reported(self, tmp_path):
+        """验证 Java 注解字典可被规模概览读取。"""
+        java_file = tmp_path / "Example.java"
+        java_file.write_text(
+            "public class Example {\n"
+            "    @Override\n"
+            '    public String toString() { return "Example"; }\n'
+            "}\n",
+            encoding="utf-8",
+        )
+        tool = AnalyzeScaleTool(project_root=str(tmp_path))
+
+        result = await tool.execute(
+            {"file_path": str(java_file), "language": "java", "include_guidance": False}
+        )
+
+        assert result["success"] is True
+        assert result["structural_overview"]["methods"][0]["annotations"] == [
+            "Override"
+        ]
+
+
+# 回归：#2006。Java 方法注解是字典，对象替身测不到这条路径。
+class TestAnalyzeScaleToolJavaAnnotationDict:
+    async def test_issue_2006_annotated_java_method_is_listed(self, tmp_path):
+        """带 @Override 的 Java 方法应出现在结构概览中。"""
+        java_file = tmp_path / "C.java"
+        java_file.write_text(
+            "package p;\n"
+            "public class C {\n"
+            "    @Override\n"
+            '    public String toString() { return "C"; }\n'
+            "}\n",
+            encoding="utf-8",
+        )
+        tool = AnalyzeScaleTool(project_root=str(tmp_path))
+
+        result = await tool.execute(
+            {
+                "file_path": str(java_file),
+                "language": "java",
+                "include_guidance": False,
+            }
+        )
+
+        methods = result["structural_overview"]["methods"]
+        assert result["success"] is True
+        assert [method["name"] for method in methods] == ["toString"]
+        assert methods[0]["annotations"] == ["Override"]
+
+
 class TestAnalyzeScaleToolGenerateLLMGuidance:
     """Tests for _generate_llm_guidance method."""
 

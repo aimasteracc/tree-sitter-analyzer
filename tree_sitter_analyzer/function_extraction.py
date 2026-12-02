@@ -874,7 +874,7 @@ def _extract_recursive(
     hint_scope: _HintScope | None = None,
     receiver_cutoff: dict[str, int] | None = None,
     go_signatures: dict[str, list[str]] | None = None,
-    go_factory: dict[str, list[tuple[str, int, int, int]]] | None = None,
+    go_factory: dict[str, list[_GoFactoryBinding]] | None = None,
 ) -> None:
     if not hasattr(node, "type"):
         return
@@ -980,23 +980,41 @@ def _extract_recursive(
                     if language != "go":
                         call_info["full_name"] = f"{cls}.{call_info['name']}"
             if language == "go" and go_factory and recv:
-                # #2009：工厂返回值只在声明之后、所在块结束之前生效。
+                # #2009 / #2029：工厂返回值只在声明之后、所在块结束之前生效。
+                # 中间的函数字面量若重新绑定了这个名字，外层工厂不再套用。
                 call_line = node.start_point[0] + 1
-                chosen: tuple[str, int, int] | None = None
-                for cls, bind_line, decl_end, scope_end in go_factory.get(recv, ()):
-                    if not decl_end <= node.start_byte <= scope_end:
+                chosen: _GoFactoryBinding | None = None
+                for binding in go_factory.get(recv, ()):
+                    if not binding.decl_end <= node.start_byte <= binding.scope_end:
                         continue
-                    if chosen is None or decl_end >= chosen[2]:
-                        chosen = (cls, bind_line, decl_end)
+                    if _go_call_inside_rebind(node, recv, binding.decl_end):
+                        continue
+                    if chosen is None or binding.decl_end >= chosen.decl_end:
+                        chosen = binding
                 cutoff_line = (
                     None if receiver_cutoff is None else receiver_cutoff.get(recv)
                 )
                 if chosen is not None and (
                     cutoff_line is None
                     or call_line < cutoff_line
-                    or chosen[1] >= cutoff_line
+                    or chosen.line >= cutoff_line
                 ):
-                    call_info["receiver_type"] = chosen[0]
+                    if chosen.type_name:
+                        call_info["receiver_type"] = chosen.type_name
+                    elif chosen.factory:
+                        # 函数定义在别的文件。先记下名字，索引完成后再取返回类型。
+                        call_info["receiver_factory"] = chosen.factory
+                        call_info["receiver_result_index"] = chosen.result_index
+            if (
+                language == "go"
+                and recv
+                and "receiver_type" not in call_info
+                and "receiver_factory" not in call_info
+            ):
+                # #2029：函数字面量参数 ``c *Context`` 上的调用也是 Context 的方法。
+                param_type = _go_nearest_param_type(node, recv)
+                if param_type:
+                    call_info["receiver_type"] = param_type
             if hint_scope is not None and "receiver_type" not in call_info:
                 # RFC-0038：注解给出的接收者类型，交给 Synapse 解析。
                 hint = hint_scope.hint_for(recv, enclosing_class)
@@ -1072,6 +1090,46 @@ def _simple_type_name(node: Any, source: str) -> str | None:
     return found
 
 
+def _argument_count(node: Any) -> int:
+    """实参个数。括号和逗号不算。"""
+    args = node.child_by_field_name("arguments")
+    if args is None:
+        return 0
+    return sum(
+        1
+        for child in args.children
+        if child.type not in {",", "(", ")", "comment"}
+    )
+
+
+def _constructed_type_text(node: Any, source: str) -> str | None:
+    """构造表达式的类型路径，保留命名空间，丢掉类型参数。"""
+    return _type_path(_creation_type_node(node), source)
+
+
+def _type_path(node: Any, source: str) -> str | None:
+    if node is None:
+        return None
+    if node.type in ("identifier", "type_identifier", "name"):
+        text = _node_text(node, source).strip()
+        return text or None
+    named = node.child_by_field_name("name")
+    if named is not None and named.type != "type_argument_list":
+        found = _type_path(named, source)
+        if found and node.type in ("generic_name", "nullable_type"):
+            return found
+    parts: list[str] = []
+    for child in getattr(node, "children", []) or []:
+        if child.type in ("type_argument_list", "type_arguments", ".", "::"):
+            continue
+        found = _type_path(child, source)
+        if found:
+            parts.append(found)
+    if not parts:
+        return None
+    return ".".join(parts)
+
+
 def _call_info_creation(node: Any, source: str) -> dict[str, Any] | None:
     """``new Foo()`` 记成对简单类名的调用，接收者为空。"""
     name = _simple_type_name(_creation_type_node(node), source)
@@ -1091,7 +1149,14 @@ def _call_info_creation(node: Any, source: str) -> dict[str, Any] | None:
 def extract_call(node: Any, source: str, language: str) -> dict[str, Any] | None:
     """Extract call target info from a call node."""
     if getattr(node, "type", None) == "object_creation_expression":
-        return _call_info_creation(node, source)
+        info = _call_info_creation(node, source)
+        if info is not None and language == "csharp":
+            # #2030：限定名和实参个数用来选择构造函数，不改调用名。
+            info["argument_count"] = _argument_count(node)
+            constructed = _constructed_type_text(node, source)
+            if constructed:
+                info["constructed_type"] = constructed
+        return info
     handler = _CALL_DISPATCH.get(language)
     if handler is None:
         return None
@@ -1305,14 +1370,26 @@ def _go_name_shadows(func_node: Any) -> dict[str, list[tuple[int, int]]]:
     return found
 
 
+@dataclass(frozen=True)
+class _GoFactoryBinding:
+    """一次工厂返回值绑定。``type_name`` 为空时只记下跨文件的函数名。"""
+
+    type_name: str
+    line: int
+    decl_end: int
+    scope_end: int
+    factory: str
+    result_index: int
+
+
 def _go_factory_bindings(
     func_node: Any, signatures: dict[str, list[str]]
-) -> dict[str, list[tuple[str, int, int, int]]]:
+) -> dict[str, list[_GoFactoryBinding]]:
     """函数体内，把标识符调用的返回值绑到左侧名字。不进入嵌套函数。"""
     body = func_node.child_by_field_name("body")
-    if body is None or not signatures:
+    if body is None:
         return {}
-    found: dict[str, list[tuple[str, int, int, int]]] = {}
+    found: dict[str, list[_GoFactoryBinding]] = {}
     shadows = _go_name_shadows(func_node)
 
     def visit(node: Any) -> None:
@@ -1327,10 +1404,103 @@ def _go_factory_bindings(
     return found
 
 
+def _go_param_binds(func_node: Any, name: str) -> bool:
+    """参数列表里有这个名字。没有类型时也算重新绑定。"""
+    params = func_node.child_by_field_name("parameters")
+    if params is None:
+        return False
+    for decl in params.children:
+        if getattr(decl, "type", None) != "parameter_declaration":
+            continue
+        for child in decl.children:
+            if child.type == "identifier" and _node_text_value(child) == name:
+                return True
+    return False
+
+
+def _go_param_type(func_node: Any, name: str) -> str | None:
+    """函数、方法或函数字面量里，这个参数名的简单类型。"""
+    groups = []
+    receiver = func_node.child_by_field_name("receiver")
+    if receiver is not None:
+        groups.append(receiver)
+    params = func_node.child_by_field_name("parameters")
+    if params is not None:
+        groups.append(params)
+    for group in groups:
+        for decl in group.children:
+            if getattr(decl, "type", None) != "parameter_declaration":
+                continue
+            text = _go_type_text(decl)
+            if not text:
+                continue
+            for child in decl.children:
+                if child.type == "identifier" and _node_text_value(child) == name:
+                    return text
+    return None
+
+
+def _go_locally_rebound(func_node: Any, name: str, call_byte: int) -> bool:
+    """参数列表之后的局部声明挡住了这个名字。"""
+    limit = 0
+    for field_name in ("receiver", "parameters"):
+        header = func_node.child_by_field_name(field_name)
+        if header is not None:
+            limit = max(limit, int(header.end_byte))
+    for start, end in _go_name_shadows(func_node).get(name, ()):
+        if start <= limit:
+            continue
+        if start <= call_byte <= end:
+            return True
+    return False
+
+
+def _go_nearest_param_type(node: Any, name: str) -> str | None:
+    """从调用点向外，取最近一个声明了这个名字的参数类型。
+
+    方法接收者已经由 ``local_types`` 处理。局部声明挡住名字后，不再沿用参数类型。
+    """
+    call_byte = int(node.start_byte)
+    current = getattr(node, "parent", None)
+    while current is not None:
+        if current.type in {
+            "func_literal",
+            "function_declaration",
+            "method_declaration",
+        }:
+            if _go_locally_rebound(current, name, call_byte):
+                return None
+            if (
+                current.type == "method_declaration"
+                and find_receiver_name_go(current) == name
+            ):
+                current = getattr(current, "parent", None)
+                continue
+            found = _go_param_type(current, name)
+            if found:
+                return found
+        current = getattr(current, "parent", None)
+    return None
+
+
+def _go_call_inside_rebind(call_node: Any, name: str, decl_end: int) -> bool:
+    """声明之后的函数字面量重新绑定了这个名字。"""
+    current = getattr(call_node, "parent", None)
+    while current is not None:
+        if (
+            current.type == "func_literal"
+            and int(current.start_byte) >= decl_end
+            and _go_param_binds(current, name)
+        ):
+            return True
+        current = getattr(current, "parent", None)
+    return False
+
+
 def _go_record_factory_binding(
     stmt: Any,
     signatures: dict[str, list[str]],
-    found: dict[str, list[tuple[str, int, int, int]]],
+    found: dict[str, list[_GoFactoryBinding]],
     shadows: dict[str, list[tuple[int, int]]],
 ) -> None:
     call = _go_single_identifier_call(stmt.child_by_field_name("right"))
@@ -1343,9 +1513,7 @@ def _go_record_factory_binding(
         start <= call.start_byte <= end for start, end in shadows.get(callee, ())
     ):
         return
-    types = signatures.get(callee)
-    if not types:
-        return
+    types = signatures.get(callee) or []
     targets = left.children if left.type == "expression_list" else [left]
     names: list[str | None] = []
     for item in targets:
@@ -1357,11 +1525,19 @@ def _go_record_factory_binding(
         else:
             names.append(None)
     line = stmt.start_point[0] + 1
+    decl_end = int(stmt.end_byte)
     scope_end = _go_scope_end(stmt)
     for index, bound_name in enumerate(names):
-        if bound_name and index < len(types):
+        if not bound_name:
+            continue
+        if index < len(types):
             found.setdefault(bound_name, []).append(
-                (types[index], line, int(stmt.end_byte), scope_end)
+                _GoFactoryBinding(types[index], line, decl_end, scope_end, "", 0)
+            )
+        elif not types:
+            # #2029：同包另一个文件里的函数。返回类型等索引齐了再查。
+            found.setdefault(bound_name, []).append(
+                _GoFactoryBinding("", line, decl_end, scope_end, callee, index)
             )
 
 

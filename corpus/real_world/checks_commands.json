@@ -1,0 +1,330 @@
+[
+  {
+    "id": "fmt-health",
+    "project": "cpp-fmt",
+    "issue": "2012",
+    "kind": "cli",
+    "argv": [
+      "--file-health"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "verdict_not_in": [
+        "ERROR"
+      ],
+      "phrases_absent": [
+        "fails to parse"
+      ]
+    },
+    "file": "src/fmt.cc"
+  },
+  {
+    "id": "newtonsoft-safe",
+    "project": "cs-newtonsoft",
+    "issue": "2012",
+    "kind": "cli",
+    "argv": [
+      "--safe-to-edit"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "verdict_not_in": [
+        "ERROR"
+      ],
+      "phrases_absent": [
+        "fails to parse"
+      ]
+    },
+    "file": "Src/Newtonsoft.Json/JsonConvert.cs"
+  },
+  {
+    "id": "newtonsoft-health",
+    "project": "cs-newtonsoft",
+    "issue": "2012",
+    "kind": "cli",
+    "argv": [
+      "--file-health"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "verdict_not_in": [
+        "ERROR"
+      ],
+      "phrases_absent": [
+        "fails to parse"
+      ]
+    },
+    "file": "Src/Newtonsoft.Json/JsonConvert.cs"
+  },
+  {
+    "id": "redis-symbol-process",
+    "project": "c-redis",
+    "issue": "2014",
+    "kind": "cli",
+    "argv": [
+      "--symbol-search",
+      "processCommand"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "success": true,
+      "completeness": "incomplete",
+      "phrases_absent": [
+        "source evidence unavailable"
+      ],
+      "names_present": [
+        "processCommand"
+      ]
+    }
+  },
+  {
+    "id": "fmt-symbol-format",
+    "project": "cpp-fmt",
+    "issue": "2014",
+    "kind": "cli",
+    "argv": [
+      "--symbol-search",
+      "format"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "success": true,
+      "completeness": "incomplete",
+      "phrases_absent": [
+        "source evidence unavailable"
+      ],
+      "names_present": [
+        "format"
+      ]
+    }
+  },
+  {
+    "id": "petclinic-test-map-owner",
+    "project": "java-petclinic",
+    "issue": "2016",
+    "kind": "cli",
+    "argv": [
+      "--test-map",
+      "Owner"
+    ],
+    "expect": {
+      "phrases_absent": [
+        "symbol not found:"
+      ]
+    }
+  },
+  {
+    "id": "lowdb-test-map-jsonfile",
+    "project": "ts-lowdb",
+    "issue": "2016",
+    "kind": "cli",
+    "argv": [
+      "--test-map",
+      "JSONFile"
+    ],
+    "expect": {
+      "phrases_absent": [
+        "symbol not found:"
+      ]
+    }
+  },
+  {
+    "id": "ktlint-test-map-indentation",
+    "project": "kt-ktlint",
+    "issue": "2016",
+    "kind": "cli",
+    "argv": [
+      "--test-map",
+      "IndentationRule"
+    ],
+    "expect": {
+      "phrases_absent": [
+        "symbol not found:"
+      ]
+    }
+  },
+  {
+    "id": "requests-change-impact",
+    "project": "py-requests",
+    "issue": "1971",
+    "kind": "cli",
+    "argv": [
+      "--change-impact"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "field_equals": {
+        "changed_count": 0
+      }
+    }
+  },
+  {
+    "id": "requests-traversal",
+    "project": "py-requests",
+    "issue": "1976",
+    "kind": "cli",
+    "argv": [
+      "../go-gin/context.go",
+      "--partial-read",
+      "--start-line",
+      "1",
+      "--end-line",
+      "20"
+    ],
+    "expect": {
+      "phrases_present": [
+        "Directory traversal not allowed"
+      ]
+    }
+  },
+  {
+    "id": "redis-call-path",
+    "project": "c-redis",
+    "issue": "1967",
+    "kind": "cli",
+    "argv": [
+      "--call-path",
+      "--call-path-source",
+      "processCommand",
+      "--call-path-target",
+      "lookupCommand"
+    ],
+    "expect": {
+      "exit_code": 0
+    }
+  },
+  {
+    "id": "parse-error-bad-py",
+    "project": null,
+    "issue": "1976",
+    "kind": "cli",
+    "argv": [
+      "--table",
+      "full"
+    ],
+    "expect": {
+      "phrases_present": [
+        "Parse error"
+      ]
+    },
+    "file": "bad.py",
+    "fixture": {
+      "name": "bad.py",
+      "text": "x=\n"
+    }
+  },
+  {
+    "id": "miswire-lowdb",
+    "project": "ts-lowdb",
+    "issue": "1973",
+    "kind": "module",
+    "module": "tree_sitter_analyzer.miswire_audit",
+    "argv": [
+      "--no-reindex",
+      "."
+    ],
+    "expect": {
+      "exit_code": 0,
+      "phrases_absent": [
+        "cleaner"
+      ]
+    }
+  },
+  {
+    "id": "mcp-unknown-tool",
+    "project": null,
+    "issue": "2010",
+    "kind": "mcp",
+    "tool": "nope_tool_xyz",
+    "arguments": {},
+    "expect": {
+      "is_error": true
+    }
+  },
+  {
+    "id": "mcp-unknown-action",
+    "project": null,
+    "issue": "2010",
+    "kind": "mcp",
+    "tool": "nav",
+    "arguments": {
+      "action": "not_an_action"
+    },
+    "expect": {
+      "is_error": true
+    }
+  },
+  {
+    "id": "mcp-misspelled-parameter",
+    "project": null,
+    "issue": "2010",
+    "kind": "mcp",
+    "tool": "nav",
+    "arguments": {
+      "action": "callers",
+      "symmmbol": "Next"
+    },
+    "expect": {
+      "is_error": true
+    }
+  },
+  {
+    "id": "mcp-missing-path-not-error",
+    "project": null,
+    "issue": "2010",
+    "kind": "mcp",
+    "tool": "set_project_path",
+    "arguments": {
+      "project_path": "/this/path/does/not/exist-corpus"
+    },
+    "expect": {
+      "is_error": false
+    }
+  },
+  {
+    "id": "mcp-navigate-function-name",
+    "project": "go-gin",
+    "issue": "1972",
+    "kind": "mcp",
+    "tool": "nav",
+    "arguments": {
+      "action": "navigate",
+      "function_name": "Next"
+    },
+    "expect": {
+      "is_error": false,
+      "success": true
+    }
+  },
+  {
+    "id": "mcp-lineage-function-name",
+    "project": "go-gin",
+    "issue": "1972",
+    "kind": "mcp",
+    "tool": "nav",
+    "arguments": {
+      "action": "lineage",
+      "function_name": "Next"
+    },
+    "expect": {
+      "is_error": false,
+      "success": true
+    }
+  },
+  {
+    "id": "petclinic-spring-interceptor",
+    "project": "java-petclinic",
+    "issue": "1988",
+    "kind": "cli",
+    "argv": [
+      "--detect-middleware"
+    ],
+    "expect": {
+      "exit_code": 0,
+      "success": true,
+      "phrases_present": [
+        "LocaleChangeInterceptor"
+      ]
+    }
+  }
+]

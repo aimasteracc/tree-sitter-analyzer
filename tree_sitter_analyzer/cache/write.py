@@ -714,6 +714,20 @@ def write_graph_edges_for_file(
         if isinstance(receiver_type, str) and receiver_type:
             # #1969：Go 同文件接收者调用按这个类型绑定。
             edge_metadata["receiver_type"] = receiver_type
+        factory = edge.get("receiver_factory")
+        if isinstance(factory, str) and factory:
+            # #2029：跨文件工厂名先落在边上，回填时再解析返回类型。
+            edge_metadata["receiver_factory"] = factory
+            edge_metadata["receiver_result_index"] = int(
+                edge.get("receiver_result_index") or 0
+            )
+        constructed = edge.get("constructed_type")
+        if isinstance(constructed, str) and constructed:
+            # #2030：C# 构造调用的类型路径。
+            edge_metadata["constructed_type"] = constructed
+        argument_count = edge.get("argument_count")
+        if isinstance(argument_count, int):
+            edge_metadata["argument_count"] = argument_count
         kotlin_scope = edge.get("kotlin_scope")
         if kotlin_scope is not None:
             # #1926：Kotlin 裸调用可用的隐式接收者（构图按它决定是否按 this 绑定）。

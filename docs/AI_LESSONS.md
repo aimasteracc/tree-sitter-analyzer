@@ -1,5 +1,130 @@
 # AI Lessons
 
+## 2026-11 — 规模概览必须同时接受注解字典和注解对象
+
+### Context
+
+#2006：`health action=scale` 在 Java 方法带 `@Override` 时崩溃，日志是
+`AttributeError: 'dict' object has no attribute 'name'`。Java 与 PHP 插件把注解放进
+带 `name` 键的字典；规模概览对类、方法、字段写 `ann.name`。已有测试用带 `.name` 的
+对象替身，空注解列表也能通过，所以真实字典形状一直是绿的。模型层的 `_safe_get_attr`
+已经按对象或字典读字段，说明这不是新形状。
+
+### Lessons learned
+
+1. 消费注解时同时接受字典和带 `name` 的对象，不要为了概览去改插件的返回形状。
+2. 对象替身测不到字典。回归要走真实 Java 解析，并精确断言方法名和注解名。
+
+### Required guardrail
+
+`tests/unit/mcp/test_tools/test_analyze_scale_core.py` 的
+`test_issue_2006_annotated_java_method_is_listed` 用真实 `@Override` 方法断言结构概览。
+注解名读取在 `tree_sitter_analyzer/mcp/tools/analyze_scale_helpers.py` 的 `_annotation_name`。
+## 2026-11 — 规模概览必须接受真实的 Java 注解形状
+
+### Context
+
+在 #2006 中，Java 插件返回包含 `name` 键的注解字典，而结构概览对类、方法和字段的注解访问 `ann.name`。真实的 `@Override` 方法因此触发 `AttributeError`；只有空注解列表或对象替身的测试没有覆盖这个生产数据形状。
+
+### Lessons learned
+
+1. 消费层要同时兼容现有注解对象和 Java 插件字典，不要为修复输出而改变提取器的公开返回形状。
+2. 用真实 Java 解析路径测试接口边界，避免把插件结果全部替换成理想化的对象模拟。
+
+### Required guardrail
+
+`tests/unit/mcp/test_tools/test_analyze_scale_core.py` 中的 `test_issue_2006_java_dict_annotations_are_reported` 使用真实的 Java 方法注解并精确断言输出名称。修改注解消费逻辑时运行该回归和 change-impact 给出的验证命令，并执行补丁覆盖率检查。
+## 2026-11 — 浅层扫描不能当成整个项目，下一步必须用现存动作
+
+### Context
+
+#1998：`project action=overview` 的默认 `max_depth` 是 5，按路径段数截断。
+`src/main/java/org/springframework/samples/petclinic/owner/Pet.java` 有 9 段，被丢掉；
+`src/main/resources/templates/welcome.html` 正好 5 段，被留下。spring-petclinic
+因此报 `source_files=3`、`top_language=html`，而 1 个 5 段的 `src/main/java/p/App.java`
+又能被数到。同一张名片的 `next_step` 写 `get_code_outline`，这是 #440 清掉的旧工具名，
+门面上的动作是 `structure action=outline`。
+
+### Lessons learned
+
+1. 深度上限如果会漏掉某一种布局，计数就不能再叫「整个项目」。要么把默认深度放到能覆盖 `src/main/java/<包>`，要么给截断结果标 `scan_scope=depth_limited`。
+2. 入口不能只认 `main.py` 这类文件名。Java 的入口是 `public static void main`，框架标记看根目录 `pom.xml` / `build.gradle` 里的 `spring-boot`、`spring`、`junit` 即可。
+3. 名片的 `next_step` 只能写门面动作。旧工具名修过一次还会从文案里长回来。
+
+### Required guardrail
+
+`tests/unit/mcp/test_project_overview_tool.py` 的 `test_petclinic_shaped_tree_counts_every_java_file` 与 `test_shallow_depth_labels_the_partial_scan` 钉住深层 Java 计数和截断标签。
+深度判断在 `tree_sitter_analyzer/mcp/tools/project_overview_tool.py` 的 `_DEFAULT_MAX_DEPTH`。
+`tests/unit/mcp/test_get_project_summary_tool.py` 的 `test_java_main_is_card_entry_point`、`test_pom_spring_boot_is_detected`、`test_gradle_detects_spring_and_junit` 与 `test_critical_node_next_step_names_structure_outline` 钉住入口、框架和 `next_step`。
+入口与框架识别在 `tree_sitter_analyzer/mcp/utils/project_index/_filesystem.py`，下一步文案在 `tree_sitter_analyzer/mcp/tools/get_project_summary_tool.py`。
+## 2026-11 — 同文件能解析，不代表语料里的调用边已经接上
+
+### Context
+
+#2009 把 gin 的 `c, _ := CreateTestContext(w); c.Next()` 收成同文件返回类型绑定。
+单元测试把 `CreateTestContext` 和 `Next` 写在同一个文件里，57 号抽取版本之后全绿。
+真实 gin 里 `CreateTestContext` 在 `test_helpers.go`，`Next` 在 `context.go`，调用在
+`context_test.go`。`make real-world-corpus` 的 `gin-callers-next` 仍是
+`verdict=REVIEW`、`caller_count=0`（#2029）。同文件的测试碰不到这条边。
+
+### Lessons learned
+
+1. 调用边的修复要用触发它的文件布局做回归，不能把定义和调用并进一个测试文件。
+2. 接收者类型已经写在边上时，解析不能只查调用方自己的文件。Go 的方法定义通常在另一个文件。
+3. 语料门禁报的失败是产品行为。同文件测试变绿不等于这条语料检查会过。
+
+### Required guardrail
+
+`tests/unit/test_call_graph_ast_a.py` 的 `test_go_cross_file_factory_resolves_next`
+用三个文件索引 `CreateTestContext` 的返回值，并断言 `Next` 解析到定义它的文件。
+跨文件的工厂名写在 `tree_sitter_analyzer/cache/call_edges.py`，
+解析在 `tree_sitter_analyzer/cache/synapse.py`。
+
+## 2026-11 — construction 排除不能吞掉构造函数自己的调用者
+
+### Context
+
+#2013 把 `new Foo()` 记成调用边，并用 `exclusion_reason=construction` 避免未解析的
+`new` 把文件里每个方法都标成未解析。Java 的 `Owner` 和 PHP 的 `Logger` 在语料里已经有调用者。
+Newtonsoft.Json 的 `new JsonSerializer()`（包括 `JsonSerializer.Create` 内部）仍是
+`caller_count=0`，原因是 `construction`（#2030）。边上的全名是 `new JsonSerializer`，
+解析器把它当成普通名字去找，找不到就保持 unknown，排除原因再把它从调用者里拿掉。
+
+### Lessons learned
+
+1. 排除原因只该盖住解析失败的边。项目里真实存在的构造函数必须先绑上，再谈排除。
+2. `new Type` 只能绑类名和方法名都是 `Type` 的构造函数，不能绑同名自由函数。
+3. 语料里 Java 通过、C# 失败，说明语言解析器要分开测，不能用另一个语言的绿灯代替。
+
+### Required guardrail
+
+`tests/unit/test_csharp_method_resolution.py` 的
+`test_new_jsonserializer_calls_the_constructor` 索引 `new JsonSerializer()`，
+并断言这条边解析到构造函数。绑定在
+`tree_sitter_analyzer/synapse_resolver/languages/csharp.py`。
+
+## 2026-11 — 禁止某个记号出现，会误伤合法的原因字段
+
+### Context
+
+#2014 的符号搜索在排除模式后仍然能找到 `processCommand` 和 `format`。
+结果是 `success=true`、`completeness=incomplete`，`source_evidence.reason` 保持
+`CONSTRAINED_INDEX_SCOPE`。语料检查把这个记号放进 `phrases_absent`，于是整段 JSON
+里一出现它就算失败。这是检查写错了，不是搜索又坏了。
+
+### Lessons learned
+
+1. 短语缺失检查扫的是整段输出。一个合法的原因字段里带着这个词，检查就会红。
+2. 要断言的是搜索成功、找到名字、完整度是 incomplete，以及没有 `source evidence unavailable`。
+3. 产品测试已经允许这个 reason 留下。语料检查必须和那个行为一致。
+
+### Required guardrail
+
+`tests/unit/scripts/test_real_world_corpus.py` 的
+`test_symbol_search_checks_expect_incomplete_scope` 锁定
+`corpus/real_world/checks_commands.json` 里这两条检查的期望。
+顶层完整度由 `scripts/real_world_corpus/evaluate.py` 比较。
+
 ## 2026-11 — SDK 自己标的 isError 不是门面信封的 isError
 
 ### Context

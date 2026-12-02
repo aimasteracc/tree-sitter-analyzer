@@ -1,0 +1,109 @@
+{
+  "query_budget_seconds": 30,
+  "index_budget_seconds": 600,
+  "fetch_budget_seconds": 600,
+  "check_files": [
+    "checks_index.json",
+    "checks_signatures.json",
+    "checks_callers.json",
+    "checks_commands.json"
+  ],
+  "projects": [
+    {
+      "id": "py-requests",
+      "language": "python",
+      "repo": "https://github.com/psf/requests.git",
+      "commit": "3c7baaa05ab4aa49cc819ce3a819d260de19c157"
+    },
+    {
+      "id": "js-express",
+      "language": "javascript",
+      "repo": "https://github.com/expressjs/express.git",
+      "commit": "43fca52d28a422c8be48fd489cbd4f2d6152bab6"
+    },
+    {
+      "id": "ts-zod",
+      "language": "typescript",
+      "repo": "https://github.com/colinhacks/zod.git",
+      "commit": "d40c329910436e528d3c26cb1b9179e05abebf05"
+    },
+    {
+      "id": "ts-lowdb",
+      "language": "typescript",
+      "repo": "https://github.com/typicode/lowdb.git",
+      "commit": "8a6fce9b72f769b22533f0979fbc2e73180f8112"
+    },
+    {
+      "id": "go-gin",
+      "language": "go",
+      "repo": "https://github.com/gin-gonic/gin.git",
+      "commit": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8"
+    },
+    {
+      "id": "rust-ripgrep",
+      "language": "rust",
+      "repo": "https://github.com/BurntSushi/ripgrep.git",
+      "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f"
+    },
+    {
+      "id": "java-petclinic",
+      "language": "java",
+      "repo": "https://github.com/spring-projects/spring-petclinic.git",
+      "commit": "6b2ad3e46f086bcafdb102314a605e837f582e1e"
+    },
+    {
+      "id": "cs-newtonsoft",
+      "language": "csharp",
+      "repo": "https://github.com/JamesNK/Newtonsoft.Json.git",
+      "commit": "52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa"
+    },
+    {
+      "id": "c-redis",
+      "language": "c",
+      "repo": "https://github.com/redis/redis.git",
+      "commit": "15d19442c4cd02add8763c858b19d549684eada9",
+      "exclude": [
+        "deps/**"
+      ]
+    },
+    {
+      "id": "cpp-fmt",
+      "language": "cpp",
+      "repo": "https://github.com/fmtlib/fmt.git",
+      "commit": "4a2bc149a30e3eb53e6c70cadf02835f1a0ce8ce",
+      "exclude": [
+        "test/gtest/**"
+      ]
+    },
+    {
+      "id": "ruby-sinatra",
+      "language": "ruby",
+      "repo": "https://github.com/sinatra/sinatra.git",
+      "commit": "2e3f79139154b8bfdaad7ad516f35dcb0e70446a"
+    },
+    {
+      "id": "php-monolog",
+      "language": "php",
+      "repo": "https://github.com/Seldaek/monolog.git",
+      "commit": "6d4cf3a1199b8fa9e38fdb540569579354242fc7"
+    },
+    {
+      "id": "kt-ktlint",
+      "language": "kotlin",
+      "repo": "https://github.com/pinterest/ktlint.git",
+      "commit": "ca1de370e032afc144b87883aa0f01bf5ce23137"
+    },
+    {
+      "id": "swift-alamofire",
+      "language": "swift",
+      "repo": "https://github.com/Alamofire/Alamofire.git",
+      "commit": "d0c82bba2866cf4e62da6e7f49c2b7f0f050c9ca"
+    },
+    {
+      "id": "scala-cask",
+      "language": "scala",
+      "repo": "https://github.com/com-lihaoyi/cask.git",
+      "commit": "872dfbe8766a3d01af6bfbf3a063298c1be4e2bb"
+    }
+  ]
+}
