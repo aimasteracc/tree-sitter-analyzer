@@ -191,7 +191,17 @@ def _worker_index_file(
         }
     if _worker_parser is None:
         _worker_parser = Parser()
-    result = _worker_parser.parse_code(source_code, language, filename=abs_path)
+    try:
+        result = _worker_parser.parse_code(source_code, language, filename=abs_path)
+    except RecursionError:
+        # #1991：单文件递归溢出是这份字节的稳定失败，不能中止其余文件的发布。
+        return {
+            "status": "parse_failed",
+            "rel_path": rel_path,
+            "abs_path": abs_path,
+            "reason": "RecursionError while parsing",
+            "content_hash": _content_hash(source_code),
+        }
     if not result.success:
         return {
             "status": "parse_failed",
@@ -201,10 +211,20 @@ def _worker_index_file(
             # #1671：被拒绝字节的摘要，绑定稳定失败的内容证据。
             "content_hash": _content_hash(source_code),
         }
-    symbols = _extract_symbols(result.tree, source_code, language)
-    imports = _extract_imports(symbols)
-    structure = _extract_structure(symbols)
-    call_edges = _extract_call_edges(result.tree, source_code, language, symbols)
+    try:
+        symbols = _extract_symbols(result.tree, source_code, language)
+        imports = _extract_imports(symbols)
+        structure = _extract_structure(symbols)
+        call_edges = _extract_call_edges(result.tree, source_code, language, symbols)
+    except RecursionError:
+        # #1991：提取阶段的递归溢出同样只算这个文件的稳定失败。
+        return {
+            "status": "parse_failed",
+            "rel_path": rel_path,
+            "abs_path": abs_path,
+            "reason": "RecursionError while extracting",
+            "content_hash": _content_hash(source_code),
+        }
     return _worker_payload(
         rel_path,
         abs_path,

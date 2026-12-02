@@ -9,7 +9,7 @@ from typing import Any
 
 from .ast_cache import _EXT_TO_LANG, _walk_source_files
 from .cache.helpers import _project_index_activation_enabled
-from .cache.publication_policy import FAILURE_KIND
+from .cache.publication_policy import FAILURE_KIND, STABLE
 from .incremental_sync_support import (
     SyncResult,
     file_changed,
@@ -33,6 +33,31 @@ from .indexing_snapshot import (
 
 logger = logging.getLogger(__name__)
 _DISAPPEARED_REASON = "file disappeared after candidate snapshot"
+
+
+def _per_file_exception_detail(
+    rel_path: str,
+    info: dict[str, Any] | str,
+    exc: BaseException,
+    *,
+    considered: str,
+    action: str,
+) -> dict[str, Any]:
+    """单文件异常明细。RecursionError 是同一字节上的稳定失败（#1991）。"""
+    detail = {
+        "file": rel_path,
+        "considered": considered,
+        "action": action,
+        "status": "error",
+        "error_type": type(exc).__name__,
+        "error_message": str(exc),
+    }
+    message = detail["error_message"]
+    if isinstance(exc, RecursionError) or "maximum recursion depth" in message:
+        detail[FAILURE_KIND] = STABLE
+        if isinstance(info, dict) and info.get("content_hash"):
+            detail["content_hash"] = info["content_hash"]
+    return detail
 
 
 class IncrementalSync:
@@ -770,14 +795,9 @@ class IncrementalSync:
                 type(exc).__name__,
                 exc,
             )
-            return {
-                "file": rel_path,
-                "considered": "indexed",
-                "action": "indexed",
-                "status": "error",
-                "error_type": type(exc).__name__,
-                "error_message": str(exc),
-            }
+            return _per_file_exception_detail(
+                rel_path, info, exc, considered="indexed", action="indexed"
+            )
         status = index_result.get("status", "unknown")
         detail = {
             "file": rel_path,
@@ -822,14 +842,9 @@ class IncrementalSync:
                 type(exc).__name__,
                 exc,
             )
-            return {
-                "file": rel_path,
-                "considered": "updated",
-                "action": "updated",
-                "status": "error",
-                "error_type": type(exc).__name__,
-                "error_message": str(exc),
-            }
+            return _per_file_exception_detail(
+                rel_path, info, exc, considered="updated", action="updated"
+            )
         status = index_result.get("status", "unknown")
         detail = {
             "file": rel_path,

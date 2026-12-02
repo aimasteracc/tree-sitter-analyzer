@@ -31,6 +31,27 @@ def stable_failure(
     return failure
 
 
+def certification_failure_detail(message: str, error_type: str) -> dict[str, Any]:
+    """把盖戳异常拆成检查名、异常类型，以及消息里的 key=value 字段。"""
+    text = str(message).replace("\n", " ")
+    check, separator, rest = text.partition(":")
+    fields: dict[str, str] = {}
+    if separator:
+        for part in rest.split(":"):
+            if "=" not in part:
+                continue
+            key, value = part.split("=", 1)
+            fields[key] = value
+    detail: dict[str, Any] = {
+        "check": check or text,
+        "error_type": error_type,
+        "message": text,
+    }
+    if fields:
+        detail["fields"] = fields
+    return detail
+
+
 def stable_failures_only(details: Iterable[Any], errors: int) -> bool:
     """每个错误计数都对应一条带文件的稳定失败项；无明细或畸形明细一律视为临时。"""
     failures = [
