@@ -42,6 +42,10 @@ class TestDeadCodeToolDefinition:
 class TestDeadCodeToolExecute:
     async def test_max_dead_numeric_string_matches_integer(self, project):
         """#2005：max_dead="2" 与整数 2 返回同一批死函数。"""
+        # #1958：没有索引时答案是 INSUFFICIENT_EVIDENCE，先建索引才能比较清单。
+        from tests.unit._index_refresh_support import _refresh_index
+
+        await _refresh_index(project)
         tool = DeadCodeTool(str(project))
         as_int = await tool.execute({"max_dead": 2, "output_format": "json"})
         as_str = await tool.execute({"max_dead": "2", "output_format": "json"})
