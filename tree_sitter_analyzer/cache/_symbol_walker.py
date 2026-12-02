@@ -868,6 +868,13 @@ class _SymbolWalker:
         return_type = node.child_by_field_name("return_type")
         if return_type is not None:
             symbol["return_type"] = _node_text(return_type, self.source).lstrip(": ")
+        if self.language == "go":
+            # #2029：Go 的结果字段是 result，不是 return_type。按位置记下简单类型名。
+            from ..function_extraction import _go_result_type_names
+
+            results = _go_result_type_names(node)
+            if results:
+                symbol["go_results"] = results
         self._add_python_docstring(symbol, node)
         if is_overload_stub(node, self.language):
             # #1773：存根与实现是同一个方法，构图时由实现代表。
@@ -1150,6 +1157,24 @@ def _walk_for_symbols(
     )
 
 
+def _go_package_name(root: Any) -> str | None:
+    """Go 文件 package 子句里的名字。"""
+    for child in getattr(root, "children", []) or []:
+        if getattr(child, "type", None) != "package_clause":
+            continue
+        for grandchild in child.children:
+            if grandchild.type == "package_identifier":
+                name = _node_text(grandchild, "").strip()
+                if name:
+                    return name
+                text = getattr(grandchild, "text", None)
+                if isinstance(text, bytes):
+                    return text.decode("utf-8", errors="replace")
+                if isinstance(text, str) and text:
+                    return text
+    return None
+
+
 def _extract_symbols(tree: Any, source_code: str, language: str) -> dict[str, Any]:
     language = _taxonomy.normalize_language(language)
     symbols: list[dict[str, Any]] = []
@@ -1188,13 +1213,19 @@ def _extract_symbols(tree: Any, source_code: str, language: str) -> dict[str, An
                     }
                 )
     _annotate_canonical_complexity(symbols, tree, source_code, language)
-    return {
+    payload = {
         "symbols": symbols,
         "node_count": _count_nodes(root),
         "truncated_depth": truncated_flag[0],
         "import_projection_complete": walker.import_projection_complete,
         "syntax_error": bool(getattr(root, "has_error", False)),
     }
+    if language == "go":
+        # #2029：同目录的 foo 与 foo_test 不是同一个包。
+        package = _go_package_name(root)
+        if package:
+            payload["go_package"] = package
+    return payload
 
 
 def _extract_imports(symbols: dict[str, Any]) -> list[dict[str, Any]]:

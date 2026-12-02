@@ -164,6 +164,37 @@ def test_detect_default_test_command_uses_cargo_test(tmp_path):
     )
 
 
+@pytest.mark.parametrize(
+    ("markers", "command"),
+    [
+        (("pom.xml",), "mvn test"),
+        (("pom.xml", "mvnw"), "./mvnw test"),
+        (("mvnw",), "./mvnw test"),
+        (("build.gradle",), "gradle test"),
+        (("build.gradle", "gradlew"), "./gradlew test"),
+        (("gradlew",), "./gradlew test"),
+    ],
+)
+def test_agent_test_command_uses_java_wrappers(tmp_path, markers, command):
+    """#1999：有包装脚本才用包装脚本；只有构建文件时用已安装的 mvn/gradle。"""
+    from tree_sitter_analyzer.mcp.tools.utils.verification_command import (
+        agent_test_command,
+    )
+
+    for marker in markers:
+        (tmp_path / marker).write_text("", encoding="utf-8")
+    assert agent_test_command(tmp_path) == command
+
+
+def test_agent_test_command_keeps_pytest_without_java_build(tmp_path):
+    """#1999：Python 项目的验证命令仍是 pytest。"""
+    from tree_sitter_analyzer.mcp.tools.utils.verification_command import (
+        agent_test_command,
+    )
+
+    assert agent_test_command(tmp_path) == "uv run pytest -q"
+
+
 def test_build_test_command_targets_supported_runners():
     """Supported runners should receive direct test path arguments."""
     assert (

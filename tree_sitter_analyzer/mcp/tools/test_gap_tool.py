@@ -20,6 +20,7 @@ from ..utils.format_helper import apply_output_format_to_response
 from ._response_builder import build_error, build_response
 from ._validators import invalid_enum_error
 from .base_tool import BaseMCPTool
+from .utils.verification_command import agent_test_command
 
 logger = setup_logger(__name__)
 
@@ -151,19 +152,31 @@ class CodeGraphTestGapTool(BaseMCPTool):
         verdict = "WARN" if result.gap_count > 0 else "SAFE"
         # #1812: ``agent_summary`` is a dict on every tool. The one-line text
         # it used to be now lives in ``summary_line`` (top level and inside).
+        # #1999：验证命令跟随构建文件，Java 项目不写 pytest。
+        command = agent_test_command(self.project_root)
+        if result.gap_count:
+            next_step = (
+                f"Write tests for the highest-priority gaps, then run {command}."
+            )
+        else:
+            next_step = f"No untested symbols found. Run {command}."
         line = payload.pop("agent_summary")
+        if result.summary.get("sampled"):
+            line += (
+                " Coverage is a sample of capped production files,"
+                " not the whole project."
+            )
         response = build_response(
             verdict=verdict,
             **payload,
+            sampled=bool(result.summary.get("sampled")),
+            verification_command=command,
             summary_line=line,
             agent_summary={
                 "summary_line": line,
                 "verdict": verdict,
-                "next_step": (
-                    "Write tests for the highest-priority gaps first."
-                    if result.gap_count
-                    else "No untested symbols found; nothing to add."
-                ),
+                "next_step": next_step,
+                "verification_command": command,
             },
         )
         # #2007：缺口列表的默认 JSON 在序列化边界裁到 20480 字节。

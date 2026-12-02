@@ -205,13 +205,51 @@ def _test_map_next_step(
     listed_function_count: int,
     unique_function_count: int,
     truncated: bool,
+    project_root: str | None = None,
 ) -> str:
     """Build an honest next step for ``nav action=test_map``.
 
     The result carries every test file but caps ``test_functions``. Recommend
     per-file pytest runs so agents do not mistake a capped function preview for
-    the complete verification surface.
+    the complete verification surface. Maven/Gradle 项目改用构建文件对应的命令，
+    不再写 pytest（#1999）。
     """
+    from .utils.verification_command import (
+        agent_test_command,
+        detect_default_test_command,
+    )
+
+    if detect_default_test_command(project_root).runner == "pytest":
+        return _pytest_test_map_next_step(
+            test_files,
+            listed_function_count=listed_function_count,
+            unique_function_count=unique_function_count,
+            truncated=truncated,
+        )
+
+    command = agent_test_command(project_root)
+    if not test_files:
+        return (
+            "No test coverage found via call-graph edges. "
+            f"Consider running {command} to detect coverage."
+        )
+    if truncated:
+        return (
+            f"Run tests: {command}. Listed {listed_function_count} of "
+            f"{unique_function_count} test function(s); test_files contains the "
+            "complete file-level surface."
+        )
+    return f"Run tests: {command}. Covers {unique_function_count} test function(s)."
+
+
+def _pytest_test_map_next_step(
+    test_files: list[str],
+    *,
+    listed_function_count: int,
+    unique_function_count: int,
+    truncated: bool,
+) -> str:
+    """Python 项目保持逐文件 pytest 提示。"""
     if not test_files:
         return (
             "No test coverage found via call-graph edges. "
@@ -723,6 +761,7 @@ def build_nav_facade(project_root: str | None = None) -> FacadeTool:
                     listed_function_count=len(capped),
                     unique_function_count=unique_function_count,
                     truncated=truncated,
+                    project_root=project_root,
                 ),
             },
         }
