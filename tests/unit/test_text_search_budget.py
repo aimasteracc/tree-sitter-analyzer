@@ -156,15 +156,17 @@ def test_total_bytes_budget_failure_reports_bytes(tmp_path, monkeypatch):
 
 
 def test_single_file_budget_failure_names_the_file(tmp_path, monkeypatch):
+    # #1995: 单文件超限跳过并点名，扫描继续返回其余命中。
     (tmp_path / "big.py").write_text("needle " * 10, encoding="utf-8")
+    (tmp_path / "small.py").write_text("needle\n", encoding="utf-8")
     monkeypatch.setattr(text_search, "_MAX_FILE_BYTES", 8)
 
-    with pytest.raises(TextSearchError) as caught:
-        search_text(_request(tmp_path))
+    report = search_text(_request(tmp_path))
 
-    assert caught.value.code == "SOURCE_FILE_BUDGET_EXCEEDED"
-    assert caught.value.details["budget"]["name"] == "file_bytes"
-    assert caught.value.details["budget"]["file"] == "big.py"
+    assert [(hit.file, hit.line) for hit in report.hits] == [("small.py", 1)]
+    assert [(item.file, item.reason) for item in report.skipped_files] == [
+        ("big.py", "SOURCE_FILE_BUDGET_EXCEEDED")
+    ]
 
 
 def test_match_budget_failure_reports_matches(tmp_path, monkeypatch):
