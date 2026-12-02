@@ -1,5 +1,25 @@
 # AI Lessons
 
+## 2026-11 — 规模概览必须同时接受注解字典和注解对象
+
+### Context
+
+#2006：`health action=scale` 在 Java 方法带 `@Override` 时崩溃，日志是
+`AttributeError: 'dict' object has no attribute 'name'`。Java 与 PHP 插件把注解放进
+带 `name` 键的字典；规模概览对类、方法、字段写 `ann.name`。已有测试用带 `.name` 的
+对象替身，空注解列表也能通过，所以真实字典形状一直是绿的。模型层的 `_safe_get_attr`
+已经按对象或字典读字段，说明这不是新形状。
+
+### Lessons learned
+
+1. 消费注解时同时接受字典和带 `name` 的对象，不要为了概览去改插件的返回形状。
+2. 对象替身测不到字典。回归要走真实 Java 解析，并精确断言方法名和注解名。
+
+### Required guardrail
+
+`tests/unit/mcp/test_tools/test_analyze_scale_core.py` 的
+`test_issue_2006_annotated_java_method_is_listed` 用真实 `@Override` 方法断言结构概览。
+注解名读取在 `tree_sitter_analyzer/mcp/tools/analyze_scale_helpers.py` 的 `_annotation_name`。
 ## 2026-11 — 规模概览必须接受真实的 Java 注解形状
 
 ### Context
@@ -37,6 +57,29 @@
 深度判断在 `tree_sitter_analyzer/mcp/tools/project_overview_tool.py` 的 `_DEFAULT_MAX_DEPTH`。
 `tests/unit/mcp/test_get_project_summary_tool.py` 的 `test_java_main_is_card_entry_point`、`test_pom_spring_boot_is_detected`、`test_gradle_detects_spring_and_junit` 与 `test_critical_node_next_step_names_structure_outline` 钉住入口、框架和 `next_step`。
 入口与框架识别在 `tree_sitter_analyzer/mcp/utils/project_index/_filesystem.py`，下一步文案在 `tree_sitter_analyzer/mcp/tools/get_project_summary_tool.py`。
+## 2026-11 — 同文件能解析，不代表语料里的调用边已经接上
+
+### Context
+
+#2009 把 gin 的 `c, _ := CreateTestContext(w); c.Next()` 收成同文件返回类型绑定。
+单元测试把 `CreateTestContext` 和 `Next` 写在同一个文件里，57 号抽取版本之后全绿。
+真实 gin 里 `CreateTestContext` 在 `test_helpers.go`，`Next` 在 `context.go`，调用在
+`context_test.go`。`make real-world-corpus` 的 `gin-callers-next` 仍是
+`verdict=REVIEW`、`caller_count=0`（#2029）。同文件的测试碰不到这条边。
+
+### Lessons learned
+
+1. 调用边的修复要用触发它的文件布局做回归，不能把定义和调用并进一个测试文件。
+2. 接收者类型已经写在边上时，解析不能只查调用方自己的文件。Go 的方法定义通常在另一个文件。
+3. 语料门禁报的失败是产品行为。同文件测试变绿不等于这条语料检查会过。
+
+### Required guardrail
+
+`tests/unit/test_call_graph_ast_a.py` 的 `test_go_cross_file_factory_resolves_next`
+用三个文件索引 `CreateTestContext` 的返回值，并断言 `Next` 解析到定义它的文件。
+跨文件的工厂名写在 `tree_sitter_analyzer/cache/call_edges.py`，
+解析在 `tree_sitter_analyzer/cache/synapse.py`。
+
 ## 2026-11 — construction 排除不能吞掉构造函数自己的调用者
 
 ### Context
@@ -81,6 +124,23 @@ Newtonsoft.Json 的 `new JsonSerializer()`（包括 `JsonSerializer.Create` 内�
 `test_symbol_search_checks_expect_incomplete_scope` 锁定
 `corpus/real_world/checks_commands.json` 里这两条检查的期望。
 顶层完整度由 `scripts/real_world_corpus/evaluate.py` 比较。
+
+## 2026-11 — blast_radius 的风险必须跟着已解析计数，不能跟着同名边
+
+### Context
+
+#798 修了 `function_impact`：`critical` 曾经落到 INFO，于是大扇入仍说 “Low risk change — proceed with edit”。`blast_radius` 当时没有风险等级，同一句被留在无等级回退里。#2003 在 spring-petclinic 的 `getLastName` 上再次出现：`mode=blast_radius` 顺着每条 `match: name_only` 边走，把无关的同名方法算进 `total_affected_functions`（104 个函数），`next_step` 仍是低风险。`nav callers` 对同一符号已经只认已解析调用方。
+
+### Lessons learned
+
+1. 爆炸半径和风险分只数已解析调用。同名匹配可以单独列出，不能进入 `total_affected_functions`，也不能单独支撑 “proceed with edit”。
+2. `blast_radius` 必须和 `function_impact` 共用同一套分档。没有等级的回退会把任意计数读成低风险。
+3. 只有同名匹配、没有任何已解析上下游时，风险应说未解析，而不是给出精确的 low。
+4. 测试文件里的调用方可以留在爆炸半径里，但不能进入 fan_in 或 cross_file_callers。多函数请求要先收齐全部种子再累计风险，否则分数随 `function_names` 的顺序变化。未解析调用方列表与 `function_impact` 一样只发出有限的头部，完整数量单独给出。判断“未解析”时同样只看生产代码里的同名匹配：测试文件里的同名匹配只留在列表里，不能把等级翻成 unknown。
+
+### Required guardrail
+
+`tests/unit/test_codegraph_impact_tool.py` 的 `TestJavaGetterBlastRadius` 与 `TestBlastRadiusRiskBands` 钉住继承调用、无关同名桶、十二个已解析调用方的分档、测试调用方不计分、测试文件里的同名匹配不翻等级、种子顺序和未解析列表上限。分档在 `tree_sitter_analyzer/mcp/tools/codegraph_impact_tool.py` 的 `_score_impact_factors`，半径在同文件的 `_blast_radius_for_functions`。Java 裸调用绑定在 `tree_sitter_analyzer/cached_edge_resolution.py` 的 `_java_inherited_method`。
 
 ## 2026-11 — SDK 自己标的 isError 不是门面信封的 isError
 
@@ -1242,3 +1302,23 @@ MCP 客户端。此次依赖修复将 Swift 和 Lua 纳入核心安装，并将 
 `tests/contracts/test_collect_no1_006b_baseline.py` 保留历史 receipt 的校验。
 `tests/unit/test_generation_indexing.py` 验证真实提示，
 `tests/unit/test_claim_registry.py` 验证 README 全文没有未授权声明。
+
+## 2026-11 — 没有函数不是没有死代码
+
+### Context
+
+#1955 把不可达代码在范围内 0 个函数、或调用方证据无法认证时的答案改成
+`unknown` / `INSUFFICIENT_EVIDENCE`。#1958 在死代码入口又出现同一类答案：
+根目录不对、`path` 匹配不到、只有测试文件、或没有索引时，工具仍回答
+“没有死代码”。那是证据没读到，不是分析完成。
+
+### Lessons learned
+
+1. “没有发现”只在分析过函数并且调用方证据能够认证时成立。范围内 0 个函数是 `NO_FUNCTIONS`，不是干净结果。
+2. 同一条证据契约已经在不可达代码上修过一次。下一个“零结果”入口要先对照那条契约，而不是再报一次干净。
+3. 有证据的答案必须写明覆盖了多少函数和文件。写不出这两个数，答案就是 `unknown`。
+
+### Required guardrail
+
+`tree_sitter_analyzer/mcp/tools/dead_code_answer.py` 把零函数、空范围、仅测试、无索引和认证预算耗尽写成 `INSUFFICIENT_EVIDENCE`。
+`tests/unit/mcp/test_dead_code_evidence.py` 的 `test_none_found_names_counts` 钉住有证据的 `none_found`，零函数用例钉住 `NO_FUNCTIONS`。

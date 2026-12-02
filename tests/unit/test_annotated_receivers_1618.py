@@ -240,7 +240,7 @@ def test_extractor_version_is_bumped_for_receiver_hints() -> None:
         indexer._AST_CACHE_EXTRACTOR_VERSION,
         # v40 引入接收者线索；v41（#1669）在其上停止按唯一方法名绑定。
         # v42（#1670）在其上记录改名导入的来源。
-    ) == (58, 58)  # v58：C# new 的类型路径和实参个数（#2030）
+    ) == (59, 59)  # v59：Go 跨文件工厂返回值与 C# 构造实参（#2029 / #2030）
 
 
 @pytest.mark.asyncio
