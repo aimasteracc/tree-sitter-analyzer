@@ -57,6 +57,29 @@
 深度判断在 `tree_sitter_analyzer/mcp/tools/project_overview_tool.py` 的 `_DEFAULT_MAX_DEPTH`。
 `tests/unit/mcp/test_get_project_summary_tool.py` 的 `test_java_main_is_card_entry_point`、`test_pom_spring_boot_is_detected`、`test_gradle_detects_spring_and_junit` 与 `test_critical_node_next_step_names_structure_outline` 钉住入口、框架和 `next_step`。
 入口与框架识别在 `tree_sitter_analyzer/mcp/utils/project_index/_filesystem.py`，下一步文案在 `tree_sitter_analyzer/mcp/tools/get_project_summary_tool.py`。
+## 2026-11 — 同文件能解析，不代表语料里的调用边已经接上
+
+### Context
+
+#2009 把 gin 的 `c, _ := CreateTestContext(w); c.Next()` 收成同文件返回类型绑定。
+单元测试把 `CreateTestContext` 和 `Next` 写在同一个文件里，57 号抽取版本之后全绿。
+真实 gin 里 `CreateTestContext` 在 `test_helpers.go`，`Next` 在 `context.go`，调用在
+`context_test.go`。`make real-world-corpus` 的 `gin-callers-next` 仍是
+`verdict=REVIEW`、`caller_count=0`（#2029）。同文件的测试碰不到这条边。
+
+### Lessons learned
+
+1. 调用边的修复要用触发它的文件布局做回归，不能把定义和调用并进一个测试文件。
+2. 接收者类型已经写在边上时，解析不能只查调用方自己的文件。Go 的方法定义通常在另一个文件。
+3. 语料门禁报的失败是产品行为。同文件测试变绿不等于这条语料检查会过。
+
+### Required guardrail
+
+`tests/unit/test_call_graph_ast_a.py` 的 `test_go_cross_file_factory_resolves_next`
+用三个文件索引 `CreateTestContext` 的返回值，并断言 `Next` 解析到定义它的文件。
+跨文件的工厂名写在 `tree_sitter_analyzer/cache/call_edges.py`，
+解析在 `tree_sitter_analyzer/cache/synapse.py`。
+
 ## 2026-11 — construction 排除不能吞掉构造函数自己的调用者
 
 ### Context

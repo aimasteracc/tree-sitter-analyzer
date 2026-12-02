@@ -266,6 +266,8 @@ def decide(
         restored = _restore_unaffected(conn, changed, names)
         _reset_named_edges(conn, changed, names)
         dependents = _dependent_files(cache, conn, deltas, classes, wide) - changed
+        # #2029：工厂函数的返回类型变了，接收它的方法调用也要重新解析。
+        dependents |= _go_factory_caller_files(conn, deltas) - changed
         # 依赖文件的调用边先恢复为新提取形态：无论范围还是全量回填，它们都须以完整
         # 上下文重新解析（全量回填只重新解析未解析的边）。
         _reset_dependent_files(conn, dependents)
@@ -491,6 +493,94 @@ def _reset_dependent_files(conn: sqlite3.Connection, files: set[str]) -> None:
             (path,),
         ).fetchall()
         reset_call_edge_rows(conn, rows)
+
+
+def _go_receiverless_results(payload: dict[str, Any]) -> set[str]:
+    """没有接收者、并且记下了返回类型的函数名。"""
+    names: set[str] = set()
+    for symbol in payload.get("symbols") or []:
+        if symbol.get("kind") != "function" or symbol.get("class"):
+            continue
+        results = symbol.get("go_results")
+        name = symbol.get("name")
+        if isinstance(name, str) and name and isinstance(results, list) and results:
+            names.add(name)
+    return names
+
+
+def _go_payload(raw: Any) -> dict[str, Any]:
+    try:
+        payload = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _go_factory_caller_files(
+    conn: sqlite3.Connection, deltas: dict[str, set[str]]
+) -> set[str]:
+    """返回类型发生变化的 Go 函数，其工厂边上的调用方文件。"""
+    if not deltas:
+        return set()
+    old_rows = {
+        str(row[0]): row[1]
+        for row in conn.execute(
+            f"SELECT path, symbols_json FROM temp.{_OLD} WHERE language = 'go'"  # nosec B608
+        )
+    }
+    changed_facts: list[tuple[str, str, set[str]]] = []
+    for path, names in deltas.items():
+        new_row = conn.execute(
+            "SELECT symbols_json FROM ast_index WHERE file_path = ? AND language = 'go'",
+            (path,),
+        ).fetchone()
+        if new_row is None and path not in old_rows:
+            continue
+        new_payload = _go_payload(new_row[0] if new_row is not None else None)
+        old_payload = _go_payload(old_rows.get(path))
+        factories = (_go_receiverless_results(old_payload) | _go_receiverless_results(new_payload)) & names
+        package = new_payload.get("go_package") or old_payload.get("go_package")
+        if not factories or not isinstance(package, str) or not package:
+            continue
+        changed_facts.append((_go_directory_of(path), package, factories))
+    if not changed_facts:
+        return set()
+    packages: dict[str, tuple[str, str]] = {}
+    for row in conn.execute(
+        "SELECT file_path, symbols_json FROM ast_index WHERE language = 'go'"
+    ):
+        payload = _go_payload(row["symbols_json"])
+        package = payload.get("go_package")
+        if isinstance(package, str) and package:
+            packages[str(row["file_path"])] = (_go_directory_of(str(row["file_path"])), package)
+    callers: set[str] = set()
+    for row in conn.execute(
+        "SELECT file_path, metadata FROM edges WHERE kind = 'calls' "
+        "AND instr(metadata, 'receiver_factory') > 0"
+    ):
+        try:
+            metadata = json.loads(row["metadata"] or "{}")
+        except (TypeError, ValueError):
+            continue
+        factory = metadata.get("receiver_factory") if isinstance(metadata, dict) else None
+        if not isinstance(factory, str) or not factory:
+            continue
+        caller = str(row["file_path"])
+        located = packages.get(caller)
+        if located is None:
+            continue
+        for directory, package, factories in changed_facts:
+            if located == (directory, package) and factory in factories:
+                callers.add(caller)
+                break
+    return callers
+
+
+def _go_directory_of(file_path: str) -> str:
+    normalized = file_path.replace("\\", "/")
+    if "/" not in normalized:
+        return ""
+    return normalized.rsplit("/", 1)[0]
 
 
 def _dependent_files(
