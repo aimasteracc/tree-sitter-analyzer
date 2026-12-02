@@ -106,6 +106,11 @@ _HEALTH_DESCRIPTION = (
     "count and a concrete action (split / delete dead / extract). Returns "
     "CHURN_UNAVAILABLE rather than a queue of zeros when the AST index has no "
     "churn to read. Params: top_n.\n"
+    "Project-wide defaults (overview, heatmap, dead, unreachable, test_gap) "
+    "stay within 20480 bytes (truncated=true, omitted_sections names the cut); "
+    "raise max_entry_points, max_hubs, max_dead, max_coupled_files, max_files, "
+    "max_imports, max_variables, or max_gaps to keep a longer list, and a body "
+    "over 20480 bytes then sets output_budget.exceeded.\n"
     "For UML diagrams, call/dependency graph visualizations, and similarity "
     "analysis, use the ``viz`` facade instead."
 )

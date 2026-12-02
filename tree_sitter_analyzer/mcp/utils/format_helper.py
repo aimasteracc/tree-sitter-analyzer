@@ -45,6 +45,9 @@ def apply_output_format(
 def apply_output_format_to_response(
     result: dict[str, Any],
     output_format: str = "json",
+    *,
+    response_budget: str | None = None,
+    arguments: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Normalize every MCP response to the canonical JSON response shape.
 
@@ -52,9 +55,18 @@ def apply_output_format_to_response(
     ``agent_summary`` already states, and ``INFO`` only when there is none
     (#1812: defaulting to ``INFO`` beside ``agent_summary.verdict='WARN'``
     gave an agent two different answers).
+
+    ``response_budget`` 为剖面名时，在这条序列化边界上套用 #2007 的 20480
+    字节预算。不传则字节数与字段都保持原样。
     """
     if result.get("success") is True and "verdict" not in result:
-        return {**result, "verdict": _summary_verdict(result) or "INFO"}
+        result = {**result, "verdict": _summary_verdict(result) or "INFO"}
+    if response_budget:
+        from .response_size_budget import apply_response_size_budget
+
+        return apply_response_size_budget(
+            result, profile=response_budget, arguments=arguments
+        )
     return result
 
 

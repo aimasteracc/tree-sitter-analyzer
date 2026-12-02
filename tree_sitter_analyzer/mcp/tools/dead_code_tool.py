@@ -364,7 +364,13 @@ class CodeGraphDeadCodeTool(BaseMCPTool):
 
         from ..utils.format_helper import apply_output_format_to_response
 
-        return apply_output_format_to_response(response, output_format)
+        # #2007：死代码清单的默认 JSON 在序列化边界裁到 20480 字节。
+        return apply_output_format_to_response(
+            response,
+            output_format,
+            response_budget="dead",
+            arguments=arguments,
+        )
 
 
 async def _certified(
