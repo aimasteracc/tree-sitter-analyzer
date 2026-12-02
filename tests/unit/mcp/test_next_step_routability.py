@@ -135,14 +135,16 @@ def test_the_harvest_is_not_vacuous() -> None:
     # 拼成，190 -> 193。
     # #2044 的名片下一步改用 structure action=outline：188 -> 187。
     # #2044 链式合并：187 -> 192。
+    # #2044 去掉了 get_code_outline/read_partial 的提示：187 -> 187。
+    # #2044 链式合并：187 -> 192。
     assert len(harvest) == 192, (
         f"expected 192 next_step string constants, harvested {len(harvest)}; "
         "update this constant if the phrasing changed, otherwise the AST walk is "
         "no longer matching how next_step is assigned"
     )
     tokens = _vocabulary_tokens(harvest)
-    assert len(tokens) == 15, (
-        f"expected 15 route-name tokens across {len(harvest)} strings, found "
+    assert len(tokens) == 14, (
+        f"expected 14 route-name tokens across {len(harvest)} strings, found "
         f"{len(tokens)}; update this constant if the vocabulary changed, "
         "otherwise the tokenizer has drifted and the invariant below no longer "
         "constrains anything"
