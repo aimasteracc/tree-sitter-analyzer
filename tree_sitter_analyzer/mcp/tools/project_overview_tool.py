@@ -72,6 +72,10 @@ _LANGUAGE_TO_EXT = {
     "json": "json",
 }
 
+# Issue #1998: Maven/Gradle 的 src/main/java/<group>/... 经常超过 5 段。
+# 默认 5 会裁掉深层 .java，浅层 html/yaml 却被当成整个项目。
+_DEFAULT_MAX_DEPTH = 20
+
 _EXCLUDE_DIRS = frozenset(
     _PROJECT_EXCLUDE_DIRS  # canonical: .ast-cache, .tree-sitter-cache, etc.
     | {
@@ -134,8 +138,12 @@ TOOL_SCHEMA: dict[str, Any] = {
         },
         "max_depth": {
             "type": "integer",
-            "description": "Max directory depth to scan (default: 5)",
-            "default": 5,
+            "description": (
+                "Max directory depth to scan (default: 20). "
+                "A lower depth is a partial sample and is labeled "
+                "scan_scope=depth_limited."
+            ),
+            "default": _DEFAULT_MAX_DEPTH,
         },
         "output_format": {
             "type": "string",
@@ -195,7 +203,7 @@ class ProjectOverviewTool(BaseMCPTool):
 
     def validate_arguments(self, arguments: dict[str, Any]) -> bool:
         """Validate max_depth argument."""
-        max_depth = arguments.get("max_depth", 5)
+        max_depth = arguments.get("max_depth", _DEFAULT_MAX_DEPTH)
         if not isinstance(max_depth, int) or max_depth < 1 or max_depth > 20:
             raise ValueError("max_depth must be an integer between 1 and 20")
         return True
@@ -212,7 +220,7 @@ class ProjectOverviewTool(BaseMCPTool):
             raise ValueError("Project root not set. Call set_project_path first.")
 
         include_health = arguments.get("include_health", False)
-        max_depth = arguments.get("max_depth", 5)
+        max_depth = arguments.get("max_depth", _DEFAULT_MAX_DEPTH)
         output_format = arguments.get("output_format", "json")
 
         root = Path(self.project_root).resolve()
@@ -314,6 +322,7 @@ def _new_scan() -> dict[str, Any]:
         "ext_dist": {},
         "source_files": [],
         "dir_tree": {},
+        "depth_limited": False,
     }
 
 
@@ -345,6 +354,8 @@ def _add_path_to_scan(
         return
 
     if len(rel_path.parts) > max_depth:
+        # 超过深度的文件不计入总数，但必须标明这是被截断的样本（#1998）。
+        scan["depth_limited"] = True
         return
     if path.is_dir():
         _increment(scan["dir_tree"], path.name)
@@ -418,6 +429,7 @@ def _build_base_result(root: Path, scan: dict[str, Any]) -> dict[str, Any]:
     # stays at the top level for back-compat with all existing
     # consumers — the new field is purely additive.
     sorted_lang_dist = dict(sorted(lang_dist.items(), key=lambda item: -item[1]))
+    depth_limited = bool(scan.get("depth_limited"))
     return {
         "success": True,
         "project_root": str(root),
@@ -430,6 +442,7 @@ def _build_base_result(root: Path, scan: dict[str, Any]) -> dict[str, Any]:
             # never drift out of sync with ``summary.by_language``.
             "languages_count": len(sorted_lang_dist),
             "by_language": sorted_lang_dist,
+            "scan_scope": "depth_limited" if depth_limited else "complete",
         },
         "language_distribution": sorted_lang_dist,
         "largest_source_files": source_files[:15],
@@ -506,6 +519,8 @@ def _build_agent_summary(
         f"languages={summary['languages_count']} "
         f"top_language={top_language or 'unknown'}"
     )
+    if summary.get("scan_scope") == "depth_limited":
+        summary_line = f"{summary_line} scan_scope=depth_limited"
     risk = _overview_risk(result, include_health)
     return {
         "summary_line": summary_line,

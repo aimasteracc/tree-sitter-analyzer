@@ -179,8 +179,8 @@ class TestExtractorVersionBump:
         # v58：同包其他文件的 Go 函数返回值（#2029）。
         # v58：C# new 记下类型路径和实参个数（#2030）。
         # v59：两条 v58 合并，旧索引必须重抽。
-        assert ast_cache._AST_CACHE_EXTRACTOR_VERSION == 59
-        assert _ast_cache_indexer._AST_CACHE_EXTRACTOR_VERSION == 59
+        assert ast_cache._AST_CACHE_EXTRACTOR_VERSION == 60
+        assert _ast_cache_indexer._AST_CACHE_EXTRACTOR_VERSION == 60
 
 
 def test_python_star_imported_loader_fails_closed() -> None:
