@@ -84,7 +84,8 @@ from ._ast_cache_query_mixin import ASTCacheQueryMixin
 # v55：Kotlin 裸调用 / this 调用在边 metadata 中记录隐式接收者范围 kotlin_scope（#1926）。
 # v56：Go 方法体内对接收者参数的调用在边 metadata 中记录 receiver_type（#1969）。
 # v57：同一文件的 Go 函数返回值绑定接收者，旧索引必须重抽（#2009）。
-_AST_CACHE_EXTRACTOR_VERSION = 57
+# v58：C# new 记下类型路径和实参个数，用来选择构造函数（#2030）。
+_AST_CACHE_EXTRACTOR_VERSION = 58
 
 # Preserve the historical public exception identity after implementation split.
 SchemaIntegrityError.__module__ = __name__

@@ -198,6 +198,21 @@ class TestProjectIndexManagerSaveLoad:
         result = manager.load()
         assert result is None
 
+    def test_rebuild_after_schema_bump_keeps_user_notes(
+        self, manager: ProjectIndexManager, simple_project: Path
+    ) -> None:
+        """本 PR（#2044）的 Codex 评审：旧 schema 的索引重建后，用户备注必须还在。"""
+        old = manager.build()
+        old.schema_version = "2"
+        old.custom_notes = "Keep this note."
+        manager.save(old)
+
+        rebuilt = manager.build(force_refresh=True)
+
+        assert rebuilt.schema_version == ProjectIndexManager.SCHEMA_VERSION
+        assert rebuilt.custom_notes == "Keep this note."
+        assert manager.load().custom_notes == "Keep this note."
+
     def test_load_returns_none_for_invalid_json(
         self, manager: ProjectIndexManager, simple_project: Path
     ) -> None:
