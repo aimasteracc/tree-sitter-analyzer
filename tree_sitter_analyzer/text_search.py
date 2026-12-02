@@ -195,6 +195,10 @@ class _ExcludeAudit:
     def __init__(self, originals: tuple[str, ...], normalized: tuple[str, ...]) -> None:
         self._originals = originals
         self._normalized = normalized
+        # 绝对路径只对照项目相对路径：再拿 scope 相对名去比，会排掉另一个同名文件。
+        self._absolute = tuple(
+            _is_absolute_glob(p.replace("\\", "/")) for p in originals
+        )
         self._matched: set[int] = set()
 
     @classmethod
@@ -210,7 +214,12 @@ class _ExcludeAudit:
     def rejects(self, scope_relative: str, root_relative: str) -> bool:
         rejected = False
         for index, pattern in enumerate(self._normalized):
-            if _glob_hit(scope_relative, pattern) or _glob_hit(root_relative, pattern):
+            candidates = (
+                (root_relative,)
+                if self._absolute[index]
+                else (scope_relative, root_relative)
+            )
+            if any(_glob_hit(candidate, pattern) for candidate in candidates):
                 self._matched.add(index)
                 rejected = True
         return rejected

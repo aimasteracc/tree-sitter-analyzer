@@ -316,6 +316,15 @@ def _next_step(report: Any, *, truncated: bool, displayed: int) -> str:
         )
     elif report.hits:
         next_step = "Use structure action=read for bounded surrounding context."
+    elif report.skipped_files:
+        # 有文件因超限没被搜索，不能断言匹配行不存在（本 PR 的 Codex 评审）。
+        names = ", ".join(item.file for item in report.skipped_files)
+        next_step = (
+            f"No matching line in the {report.files_scanned} file(s) searched; "
+            f"skipped_files were not searched: {names}. "
+            "Absence is not established for them; narrow root/globs to files within "
+            "the per-file limit or read them in bounded pieces."
+        )
     else:
         next_step = "No matching line exists in the complete admitted live scope."
     unmatched = report.unmatched_exclude_globs
