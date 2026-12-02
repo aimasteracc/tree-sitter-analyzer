@@ -134,7 +134,6 @@ def test_the_harvest_is_not_vacuous() -> None:
     # exclude_globs 提示新增 2 个常量，188 -> 190。
     # #1995（Codex 评审）：有超限文件被跳过且未命中时的说明由 3 个字符串常量
     # 拼成，190 -> 193。
-    # 按当前树实测重设（develop 合并）：192 -> 196，词汇 14 -> 14。
     assert len(harvest) == 196, (
         f"expected 196 next_step string constants, harvested {len(harvest)}; "
         "update this constant if the phrasing changed, otherwise the AST walk is "

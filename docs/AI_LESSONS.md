@@ -1,5 +1,25 @@
 # AI Lessons
 
+## 2026-11 — 规模概览必须同时接受注解字典和注解对象
+
+### Context
+
+#2006：`health action=scale` 在 Java 方法带 `@Override` 时崩溃，日志是
+`AttributeError: 'dict' object has no attribute 'name'`。Java 与 PHP 插件把注解放进
+带 `name` 键的字典；规模概览对类、方法、字段写 `ann.name`。已有测试用带 `.name` 的
+对象替身，空注解列表也能通过，所以真实字典形状一直是绿的。模型层的 `_safe_get_attr`
+已经按对象或字典读字段，说明这不是新形状。
+
+### Lessons learned
+
+1. 消费注解时同时接受字典和带 `name` 的对象，不要为了概览去改插件的返回形状。
+2. 对象替身测不到字典。回归要走真实 Java 解析，并精确断言方法名和注解名。
+
+### Required guardrail
+
+`tests/unit/mcp/test_tools/test_analyze_scale_core.py` 的
+`test_issue_2006_annotated_java_method_is_listed` 用真实 `@Override` 方法断言结构概览。
+注解名读取在 `tree_sitter_analyzer/mcp/tools/analyze_scale_helpers.py` 的 `_annotation_name`。
 ## 2026-11 — 规模概览必须接受真实的 Java 注解形状
 
 ### Context
