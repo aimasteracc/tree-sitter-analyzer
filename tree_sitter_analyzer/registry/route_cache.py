@@ -35,7 +35,9 @@ from typing import Any
 #       scanner and never aged out because the file content was stable.
 #   3 — #1650: the Django scanner read the wrong call field and cached an
 #       empty route list for every ``urls.py``; drop those rows.
-_SCANNER_VERSION = 3
+#   4 — #2001: Spring 类级 ``@RequestMapping`` 改为路径前缀、数组形式的路径和
+#       handler 名改变了同一文件内容的扫描结果；v3 扫出的伪路由行必须清掉。
+_SCANNER_VERSION = 4
 logger = logging.getLogger(__name__)
 
 _ROUTE_CACHE_SCHEMA = """

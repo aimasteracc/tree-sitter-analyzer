@@ -60,6 +60,15 @@ def evaluate(result: CommandResult, expect: dict[str, Any]) -> list[str]:
         reasons.append(f"verdict {verdict}")
     if expect.get("success") is True and not _success(result.payload):
         reasons.append("success is not true")
+    # 只看顶层 completeness。source_evidence.reason 可以另有自己的值。
+    if "completeness" in expect:
+        actual = (
+            result.payload.get("completeness")
+            if isinstance(result.payload, dict)
+            else None
+        )
+        if actual != expect["completeness"]:
+            reasons.append(f"completeness {actual}")
     if "callers_at_least" in expect:
         minimum = int(expect["callers_at_least"])
         if _caller_total(result) < minimum:
