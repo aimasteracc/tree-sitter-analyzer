@@ -287,12 +287,28 @@ def _report_unreachable_after_terminal(
     results: list[UnreachableBlock],
 ) -> None:
     """Append an UnreachableBlock for code that follows a terminal statement."""
-    if child.type in ("comment", "pass_statement"):
+    # #1996：块的闭合括号、以及同行的 catch/else/finally，不是死代码。
+    if child.type in (
+        "comment",
+        "pass_statement",
+        "newline",
+        "{",
+        "}",
+        "(",
+        ")",
+        ";",
+    ):
+        return
+    text = ""
+    raw = getattr(child, "text", None)
+    if isinstance(raw, bytes):
+        text = raw.decode("utf-8", "replace").lstrip()
+    elif isinstance(raw, str):
+        text = raw.lstrip()
+    if text == "}" or text.startswith("} catch") or text.startswith("} else") or text.startswith("} finally"):
         return
     start_line = child.start_point[0] + 1
     end_line = child.end_point[0] + 1
-    if start_line == end_line and child.type in ("newline",):
-        return
     terminal_line = terminal_node.start_point[0] + 1
     reason = (
         f"code after {terminal_node.type.replace('_', ' ')} on line {terminal_line}"
