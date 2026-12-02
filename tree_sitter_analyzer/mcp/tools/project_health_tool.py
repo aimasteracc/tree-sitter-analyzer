@@ -21,6 +21,7 @@ from .health_facade import (
     coerce_health_scan_budget,
     health_scan_stop_message,
 )
+from .utils.verification_command import agent_test_command
 
 logger = setup_logger(__name__)
 
@@ -577,6 +578,7 @@ def _project_summary_base(
     estimated_seconds: float,
     actual_seconds: float | None,
     max_files: int,
+    verification_command: str,
 ) -> dict[str, Any]:
     """Build the always-present fields of the project_health agent_summary.
 
@@ -602,7 +604,7 @@ def _project_summary_base(
             "estimated": estimated_seconds,
             "actual": actual_seconds,
         },
-        "verification_command": "uv run pytest -q",
+        "verification_command": verification_command,
         "project_health_command": (
             "uv run python -m tree_sitter_analyzer "
             f"--project-health --max-files {max_files} --format json"
@@ -611,7 +613,10 @@ def _project_summary_base(
 
 
 def _attach_queue_head_fields(
-    summary: dict[str, Any], queue_head: dict[str, Any], root: str
+    summary: dict[str, Any],
+    queue_head: dict[str, Any],
+    root: str,
+    verification_command: str,
 ) -> dict[str, Any]:
     """Add queue-head pointers + next-step CLI hints to ``summary``."""
     summary["queue_head"] = _project_queue_head(queue_head)
@@ -623,7 +628,7 @@ def _attach_queue_head_fields(
     summary["safety_command"] = queue_head["safety_cli_command"]
     summary["stop_condition"] = (
         "Queue head improves or leaves the project-health backlog; "
-        "run uv run pytest -q at the queue boundary."
+        f"run {verification_command} at the queue boundary."
     )
     if root:
         summary["project_root"] = root
@@ -665,6 +670,8 @@ def _build_project_agent_summary(
         estimated_seconds=estimated_seconds,
         actual_seconds=actual_seconds,
     )
+    # #1999：有 pom.xml / build.gradle 时不把 pytest 写成验证命令。
+    command = agent_test_command(root)
     summary = _project_summary_base(
         summary_line=summary_line,
         verdict=verdict,
@@ -676,6 +683,7 @@ def _build_project_agent_summary(
         estimated_seconds=estimated_seconds,
         actual_seconds=actual_seconds,
         max_files=max_files,
+        verification_command=command,
     )
 
     if not queue_head:
@@ -684,7 +692,7 @@ def _build_project_agent_summary(
             "stop_condition": "Project health remains grade C or better with no D/F backlog.",
         }
 
-    return _attach_queue_head_fields(summary, queue_head, root)
+    return _attach_queue_head_fields(summary, queue_head, root, command)
 
 
 def _project_queue_head(queue_head: dict[str, Any]) -> dict[str, Any]:

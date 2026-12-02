@@ -273,6 +273,53 @@ def test_project_agent_summary_handles_clean_project() -> None:
     assert summary["verification_command"] == "uv run pytest -q"
 
 
+def test_project_health_verification_uses_mvn_without_wrapper(tmp_path: Path) -> None:
+    # #1999：只有 pom.xml、没有 mvnw 时，验证命令是 mvn test。
+    (tmp_path / "pom.xml").write_text("<project/>", encoding="utf-8")
+    summary = _build_project_agent_summary(
+        root=str(tmp_path),
+        total_files=1,
+        grade_distribution={"A": 1, "B": 0, "C": 0, "D": 0, "F": 0},
+        weakest_dim="coverage",
+        agent_backlog=[],
+    )
+    assert summary["verification_command"] == "mvn test"
+
+
+def test_project_health_verification_uses_mvnw_when_present(tmp_path: Path) -> None:
+    # #1999：pom.xml 和 mvnw 同时存在时，验证命令是 ./mvnw test。
+    (tmp_path / "pom.xml").write_text("<project/>", encoding="utf-8")
+    (tmp_path / "mvnw").write_text("#!/bin/sh\n", encoding="utf-8")
+    summary = _build_project_agent_summary(
+        root=str(tmp_path),
+        total_files=1,
+        grade_distribution={"A": 1, "B": 0, "C": 0, "D": 0, "F": 0},
+        weakest_dim="coverage",
+        agent_backlog=[],
+    )
+    assert summary["verification_command"] == "./mvnw test"
+
+
+def test_project_health_stop_condition_uses_gradle(tmp_path: Path) -> None:
+    # #1999：只有 build.gradle、没有 gradlew 时，队列边界命令是 gradle test。
+    (tmp_path / "build.gradle").write_text("plugins {}\n", encoding="utf-8")
+    backlog = _build_agent_backlog(
+        [_score("src/awful.py", "F", 10.0, {"structure": 5.0})]
+    )
+    summary = _build_project_agent_summary(
+        root=str(tmp_path),
+        total_files=1,
+        grade_distribution={"A": 0, "B": 0, "C": 0, "D": 0, "F": 1},
+        weakest_dim="structure",
+        agent_backlog=backlog,
+    )
+    assert summary["verification_command"] == "gradle test"
+    assert summary["stop_condition"] == (
+        "Queue head improves or leaves the project-health backlog; "
+        "run gradle test at the queue boundary."
+    )
+
+
 def test_project_agent_summary_promotes_f_grade_queue_head() -> None:
     backlog = _build_agent_backlog(
         [

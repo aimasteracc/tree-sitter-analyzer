@@ -42,7 +42,12 @@ from ..utils.error_sanitizer import (
 from ..utils.format_helper import apply_output_format_to_response
 from .base_tool import BaseMCPTool
 from .full_index_grammar import missing_grammar_next_step
-from .full_index_outcome import CERTIFICATION_DEADLINE, certification_timed_out
+from .full_index_outcome import (
+    CERTIFICATION_DEADLINE,
+    certification_timed_out,
+    stable_indexed_failures_only,
+    truncated_full_index_result,
+)
 
 logger = setup_logger(__name__)
 
@@ -166,6 +171,7 @@ def _candidate_snapshot_report(
     )
     report: dict[str, Any] = {
         **snapshot.metrics(),
+        "max_files": snapshot.max_files,
         "processed": processed,
         "changed_during_run": len(changed_files),
         "changed_during_run_files": changed_files,
@@ -400,8 +406,11 @@ class CodeGraphFullIndexTool(BaseMCPTool):
 
     async def execute(self, arguments: dict[str, Any]) -> dict[str, Any]:
         from ...cache.generation_indexing import run_full_index
+        from ...cache.helpers import report_index_progress
 
-        return await run_full_index(self, arguments)
+        # #1993：长时间索引把进度写到 stderr。缓存仍在项目内的 .ast-cache/。
+        with report_index_progress():
+            return await run_full_index(self, arguments)
 
     async def _execute_in_place(
         self,
@@ -469,6 +478,16 @@ class CodeGraphFullIndexTool(BaseMCPTool):
                 },
                 output_format,
             )
+        if candidate_snapshot.truncated_by_max_files:
+            # #1990：直接调用时同样在写入前失败；公开入口已在建库前返回。
+            from ...indexing_candidate_materialization import (
+                release_index_candidate_snapshot,
+            )
+
+            refused = truncated_full_index_result(candidate_snapshot)
+            refused["mode"] = mode
+            release_index_candidate_snapshot(candidate_snapshot, refused)
+            return apply_output_format_to_response(refused, output_format)
         candidate_released = False
         shared_cache: Any | None = None
         shared_cache_error: Exception | None = None
@@ -724,13 +743,13 @@ class CodeGraphFullIndexTool(BaseMCPTool):
             # #1562：缺少可选语法属稳定失败，允许发布，但不认证完整性。
             # 独立的清单认证失败仍阻止发布（PR #1350）；success 仍只表示已认证。
             result["stable_failures_only"] = bool(
-                grammar_only_errors
+                (grammar_only_errors or stable_indexed_failures_only(phases))
                 and not snapshot_warning
                 and manifest_warning is None
                 and not stats.get("manifest_certification_failed", False)
                 and int(stats.get("certification_errors", 0)) == 0
             )
-            if result["stable_failures_only"]:
+            if grammar_only_errors and result["stable_failures_only"]:
                 result["agent_summary"]["next_step"] = missing_grammar_next_step(phases)
             # #1684：盖戳只在其余一切都干净时才尝试；它因期限中断（负载高的机器
             # 上源码复扫与索引指纹超时）时，索引本身完整可用，如实发布为未认证，
@@ -1078,6 +1097,8 @@ class CodeGraphFullIndexTool(BaseMCPTool):
 
                 cache = ASTCache(self.project_root or ".")
             manifest_warning: str | None = None
+            certification_error: str | None = None
+            certification_detail: dict[str, Any] | None = None
             if stamp_manifest:
                 from ...index_snapshot_schema import stamp_full_index_manifest
 
@@ -1089,6 +1110,9 @@ class CodeGraphFullIndexTool(BaseMCPTool):
                     logger.warning(
                         "index snapshot manifest certification failed", exc_info=True
                     )
+                    # #1992：保留失败的检查名，不能只留 certification_errors 计数。
+                    raw_message = str(exc).replace("\n", " ")
+                    certification_error = f"{type(exc).__name__}: {raw_message}"[:300]
                     manifest_warning = (
                         "SOURCE_SCOPE_UNSUPPORTED"
                         if isinstance(exc, sqlite3.OperationalError)
@@ -1097,6 +1121,14 @@ class CodeGraphFullIndexTool(BaseMCPTool):
                         if certification_timed_out(exc)
                         else "INDEX_MANIFEST_CERTIFICATION_FAILED"
                     )
+                    if manifest_warning == "INDEX_MANIFEST_CERTIFICATION_FAILED":
+                        from ...cache.publication_policy import (
+                            certification_failure_detail,
+                        )
+
+                        certification_detail = certification_failure_detail(
+                            raw_message, type(exc).__name__
+                        )
                 else:
                     # #1671：本次运行盖出清单（无失败）后签发收敛刷新记录，
                     # 其后的零变化刷新据此免复制、免发布。
@@ -1129,6 +1161,10 @@ class CodeGraphFullIndexTool(BaseMCPTool):
             }
             if manifest_warning is not None:
                 result["manifest_warning"] = manifest_warning
+            if certification_error is not None:
+                result["certification_error"] = certification_error
+            if certification_detail is not None:
+                result["certification_error_details"] = [certification_detail]
             return result
         except Exception:
             return {}

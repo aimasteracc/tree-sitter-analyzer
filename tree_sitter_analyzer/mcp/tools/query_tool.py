@@ -21,10 +21,14 @@ from .base_tool import (
 )
 from .query_helpers import TOOL_SCHEMA as _TOOL_SCHEMA
 from .query_helpers import (
+    apply_max_count_cap,
     build_next_steps,
     build_query_agent_summary,
     format_summary,
     handle_query_output,
+    query_argument_failure,
+    query_input_error,
+    reject_directory_file_path,
     validate_query_arguments,
 )
 from .query_symbol_search import (
@@ -78,7 +82,7 @@ class QueryTool(BaseMCPTool):
                 "\n"
                 "WHEN NOT TO USE:\n"
                 "- To search arbitrary text (comments, strings, errors) — "
-                "use CC Grep tool\n"
+                "use search action=text\n"
                 "- To find usages / callers of a symbol — use trace_impact\n"
                 "- For a hierarchical file outline — use get_code_outline\n"
                 "- To search file names — use structure action=sitemap"
@@ -102,6 +106,10 @@ class QueryTool(BaseMCPTool):
 
             if isinstance(e, AnalysisError):
                 raise
+            # #2005：目录或非法整数不要把异常类名当成唯一错误正文。
+            guarded = query_argument_failure(e, arguments)
+            if guarded is not None:
+                return guarded
             logger.error("Query execution failed: %s", e)
             return _build_query_error_response(e, self.project_root, arguments)
 
@@ -137,6 +145,13 @@ class QueryTool(BaseMCPTool):
             return validation
 
         resolved = self.resolve_and_validate_file_path(file_path)
+        directory_error = reject_directory_file_path(resolved)
+        if directory_error is not None:
+            return query_input_error(
+                directory_error,
+                file_path=file_path,
+                output_format=arguments.get("output_format", "json"),
+            )
         logger.info(f"Querying file: {file_path} (resolved to: {resolved})")
 
         mismatch_response = self._check_query_language_mismatch(
@@ -177,7 +192,7 @@ class QueryTool(BaseMCPTool):
                 output_format=output_format,
             )
 
-        results, truncated, total_results = _apply_max_count_cap(
+        results, truncated, total_results = apply_max_count_cap(
             results, arguments.get("max_count")
         )
         query_used = query_key or query_string or ""
@@ -396,16 +411,6 @@ def _build_query_error_response(
         "language": arguments.get("language", "unknown"),
         "output_format": arguments.get("output_format", "json"),
     }
-
-
-def _apply_max_count_cap(
-    results: list[Any], max_count: Any
-) -> tuple[list[Any], bool, int]:
-    """Return (capped_results, truncated, total) — caps if ``max_count`` set."""
-    total = len(results)
-    if isinstance(max_count, int) and max_count > 0 and total > max_count:
-        return results[:max_count], True, total
-    return results, False, total
 
 
 def _attach_query_envelope_extras(

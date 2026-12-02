@@ -610,22 +610,24 @@ class TestAnalyzeScaleToolCLICompatiblePerformance:
         sample_java_file: str,
         sample_analysis_result: MagicMock,
     ) -> None:
-        """Test that timing measurements are accurate"""
+        """计时等于注入时钟的起止差值。"""
+        # Windows 的 time.time 分辨率会把 sleep(0.1) 量成 90ms，CI 因此失败。
+        clock = iter((1_000.0, 1_000.1))
 
         async def slow_analysis(request):
-            import asyncio
-
-            await asyncio.sleep(0.1)  # Simulate 100ms analysis
             return sample_analysis_result
 
-        with patch.object(tool.analysis_engine, "analyze", side_effect=slow_analysis):
+        with (
+            patch.object(tool.analysis_engine, "analyze", side_effect=slow_analysis),
+            patch(
+                "tree_sitter_analyzer.mcp.tools.analyze_scale_tool_cli_compatible.time.time",
+                side_effect=lambda: next(clock),
+            ),
+        ):
             arguments = {"file_path": sample_java_file}
             result = await tool.execute(arguments)
 
-            # Should be at least 100ms
-            assert result["analysis_time_ms"] >= 100  # ratchet: nondeterministic
-            # Should be reasonable (less than 5 seconds for this test)
-            assert result["analysis_time_ms"] < 5000
+            assert result["analysis_time_ms"] == 100.0
 
     @pytest.mark.asyncio
     async def test_memory_efficiency(

@@ -180,23 +180,32 @@ class CallGraph(PossibleEdgesMixin):
         self._files_checked = 0
         self._checked_rels: tuple[str, ...] = ()
 
-    def build(self, *, max_files: int | None = None) -> None:
-        """扫描项目并建立调用图。
+    def build(
+        self,
+        *,
+        source_files: Collection[str] | None = None,
+        max_files: int | None = None,
+    ) -> None:
+        """扫描项目并构图。
 
+        传入 source_files 时只解析这些文件，不再遍历整库。
         #1994：``max_files`` 非空且源文件更多时只解析这些文件，并标截断。
         """
         if self._built:
             return
 
-        # 未设上限时保持原签名，路径替身仍按 ``(exts)`` 接收。
-        if max_files is None:
-            all_files = self._iter_source_files(SUPPORTED_EXTS)
-        else:
-            all_files = self._iter_source_files(SUPPORTED_EXTS, max_files=max_files)
         truncated = False
-        if max_files is not None and len(all_files) > max_files:
-            all_files = all_files[:max_files]
-            truncated = True
+        if source_files is None:
+            # 未设上限时保持原签名，路径替身仍按 ``(exts)`` 接收。
+            if max_files is None:
+                all_files = self._iter_source_files(SUPPORTED_EXTS)
+            else:
+                all_files = self._iter_source_files(SUPPORTED_EXTS, max_files=max_files)
+            if max_files is not None and len(all_files) > max_files:
+                all_files = all_files[:max_files]
+                truncated = True
+        else:
+            all_files = self._paths_from_selection(source_files)
         self._scan_truncated = truncated
         self._files_checked = len(all_files)
 
@@ -297,6 +306,30 @@ class CallGraph(PossibleEdgesMixin):
         except ValueError:
             rel_parts = path.parts
         return any(part in _EXCLUDE_DIRS or part.startswith(".") for part in rel_parts)
+
+    def _paths_from_selection(self, source_files: Collection[str]) -> list[Path]:
+        """把调用方给出的路径收成项目内受支持的源文件。"""
+        selected: list[Path] = []
+        seen: set[str] = set()
+        for raw in source_files:
+            path = Path(raw)
+            if not path.is_absolute():
+                path = self.project_root / path
+            try:
+                resolved = path.resolve()
+                resolved.relative_to(self.project_root)
+            except (OSError, ValueError):
+                continue
+            if resolved.suffix.lower() not in SUPPORTED_EXTS or self._is_excluded(
+                resolved
+            ):
+                continue
+            key = str(resolved)
+            if key in seen:
+                continue
+            seen.add(key)
+            selected.append(resolved)
+        return selected
 
     def _iter_source_files(
         self, supported_exts: AbstractSet[str], *, max_files: int | None = None
@@ -862,18 +895,24 @@ class CachedCallGraph(CallGraph):
         # 文件清单只在健康扫描读取时查询。调用方答案不读它，不能在构图时多发一条可被吞掉的语句（#1873）。
         self._index_inventory_pending = False
 
-    def build(self, *, max_files: int | None = None) -> None:
+    def build(
+        self,
+        *,
+        source_files: Collection[str] | None = None,
+        max_files: int | None = None,
+    ) -> None:
         if self._built:
             return
 
-        if self._cache is not None:
+        # 指定了文件就只解析这些文件。整库缓存不是这个子集。
+        if source_files is None and self._cache is not None:
             # #1657：构图一次分配数百万个对象，循环 GC 会反复扫描进程里已有的大堆
             # （长驻服务器还持有旧图与各类缓存）。构图期间暂停循环回收，实测省
             # 1.1–1.4 s；结束后（含异常）恢复原状态，引用计数回收不受影响。
             with _cyclic_gc_paused():
                 self._build_from_cache()
         if not self._built and self._fallback:
-            super().build(max_files=max_files)
+            super().build(source_files=source_files, max_files=max_files)
             return
         # 索引构图覆盖已索引文件，不按无索引的文件预算截断（#1994）。
         # 没有函数的源文件也在 ast_index 里，不能只数 _functions。

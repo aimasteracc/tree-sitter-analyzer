@@ -15,6 +15,7 @@ from typing import Any
 
 from ...utils import setup_logger
 from ._refactoring_plan_builder import build_precise_plans
+from ._validators import coerce_integer_argument
 from .base_tool import (
     BaseMCPTool,
     detect_language_mismatch,
@@ -160,7 +161,15 @@ class RefactoringSuggestionsTool(BaseMCPTool):
         """
         file_path = arguments.get("file_path", "")
         explicit_language = arguments.get("language")
-        max_suggestions = arguments.get("max_suggestions", 10)
+        # #2005：max_suggestions 会进入切片，字符串必须先转成 int。
+        try:
+            max_suggestions = coerce_integer_argument(arguments, "max_suggestions", 10)
+        except ValueError as exc:
+            response = error_response(
+                file_path, str(exc), project_root=self.project_root
+            )
+            response["error_type"] = "validation"
+            return response
         include_extractions = arguments.get("include_extractions", True)
         include_skeleton = arguments.get("include_skeleton", False)
         output_format = arguments.get("output_format", "json")

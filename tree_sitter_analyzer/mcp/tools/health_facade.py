@@ -75,6 +75,26 @@ def health_scan_stop_message(files_checked: int, *, kind: str, param: str) -> st
 
 # All health actions are read-only — a single honest ``readOnlyHint=True``
 # is valid here (same rationale as the ``search`` facade).
+# #2005：overview 的上限不在公共 schema 里时，模型会把它们发成字符串。
+_HEALTH_INTEGER_CAPS: dict[str, dict[str, Any]] = {
+    "max_entry_points": {
+        "type": "integer",
+        "description": "action=overview: max entry points (default 30).",
+    },
+    "max_hubs": {
+        "type": "integer",
+        "description": "action=overview: max hub functions (default 20).",
+    },
+    "max_dead": {
+        "type": "integer",
+        "description": "action=overview or action=dead: max dead-code rows.",
+    },
+    "max_coupled_files": {
+        "type": "integer",
+        "description": "action=overview: max coupled files (default 15).",
+    },
+}
+
 _HEALTH_ANNOTATIONS: dict[str, Any] = {
     "readOnlyHint": True,
     "destructiveHint": False,
@@ -145,6 +165,11 @@ _HEALTH_DESCRIPTION = (
     "count and a concrete action (split / delete dead / extract). Returns "
     "CHURN_UNAVAILABLE rather than a queue of zeros when the AST index has no "
     "churn to read. Params: top_n.\n"
+    "Project-wide defaults (overview, heatmap, dead, unreachable, test_gap) "
+    "stay within 20480 bytes (truncated=true, omitted_sections names the cut); "
+    "raise max_entry_points, max_hubs, max_dead, max_coupled_files, max_files, "
+    "max_imports, max_variables, or max_gaps to keep a longer list, and a body "
+    "over 20480 bytes then sets output_budget.exceeded.\n"
     "For UML diagrams, call/dependency graph visualizations, and similarity "
     "analysis, use the ``viz`` facade instead."
 )
@@ -209,5 +234,6 @@ def build_health_facade(project_root: str | None = None) -> FacadeTool:
         description=_HEALTH_DESCRIPTION,
         annotations=_HEALTH_ANNOTATIONS,
         project_root=project_root,
+        extra_public_params=_HEALTH_INTEGER_CAPS,
     )
     return facade

@@ -10,6 +10,41 @@ errors that enumerate valid values (issue #449).
 
 from __future__ import annotations
 
+import re
+from typing import Any
+
+# 只接受十进制整数字符串（"80"、"-1"）。"80.0" / "abc" 不是整数。
+_DECIMAL_INTEGER = re.compile(r"[+-]?\d+")
+
+
+def coerce_integer(value: Any, key: str) -> int:
+    """把单个参数值转成 int。
+
+    接受 int、整值 float 和十进制数字字符串。失败时点名参数，
+    并说明需要整数，避免把 TypeError 漏给调用方。#2005
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        raise ValueError(f"{key}: an integer is required, got {value!r}")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if not value.is_integer():
+            raise ValueError(f"{key}: an integer is required, got {value!r}")
+        return int(value)
+    text = value.strip()
+    if not _DECIMAL_INTEGER.fullmatch(text):
+        raise ValueError(f"{key}: an integer is required, got {value!r}")
+    return int(text, 10)
+
+
+def coerce_integer_argument(arguments: dict[str, Any], key: str, default: int) -> int:
+    """读取整数上限。缺省返回 default；数字字符串就地转成 int。#2005"""
+    if key not in arguments or arguments[key] is None:
+        return default
+    coerced = coerce_integer(arguments[key], key)
+    arguments[key] = coerced
+    return coerced
+
 
 def _validate_positive_int(arguments: dict, key: str) -> None:
     """Validate and in-place coerce a positive-integer argument.
@@ -38,6 +73,13 @@ def _validate_positive_int(arguments: dict, key: str) -> None:
         if value != int(value) or value < 1:
             raise ValueError(f"{key} must be a positive integer, got float {value!r}")
         arguments[key] = int(value)
+        return
+    # #2005：门面 additionalProperties 会把未声明的整数以字符串送来。
+    if isinstance(value, str):
+        coerced = coerce_integer(value, key)
+        if coerced < 1:
+            raise ValueError(f"{key} must be a positive integer, got {value!r}")
+        arguments[key] = coerced
         return
     if not isinstance(value, int) or value < 1:
         raise ValueError(f"{key} must be a positive integer, got {value!r}")

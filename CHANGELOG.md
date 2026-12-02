@@ -2,10 +2,41 @@
 
 ## [Unreleased]
 
+## [3.1.6] - Unreleased (release date set at tag time)
+
+### Fixed
+
+- **Go `Next` calls on a cross-file factory result are bound** (#2029, follow-up to #2009).
+  `c, _ := CreateTestContext(w); c.Next()` resolves when `CreateTestContext` and `Next` live in other files of the same package.
+- **C# `new JsonSerializer()` is a caller of the constructor** (#2030, follow-up to #2013).
+  The call graph lists `JsonSerializer.Create` and the other zero-argument constructions. A qualified `new` stays unresolved.
+- **`--detect-middleware` sees a Spring interceptor stored in a local variable** (#1988).
+  `LocaleChangeInterceptor interceptor = new LocaleChangeInterceptor(); registry.addInterceptor(interceptor)` is reported. An interceptor passed in as a parameter is not a new registration.
+- **`health action=scale` reads Java annotation names from dictionaries** (#2006).
+  `@Override` no longer raises `AttributeError` on a dict annotation.
+- **`project action=overview` counts Java sources below depth 5** (PR #2044).
+  A scan that still stops early is `scan_scope=depth_limited`.
+- **`search action=text` skips a file over the per-file budget** (PR #2045).
+  The rest of the search continues, and the skipped file is named.
+- **Java navigation reports overrides, unused imports, class detail, and Spring routes** (PRs #2043, #2039, #2038, #2035, #2037).
+  Closing braces are not unreachable code. `--callees` accepts an absolute `file_path` (PR #2041). `test_gap` names the Java test and its command (PR #2046).
+
 ## [3.1.5] - Unreleased (release date set at tag time)
 
 ### Fixed
 
+- **`--dead-code` / `health action=dead` and the `codegraph_overview` dead-code section no longer answer "No dead code found" without evidence** (#1958).
+  An empty root, a `path` that matches no function, a scope of only test
+  files, and a project whose callers evidence cannot certify any candidate
+  (no index, or the certification budget exhausted) now answer
+  `success: false`, `status: unknown`, `error_code: INSUFFICIENT_EVIDENCE`
+  with `insufficient_evidence_reason` (`NO_FUNCTIONS`, `EMPTY_SCOPE`,
+  `TESTS_ONLY`, `NO_INDEX`, `CERTIFICATION_BUDGET`) and a `next_step` naming
+  the CLI and MCP command for that cause. A known answer carries `status`
+  (`dead_code_found` / `none_found`) and the functions and files analyzed.
+  `codegraph_overview` adds `dead_code_next_step`; with no index its
+  `dead_code_status` is `unknown`, and with 0 functions the overview is
+  `INSUFFICIENT_EVIDENCE`. The #1941 certification is unchanged.
 - **Go methods on a same-file function result are bound** (#2009, follow-up to #1969).
   `c, _ := CreateTestContext()` then `c.Next()` uses `Context` when
   `CreateTestContext` is declared in the same file. See `docs/specs/go-receiver-calls.md`.

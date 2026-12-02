@@ -85,9 +85,20 @@ def test_negative_int_rejected() -> None:
         _validate_positive_int({"max_edges": -5}, "max_edges")
 
 
-def test_string_rejected() -> None:
-    with pytest.raises(ValueError, match="max_edges"):
-        _validate_positive_int({"max_edges": "30"}, "max_edges")
+def test_numeric_string_coerced() -> None:
+    # #2005：数字字符串要转成 int。
+    args: dict = {"max_edges": "30"}
+    _validate_positive_int(args, "max_edges")
+    assert args["max_edges"] == 30
+    assert type(args["max_edges"]) is int
+
+
+def test_non_numeric_string_names_the_parameter() -> None:
+    # #2005
+    with pytest.raises(
+        ValueError, match="max_edges: an integer is required, got 'abc'"
+    ):
+        _validate_positive_int({"max_edges": "abc"}, "max_edges")
 
 
 # --- invalid_enum_error tests (issue #449) ---

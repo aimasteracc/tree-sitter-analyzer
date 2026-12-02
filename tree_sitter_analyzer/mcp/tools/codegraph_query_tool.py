@@ -102,6 +102,7 @@ from ._codegraph_query_symbols import (
     unique_symbol_files as _unique_symbol_files,  # noqa: F401 — re-exported for tests
 )
 from ._response_builder import build_response
+from ._validators import coerce_integer
 from .base_tool import BaseMCPTool
 
 logger = setup_logger(__name__)
@@ -221,8 +222,24 @@ class CodeGraphQueryTool(BaseMCPTool):
 
         query = str(arguments["query"]).strip()
         output_format = arguments.get("output_format", "json")
-        max_symbols = min(int(arguments.get("max_symbols", 20) or 20), _MAX_SYMBOLS_CAP)
-        max_files = min(int(arguments.get("max_files", 8) or 8), _MAX_FILES_CAP)
+        # #2005：非法上限要点名参数，不能只抛 int() 的字面量错误。
+        try:
+            max_symbols = min(
+                coerce_integer(arguments.get("max_symbols", 20) or 20, "max_symbols"),
+                _MAX_SYMBOLS_CAP,
+            )
+            max_files = min(
+                coerce_integer(arguments.get("max_files", 8) or 8, "max_files"),
+                _MAX_FILES_CAP,
+            )
+        except ValueError as exc:
+            return {
+                "success": False,
+                "error": str(exc),
+                "error_type": "validation",
+                "verdict": "ERROR",
+                "query": query,
+            }
         include_code = bool(arguments.get("include_code", True))
         compact = bool(arguments.get("compact", False))
 

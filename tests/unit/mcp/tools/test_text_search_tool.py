@@ -27,6 +27,36 @@ def test_search_facade_routes_text_without_an_index(tmp_path) -> None:
     assert not (tmp_path / ".ast-cache").exists()
 
 
+def test_search_text_numeric_string_limit_matches_integer(tmp_path) -> None:
+    """#2005：limit="1" 与 limit=1 一样只展示 1 条。"""
+    from tree_sitter_analyzer.mcp.tools.search_facade import build_search_facade
+
+    (tmp_path / "a.py").write_text("needle\nneedle\n", encoding="utf-8")
+    result = asyncio.run(
+        build_search_facade(str(tmp_path)).execute(
+            {"action": "text", "query": "needle", "limit": "1"}
+        )
+    )
+    assert result["success"] is True
+    assert result["total_count"] == 2
+    assert result["displayed_count"] == 1
+
+
+def test_search_text_non_numeric_limit_names_the_parameter(tmp_path) -> None:
+    """#2005：limit="abc" 要点名 limit，并说明需要整数。"""
+    from tree_sitter_analyzer.mcp.tools.search_facade import build_search_facade
+
+    (tmp_path / "a.py").write_text("needle\n", encoding="utf-8")
+    result = asyncio.run(
+        build_search_facade(str(tmp_path)).execute(
+            {"action": "text", "query": "needle", "limit": "abc"}
+        )
+    )
+    assert result["success"] is False
+    assert result["error_type"] == "validation"
+    assert result["error"] == "limit: an integer is required, got 'abc'"
+
+
 def test_search_text_complete_miss_is_not_found(tmp_path) -> None:
     from tree_sitter_analyzer.mcp.tools.text_search_tool import TextSearchTool
 

@@ -63,6 +63,25 @@ class TestCachedCallGraphBuild:
         cg.build()
         assert cg._built
 
+    def test_source_file_selection_skips_the_full_cache(self, tmp_path):
+        # 指定 source_files 时不能采用整库缓存，否则子集构图会把库外文件算进来。
+        (tmp_path / "kept.py").write_text(
+            "def kept():\n    return 1\n", encoding="utf-8"
+        )
+        (tmp_path / "other.py").write_text(
+            "def other():\n    return 2\n", encoding="utf-8"
+        )
+        cache = ASTCache(str(tmp_path))
+        try:
+            cache.index_file(str(tmp_path / "kept.py"), "python")
+            cache.index_file(str(tmp_path / "other.py"), "python")
+            graph = CachedCallGraph(str(tmp_path), cache=cache, fallback=True)
+            graph.build(source_files=[str(tmp_path / "kept.py")])
+            assert graph._built
+            assert {ref.name for ref in graph._functions} == {"kept"}
+        finally:
+            cache.close()
+
     def test_indexed_constant_file_counts_as_checked(self, tmp_path):
         # #1994：索引里没有函数的文件也算 files_checked，不能只数有函数的文件。
         (tmp_path / "kept.py").write_text(

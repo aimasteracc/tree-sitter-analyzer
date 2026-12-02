@@ -130,12 +130,15 @@ def test_the_harvest_is_not_vacuous() -> None:
     # PR-4: the useful-unknowns hints add 1, 186 -> 187.
     # #1969: incomplete name-only impact adds 1 next_step, 187 -> 188.
     # #1994：概览和死代码把 next_step 改成具名赋值，截断说明进入采集，188 -> 193。
+    # #1958：死代码的“没有发现”拆成两条常量（死函数 vs 导入/变量），188 -> 190。
+    # #1999: test_gap 的 next_step 改为赋给变量，两条 f-string 各含 2 个常量，188 -> 192。
     # #1995: 成功路径仍赋给 next_step，采集器继续看见它；未命中的
     # exclude_globs 提示新增 2 个常量，188 -> 190。
     # #1995（Codex 评审）：有超限文件被跳过且未命中时的说明由 3 个字符串常量
     # 拼成，190 -> 193。
-    assert len(harvest) == 197, (
-        f"expected 197 next_step string constants, harvested {len(harvest)}; "
+    # 按当前树实测重设（develop 合并）：198 -> 203，词汇 14 -> 14。
+    assert len(harvest) == 203, (
+        f"expected 203 next_step string constants, harvested {len(harvest)}; "
         "update this constant if the phrasing changed, otherwise the AST walk is "
         "no longer matching how next_step is assigned"
     )
