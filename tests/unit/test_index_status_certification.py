@@ -110,7 +110,7 @@ class TestAuthoritativeSnapshotOracle:
         monkeypatch.setattr(
             schema,
             "stamp_full_index_manifest",
-            lambda *_args: (_ for _ in ()).throw(RuntimeError("busy")),
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("busy")),
         )
 
         indexer._update_authoritative_manifest(
@@ -126,10 +126,12 @@ class TestAuthoritativeSnapshotOracle:
 
         assert (
             stats["manifest_warning"],
+            stats["certification_error"],
             manifest,
             [tuple(row) for row in marker_rows],
         ) == (
             "INDEX_MANIFEST_CERTIFICATION_FAILED",
+            "RuntimeError: busy",
             "later",
             [(1, 0, 0), (2, 0, 0)],
         )

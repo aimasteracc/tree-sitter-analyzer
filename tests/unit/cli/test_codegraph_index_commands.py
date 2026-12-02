@@ -436,3 +436,63 @@ class TestRunCodegraphMetrics:
         out = capsys.readouterr().out
         assert code == 0
         assert "metrics ok" in out
+
+
+def _progress_prefixes(marks: list[int], total: int) -> tuple[int, list[str]]:
+    import io
+    import time
+
+    from tree_sitter_analyzer.cache.helpers import IndexProgress
+
+    stream = io.StringIO()
+    progress = IndexProgress("extract", total, stream=stream, started=time.monotonic())
+    for done in marks:
+        progress.update(done)
+    lines = stream.getvalue().splitlines()
+    return progress.writes, [line.split(", elapsed ", 1)[0] for line in lines]
+
+
+def test_full_index_progress_on_stderr_json_on_stdout(tmp_path, capsys):
+    # Issue #1993: 多文件索引把进度写到 stderr，最终 JSON 仍从 stdout 解析。
+    (tmp_path / "a.py").write_text("def a():\n    return 1\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("def b():\n    return 2\n", encoding="utf-8")
+    args = _args(
+        project_root=str(tmp_path),
+        full_index_mode="incremental",
+        full_index_max_files=20,
+    )
+    code = run_full_index(args, lambda _message: None)
+    out, err = capsys.readouterr()
+    progress = [line for line in err.splitlines() if line.startswith("full-index:")]
+    assert code == 0
+    assert json.loads(out)["success"] is True
+    assert "full-index:" not in out
+    assert [line.split(", elapsed ", 1)[0] for line in progress] == [
+        "full-index: extract 2/2 files",
+        "full-index: write 2/2 files",
+    ]
+
+
+def test_index_progress_emits_one_line_per_stride():
+    # Issue #1993: 每 100 个文件恰好一行；250 个文件是 3 次，不是 250 次。
+    from tree_sitter_analyzer.cache.helpers import INDEX_PROGRESS_STRIDE
+
+    assert INDEX_PROGRESS_STRIDE == 100
+    writes, prefixes = _progress_prefixes(list(range(1, 251)), 250)
+    assert writes == 3
+    assert prefixes == [
+        "full-index: extract 100/250 files",
+        "full-index: extract 200/250 files",
+        "full-index: extract 250/250 files",
+    ]
+
+
+def test_index_progress_chunk_jumps_stay_on_the_stride():
+    # Issue #1993: 并行分块跨过步长时仍按步长各报一行，不按块刷屏。
+    writes, prefixes = _progress_prefixes(list(range(8, 249, 8)) + [250], 250)
+    assert writes == 3
+    assert prefixes == [
+        "full-index: extract 104/250 files",
+        "full-index: extract 200/250 files",
+        "full-index: extract 250/250 files",
+    ]

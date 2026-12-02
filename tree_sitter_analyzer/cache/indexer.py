@@ -148,7 +148,8 @@ _warned_extensions: set[str] = set()
 # v58：同包其他文件的 Go 函数返回值，以及函数字面量参数上的方法调用（#2029）。
 # v58：C# new 记下类型路径和实参个数，用来选择构造函数（#2030）。
 # v59：上面两条 v58 来自不同分支。合并后的索引同时包含两边，58 号缓存必须重抽。
-_AST_CACHE_EXTRACTOR_VERSION = 59
+# v60：Java 类型引用、对象创建、类字面量写入 references 边（#2002）。v59 已用于 Go/C#，两边同时进索引时必须再升一版。
+_AST_CACHE_EXTRACTOR_VERSION = 60
 # #1673：写入方核验符号投影的期限（秒）。未核完会被当作不精确并重写全部投影，
 # 因此写入方不使用读者的 5 秒期限；与认证盖戳的期限（120 秒）一致。
 _WRITER_PROJECTION_SECONDS = 120.0
@@ -470,7 +471,7 @@ def _update_authoritative_manifest(
             # RFC-0039：这次盖章是增量还是完整重算，以及原因。
             stats["certification"] = certification_tracking.last_decision(conn)
             return True
-        except Exception:
+        except Exception as exc:
             # The stamper rolls back its transaction, preserving the prior
             # manifest. Revoke the prerequisite marker in a separate committed
             # transaction so direct ASTCache readers cannot trust this run.
@@ -482,6 +483,17 @@ def _update_authoritative_manifest(
                 "index snapshot manifest certification failed", exc_info=True
             )
             stats["manifest_warning"] = "INDEX_MANIFEST_CERTIFICATION_FAILED"
+            # #1992：异常类型和消息是失败的检查，计数本身说明不了原因。
+            stats["certification_error"] = f"{type(exc).__name__}: {exc}".replace(
+                "\n", " "
+            )[:300]
+            from .publication_policy import certification_failure_detail
+
+            stats["certification_error_details"] = [
+                certification_failure_detail(
+                    str(exc).replace("\n", " "), type(exc).__name__
+                )
+            ]
             stats["manifest_certification_failed"] = True
             stats["certification_errors"] = stats.get("certification_errors", 0) + 1
             stats["scope_complete"] = False

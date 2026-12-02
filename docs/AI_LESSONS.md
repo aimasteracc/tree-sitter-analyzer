@@ -126,6 +126,28 @@ Newtonsoft.Json 的 `new JsonSerializer()`（包括 `JsonSerializer.Create` 内�
 `tests/unit/mcp/test_output_cost_invariants.py` 的
 `test_dead_budget_fits_after_the_server_envelope` 断言补完信封后不超过 20480，
 并且 `unused_imports_listed` 等于最终列表长度。
+## 2026-11 — 1 毫秒超时和 sleep 赛跑，主线程一挂起就判错
+
+### Context
+
+#2031 的 macOS CI 上 `test_project_graph_timeout_does_not_populate_scope` 失败。
+测试把依赖图预算改成 1 ms，构建线程 `sleep(0.03)`。负载高时主线程在
+`join` 之前被挂起超过 30 ms，构建先结束，`is_alive()` 为假，半成品图被写成
+本次评分作用域里的结果。同目录里另一个测试已经改成事件同步（macos-latest
+3.13，run 40095395832），这一处仍留在墙钟上，所以又红了一次。
+
+### Lessons learned
+
+1. 超时比 sleep 短，仍然是竞态：比较的是 join 之后的时间，不包含 join 之前的挂起。
+2. 不要把 1 ms 调大来掩盖。要让构建一直停着，直到超时判定已经记下。
+3. 判定函数可以替换。生产路径仍是 `join` 加 `is_alive`，测试只宣告超时。
+
+### Required guardrail
+
+`tree_sitter_analyzer/bounded_graph_build.py` 的 `_await_timeout` 是唯一的超时判定。
+`tests/unit/test_health_scorer.py` 的
+`test_project_graph_timeout_does_not_populate_scope` 替换它，并断言收到的预算是
+10.0、作用域仍是空字典。
 
 ## 2026-11 — 禁止某个记号出现，会误伤合法的原因字段
 
