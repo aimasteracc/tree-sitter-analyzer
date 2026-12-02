@@ -65,6 +65,83 @@ class TestIndexProject:
         assert result["indexed"] == 2
         reset.assert_not_called()
 
+    def test_cold_build_skips_the_incoming_edge_query(self, cache):
+        """#1993：空库的首次索引在提交循环里没有带解析的边，入边查询必然空手而归。
+
+        每个文件在删旧符号前、插新符号后各登记一次，但都不做入边查询。
+        """
+        from tree_sitter_analyzer.cache import write
+
+        original = write._reset_incoming_edge_resolutions
+        incoming_seen: list[bool] = []
+
+        def spy(conn, rel_path, *, incoming=True):
+            incoming_seen.append(incoming)
+            return original(conn, rel_path, incoming=incoming)
+
+        with patch.object(write, "_reset_incoming_edge_resolutions", spy):
+            result = cache.index_project(workers=0)
+
+        assert result["indexed"] == 2
+        assert incoming_seen == [False, False, False, False]
+
+    def test_cold_commit_loop_never_resolves_call_edges(self, cache):
+        """#1993 整轮跳过的前提：提交循环只写未解析的边，解析在循环之后。"""
+        from tree_sitter_analyzer import ast_cache
+        from tree_sitter_analyzer.cache import write as _write
+
+        original = ast_cache._commit_index_results
+        resolved = (
+            "SELECT count(*) FROM edges WHERE callee_resolution != 'unknown' "
+            "OR callee_resolved_file != ''"
+        )
+
+        def spy(conn, results, *args, **kwargs):
+            original(conn, results, *args, **kwargs)
+            if _write._table_exists(conn, "edges"):
+                assert conn.execute(resolved).fetchone()[0] == 0
+
+        with patch.object(ast_cache, "_commit_index_results", spy):
+            result = cache.index_project(workers=0)
+
+        assert result["indexed"] == 2
+
+    def test_warm_build_keeps_per_file_resolution_invalidation(self, tmp_project):
+        """#1993：库里已有带解析的边时，改动文件仍要撤销受影响的解析。"""
+        src = tmp_project / "src"
+        (src / "calc.py").write_text(
+            "def add(a, b):\n    return a + b\n", encoding="utf-8"
+        )
+        (src / "caller.py").write_text(
+            "from calc import add\n\nadd(1, 2)\n", encoding="utf-8"
+        )
+        cache = ASTCache(str(tmp_project))
+        cache.index_project(workers=0)
+        resolved = (
+            "SELECT count(*) FROM edges WHERE kind = 'calls' AND callee_name = 'add' "
+            "AND (callee_resolution != 'unknown' OR callee_resolved_file != '')"
+        )
+        assert cache._get_conn().execute(resolved).fetchone()[0] == 1
+        (src / "calc.py").write_text(
+            "def add(a, b):\n    return a - b\n", encoding="utf-8"
+        )
+
+        from tree_sitter_analyzer.cache import write
+
+        original = write._reset_incoming_edge_resolutions
+        incoming_seen: list[bool] = []
+
+        def spy(conn, rel_path, *, incoming=True):
+            incoming_seen.append(incoming)
+            return original(conn, rel_path, incoming=incoming)
+
+        with patch.object(write, "_reset_incoming_edge_resolutions", spy):
+            result = cache.index_project(workers=0)
+
+        assert result["indexed"] == 1
+        assert incoming_seen == [True, True]
+        cache.close()
+
     def test_index_project_max_files(self, cache):
         result = cache.index_project(max_files=1)
         # #1625：快照驱动后上限如实标为截断，只索引一个文件（截断时不推断删除）。

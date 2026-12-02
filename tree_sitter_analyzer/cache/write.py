@@ -52,6 +52,17 @@ def _delete_file_rows_if_table_present(
 #: 受某文件影响的调用边：解析到该文件，或调用名属于该文件声明的符号（#1562）。
 #: `+kind` 让 kind 条件不可走索引：小表上规划器会改选低选择性的 idx_edges_kind
 #: （CI 的 SQLite 实测如此），这里强制两支分别走 resolved / callee_name 索引。
+#: 带解析结果的调用边：列上有解析，或 metadata 里留着解析器写入的键。
+#: 未解析的边没有可撤销的东西；首次索引时同名边几乎全是这种行，逐行取回、
+#: JSON 解码再跳过，让冷建随边数二次增长（#1993）。
+CARRIES_RESOLUTION_SQL = (
+    "(callee_resolution != 'unknown' OR callee_resolved_file != '' "
+    "OR callee_symbol_id IS NOT NULL"
+    " OR metadata LIKE '%\"callee_symbol_id\"%'"
+    " OR metadata LIKE '%\"receiver_binding\"%'"
+    " OR metadata LIKE '%\"import_alias\"%')"
+)
+
 INCOMING_RESOLUTION_ROWS_SQL = (
     "SELECT id, metadata, callee_resolution, callee_resolved_file, "
     "callee_symbol_id FROM edges "
@@ -59,7 +70,8 @@ INCOMING_RESOLUTION_ROWS_SQL = (
     "UNION SELECT id, metadata, callee_resolution, callee_resolved_file, "
     "callee_symbol_id FROM edges "
     "WHERE +kind = 'calls' AND callee_name IN ("
-    "SELECT name FROM ast_symbol_rows WHERE file_path = ?)"
+    "SELECT name FROM ast_symbol_rows WHERE file_path = ?) "
+    f"AND {CARRIES_RESOLUTION_SQL}"
 )
 
 
@@ -113,9 +125,26 @@ def _already_reset(row: Any, stored: Any, encoded: str) -> bool:
     )
 
 
+def any_resolved_call_edges(conn: sqlite3.Connection) -> bool:
+    """是否存在带解析结果的调用边（#1993）。
+
+    提交循环只写入未解析的边，解析在循环之后；循环开始时一条都没有，逐文件的
+    入边重置就不可能命中任何行，调用方据此整轮跳过。
+    """
+    if not _table_exists(conn, "edges"):
+        return False
+    row = conn.execute(
+        "SELECT 1 FROM edges WHERE +kind = 'calls' "
+        f"AND {CARRIES_RESOLUTION_SQL} LIMIT 1"
+    ).fetchone()
+    return row is not None
+
+
 def _reset_incoming_edge_resolutions(
     conn: sqlite3.Connection,
     rel_path: str,
+    *,
+    incoming: bool = True,
 ) -> None:
     """撤销指向旧代际或受该文件符号唯一性影响的调用解析。
 
@@ -123,8 +152,16 @@ def _reset_incoming_edge_resolutions(
     ``idx_edges_callee_name``。原先的 ``OR`` 让规划器退回 ``idx_edges_kind``，
     每个文件都扫描全部调用边，首次索引因此随边数二次增长（62,263 条边时
     每次查询 252 ms，UNION 为 0.55 ms，结果集逐行一致）。
+    #1993：按名字的一支只取带解析结果的边（``CARRIES_RESOLUTION_SQL``），
+    未解析的同名边对重置是空操作，不再取回 Python 逐行跳过。
+    ``incoming=False``（提交循环开始时库里没有带解析的边）连查询也不做，
+    改动文件仍照常登记给回填范围。
     """
-    rows = conn.execute(INCOMING_RESOLUTION_ROWS_SQL, (rel_path, rel_path)).fetchall()
+    rows = (
+        conn.execute(INCOMING_RESOLUTION_ROWS_SQL, (rel_path, rel_path)).fetchall()
+        if incoming
+        else []
+    )
     target_prefix = f"{rel_path}:"
     target_range = (target_prefix, target_prefix + "\U0010ffff")
     # #1696：继承这些类的文件须在本轮回填中重新解析基类，删除前记下它们；被重置的
@@ -132,8 +169,10 @@ def _reset_incoming_edge_resolutions(
     extends_edges = [
         (str(row[0]), str(row[1]), str(row[2]))
         for row in conn.execute(
+            # #1993：``+kind`` 让规划器走 ``idx_edges_target_kind`` 的范围；
+            # 否则它改选低选择性的 ``idx_edges_kind``，每个文件都扫描全部继承边。
             "SELECT file_path, source_node_id, target_node_id FROM edges "
-            "WHERE kind IN ('extends', 'implements') "
+            "WHERE +kind IN ('extends', 'implements') "
             "AND target_node_id >= ? AND target_node_id < ?",
             target_range,
         )
@@ -141,7 +180,7 @@ def _reset_incoming_edge_resolutions(
     record_file_write(conn, rel_path, [row["id"] for row in rows], extends_edges)
     reset_call_edge_rows(conn, rows)
     conn.execute(
-        "DELETE FROM edges WHERE kind IN ('extends', 'implements') "
+        "DELETE FROM edges WHERE +kind IN ('extends', 'implements') "
         "AND target_node_id >= ? AND target_node_id < ?",
         target_range,
     )
@@ -274,11 +313,16 @@ def write_fts5_symbols_from_tuples(
     fts5_available: bool = True,
     *,
     invalidate_affected_resolutions: bool = True,
+    skip_incoming: bool = False,
 ) -> list[dict[str, Any]]:
-    """Insert ordinary worker symbol rows and optional FTS projection."""
+    """Insert ordinary worker symbol rows and optional FTS projection.
+
+    ``skip_incoming``（#1993）：提交循环开始时库里没有带解析的边，入边查询不可能
+    命中，跳过查询但保留改动登记。
+    """
     _clear_symbol_resolver_context()
     if invalidate_affected_resolutions and _table_exists(conn, "edges"):
-        _reset_incoming_edge_resolutions(conn, rel_path)
+        _reset_incoming_edge_resolutions(conn, rel_path, incoming=not skip_incoming)
     if fts5_available:
         _delete_fts_rows(conn, rel_path)
     _delete_symbol_comments(conn, rel_path)
@@ -310,7 +354,7 @@ def write_fts5_symbols_from_tuples(
         )
     upsert_symbol_projection_state(conn, rel_path)
     if invalidate_affected_resolutions:
-        _reset_incoming_edge_resolutions(conn, rel_path)
+        _reset_incoming_edge_resolutions(conn, rel_path, incoming=not skip_incoming)
     for i, (_n, _k, ln, el) in enumerate(symbol_rows):
         inserted.append(
             {

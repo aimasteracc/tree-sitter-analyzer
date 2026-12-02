@@ -1,5 +1,29 @@
 # AI Lessons
 
+## 2026-12 — 冷库上的逐文件重置是空操作，却让建库二次增长
+
+### Context
+
+#1993：29,907 个 Java 文件冷建索引 70 分钟。按阶段计时（Apple M 系列 10 核，
+elasticsearch 的 esql 子目录 5,131 个文件）：并行提取 7.8 秒，串行提交 154 秒。
+提交时间里几乎全是 `_reset_incoming_edge_resolutions`：每个文件提交时取回
+“调用了本文件所定义名字”的全部边，再逐行 JSON 解码、发现已是未解析形态后跳过。
+`assertEquals`、`get` 这类名字有上千条调用边、又被上千个文件定义，取回次数是二者之积。
+#1562 把查询改成走索引的 UNION，#1696 省掉了 UPDATE，访问次数没有变。
+
+### Lessons learned
+
+1. 空操作省掉写，不等于省掉成本：取回、解码、逐行判断都是成本，要在 SQL 里就把空操作的行排除。
+2. 依赖“循环期间不会出现 X”的跳过，先证明前提：提交循环只写未解析的边（解析在循环之后），并用测试钉住。
+3. 计时按阶段拆到函数级，再看规模翻倍后的曲线；只看小项目的总耗时看不出二次增长。
+
+### Required guardrail
+
+`tree_sitter_analyzer/cache/write.py` 的 `CARRIES_RESOLUTION_SQL` 与 `any_resolved_call_edges`。
+`tests/unit/test_reset_call_edge_rows.py` 锁定按名字的分支只取带解析结果的边；
+`tests/unit/test_ast_cache_index_project.py` 锁定冷库整轮跳过、提交循环不产生解析边、
+热路径仍重置。
+
 ## 2026-11 — 门面未声明的整数上限会以字符串进入切片
 
 ### Context
