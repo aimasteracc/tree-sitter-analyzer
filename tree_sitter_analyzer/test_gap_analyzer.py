@@ -21,9 +21,11 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from .call_graph import CallGraph
 from .core.parser import Parser
 from .project_graph import _language_from_ext
 from .utils import setup_logger
+from .utils.test_detection import is_test_file as _path_is_test_file
 
 logger = setup_logger(__name__)
 
@@ -199,12 +201,24 @@ def _is_test_file(file_path: str) -> bool:
     return bool(_TEST_FILE_PATTERNS.search(file_path))
 
 
+def _node_text(node: Any) -> str:
+    text = node.text
+    return text.decode("utf-8") if isinstance(text, bytes) else str(text)
+
+
 def _extract_name(node: Any) -> str:
+    """取声明名。Java 返回类型也是 type_identifier，且出现在方法名之前（#1999）。"""
+    type_name = ""
     for child in node.children:
-        if child.type in _NAME_CHILD_TYPES:
-            text = child.text
-            return text.decode("utf-8") if isinstance(text, bytes) else str(text)
-    return "<unknown>"
+        if child.type not in _NAME_CHILD_TYPES:
+            continue
+        name = _node_text(child)
+        if child.type == "type_identifier":
+            if not type_name:
+                type_name = name
+            continue
+        return name
+    return type_name or "<unknown>"
 
 
 def _extract_symbols_from_tree(
@@ -270,6 +284,7 @@ def _collect_files(
     language_filter: str | None = None,
     max_files: int = 1000,
     target_file: str | None = None,
+    truncated: list[bool] | None = None,
 ) -> list[tuple[str, str, bool]]:
     """Collect source files under *project_root*.
 
@@ -328,7 +343,10 @@ def _collect_files(
                 # appearing later in os.walk order (e.g. app/ before tests/)
                 # are still collected for naming-convention matching — an
                 # early return here would misreport covered symbols as gaps.
+                # #1999：超出上限的生产文件必须记成样本，不能当成全库覆盖率。
                 if prod_count >= max_files:
+                    if truncated is not None and not truncated:
+                        truncated.append(True)
                     continue
                 prod_count += 1
             results.append((full, lang, is_test))
@@ -450,11 +468,14 @@ def _priority_score(symbol: ProductionSymbol) -> int:
 
 def _build_test_symbols(
     test_files: list[tuple[str, str]],
-) -> tuple[list[TestSymbol], set[str]]:
-    """Scan test files and return (test_symbols, covered_test_names)."""
+) -> tuple[list[TestSymbol], set[str], str | None]:
+    """扫描测试文件，返回符号、已覆盖名称，以及 Java 测试类词缀。"""
     test_symbols: list[TestSymbol] = []
+    java_classes: list[str] = []
     for fpath, lang in test_files:
         for s in _scan_file(fpath, lang):
+            if lang == "java" and s.kind == "class":
+                java_classes.append(s.name)
             targets = _extract_test_targets(s.name)
             test_symbols.append(
                 TestSymbol(
@@ -466,7 +487,7 @@ def _build_test_symbols(
                 )
             )
     covered: set[str] = {target for ts in test_symbols for target in ts.likely_targets}
-    return test_symbols, covered
+    return test_symbols, covered, _java_test_class_affix(java_classes)
 
 
 def _build_file_class_map(
@@ -544,6 +565,7 @@ def _classify_gaps(
     covered_test_names: set[str],
     file_class_map: dict[str, set[str]],
     project_root: str,
+    java_affix: str | None = None,
 ) -> tuple[list[CoverageGap], list[ProductionSymbol]]:
     """Partition *prod_symbols* into gaps and covered lists."""
     gaps: list[CoverageGap] = []
@@ -558,7 +580,7 @@ def _classify_gaps(
                     symbol=sym,
                     priority=priority,
                     reason=_make_reason(sym),
-                    suggestion=_make_suggestion(sym),
+                    suggestion=_make_suggestion(sym, java_affix),
                 )
             )
     return gaps, covered
@@ -797,7 +819,11 @@ def analyze_coverage_gaps(
     # every reported number (total_production_symbols / coverage_pct /
     # production_files / gaps) reflects just that file. Test files stay
     # unfiltered so naming-convention coverage still matches the whole suite.
-    all_files = _collect_files(project_root, language_filter, max_files, target_file)
+    # #1999：truncated 非空表示生产文件被 max_files 截断，覆盖率只是样本。
+    truncated: list[bool] = []
+    all_files = _collect_files(
+        project_root, language_filter, max_files, target_file, truncated
+    )
     prod_files = [(f, lang) for f, lang, t in all_files if not t]
     test_files = [(f, lang) for f, lang, t in all_files if t]
 
@@ -828,10 +854,20 @@ def analyze_coverage_gaps(
                 )
                 gaps.append(gap)
     else:
-        test_symbols, covered_test_names = _build_test_symbols(test_files)
+        test_symbols, covered_test_names, java_affix = _build_test_symbols(test_files)
         file_class_map = _build_file_class_map(prod_symbols, project_root)
         gaps, covered = _classify_gaps(
-            prod_symbols, covered_test_names, file_class_map, project_root
+            prod_symbols,
+            covered_test_names,
+            file_class_map,
+            project_root,
+            java_affix,
+        )
+        java_files = [
+            path for path, lang in (*prod_files, *test_files) if lang == "java"
+        ]
+        gaps, covered = _cover_java_methods_called_from_tests(
+            gaps, covered, project_root, java_files
         )
 
     test_symbols_count = (
@@ -861,6 +897,7 @@ def analyze_coverage_gaps(
             "production_files": len(prod_files),
             "test_files": len(test_files),
             "coverage_source": source,
+            "sampled": bool(truncated),
         },
         source=source,
     )
@@ -882,9 +919,184 @@ def _make_reason(sym: ProductionSymbol) -> str:
     return "; ".join(parts)
 
 
-def _make_suggestion(sym: ProductionSymbol) -> str:
+def _java_test_class_affix(names: list[str]) -> str | None:
+    """从 Java 测试类名看出 TestX / XTest / XTests；看不出就返回 None（#1999）。"""
+    counts = {"Tests": 0, "Test": 0, "prefix": 0}
+    for name in names:
+        if name.endswith("Tests") and len(name) > len("Tests"):
+            counts["Tests"] += 1
+        elif name.endswith("Test") and len(name) > len("Test"):
+            counts["Test"] += 1
+        elif name.startswith("Test") and len(name) > len("Test"):
+            counts["prefix"] += 1
+    best = max(counts.values())
+    if best == 0:
+        return None
+    winners = [key for key, value in counts.items() if value == best]
+    if len(winners) != 1:
+        return None
+    return winners[0]
+
+
+def _java_class_label(name: str, affix: str | None) -> str | None:
+    if affix == "Tests":
+        return f"{name}Tests"
+    if affix == "Test":
+        return f"{name}Test"
+    if affix == "prefix":
+        return f"Test{name}"
+    return None
+
+
+def _make_suggestion(sym: ProductionSymbol, java_affix: str | None = None) -> str:
     if sym.kind == "class":
+        if sym.language == "java":
+            label = _java_class_label(sym.name, java_affix)
+            if label is None:
+                return "Add a test class covering its public methods"
+            return f"Add test class {label} covering its public methods"
         return f"Add test class Test{sym.name} covering its public methods"
     if sym.class_name:
+        if sym.language == "java":
+            label = _java_class_label(sym.class_name, java_affix)
+            if label is None:
+                return f"Add a test for {sym.name}"
+            return f"Add a test for {sym.name} in {label}"
         return f"Add test_{sym.name} in Test{sym.class_name} test class"
     return f"Add test_{sym.name}() testing normal path and edge cases"
+
+
+_JAVA_TEST_ANNOTATIONS = frozenset(
+    {
+        "Test",
+        "ParameterizedTest",
+        "RepeatedTest",
+        "TestFactory",
+        "TestTemplate",
+    }
+)
+
+
+def _java_annotation_name(node: Any) -> str:
+    name = node.child_by_field_name("name")
+    if name is None:
+        return ""
+    return _node_text(name).rsplit(".", 1)[-1]
+
+
+def _java_method_is_test_entry(node: Any) -> bool:
+    """JUnit 入口：测试注解，或 test 前缀的方法。普通辅助方法不是入口。"""
+    for child in node.children:
+        if child.type != "modifiers":
+            continue
+        for modifier in child.children:
+            if modifier.type not in {"marker_annotation", "annotation"}:
+                continue
+            if _java_annotation_name(modifier) in _JAVA_TEST_ANNOTATIONS:
+                return True
+    name = _extract_name(node)
+    return len(name) > 4 and name.startswith("test") and name[4].isupper()
+
+
+def _java_test_entry_keys(
+    test_files: list[str], project_root: str
+) -> set[tuple[str, str, int]]:
+    """记录 Java 测试入口的相对路径、方法名和起始行。"""
+    entries: set[tuple[str, str, int]] = set()
+    root = os.path.realpath(project_root)
+    parser = Parser()
+    for file_path in test_files:
+        result = parser.parse_file(file_path, "java")
+        if not result.success or result.tree is None:
+            continue
+        rel = os.path.relpath(os.path.realpath(file_path), root).replace(os.sep, "/")
+        stack = [result.tree.root_node]
+        while stack:
+            node = stack.pop()
+            if node.type == "method_declaration" and _java_method_is_test_entry(node):
+                entries.add((rel, _extract_name(node), node.start_point[0] + 1))
+            stack.extend(node.children)
+    return entries
+
+
+def _caller_reaches_java_test_entry(
+    caller: Any,
+    graph: CallGraph,
+    entries: set[tuple[str, str, int]],
+) -> bool:
+    """直接调用方是测试入口，或测试文件内能回溯到某个测试入口。"""
+    pending = [caller]
+    seen: set[tuple[str, str, int]] = set()
+    while pending:
+        current = pending.pop()
+        key = (
+            str(current.file_path).replace("\\", "/"),
+            str(current.name),
+            int(current.start_line),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        if key in entries:
+            return True
+        if not _path_is_test_file(key[0]):
+            continue
+        pending.extend(graph.caller_refs_of(current))
+    return False
+
+
+def _cover_java_methods_called_from_tests(
+    gaps: list[CoverageGap],
+    covered: list[ProductionSymbol],
+    project_root: str,
+    java_files: list[str],
+) -> tuple[list[CoverageGap], list[ProductionSymbol]]:
+    """只有测试入口能到达的 Java 方法才从缺口里去掉（#1999）。"""
+    pending = [
+        gap
+        for gap in gaps
+        if gap.symbol.language == "java" and gap.symbol.kind in {"method", "function"}
+    ]
+    if not pending or not java_files:
+        return gaps, covered
+    test_files = [path for path in java_files if _path_is_test_file(path)]
+    try:
+        entries = _java_test_entry_keys(test_files, project_root)
+        if not entries:
+            return gaps, covered
+        graph = CallGraph(project_root)
+        graph.build(source_files=java_files)
+    except Exception:
+        logger.debug("test_gap 无法读取 Java 调用图", exc_info=True)
+        return gaps, covered
+
+    called: set[tuple[str, str, int]] = set()
+    for gap in pending:
+        rel = os.path.relpath(gap.symbol.file_path, project_root).replace(os.sep, "/")
+        key = (rel, gap.symbol.name, gap.symbol.line)
+        for target in graph.resolve_targets(gap.symbol.name, rel):
+            target_path = str(target.file_path).replace("\\", "/")
+            if (
+                target.name != gap.symbol.name
+                or target.start_line != gap.symbol.line
+                or target_path != rel
+            ):
+                continue
+            if any(
+                _caller_reaches_java_test_entry(caller, graph, entries)
+                for caller in graph.caller_refs_of(target)
+            ):
+                called.add(key)
+                break
+    if not called:
+        return gaps, covered
+
+    kept: list[CoverageGap] = []
+    for gap in gaps:
+        rel = os.path.relpath(gap.symbol.file_path, project_root).replace(os.sep, "/")
+        key = (rel, gap.symbol.name, gap.symbol.line)
+        if key in called:
+            covered.append(gap.symbol)
+        else:
+            kept.append(gap)
+    return kept, covered

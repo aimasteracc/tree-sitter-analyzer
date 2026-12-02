@@ -29,10 +29,10 @@ HOTSPOTS_OUTPUT_CAP = 50
 
 
 def _annotation_name(annotation: Any) -> Any:
-    """兼容统一模型对象与 Java 插件返回的注解字典。"""
+    """读取注解名。Java/PHP 返回字典，其它语言可能是带 name 的对象。"""
     if isinstance(annotation, dict):
-        return annotation["name"]
-    return annotation.name
+        return annotation.get("name")
+    return getattr(annotation, "name", None)
 
 
 # Tree-sitter element extraction for structure view
@@ -776,8 +776,7 @@ def build_detailed_analysis(analysis_result: Any, file_path: str) -> dict[str, A
                 "extends": getattr(cls, "extends_class", None),
                 "implements": getattr(cls, "implements_interfaces", []),
                 "annotations": [
-                    getattr(ann, "name", str(ann))
-                    for ann in getattr(cls, "annotations", [])
+                    _annotation_name(ann) for ann in getattr(cls, "annotations", [])
                 ],
                 "lines": f"{cls.start_line}-{cls.end_line}",
             }
@@ -794,8 +793,7 @@ def build_detailed_analysis(analysis_result: Any, file_path: str) -> dict[str, A
                 "return_type": getattr(method, "return_type", "unknown"),
                 "parameters": len(getattr(method, "parameters", [])),
                 "annotations": [
-                    getattr(ann, "name", str(ann))
-                    for ann in getattr(method, "annotations", [])
+                    _annotation_name(ann) for ann in getattr(method, "annotations", [])
                 ],
                 "is_constructor": getattr(method, "is_constructor", False),
                 "is_static": getattr(method, "is_static", False),
@@ -815,8 +813,7 @@ def build_detailed_analysis(analysis_result: Any, file_path: str) -> dict[str, A
                 "is_static": getattr(field, "is_static", False),
                 "is_final": getattr(field, "is_final", False),
                 "annotations": [
-                    getattr(ann, "name", str(ann))
-                    for ann in getattr(field, "annotations", [])
+                    _annotation_name(ann) for ann in getattr(field, "annotations", [])
                 ],
                 "lines": f"{field.start_line}-{field.end_line}",
             }

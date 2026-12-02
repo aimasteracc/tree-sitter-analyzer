@@ -76,6 +76,9 @@ def format_agent_help() -> str:
         "",
         "First, once per repository (makes graph answers complete and fast):",
         f"  {PROG_NAME} --autoindex --autoindex-mode warm",
+        # #1993：短帮助直接列出文件上限，避免只能在 --help-all 里看到。
+        "Full index file cap (default 20000):",
+        f"  {PROG_NAME} --full-index --full-index-max-files 20000",
         "",
         "Top tasks -> exact command (F, S, A, B = function / symbol names):",
         *_task_lines(),

@@ -35,11 +35,20 @@ def build_within(
 
     worker = threading.Thread(target=run, name="tsa-dependency-graph", daemon=True)
     worker.start()
-    worker.join(timeout)
-    if worker.is_alive():
+    if _await_timeout(worker, timeout):
         if wait_after_timeout:
             worker.join()
         return None
     if "error" in outcome:
         raise outcome["error"]
     return outcome["graph"]
+
+
+def _await_timeout(worker: threading.Thread, timeout: float) -> bool:
+    """等待预算。返回 True 表示构建线程仍在运行。
+
+    测试替换本函数来宣告超时。不要用 1 ms 墙钟去和 sleep 赛跑：
+    主线程在 join 之前被挂起时，构建会先结束，半成品图就被当成按时完成。
+    """
+    worker.join(timeout)
+    return worker.is_alive()

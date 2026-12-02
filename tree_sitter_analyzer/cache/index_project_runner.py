@@ -372,21 +372,26 @@ def run_index_project(
             )
         else:
             from .extraction import _worker_index_file
+            from .helpers import IndexProgress
 
-            results = [
-                _worker_index_file(
-                    (
-                        path,
-                        cache.project_root,
-                        language,
-                        candidate_fingerprints.get(path),
-                        candidate_frozen_paths.get(path),
-                        candidate_frozen_identities.get(path),
-                        frozen_read_deadline,
+            progress = IndexProgress.if_enabled("extract", len(candidates))
+            results = []
+            for done, (path, language) in enumerate(candidates, start=1):
+                results.append(
+                    _worker_index_file(
+                        (
+                            path,
+                            cache.project_root,
+                            language,
+                            candidate_fingerprints.get(path),
+                            candidate_frozen_paths.get(path),
+                            candidate_frozen_identities.get(path),
+                            frozen_read_deadline,
+                        )
                     )
                 )
-                for path, language in candidates
-            ]
+                if progress is not None:
+                    progress.update(done)
         indexed_at = datetime.now(timezone.utc).isoformat()
         from .. import ast_cache as _ast_cache_mod
 

@@ -970,26 +970,44 @@ def test_project_health_restores_graph_scope_after_failure(
 
 
 def test_project_graph_timeout_does_not_populate_scope(tmp_path, monkeypatch):
-    """超时回退不能把未完成的图当作本次评分可复用的结果。"""
-    import time
+    """超时回退不能把未完成的图当作本次评分可复用的结果。
 
+    #2031：macOS CI 上主线程在 join 之前被挂起，30 ms 的 sleep 先结束，
+    1 ms 预算被当成按时完成，半成品图写进了本次作用域。超时改由钩子宣告。
+    """
+    import threading
+
+    import tree_sitter_analyzer.bounded_graph_build as bounded
     import tree_sitter_analyzer.health_scorer as health
 
     path = tmp_path / "a.py"
     path.write_text("import os\n", encoding="utf-8")
-    graphs = {}
+    graphs: dict[str, object] = {}
     token = health._PROJECT_DEPENDENCY_GRAPHS.set(graphs)
+    started = threading.Event()
+    release = threading.Event()
+    seen: list[float] = []
 
-    def delayed(_root):
-        time.sleep(0.03)
+    def delayed(_root: str) -> object:
+        started.set()
+        release.wait(5.0)
         return object()
 
+    def expire(worker: threading.Thread, timeout: float) -> bool:
+        seen.append(timeout)
+        assert started.wait(5.0)
+        assert worker.is_alive()
+        release.set()
+        return True
+
     monkeypatch.setattr(health, "_build_dep_graph", delayed)
-    monkeypatch.setattr(health, "_DEP_GRAPH_TIMEOUT_S", 0.001)
+    monkeypatch.setattr(bounded, "_await_timeout", expire)
     try:
         assert health.score_dependencies(str(path)) == 100.0
         assert graphs == {}
+        assert seen == [10.0]
     finally:
+        release.set()
         health._PROJECT_DEPENDENCY_GRAPHS.reset(token)
 
 

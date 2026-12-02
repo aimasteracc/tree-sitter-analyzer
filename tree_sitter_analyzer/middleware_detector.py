@@ -138,6 +138,31 @@ def _registry_names_in_method(method_node: Any) -> set[str]:
     return names
 
 
+def _constructed_local_types(method_node: Any) -> dict[str, str]:
+    """方法体内 ``Type name = new Type()`` 的变量名到类型简单名。"""
+    found: dict[str, str] = {}
+    body = method_node.child_by_field_name("body")
+    for node in walk(body) if body is not None else []:
+        if node.type != "local_variable_declaration":
+            continue
+        declarator = node.child_by_field_name("declarator")
+        if declarator is None:
+            continue
+        name_node = declarator.child_by_field_name("name")
+        value = declarator.child_by_field_name("value")
+        if (
+            name_node is None
+            or value is None
+            or value.type != "object_creation_expression"
+        ):
+            continue
+        type_name = _java_type_base_name(value.child_by_field_name("type")) or ""
+        simple = type_name.rsplit(".", 1)[-1]
+        if simple:
+            found[name_node.text.decode()] = simple
+    return found
+
+
 def _registered_spring_interceptors(root: Any, file_path: str) -> list[MiddlewareInfo]:
     """记录 ``registry.addInterceptor(new Type())`` 注册的 Spring 拦截器。
 
@@ -153,6 +178,7 @@ def _registered_spring_interceptors(root: Any, file_path: str) -> list[Middlewar
         registry_names = _registry_names_in_method(method)
         if not registry_names:
             continue
+        constructed = _constructed_local_types(method)
         body = method.child_by_field_name("body")
         for node in walk(body) if body is not None else []:
             if node.type != "method_invocation":
@@ -166,10 +192,21 @@ def _registered_spring_interceptors(root: Any, file_path: str) -> list[Middlewar
                 or receiver.text.decode() not in registry_names
             ):
                 continue
-            for arg in node.child_by_field_name("arguments").children:
-                if arg.type != "object_creation_expression":
+            arguments = node.child_by_field_name("arguments")
+            if arguments is None:
+                continue
+            for arg in arguments.children:
+                if arg.type == "object_creation_expression":
+                    type_name = (
+                        _java_type_base_name(arg.child_by_field_name("type")) or ""
+                    )
+                elif arg.type == "identifier":
+                    # #1988：Petclinic 先 ``new`` 到局部变量，再交给 registry。
+                    type_name = constructed.get(arg.text.decode(), "")
+                else:
                     continue
-                type_name = _java_type_base_name(arg.child_by_field_name("type")) or ""
+                if not type_name:
+                    continue
                 found.append(
                     MiddlewareInfo(
                         http_method="*",

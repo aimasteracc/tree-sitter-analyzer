@@ -89,7 +89,11 @@ def published_result(result: dict[str, Any], *, stable_only: bool) -> dict[str, 
 def unpublished_result(result: dict[str, Any]) -> dict[str, Any]:
     """未发布：带 ``error`` / ``error_code`` / ``next_step`` 的类型化失败。"""
     failure: dict[str, Any] = {**result, "success": False, "published": False}
-    if not failure.get("error_code"):
+    cap_message = _max_files_message(failure)
+    if cap_message and not failure.get("error_code"):
+        failure["error_code"] = INDEX_RUN_FAILED
+        failure["error"] = f"index not published: {INDEX_RUN_FAILED} ({cap_message})"
+    elif not failure.get("error_code"):
         admission = _admission_failure(result)
         if admission is not None:
             failure.update(admission_fields(admission))
@@ -98,11 +102,23 @@ def unpublished_result(result: dict[str, Any]) -> dict[str, Any]:
             failure["error_code"] = INDEX_RUN_FAILED
             reason = f"{INDEX_RUN_FAILED} ({'; '.join(_run_failure_reasons(result))})"
         failure.setdefault("error", f"index not published: {reason}")
-    if not failure.get("next_step"):
+    if cap_message and "--full-index-max-files" not in str(
+        failure.get("next_step", "")
+    ):
+        failure["next_step"] = (
+            f"{_NOTHING_PUBLISHED} {cap_message}. "
+            "Re-run with a larger --full-index-max-files."
+        )
+    elif not failure.get("next_step"):
         # 工具已给出的具体补救（如清单警告的说明）优先于通用的下一步。
         own_step = (result.get("agent_summary") or {}).get("next_step")
         failure["next_step"] = (
             f"{_NOTHING_PUBLISHED} {own_step}" if own_step else RUN_FAILED_NEXT_STEP
+        )
+    certification = failure.get("certification_error")
+    if certification and str(certification) not in str(failure.get("next_step", "")):
+        failure["next_step"] = (
+            f"{failure['next_step']} Failed certification check: {certification}."
         )
     failure.setdefault("error_type", INDEX_NOT_PUBLISHED)
     summary_line = f"codegraph_full_index: not published ({failure['error_code']})"
@@ -130,8 +146,87 @@ def _admission_failure(result: dict[str, Any]) -> AdmissionFailure | None:
     return None
 
 
+def max_files_exceeded_message(discovered: int, cap: int) -> str:
+    """超过 ``--full-index-max-files`` 时的原因：发现数、上限和开关名。"""
+    return f"discovered {discovered} files, which exceeds --full-index-max-files {cap}"
+
+
+def truncated_full_index_result(snapshot: Any) -> dict[str, Any]:
+    """候选超过上限：在写入前失败，并保留发现数与上限。"""
+    discovered = int(snapshot.discovered)
+    cap = int(snapshot.max_files)
+    message = max_files_exceeded_message(discovered, cap)
+    return unpublished_result(
+        {
+            "error": message,
+            "error_code": "INDEX_MAX_FILES_EXCEEDED",
+            "next_step": (
+                "Nothing was indexed and the active index was not changed. "
+                "Re-run index action=full with --full-index-max-files "
+                f"set to at least {discovered}. Discovered {discovered} "
+                f"files; the cap is {cap}."
+            ),
+            "candidate_snapshot": {**snapshot.metrics(), "max_files": cap},
+            "phases": {},
+        }
+    )
+
+
+def _max_files_message(result: dict[str, Any]) -> str | None:
+    snapshot = result.get("candidate_snapshot") or {}
+    if snapshot.get("truncated_by_max_files") is not True:
+        return None
+    discovered = snapshot.get("discovered")
+    cap = snapshot.get("max_files")
+    if type(discovered) is not int or type(cap) is not int:
+        return None
+    return max_files_exceeded_message(discovered, cap)
+
+
+def stable_indexed_failures_only(phases: dict[str, Any]) -> bool:
+    """每个已列出的单文件错误都是可发布的稳定失败（缺语法或递归溢出）。"""
+    found = False
+    for phase in phases.values():
+        if not isinstance(phase, dict) or phase.get("error"):
+            return False
+        total = int(phase.get("error_details_total") or 0)
+        if total == 0:
+            continue
+        details = phase.get("error_details") or []
+        if (
+            len(details) != total
+            or phase.get("error_details_truncated")
+            or int(phase.get("unattributed_errors") or 0) != 0
+        ):
+            return False
+        if not all(_detail_is_publishable_stable(detail) for detail in details):
+            return False
+        found = True
+    return found
+
+
+def _detail_is_publishable_stable(detail: Any) -> bool:
+    if not isinstance(detail, dict) or not detail.get("file"):
+        return False
+    if detail.get("failure_kind") != "stable":
+        return False
+    reason = str(detail.get("reason") or "")
+    message = str(detail.get("error_message") or "")
+    if "grammar not installed" in reason:
+        return True
+    text = f"{reason} {message}"
+    return (
+        detail.get("error_type") == "RecursionError"
+        or "RecursionError" in text
+        or "maximum recursion depth" in text
+    )
+
+
 def _run_failure_reasons(result: dict[str, Any]) -> list[str]:
     """阶段错误优先；没有阶段错误时给出使运行未被认证的条件。"""
+    cap_message = _max_files_message(result)
+    if cap_message:
+        return [cap_message]
     phases = result.get("phases") or {}
     errors = [
         f"phase {name}: {phase.get('error') or 'error'}"
@@ -151,5 +246,7 @@ def _run_failure_reasons(result: dict[str, Any]) -> list[str]:
     ):
         reasons.append("the candidate selection did not reconcile with the phases")
     if result.get("manifest_warning"):
-        reasons.append(str(result["manifest_warning"]))
+        warning = str(result["manifest_warning"])
+        detail = result.get("certification_error")
+        reasons.append(f"{warning} ({detail})" if detail else warning)
     return reasons or ["the run was not certified"]
