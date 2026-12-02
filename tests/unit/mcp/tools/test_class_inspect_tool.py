@@ -1076,3 +1076,311 @@ class TestSameNameClassScoped:
         r = self._run_widget(tmp_path, a, b)
         assert r["method_count"] == 1
         assert [m["name"] for m in r["methods"]] == ["render"]
+
+
+# ─── Issue #2000：Java class_detail 覆写、字段、完整继承链 ───────────────────
+
+_JAVA_BASE = """\
+package p;
+public class Base {
+    private int id;
+    public int getId() { return id; }
+    public void run() {}
+}
+"""
+
+_JAVA_MID = """\
+package p;
+public class Mid extends Base {
+    @Override
+    public void run() {}
+}
+"""
+
+_JAVA_LEAF = """\
+package p;
+public class Leaf extends Mid {
+    private String name;
+    @Override
+    public void run() {}
+    @Override
+    public String toString() { return "Leaf" + name; }
+}
+"""
+
+
+def _index_java_hierarchy(tmp_path: Path) -> str:
+    """写入 Base/Mid/Leaf 并建索引。"""
+    from tree_sitter_analyzer.ast_cache import ASTCache
+
+    src = tmp_path / "src" / "main" / "java" / "p"
+    src.mkdir(parents=True)
+    (src / "Base.java").write_text(_JAVA_BASE, encoding="utf-8")
+    (src / "Mid.java").write_text(_JAVA_MID, encoding="utf-8")
+    (src / "Leaf.java").write_text(_JAVA_LEAF, encoding="utf-8")
+    cache = ASTCache(str(tmp_path))
+    for name in ("Base.java", "Mid.java", "Leaf.java"):
+        result = cache.index_file(str(src / name), language="java")
+        assert result.get("status") in ("ok", "indexed", "unchanged")
+    return str(tmp_path)
+
+
+def _java_detail(project_root: str, class_name: str) -> dict[str, Any]:
+    tool = ClassInspectTool(project_root)
+    response = _run(tool.execute({"class_name": class_name, "output_format": "json"}))
+    assert response["success"] is True
+    return response
+
+
+class TestJavaClassDetailIssue2000:
+    """#2000：Java class_detail 的三个缺陷。"""
+
+    @pytest.fixture()
+    def java_root(self, tmp_path: Path) -> str:
+        return _index_java_hierarchy(tmp_path)
+
+    def test_leaf_run_still_overrides_mid(self, java_root: str) -> None:
+        """#2000：Leaf.run 仍是对 Mid.run 的覆写。"""
+        methods = {m["name"]: m for m in _java_detail(java_root, "Leaf")["methods"]}
+        assert methods["run"]["is_override"] is True
+        assert methods["run"]["overrides_from"] == "Mid"
+
+    def test_tostring_override_annotation_without_indexed_object(
+        self, java_root: str
+    ) -> None:
+        """#2000：有 @Override 时不要求父方法已进索引，overrides_from 保持未知。"""
+        methods = {m["name"]: m for m in _java_detail(java_root, "Leaf")["methods"]}
+        assert methods["toString"]["is_override"] is True
+        assert methods["toString"].get("overrides_from") is None
+
+    def test_leaf_field_name_is_string(self, java_root: str) -> None:
+        """#2000：Leaf 的字段是 name: String，而不是空列表。"""
+        assert _java_detail(java_root, "Leaf")["fields"] == [
+            {
+                "name": "name",
+                "type": "String",
+                "line": 3,
+                "visibility": "private",
+                "kind": "instance",
+            }
+        ]
+
+    def test_leaf_inherited_methods_walk_the_full_chain(self, java_root: str) -> None:
+        """#2000：Leaf 继承 Mid.run，以及再上一层 Base.getId。"""
+        assert _java_detail(java_root, "Leaf")["inherited_methods"] == [
+            {"name": "run", "defined_in": "Mid"},
+            {"name": "getId", "defined_in": "Base"},
+        ]
+
+    def test_mid_still_inherits_get_id_and_run_from_base(self, java_root: str) -> None:
+        """#2000：Mid 仍然继承 Base 的 getId 和 run。"""
+        assert _java_detail(java_root, "Mid")["inherited_methods"] == [
+            {"name": "getId", "defined_in": "Base"},
+            {"name": "run", "defined_in": "Base"},
+        ]
+
+
+# ─── 本 PR 的 Codex 评审：Java @Override 误报、URL 字段漏报、Python MRO ────────
+
+
+def _java_detail_of_source(tmp_path: Path, source: str) -> dict[str, Any]:
+    """写入单个 Probe.java、建索引并返回 Probe 的 class_detail。"""
+    from tree_sitter_analyzer.ast_cache import ASTCache
+
+    path = tmp_path / "Probe.java"
+    path.write_text(source, encoding="utf-8")
+    result = ASTCache(str(tmp_path)).index_file(str(path), language="java")
+    assert result.get("status") in ("ok", "indexed", "unchanged")
+    return _java_detail(str(tmp_path), "Probe")
+
+
+class TestJavaOverrideDetectionCodexReview:
+    """本 PR 的 Codex 评审：is_override 只看方法声明头，不扫方法体。"""
+
+    def test_method_returning_anonymous_override_class_is_not_override(
+        self, tmp_path: Path
+    ) -> None:
+        """本 PR 的 Codex 评审：匿名类里的 @Override 不能算在 create() 头上。"""
+        source = (
+            "package p;\n"
+            "public class Probe {\n"
+            "    public Runnable create() {\n"
+            "        return new Runnable() {\n"
+            "            @Override\n"
+            "            public void run() {}\n"
+            "        };\n"
+            "    }\n"
+            "}\n"
+        )
+        methods = {
+            m["name"]: m for m in _java_detail_of_source(tmp_path, source)["methods"]
+        }
+        assert methods["create"]["is_override"] is False
+
+    @pytest.mark.parametrize(
+        "body",
+        ['String note = "@Override";', "// @Override is not needed here"],
+        ids=["string_literal", "line_comment"],
+    )
+    def test_override_text_in_method_body_is_not_override(
+        self, tmp_path: Path, body: str
+    ) -> None:
+        """本 PR 的 Codex 评审：方法体里的字符串或注释出现 @Override 不算覆写。"""
+        source = (
+            "package p;\n"
+            "public class Probe {\n"
+            "    public void talk() {\n"
+            f"        {body}\n"
+            "    }\n"
+            "}\n"
+        )
+        methods = {
+            m["name"]: m for m in _java_detail_of_source(tmp_path, source)["methods"]
+        }
+        assert methods["talk"]["is_override"] is False
+
+
+class TestJavaFieldExtractionCodexReview:
+    """本 PR 的 Codex 评审：字段初始化字符串里的 // 和 ; 不是代码。"""
+
+    def test_field_initialized_with_url_is_reported(self, tmp_path: Path) -> None:
+        """本 PR 的 Codex 评审：`url = "https://example.com";` 里的 // 不是注释边界。"""
+        source = (
+            "package p;\n"
+            "public class Probe {\n"
+            '    private String url = "https://example.com";\n'
+            "}\n"
+        )
+        assert _java_detail_of_source(tmp_path, source)["fields"] == [
+            {
+                "name": "url",
+                "type": "String",
+                "line": 3,
+                "visibility": "private",
+                "kind": "instance",
+            }
+        ]
+
+    def test_field_initialized_with_semicolon_in_string_is_reported(
+        self, tmp_path: Path
+    ) -> None:
+        """本 PR 的 Codex 评审：初始化字符串里的分号不是字段声明的结尾。"""
+        source = 'package p;\npublic class Probe {\n    private String s = "a;b";\n}\n'
+        assert _java_detail_of_source(tmp_path, source)["fields"] == [
+            {
+                "name": "s",
+                "type": "String",
+                "line": 3,
+                "visibility": "private",
+                "kind": "instance",
+            }
+        ]
+
+
+_PY_DIAMOND = """\
+class Root:
+    def run(self):
+        return "root"
+
+
+class Left(Root):
+    def left_only(self):
+        return "left"
+
+
+class Right:
+    def run(self):
+        return "right"
+
+
+class Child(Left, Right):
+    pass
+"""
+
+_PY_REVERSED_BASES = """\
+class Left:
+    def run(self):
+        return "left"
+
+
+class Right:
+    def run(self):
+        return "right"
+
+
+class Alpha(Right, Left):
+    pass
+"""
+
+
+def _python_detail_of_source(
+    tmp_path: Path, file_name: str, source: str, class_name: str
+) -> dict[str, Any]:
+    """写入单个 Python 文件、建索引并返回 class_name 的 class_detail。"""
+    path = tmp_path / file_name
+    path.write_text(source, encoding="utf-8")
+    return _run_class_detail(path, class_name)
+
+
+class TestPythonInheritedMethodOrderCodexReview:
+    """本 PR 的 Codex 评审：同名继承方法按 C3 MRO 取最近定义，而不是 BFS 顺序。"""
+
+    def test_diamond_inherited_method_resolves_to_c3_mro_winner(
+        self, tmp_path: Path
+    ) -> None:
+        """本 PR 的 Codex 评审：Child(Left, Right)、Left(Root) 时 Child.run 来自 Root。"""
+        r = _python_detail_of_source(tmp_path, "diamond.py", _PY_DIAMOND, "Child")
+        assert r["inherited_methods"] == [
+            {"name": "left_only", "defined_in": "Left"},
+            {"name": "run", "defined_in": "Root"},
+        ]
+
+    def test_inherited_method_follows_base_declaration_order(
+        self, tmp_path: Path
+    ) -> None:
+        """本 PR 的 Codex 评审：Alpha(Right, Left) 的 MRO 是 Right 在 Left 前，不是字母序。"""
+        r = _python_detail_of_source(tmp_path, "alpha.py", _PY_REVERSED_BASES, "Alpha")
+        assert r["inherited_methods"] == [{"name": "run", "defined_in": "Right"}]
+
+    def test_overrides_from_resolves_to_c3_mro_winner(self, tmp_path: Path) -> None:
+        """本 PR 的 Codex 评审：Child.run 的 overrides_from 与 inherited_methods 同为 Root。"""
+        source = _PY_DIAMOND.replace(
+            "class Child(Left, Right):\n    pass\n",
+            'class Child(Left, Right):\n    def run(self):\n        return "child"\n',
+        )
+        r = _python_detail_of_source(tmp_path, "diamond_override.py", source, "Child")
+        methods = {m["name"]: m for m in r["methods"]}
+        assert methods["run"]["overrides_from"] == "Root"
+
+    def test_inconsistent_hierarchy_falls_back_to_breadth_first_order(
+        self, tmp_path: Path
+    ) -> None:
+        """本 PR 的 Codex 评审：Python 自己无法线性化的层次（C(A, B)、B(A)）退回广度优先。"""
+        source = (
+            "class A:\n"
+            "    def run(self):\n"
+            '        return "a"\n'
+            "\n"
+            "\n"
+            "class B(A):\n"
+            "    def run(self):\n"
+            '        return "b"\n'
+            "\n"
+            "\n"
+            "class C(A, B):\n"
+            "    pass\n"
+        )
+        r = _python_detail_of_source(tmp_path, "inconsistent.py", source, "C")
+        assert r["inherited_methods"] == [{"name": "run", "defined_in": "A"}]
+
+    def test_external_base_is_a_leaf_in_the_c3_order(self, tmp_path: Path) -> None:
+        """本 PR 的 Codex 评审：索引外的基类（dict）只参与排序，没有已索引的方法。"""
+        source = _PY_DIAMOND.replace(
+            "class Child(Left, Right):\n    pass\n",
+            "class Child(dict, Left, Right):\n    pass\n",
+        )
+        r = _python_detail_of_source(tmp_path, "external_base.py", source, "Child")
+        assert r["inherited_methods"] == [
+            {"name": "left_only", "defined_in": "Left"},
+            {"name": "run", "defined_in": "Root"},
+        ]

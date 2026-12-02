@@ -108,7 +108,7 @@ def test_extractor_version_is_bumped_for_receiver_shapes() -> None:
     assert (
         ast_cache._AST_CACHE_EXTRACTOR_VERSION,
         indexer._AST_CACHE_EXTRACTOR_VERSION,
-    ) == (58, 58)  # v58：Java 类型引用写入 references 边（#2002）
+    ) == (59, 59)  # v59：Java 类型引用写入 references 边（#2002）
 
 
 def _shape_context():

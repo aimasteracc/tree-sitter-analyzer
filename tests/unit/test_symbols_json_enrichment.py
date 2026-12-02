@@ -177,8 +177,8 @@ class TestExtractorVersionBump:
         # v55：Kotlin 裸调用的隐式接收者范围 kotlin_scope（#1926）。
         # v57：同一文件的 Go 函数返回值绑定接收者（#2009）。
         # v58：Java 类型引用、对象创建、类字面量写入 references 边（#2002）。
-        assert ast_cache._AST_CACHE_EXTRACTOR_VERSION == 58
-        assert _ast_cache_indexer._AST_CACHE_EXTRACTOR_VERSION == 58
+        assert ast_cache._AST_CACHE_EXTRACTOR_VERSION == 59
+        assert _ast_cache_indexer._AST_CACHE_EXTRACTOR_VERSION == 59
 
 
 def test_python_star_imported_loader_fails_closed() -> None:

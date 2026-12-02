@@ -45,7 +45,7 @@ jobs:
         shell: bash
 
       - name: Cache pinned checkouts
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .cache/tsa-real-world-corpus
           key: real-world-corpus-${{ hashFiles('corpus/real_world/**') }}

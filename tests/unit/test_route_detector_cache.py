@@ -580,3 +580,10 @@ class TestRouteCacheVersionInvalidation:
         # Reopen at the *same* version — row must survive.
         cache2 = cache_module.RouteCache(db_path)
         assert cache2.get("/fake/keep.py", "cafef00d") == []
+
+    def test_spring_prefix_scanner_bumps_the_cache_version(self):
+        # 本 PR（#2038）的 Codex 评审：Spring 类级前缀、数组路径和 handler 名改变了
+        # 同一文件内容的扫描结果；版本号必须跟着涨，持久化缓存里 v3 扫出的伪路由才会被清掉。
+        from tree_sitter_analyzer.registry import route_cache as cache_module
+
+        assert cache_module._SCANNER_VERSION == 4

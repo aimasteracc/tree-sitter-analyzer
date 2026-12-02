@@ -236,6 +236,46 @@ class TestLookup:
         assert mws[0].middleware_name == "apiAuth"
 
 
+class TestSpringInterceptorRegistration:
+    def test_add_interceptor_new_is_a_handler_interceptor(self, tmp_path):
+        # Trial #1988：框架类不在项目内时，注册点仍应被看见。
+        _write_fixture(
+            tmp_path,
+            "src/main/java/p/WebConfiguration.java",
+            """\
+            package p;
+
+            public class WebConfiguration implements WebMvcConfigurer {
+                @Override
+                public void addInterceptors(InterceptorRegistry registry) {
+                    registry.addInterceptor(new LocaleChangeInterceptor());
+                }
+            }
+            """,
+        )
+        mws = MiddlewareDetector(str(tmp_path)).detect_all()
+        assert [
+            (mw.middleware_name, mw.middleware_type, mw.framework) for mw in mws
+        ] == [("LocaleChangeInterceptor", "handler_interceptor", "spring")]
+        assert mws[0].line_number == 6
+
+    def test_handler_interceptor_implementation_stays_visible(self, tmp_path):
+        _write_fixture(
+            tmp_path,
+            "src/main/java/p/AuditInterceptor.java",
+            """\
+            package p;
+
+            public class AuditInterceptor implements HandlerInterceptor {
+                public boolean preHandle() { return true; }
+            }
+            """,
+        )
+        mws = MiddlewareDetector(str(tmp_path)).detect_all()
+        assert [mw.middleware_name for mw in mws] == ["AuditInterceptor"]
+        assert mws[0].middleware_type == "handler_interceptor"
+
+
 class TestSourceWalk:
     def test_excludes_hidden_work_dirs(self, tmp_path):
         _write_fixture(
@@ -303,3 +343,164 @@ class TestMiddlewareDetectorTool:
         assert tool._detector is not None
         tool._on_project_root_changed(None)
         assert tool._detector is None
+
+
+class TestSpringInterceptorRegistryScope:
+    # 本 PR（#2034）的 Codex 评审：注册点与非 Spring 的同名方法、泛型实参要分开。
+
+    def test_add_interceptor_on_another_builder_is_not_spring(self, tmp_path):
+        # OkHttp 的 Builder 也叫 addInterceptor；没有 InterceptorRegistry 就不是 Spring 注册点。
+        _write_fixture(
+            tmp_path,
+            "src/main/java/p/ClientConfig.java",
+            """\
+            package p;
+
+            public class ClientConfig {
+                OkHttpClient build() {
+                    return new OkHttpClient.Builder()
+                        .addInterceptor(new HttpLoggingInterceptor())
+                        .build();
+                }
+            }
+            """,
+        )
+        mws = MiddlewareDetector(str(tmp_path)).detect_all()
+        assert [mw.middleware_name for mw in mws] == []
+
+    def test_generic_type_argument_is_not_an_implemented_interface(self, tmp_path):
+        # implements Supplier<Filter>：Filter 只是类型实参，FilterSupplier 不是 servlet 过滤器。
+        _write_fixture(
+            tmp_path,
+            "src/main/java/p/FilterSupplier.java",
+            """\
+            package p;
+
+            class FilterSupplier implements Supplier<Filter>, Comparable<FilterSupplier> {}
+            """,
+        )
+        mws = MiddlewareDetector(str(tmp_path)).detect_all()
+        assert [mw.middleware_name for mw in mws] == []
+
+    def test_fully_qualified_interface_is_still_recognized(self, tmp_path):
+        # 限定名（org.springframework...HandlerInterceptor）要整段保留，再按简单名匹配。
+        _write_fixture(
+            tmp_path,
+            "src/main/java/p/LoggingInterceptor.java",
+            """\
+            package p;
+
+            class LoggingInterceptor implements org.springframework.web.servlet.HandlerInterceptor {}
+            """,
+        )
+        mws = MiddlewareDetector(str(tmp_path)).detect_all()
+        assert [mw.middleware_name for mw in mws] == ["LoggingInterceptor"]
+        assert mws[0].middleware_type == "handler_interceptor"
+
+    def test_registry_typed_local_variable_is_a_registration_point(self, tmp_path):
+        # InterceptorRegistry 类型的局部变量同样是注册点，不能因为收紧接收者而漏掉。
+        _write_fixture(
+            tmp_path,
+            "src/main/java/p/RegistryConfig.java",
+            """\
+            package p;
+
+            public class RegistryConfig {
+                public InterceptorRegistry registry() {
+                    InterceptorRegistry registry = new InterceptorRegistry();
+                    int retries = 0;
+                    registry.addInterceptor(new AuditInterceptor());
+                    return registry;
+                }
+            }
+            """,
+        )
+        mws = MiddlewareDetector(str(tmp_path)).detect_all()
+        assert [(mw.middleware_name, mw.middleware_type) for mw in mws] == [
+            ("AuditInterceptor", "handler_interceptor")
+        ]
+
+
+class TestSpringInterceptorRegistrationShapes:
+    """本 PR（#2034）的 Codex 评审后续：注册点的各种接收者与实参形状。"""
+
+    def _names(self, tmp_path, body: str) -> list[str]:
+        _write_fixture(
+            tmp_path,
+            "src/main/java/p/Shapes.java",
+            "package p;\npublic class Shapes {\n" + textwrap.dedent(body) + "}\n",
+        )
+        return [
+            mw.middleware_name for mw in MiddlewareDetector(str(tmp_path)).detect_all()
+        ]
+
+    def test_bare_call_without_receiver_is_not_a_registration(self, tmp_path):
+        assert (
+            self._names(
+                tmp_path,
+                """
+                void go(InterceptorRegistry registry) {
+                    addInterceptor(new AuditInterceptor());
+                }
+                """,
+            )
+            == []
+        )
+
+    def test_this_receiver_is_not_a_registry_variable(self, tmp_path):
+        assert (
+            self._names(
+                tmp_path,
+                """
+                void go(InterceptorRegistry registry) {
+                    this.addInterceptor(new AuditInterceptor());
+                }
+                """,
+            )
+            == []
+        )
+
+    def test_existing_instance_argument_is_not_a_new_registration(self, tmp_path):
+        assert (
+            self._names(
+                tmp_path,
+                """
+                void go(InterceptorRegistry registry, AuditInterceptor audit) {
+                    registry.addInterceptor(audit);
+                }
+                """,
+            )
+            == []
+        )
+
+    def test_fully_qualified_new_is_reported_by_simple_name(self, tmp_path):
+        assert self._names(
+            tmp_path,
+            """
+            void go(InterceptorRegistry registry) {
+                registry.addInterceptor(
+                    new org.springframework.web.servlet.i18n.LocaleChangeInterceptor());
+            }
+            """,
+        ) == ["LocaleChangeInterceptor"]
+
+    def test_abstract_registry_method_without_body_finds_nothing(self, tmp_path):
+        assert (
+            self._names(
+                tmp_path,
+                """
+                abstract void addInterceptors(InterceptorRegistry registry);
+                """,
+            )
+            == []
+        )
+
+    def test_primitive_parameter_is_not_a_registry(self, tmp_path):
+        assert self._names(
+            tmp_path,
+            """
+            void go(int count, InterceptorRegistry registry) {
+                registry.addInterceptor(new AuditInterceptor());
+            }
+            """,
+        ) == ["AuditInterceptor"]

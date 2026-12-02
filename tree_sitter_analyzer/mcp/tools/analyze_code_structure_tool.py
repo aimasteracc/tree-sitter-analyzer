@@ -121,7 +121,7 @@ def _convert_parameters(parameters: Any) -> list[dict[str, str]]:
     ]
 
 
-def _parse_string_param(param_str: str) -> dict[str, str]:
+def _parse_string_param(param_str: str) -> dict[str, Any]:
     """Parse a single parameter string into a parameter dict.
 
     #576: this duplicate previously whitespace-split the string, mangling
@@ -134,7 +134,7 @@ def _parse_string_param(param_str: str) -> dict[str, str]:
     return _parse_string_parameter(param_str) or {"name": "param", "type": "Object"}
 
 
-def _get_method_parameters(method: Any) -> list[dict[str, str]]:
+def _get_method_parameters(method: Any) -> list[dict[str, Any]]:
     """Extract method parameters with types."""
     parameters = getattr(method, "parameters", [])
     if parameters and isinstance(parameters[0], str):

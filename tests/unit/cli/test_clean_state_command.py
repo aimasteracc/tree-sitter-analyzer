@@ -60,10 +60,12 @@ def test_removes_present_directory(tmp_path: Path, capsys) -> None:
     assert not target.exists()
 
 
+@pytest.mark.timeout(90)
 @pytest.mark.asyncio
 @pytest.mark.timeout(90)
 async def test_removes_cache_holding_sealed_generation(tmp_path: Path, capsys) -> None:
-    # 覆盖率轴上发布锁等待会吃满默认 30 秒，pytest-timeout 与租约上限同时到期。
+    # 覆盖轴曾在默认 30s 墙钟内杀掉这次真实的单文件完整索引
+    # （actions run 46280105977）。本地调用约 0.14s，放宽的是被挂起的墙钟。
     # rfcs/evidence/0032-feasibility E5（2026-10-13）：密封版本是只读文件，
     # Windows 上 rmtree 遇只读文件报 PermissionError，清理须先恢复写位。
     from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
