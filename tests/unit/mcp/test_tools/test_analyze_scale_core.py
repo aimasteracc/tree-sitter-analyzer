@@ -231,6 +231,35 @@ class TestAnalyzeScaleToolJavaAnnotations:
         ]
 
 
+# 回归：#2006。Java 方法注解是字典，对象替身测不到这条路径。
+class TestAnalyzeScaleToolJavaAnnotationDict:
+    async def test_issue_2006_annotated_java_method_is_listed(self, tmp_path):
+        """带 @Override 的 Java 方法应出现在结构概览中。"""
+        java_file = tmp_path / "C.java"
+        java_file.write_text(
+            "package p;\n"
+            "public class C {\n"
+            "    @Override\n"
+            '    public String toString() { return "C"; }\n'
+            "}\n",
+            encoding="utf-8",
+        )
+        tool = AnalyzeScaleTool(project_root=str(tmp_path))
+
+        result = await tool.execute(
+            {
+                "file_path": str(java_file),
+                "language": "java",
+                "include_guidance": False,
+            }
+        )
+
+        methods = result["structural_overview"]["methods"]
+        assert result["success"] is True
+        assert [method["name"] for method in methods] == ["toString"]
+        assert methods[0]["annotations"] == ["Override"]
+
+
 class TestAnalyzeScaleToolGenerateLLMGuidance:
     """Tests for _generate_llm_guidance method."""
 
