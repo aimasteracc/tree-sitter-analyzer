@@ -41,13 +41,12 @@ _NAME_ONLY = "name_only"
 
 def _impact_callers(
     graph: CallGraph, ref: FunctionRef
-) -> tuple[list[FunctionRef], set[FunctionRef]]:
-    """影响分析用的调用方：确定的加上仅同名匹配的（#1559，过近似）。
+) -> tuple[list[FunctionRef], list[FunctionRef]]:
+    """已解析的调用方，以及仅同名匹配的调用方（#2003）。
 
-    返回 (全部调用方, 其中仅同名匹配的集合)，后者用于在输出中标记。
+    同名匹配单独返回，不并入已解析列表，因此不能撑大爆炸半径或风险分。
     """
-    possible = list(graph.possible_caller_refs_of(ref))
-    return [*graph.caller_refs_of(ref), *possible], set(possible)
+    return list(graph.caller_refs_of(ref)), list(graph.possible_caller_refs_of(ref))
 
 
 def _partition_refs(
@@ -80,8 +79,12 @@ def _compute_transitive_callers(
         current, d = queue.popleft()
         if d >= max_depth:
             continue
-        callers, name_only = _impact_callers(graph, current)
-        for caller in callers:
+        resolved, name_only = _impact_callers(graph, current)
+        # #2003：种子上的同名匹配不是它的调用方。已解析调用方的同名上游仍要走
+        # （#1619：两个同名 inner 的外层函数）。
+        name_only_ids = {ref_identity(caller) for caller in name_only}
+        hop = resolved if d == 0 else [*resolved, *name_only]
+        for caller in hop:
             if not include_tests and is_test_file(caller.file_path):
                 continue  # filter before to_dict()
             key = ref_identity(caller)
@@ -89,7 +92,7 @@ def _compute_transitive_callers(
                 visited.add(key)
                 entry = caller.to_dict()
                 entry["distance"] = d + 1
-                if caller in name_only:
+                if key in name_only_ids:
                     entry["match"] = _NAME_ONLY
                 result.append(entry)
                 queue.append((caller, d + 1))
@@ -127,6 +130,49 @@ def _compute_transitive_callees(
                 if len(result) >= _MAX_TRANSITIVE:
                     return result
     return result
+
+
+def _score_impact_factors(factors: dict[str, Any]) -> tuple[int, str]:
+    """function_impact 与 blast_radius 共用的风险分档（#798 / #2003）。
+
+    大扇入不能落到 low：fan_in >= 10 至少 35 分（medium），跨文件再加分。
+    """
+    score = 0
+    fan_in = int(factors.get("fan_in") or 0)
+    cross_file_callers = int(factors.get("cross_file_callers") or 0)
+    fan_out = int(factors.get("fan_out") or 0)
+    cross_file_callees = int(factors.get("cross_file_callees") or 0)
+    max_chain_depth = int(factors.get("max_chain_depth") or 0)
+    if fan_in >= 10:
+        score += 35
+    elif fan_in >= 5:
+        score += 20
+    elif fan_in >= 3:
+        score += 10
+    if cross_file_callers >= 5:
+        score += 25
+    elif cross_file_callers >= 2:
+        score += 15
+    if fan_out >= 10:
+        score += 20
+    elif fan_out >= 5:
+        score += 10
+    if cross_file_callees >= 3:
+        score += 15
+    elif cross_file_callees >= 1:
+        score += 5
+    if max_chain_depth >= 4:
+        score += 5
+    score = min(score, 100)
+    if score >= 60:
+        level = "critical"
+    elif score >= 40:
+        level = "high"
+    elif score >= 20:
+        level = "medium"
+    else:
+        level = "low"
+    return score, level
 
 
 def _compute_risk_score(
@@ -186,10 +232,12 @@ def _compute_risk_score(
     ambiguous = candidate_count > 1 and file_path is None
 
     target = targets[0]
-    # #1559：fan_in 含仅同名匹配的调用方，判定不能因丢弃模糊调用而变 SAFE。
-    all_callers, name_only_callers = _impact_callers(graph, target)
+    # #2003：风险分只数已解析调用。同名匹配单独计数，不能把扇入撑大，
+    # 也不能在没有任何已解析调用方时给出精确的 low。
+    resolved_callers, name_only_callers = _impact_callers(graph, target)
     all_callees = graph.callee_refs_of(target)
-    prod_callers, test_callers = _partition_refs(all_callers)
+    prod_callers, test_callers = _partition_refs(resolved_callers)
+    name_only_prod, _name_only_tests = _partition_refs(name_only_callers)
     prod_callees, test_callees = _partition_refs(all_callees)
 
     fan_in = len(prod_callers)
@@ -199,56 +247,21 @@ def _compute_risk_score(
     cross_file_callers = len(caller_files - {target.file_path})
     cross_file_callees = len(callee_files - {target.file_path})
 
-    score = 0
-    factors: dict[str, Any] = {}
-
-    if fan_in >= 10:
-        score += 35
-    elif fan_in >= 5:
-        score += 20
-    elif fan_in >= 3:
-        score += 10
-    factors["fan_in"] = fan_in
-    name_only_fan_in = sum(1 for c in prod_callers if c in name_only_callers)
-    if name_only_fan_in:
-        factors["name_only_callers"] = name_only_fan_in
-
-    if cross_file_callers >= 5:
-        score += 25
-    elif cross_file_callers >= 2:
-        score += 15
-    factors["cross_file_callers"] = cross_file_callers
-
-    if fan_out >= 10:
-        score += 20
-    elif fan_out >= 5:
-        score += 10
-    factors["fan_out"] = fan_out
-
-    if cross_file_callees >= 3:
-        score += 15
-    elif cross_file_callees >= 1:
-        score += 5
-    factors["cross_file_callees"] = cross_file_callees
+    factors: dict[str, Any] = {
+        "fan_in": fan_in,
+        "cross_file_callers": cross_file_callers,
+        "fan_out": fan_out,
+        "cross_file_callees": cross_file_callees,
+    }
+    if name_only_prod:
+        factors["name_only_callers"] = len(name_only_prod)
 
     chain = graph.call_chain(func_name, file_path, depth=5)
     max_chain_depth = max((e["depth"] for e in chain), default=0)
-    if max_chain_depth >= 4:
-        score += 5
     factors["max_chain_depth"] = max_chain_depth
-
-    score = min(score, 100)
-
-    if score >= 60:
-        level = "critical"
-    elif score >= 40:
-        level = "high"
-    elif score >= 20:
-        level = "medium"
-    else:
-        level = "low"
-    # #1969：同名匹配不是完整解析。低风险会让 agent 直接改核心方法。
-    resolution_incomplete = bool(name_only_fan_in) and level == "low"
+    score, level = _score_impact_factors(factors)
+    # #2003：唯一证据是同名匹配时，不宣称精确的低风险。
+    resolution_incomplete = bool(name_only_prod) and fan_in == 0 and level == "low"
     if resolution_incomplete:
         level = "unknown"
 
@@ -280,6 +293,26 @@ def _compute_risk_score(
     return result
 
 
+def _record_unresolved(
+    callers: list[FunctionRef],
+    seen: set[RefIdentity],
+    unresolved: list[dict[str, Any]],
+) -> int:
+    """把同名匹配记到单独桶里，返回其中的生产代码条数。"""
+    prod = 0
+    for caller in callers:
+        key = ref_identity(caller)
+        if key in seen:
+            continue
+        seen.add(key)
+        entry = caller.to_dict()
+        entry["match"] = _NAME_ONLY
+        unresolved.append(entry)
+        if not is_test_file(caller.file_path):
+            prod += 1
+    return prod
+
+
 def _blast_radius_for_functions(
     graph: CallGraph,
     function_names: list[str],
@@ -289,60 +322,117 @@ def _blast_radius_for_functions(
     all_affected: set[RefIdentity] = set()  # #1619：按身份计数
     propagation_chains: list[dict[str, Any]] = []
     files_at_risk: dict[str, set[str]] = {}
+    seed_ids: set[RefIdentity] = set()
+    seed_files: set[str] = set()
+    upstream: set[RefIdentity] = set()
+    downstream: set[RefIdentity] = set()
+    upstream_files: set[str] = set()
+    downstream_files: set[str] = set()
+    unresolved: list[dict[str, Any]] = []
+    seen_unresolved: set[RefIdentity] = set()
+    name_only_prod = 0
+    max_chain_depth = 0
 
+    # 先收齐全部种子。边遍历边登记会把后面的种子算进前面的扇入，分数随顺序变化。
+    seeds: list[FunctionRef] = []
     for func_name in function_names:
-        targets = graph.resolve_targets(func_name, file_path)
-        for target in targets:
+        for target in graph.resolve_targets(func_name, file_path):
             start_key = ref_identity(target)
+            if start_key in seed_ids:
+                continue
+            seed_ids.add(start_key)
+            seed_files.add(target.file_path)
             all_affected.add(start_key)
+            seeds.append(target)
 
-            queue: deque[tuple[FunctionRef, int]] = deque([(target, 0)])
-            visited: set[RefIdentity] = {start_key}
+    for target in seeds:
+        start_key = ref_identity(target)
+        queue: deque[tuple[FunctionRef, int]] = deque([(target, 0)])
+        visited: set[RefIdentity] = {start_key}
 
-            while queue:
-                current, d = queue.popleft()
-                if d >= depth:
-                    continue
-                callers, name_only = _impact_callers(graph, current)
-                for caller in callers:
-                    key = ref_identity(caller)
-                    if key not in visited:
-                        visited.add(key)
-                        all_affected.add(key)
-                        caller_set = files_at_risk.setdefault(caller.file_path, set())
-                        caller_set.add(caller.name)
-                        from_dict = current.to_dict()
-                        to_dict = caller.to_dict()
-                        chain = {
-                            "from": from_dict,
-                            "to": to_dict,
-                            "direction": "upstream",
+        while queue:
+            current, d = queue.popleft()
+            if d >= depth:
+                continue
+            resolved, name_only = _impact_callers(graph, current)
+            name_only_ids = {ref_identity(caller) for caller in name_only}
+            # #2003：种子的同名匹配单独列出，不计入爆炸半径。
+            # 已解析节点上的同名上游仍传播（#1619）。
+            if d == 0:
+                name_only_prod += _record_unresolved(
+                    name_only, seen_unresolved, unresolved
+                )
+                hop = resolved
+            else:
+                hop = [*resolved, *name_only]
+            for caller in hop:
+                key = ref_identity(caller)
+                if key not in visited:
+                    visited.add(key)
+                    all_affected.add(key)
+                    # 测试引用留在半径里，但不进入风险分（与 function_impact 相同）。
+                    if key not in seed_ids and not is_test_file(caller.file_path):
+                        upstream.add(key)
+                        upstream_files.add(caller.file_path)
+                    caller_set = files_at_risk.setdefault(caller.file_path, set())
+                    caller_set.add(caller.name)
+                    chain = {
+                        "from": current.to_dict(),
+                        "to": caller.to_dict(),
+                        "direction": "upstream",
+                        "depth": d + 1,
+                    }
+                    if key in name_only_ids:
+                        chain["match"] = _NAME_ONLY
+                    propagation_chains.append(chain)
+                    max_chain_depth = max(max_chain_depth, d + 1)
+                    queue.append((caller, d + 1))
+
+            for callee in graph.callee_refs_of(current):
+                key = ref_identity(callee)
+                if key not in visited:
+                    visited.add(key)
+                    all_affected.add(key)
+                    if key not in seed_ids and not is_test_file(callee.file_path):
+                        downstream.add(key)
+                        downstream_files.add(callee.file_path)
+                    callee_set = files_at_risk.setdefault(callee.file_path, set())
+                    callee_set.add(callee.name)
+                    propagation_chains.append(
+                        {
+                            "from": current.to_dict(),
+                            "to": callee.to_dict(),
+                            "direction": "downstream",
                             "depth": d + 1,
                         }
-                        if caller in name_only:
-                            chain["match"] = _NAME_ONLY
-                        propagation_chains.append(chain)
-                        queue.append((caller, d + 1))
+                    )
+                    max_chain_depth = max(max_chain_depth, d + 1)
+                    queue.append((callee, d + 1))
 
-                for callee in graph.callee_refs_of(current):
-                    key = ref_identity(callee)
-                    if key not in visited:
-                        visited.add(key)
-                        all_affected.add(key)
-                        callee_set = files_at_risk.setdefault(callee.file_path, set())
-                        callee_set.add(callee.name)
-                        from_dict = current.to_dict()
-                        to_dict = callee.to_dict()
-                        propagation_chains.append(
-                            {
-                                "from": from_dict,
-                                "to": to_dict,
-                                "direction": "downstream",
-                                "depth": d + 1,
-                            }
-                        )
-                        queue.append((callee, d + 1))
-
+    unresolved.sort(
+        key=lambda item: (
+            item.get("file", ""),
+            item.get("line", 0),
+            item.get("name", ""),
+        )
+    )
+    factors: dict[str, Any] = {
+        "fan_in": len(upstream),
+        "cross_file_callers": len(upstream_files - seed_files),
+        "fan_out": len(downstream),
+        "cross_file_callees": len(downstream_files - seed_files),
+        "max_chain_depth": max_chain_depth,
+    }
+    if name_only_prod:
+        factors["name_only_callers"] = name_only_prod
+    score, level = _score_impact_factors(factors)
+    # 没有任何已解析的上下游、只剩生产代码里的同名匹配时，不能说低风险。
+    # 测试文件里的同名匹配与 function_impact 一样不算证据，只留在列表里。
+    resolution_incomplete = (
+        name_only_prod > 0 and not upstream and not downstream and level == "low"
+    )
+    if resolution_incomplete:
+        level = "unknown"
     return {
         "seed_functions": function_names,
         "total_affected_functions": len(all_affected),
@@ -350,8 +440,18 @@ def _blast_radius_for_functions(
         "files_at_risk": {
             f: sorted(funcs) for f, funcs in sorted(files_at_risk.items())
         },
+        "unresolved_callers": unresolved[:_MAX_LISTED],
+        "unresolved_caller_count": len(unresolved),
+        "unresolved_callers_truncated": len(unresolved) > _MAX_LISTED,
         "propagation_chains": propagation_chains[:100],
         "propagation_truncated": len(propagation_chains) > 100,
+        "resolution_incomplete": resolution_incomplete,
+        "risk": {
+            "score": score,
+            "level": level,
+            "factors": factors,
+            "resolution_incomplete": resolution_incomplete,
+        },
     }
 
 
@@ -582,8 +682,8 @@ class CodeGraphImpactTool(BaseMCPTool):
             # #1969：符号在索引里，但调用没有解析完。不能说低风险、也不能说找不到。
             verdict = "REVIEW"
             next_step = (
-                "Resolution is incomplete, so this is not a low-risk change. "
-                "Name-only callers are not evidence that the blast radius is small."
+                "Name-only matches are unresolved, so this is not a low-risk change. "
+                "They are not evidence that the blast radius is small."
             )
             if "verdict=" in summary_line:
                 summary_line = summary_line.rsplit("verdict=", 1)[0] + "verdict=REVIEW"
@@ -656,9 +756,9 @@ class CodeGraphImpactTool(BaseMCPTool):
         depth: int,
         include_tests: bool = False,
     ) -> dict[str, Any]:
-        # #1559：影响面过近似——确定的调用方之后附上仅同名匹配的调用方（带标记）。
+        # #2003：已解析调用方与同名匹配分桶。同名匹配不进入 direct_callers。
         possible_callers = list(graph.possible_callers_of(func_name, file_path))
-        direct_callers = [*graph.callers_of(func_name, file_path), *possible_callers]
+        direct_callers = list(graph.callers_of(func_name, file_path))
         direct_callees = graph.callees_of(func_name, file_path)
         transitive_callers = _compute_transitive_callers(
             graph, func_name, file_path, max_depth=depth, include_tests=include_tests
@@ -681,6 +781,7 @@ class CodeGraphImpactTool(BaseMCPTool):
         # counts below stay accurate so the agent sees the true blast radius.
         lists_truncated = (
             len(direct_callers) > _MAX_LISTED
+            or len(possible_callers) > _MAX_LISTED
             or len(direct_callees) > _MAX_LISTED
             or len(transitive_callers) > _MAX_LISTED
             or len(transitive_callees) > _MAX_LISTED
@@ -689,6 +790,7 @@ class CodeGraphImpactTool(BaseMCPTool):
             "function": func_name,
             "file": self_file,
             "direct_callers": direct_callers[:_MAX_LISTED],
+            "possible_callers": possible_callers[:_MAX_LISTED],
             "direct_callees": direct_callees[:_MAX_LISTED],
             "transitive_callers": transitive_callers[:_MAX_LISTED],
             "transitive_callees": transitive_callees[:_MAX_LISTED],

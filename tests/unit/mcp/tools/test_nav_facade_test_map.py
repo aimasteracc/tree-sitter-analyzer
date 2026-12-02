@@ -199,7 +199,9 @@ async def test_test_map_class_is_not_reported_missing(tmp_path) -> None:
     from tree_sitter_analyzer.ast_cache import ASTCache
 
     source = tmp_path / "owner.py"
-    source.write_text("class Owner:\n    def pet(self):\n        return 1\n", encoding="utf-8")
+    source.write_text(
+        "class Owner:\n    def pet(self):\n        return 1\n", encoding="utf-8"
+    )
     cache = ASTCache(str(tmp_path))
     assert cache.index_file(str(source))["status"] == "indexed"
 
@@ -1217,3 +1219,52 @@ def test_generation_lookup_failure_means_no_generation(monkeypatch) -> None:
     monkeypatch.setattr(routing, "resolve_index_location", _explode, raising=False)
 
     assert nav_module._index_generation_id("/tmp/some-repo") == ""
+
+
+def test_test_map_next_step_uses_mvn_without_wrapper(tmp_path) -> None:
+    # #1999：只有 pom.xml 时，test_map 下一步是 mvn test，不能写 pytest。
+    from tree_sitter_analyzer.mcp.tools.nav_facade import _test_map_next_step
+
+    (tmp_path / "pom.xml").write_text("<project/>", encoding="utf-8")
+    step = _test_map_next_step(
+        ["src/test/java/org/petclinic/owner/OwnerControllerTests.java"],
+        listed_function_count=1,
+        unique_function_count=1,
+        truncated=False,
+        project_root=str(tmp_path),
+    )
+    assert step == "Run tests: mvn test. Covers 1 test function(s)."
+
+
+def test_test_map_next_step_uses_mvnw_when_present(tmp_path) -> None:
+    # #1999：mvnw 存在时，test_map 下一步是 ./mvnw test。
+    from tree_sitter_analyzer.mcp.tools.nav_facade import _test_map_next_step
+
+    (tmp_path / "pom.xml").write_text("<project/>", encoding="utf-8")
+    (tmp_path / "mvnw").write_text("#!/bin/sh\n", encoding="utf-8")
+    step = _test_map_next_step(
+        ["src/test/java/org/petclinic/owner/OwnerControllerTests.java"],
+        listed_function_count=1,
+        unique_function_count=1,
+        truncated=False,
+        project_root=str(tmp_path),
+    )
+    assert step == "Run tests: ./mvnw test. Covers 1 test function(s)."
+
+
+def test_test_map_next_step_without_coverage_uses_gradle(tmp_path) -> None:
+    # #1999：没有测试边、也没有 gradlew 时，建议 gradle test，而不是 pytest --cov。
+    from tree_sitter_analyzer.mcp.tools.nav_facade import _test_map_next_step
+
+    (tmp_path / "build.gradle").write_text("plugins {}\n", encoding="utf-8")
+    step = _test_map_next_step(
+        [],
+        listed_function_count=0,
+        unique_function_count=0,
+        truncated=False,
+        project_root=str(tmp_path),
+    )
+    assert step == (
+        "No test coverage found via call-graph edges. "
+        "Consider running gradle test to detect coverage."
+    )
