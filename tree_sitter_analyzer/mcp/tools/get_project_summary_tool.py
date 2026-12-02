@@ -140,6 +140,9 @@ def _make_quick_start(index: ProjectIndex) -> str:
         "package.json",
         "Cargo.toml",
         "go.mod",
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
         "Makefile",
     ]
     for cfg in priority_configs:
@@ -225,7 +228,7 @@ class GetProjectSummaryTool(BaseMCPTool):
                 "- When you need real-time file search (use bounded native filesystem discovery — the "
                 "index may be up to 24 hours old)\n"
                 "- When you need code structure details of specific files (use "
-                "get_code_outline instead)\n"
+                "structure action=outline instead)\n"
                 "- When the project has just been heavily restructured (call "
                 "build_project_index to refresh)\n"
                 "\n"
@@ -286,6 +289,7 @@ class GetProjectSummaryTool(BaseMCPTool):
             "top_level_structure": idx.top_level_structure,
             "key_files": idx.key_files,
             "entry_points": idx.entry_points,
+            "frameworks": list(idx.frameworks),
             "critical_nodes": idx.critical_nodes,
             "quick_start": quick_start,
             "readme_excerpt": idx.readme_excerpt,
@@ -346,9 +350,12 @@ def _build_project_summary_line(
 
     # Next-step hint — orient the agent on what to do after orientation.
     if top_critical:
-        next_step = f"get_code_outline {top_critical[0]} for the most-referenced file's structure"
+        next_step = (
+            f"structure action=outline {top_critical[0]} "
+            "for the most-referenced file's structure"
+        )
     elif idx.entry_points:
-        next_step = f"read_partial {idx.entry_points[0]} to inspect the entry point"
+        next_step = f"structure action=outline {idx.entry_points[0]}"
     else:
         next_step = "structure action=sitemap for a per-directory view"
     return summary_line, next_step

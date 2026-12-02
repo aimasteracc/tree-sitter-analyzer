@@ -277,12 +277,19 @@ uv run tree-sitter-analyzer --trace-impact --trace-impact-symbol authenticate --
 ```
 
 The text action scans the whole admitted scope within a 30 s budget (worker start-up
-is not counted). If any budget is exceeded it returns `success: false`,
-`scan_complete: false` and empty `results`; it never returns a partial scan as a
-result or as `NOT_FOUND`. The `budget` field names the limit that was hit (`time`,
-`total_bytes`, `file_bytes`, `matches`, `entries` or `path_bytes`) with its `limit` and
-`unit`, and `scan_progress` shows how far the scan got (`files_scanned`,
-`candidates_discovered`, `bytes_scanned`, `elapsed_seconds`).
+is not counted). A file over the per-file byte budget is skipped by size before it
+is read, named in `skipped_files` with the reason, and the rest of the search
+continues; when nothing else matches, `next_step` names the skipped files instead of
+claiming that the line is absent, and an absolute `exclude_globs` path only excludes
+the file it names (it is never matched against a sub-root's relative names). If the
+total scan budget is exceeded (`time`, `total_bytes`, `matches`,
+`entries` or `path_bytes`) it returns `success: false`, `scan_complete: false` and
+empty `results`; it never returns that partial scan as a result or as `NOT_FOUND`.
+The `budget` field names the limit that was hit with its `limit` and `unit`, and
+`scan_progress` shows how far the scan got (`files_scanned`, `candidates_discovered`,
+`bytes_scanned`, `elapsed_seconds`). `exclude_globs` is a list of patterns matched
+against the project-relative path (a leading `./` or an absolute path inside the
+project is normalized first). A bare basename excludes only a root-level file.
 
 ## Information Commands
 

@@ -69,11 +69,11 @@ def convert_parameters(parameters: Any) -> list[dict[str, str]]:
     return result
 
 
-def get_method_parameters(method: Any) -> list[dict[str, str]]:
+def get_method_parameters(method: Any) -> list[dict[str, Any]]:
     """Extract method parameters with types."""
     parameters = getattr(method, "parameters", [])
     if parameters and isinstance(parameters[0], str):
-        result: list[dict[str, str]] = []
+        result: list[dict[str, Any]] = []
         for param_str in parameters:
             entry = _parse_string_parameter(param_str)
             if entry:
@@ -82,7 +82,7 @@ def get_method_parameters(method: Any) -> list[dict[str, str]]:
     return convert_parameters(parameters)
 
 
-def _parse_string_parameter(param_str: str) -> dict[str, str] | None:
+def _parse_string_parameter(param_str: str) -> dict[str, Any] | None:
     """Parse one string-form parameter into ``{name, type[, default]}``.
 
     Handles the default-valued forms #533 introduced (Codex P2 on #581):
@@ -129,11 +129,11 @@ def _parse_string_parameter(param_str: str) -> dict[str, str] | None:
                     entry_d["type"] = type_and_default
             return entry_d
         return {"name": text, "type": ""}
-    default: str | None = None
-    if "=" in text:
-        head, default = (s.strip() for s in text.split("=", 1))
-    else:
-        head = text
+    # #2000：注解实参 ``@Ann(name = "x")`` 里的 '=' 不是参数默认值。
+    head, default = _split_default_outside_groups(text)
+    head, annotations = _strip_leading_annotations(head)
+    if not head:
+        return None
     if ":" in head:
         name, ptype = (s.strip() for s in head.split(":", 1))
     else:
@@ -149,10 +149,97 @@ def _parse_string_parameter(param_str: str) -> dict[str, str] | None:
                 name, ptype = "param", parts[0]
         else:
             return None
-    entry: dict[str, str] = {"name": name, "type": ptype}
+    entry: dict[str, Any] = {"name": name, "type": ptype}
     if default is not None:
         entry["default"] = default
+    if annotations:
+        entry["annotations"] = annotations
     return entry
+
+
+def _split_default_outside_groups(text: str) -> tuple[str, str | None]:
+    """在括号和字符串之外切开第一个 '='。"""
+    depth = 0
+    quote: str | None = None
+    escaped = False
+    for index, ch in enumerate(text):
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+            continue
+        if ch in "([{":
+            depth += 1
+            continue
+        if ch in ")]}":
+            if depth:
+                depth -= 1
+            continue
+        if ch == "=" and depth == 0:
+            return text[:index].strip(), text[index + 1 :].strip()
+    return text.strip(), None
+
+
+def _strip_leading_annotations(text: str) -> tuple[str, list[str]]:
+    """去掉参数前面的 Java 注解，注解原文单独保留。"""
+    annotations: list[str] = []
+    rest = text.strip()
+    while True:
+        taken = _leading_annotation(rest)
+        if taken is None:
+            return rest, annotations
+        annotation, rest = taken
+        annotations.append(annotation)
+
+
+def _leading_annotation(text: str) -> tuple[str, str] | None:
+    """切下一个开头的 ``@Name`` 或 ``@Name(...)``。括号未闭合则不切。"""
+    if not text.startswith("@"):
+        return None
+    end = 1
+    while end < len(text) and (text[end].isalnum() or text[end] in "._$"):
+        end += 1
+    if end == 1:
+        return None
+    if end < len(text) and text[end] == "(":
+        closed_at = _closing_paren(text, end)
+        if closed_at is None:
+            return None
+        end = closed_at
+    return text[:end], text[end:].lstrip()
+
+
+def _closing_paren(text: str, open_index: int) -> int | None:
+    """返回与 ``open_index`` 处 ``(`` 配对的右括号后一位置。"""
+    depth = 0
+    quote: str | None = None
+    escaped = False
+    for index in range(open_index, len(text)):
+        ch = text[index]
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote:
+                quote = None
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return None
 
 
 # JSON Schema: input validation for analyze_code_structure tool
