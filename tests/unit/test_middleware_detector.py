@@ -473,6 +473,19 @@ class TestSpringInterceptorRegistrationShapes:
             == []
         )
 
+    def test_local_new_passed_to_registry_is_registered(self, tmp_path):
+        # Issue #1988：Petclinic 先构造局部变量，再 registry.addInterceptor(interceptor)。
+        assert self._names(
+            tmp_path,
+            """
+            void addInterceptors(InterceptorRegistry registry) {
+                LocaleChangeInterceptor interceptor = new LocaleChangeInterceptor();
+                interceptor.setParamName("lang");
+                registry.addInterceptor(interceptor);
+            }
+            """,
+        ) == ["LocaleChangeInterceptor"]
+
     def test_fully_qualified_new_is_reported_by_simple_name(self, tmp_path):
         assert self._names(
             tmp_path,
