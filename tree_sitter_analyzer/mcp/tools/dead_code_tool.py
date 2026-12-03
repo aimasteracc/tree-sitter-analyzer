@@ -31,6 +31,7 @@ from .dead_code_answer import (
     evidence_sentence,
     insufficient_evidence,
     mark_unknown,
+    no_dead_code_step,
     scope_evidence,
 )
 from .dead_code_answer import under_path as _under_path
@@ -318,10 +319,10 @@ class CodeGraphDeadCodeTool(BaseMCPTool):
         # empty — an agent saw a REVIEW verdict with N findings and no guidance.
         if total_all == 0:
             verdict = "INFO"
-            next_step = (
-                f"No dead code found among {evidence_sentence(evidence)} in scope."
-                if dead_visible
-                else "No unused imports or unreferenced variables found in scope."
+            next_step = no_dead_code_step(
+                evidence,
+                dead_visible=dead_visible,
+                not_certified=int(cert_section.get("not_certified", 0) or 0),
             )
         else:
             verdict = "REVIEW" if total_all > 20 else "CAUTION"

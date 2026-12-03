@@ -140,6 +140,22 @@ def evidence_sentence(ev: ScopeEvidence) -> str:
     return f"{ev.functions_in_scope} function(s) in {ev.files_in_scope} file(s)"
 
 
+def no_dead_code_step(ev: ScopeEvidence, *, dead_visible: bool, not_certified: int) -> str:
+    """零条已认证死代码时的首句。
+
+    有未认证候选时不能写成已经证明没有死代码。#1958 仍把原因放在
+    possibly_dead，这里只改首句，不把答案改成 unknown。
+    """
+    if not dead_visible:
+        return "No unused imports or unreferenced variables found in scope."
+    if not_certified:
+        return (
+            f"No certified dead function among {evidence_sentence(ev)} in scope. "
+            "This is not proof that the project has no dead code."
+        )
+    return f"No dead code found among {evidence_sentence(ev)} in scope."
+
+
 def insufficient_evidence(
     ev: ScopeEvidence, counts: CertCounts, root: str, *, surface: str = "dead"
 ) -> tuple[str, str] | None:
