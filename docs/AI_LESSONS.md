@@ -1,5 +1,30 @@
 # AI Lessons
 
+## 2026-12 — 指针返回值的 C 函数在调用图里是 `<module>`
+
+### Context
+
+redis `modules/vector-sets/expr.c:630` 的 `exprTokenRetain(token)` 在
+`exprCompile`（593–680 行，`exprstate *exprCompile(...)`）体内。语言插件能抽出
+`exprCompile`，`walk_tree` 抽不出：名字在 `pointer_declarator` 里，
+`_func_name_c` 只看直接子节点。调用图把这一行记成 `<module>`，`nav action=callers`
+对 `exprTokenRetain` 给出 `completeness=complete`、`caller_count=3`，其中一个调用者是
+`<module>`。重建索引后同一条边的调用者是 `exprCompile`。
+
+### Lessons learned
+
+1. 插件抽取和调用图抽取是两套遍历。插件测试全绿不证明调用者名字对。
+2. `completeness=complete` 只说明收集过程没有中途放弃，不说明包住调用的函数被命名了。
+3. C/C++ 的函数名可能穿过 `pointer_declarator`、`reference_declarator`、
+   `parenthesized_declarator`。只看 `function_declarator` 的直接子节点会漏。
+
+### Required guardrail
+
+`tree_sitter_analyzer/function_extraction.py` 的 `_func_name_c` 与 `_declarator_name`。
+`tests/unit/test_multilang_extraction_activation.py` 的
+`test_c_pointer_return_name_is_the_enclosing_function` 锁定 typedef 指针返回值的
+函数名，以及体内调用落在该函数的行范围内。
+
 ## 2026-12 — 冷库上的逐文件重置是空操作，却让建库二次增长
 
 ### Context
