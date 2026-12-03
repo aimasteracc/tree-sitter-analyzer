@@ -19,6 +19,7 @@ from multilang_eval.adversarial import (
     shift_leading_newline,
     write_decoy,
 )
+from multilang_eval.score import search_hit
 from multilang_eval.session import McpSession, run_index
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -134,7 +135,11 @@ def _adversarial(
                 )
             finally:
                 session.close()
-            judged = judge_recursion(answer.get("payload"), timed_out=bool(answer.get("timed_out")))
+            judged = judge_recursion(
+                answer.get("payload"),
+                timed_out=bool(answer.get("timed_out")),
+                is_error=bool(answer.get("is_error")),
+            )
             results.append({"language": language, **judged, "detail": " ".join(judged.get("callees") or [])})
     if language == "python":
         with tempfile.TemporaryDirectory(prefix="tsa-huge-") as temporary:
@@ -152,7 +157,7 @@ def _adversarial(
                 {
                     "language": language,
                     "kind": "huge_file",
-                    "pass": "needle_fn" in (found.get("text") or ""),
+                    "pass": search_hit(found.get("payload"), "needle_fn", field="name"),
                     "detail": f"index_s={indexed['seconds']:.3f} wall_s={time.monotonic() - started:.3f}",
                 }
             )

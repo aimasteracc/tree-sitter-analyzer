@@ -6,6 +6,7 @@ import json
 import os
 import queue
 import subprocess
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -40,28 +41,47 @@ def run_index(
     ]
     for pattern in exclude or []:
         argv.extend(["--full-index-exclude-pattern", pattern])
+    return _capture(argv, cwd=root, env=_env(root), timeout=timeout)
+
+
+def _capture(
+    argv: list[str], *, cwd: Path, env: dict[str, str], timeout: float
+) -> dict[str, Any]:
+    """采样 RSS，同时把标准输出写到临时文件。
+
+    管道满了子进程会停住，父进程若等到退出才读，超时会误杀还在写的索引。
+    """
     start = time.monotonic()
-    proc = subprocess.Popen(
-        argv,
-        cwd=root,
-        env=_env(root),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    peak = 0
-    timed_out = False
-    ps = psutil.Process(proc.pid)
-    while proc.poll() is None:
+    with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+        proc = subprocess.Popen(
+            argv,
+            cwd=cwd,
+            env=env,
+            stdout=stdout_file,
+            stderr=stderr_file,
+        )
+        peak = 0
+        timed_out = False
         try:
-            peak = max(peak, int(ps.memory_info().rss))
+            ps = psutil.Process(proc.pid)
         except psutil.Error:
-            pass
-        if time.monotonic() - start > timeout:
-            timed_out = True
-            proc.kill()
-            break
-        time.sleep(0.02)
-    stdout, stderr = proc.communicate(timeout=5)
+            ps = None
+        while proc.poll() is None:
+            if ps is not None:
+                try:
+                    peak = max(peak, int(ps.memory_info().rss))
+                except psutil.Error:
+                    pass
+            if time.monotonic() - start > timeout:
+                timed_out = True
+                proc.kill()
+                break
+            time.sleep(0.02)
+        proc.wait(timeout=5)
+        stdout_file.seek(0)
+        stderr_file.seek(0)
+        stdout = stdout_file.read()
+        stderr = stderr_file.read()
     return {
         "seconds": time.monotonic() - start,
         "rss_bytes": peak,

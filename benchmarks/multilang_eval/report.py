@@ -15,6 +15,13 @@ def _num(value: Any, digits: int = 3) -> str:
     return str(value)
 
 
+def _scaled(value: Any, factor: float) -> float | None:
+    """缺测保持 None。0 是测到的值，不能和缺测写成同一个数。"""
+    if value is None:
+        return None
+    return float(value) * factor
+
+
 def _pct(value: Any) -> str:
     if value is None:
         return "—"
@@ -45,9 +52,9 @@ def render(document: dict[str, Any]) -> str:
                     str(row.get("language")),
                     str(row.get("tier")),
                     _num(row.get("cold_index_seconds")),
-                    _num((row.get("index_rss_bytes") or 0) / (1024 * 1024), 1),
-                    _num((row.get("warm_p50_seconds") or 0) * 1000, 1),
-                    _num((row.get("warm_p95_seconds") or 0) * 1000, 1),
+                    _num(_scaled(row.get("index_rss_bytes"), 1 / (1024 * 1024)), 1),
+                    _num(_scaled(row.get("warm_p50_seconds"), 1000), 1),
+                    _num(_scaled(row.get("warm_p95_seconds"), 1000), 1),
                     _pct(callers.get("precision")),
                     _pct(callers.get("recall")),
                     _pct(callers.get("trust_score")),
@@ -110,8 +117,8 @@ def render(document: dict[str, Any]) -> str:
                 language=row.get("language"),
                 commit=str(row.get("commit", ""))[:12],
                 seconds=_num(row.get("cold_index_seconds")),
-                rss=_num((row.get("index_rss_bytes") or 0) / (1024 * 1024), 1),
-                p50=_num((row.get("warm_p50_seconds") or 0) * 1000, 1),
+                rss=_num(_scaled(row.get("index_rss_bytes"), 1 / (1024 * 1024)), 1),
+                p50=_num(_scaled(row.get("warm_p50_seconds"), 1000), 1),
                 agreement=row.get("agreement"),
                 misses=row.get("confirmed_misses"),
                 false=row.get("confirmed_false_callers"),

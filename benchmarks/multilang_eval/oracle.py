@@ -80,15 +80,55 @@ def definition_name(line: str, language: str) -> str | None:
     return None
 
 
+def _code_portion(line: str, language: str) -> str:
+    """去掉本行的字符串和注释。注释里的 ``name()`` 不是调用。"""
+    hash_comment = language in {"python", "ruby", "bash"}
+    dash_comment = language in {"lua", "sql"}
+    slash_comment = language not in {"python", "ruby", "bash", "lua"}
+    out: list[str] = []
+    index = 0
+    limit = len(line)
+    while index < limit:
+        if language == "python" and line[index : index + 3] in {'"""', "'''"}:
+            quote = line[index : index + 3]
+            end = line.find(quote, index + 3)
+            index = limit if end < 0 else end + 3
+            out.append(" ")
+            continue
+        char = line[index]
+        if char in {'"', "'", "`"}:
+            index += 1
+            while index < limit and line[index] != char:
+                index += 2 if line[index] == "\\" else 1
+            index += 1
+            out.append(" ")
+            continue
+        if hash_comment and char == "#":
+            break
+        if dash_comment and line[index : index + 2] == "--":
+            break
+        if slash_comment and line[index : index + 2] == "//":
+            break
+        if slash_comment and line[index : index + 2] == "/*":
+            end = line.find("*/", index + 2)
+            index = limit if end < 0 else end + 2
+            out.append(" ")
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
 def _call_lines(text: str, language: str, symbol: str) -> list[tuple[int, str]]:
-    """返回 (1-based 行号, 行文本)，不含定义自身。"""
+    """返回 (1-based 行号, 行文本)，不含定义自身，也不含注释和字符串里的同形文本。"""
     hits: list[tuple[int, str]] = []
     if language == "bash":
         def_line = re.compile(rf"^\s*{re.escape(symbol)}\s*\(\)")
         for lineno, line in enumerate(text.splitlines(), start=1):
-            if def_line.match(line):
+            code = _code_portion(line, language)
+            if def_line.match(code):
                 continue
-            match = _BASH_CALL.match(line)
+            match = _BASH_CALL.match(code)
             if match and match.group(1) == symbol:
                 hits.append((lineno, line))
         return hits
@@ -96,7 +136,7 @@ def _call_lines(text: str, language: str, symbol: str) -> list[tuple[int, str]]:
     for lineno, line in enumerate(text.splitlines(), start=1):
         if definition_name(line, language) == symbol:
             continue
-        if pattern.search(line):
+        if pattern.search(_code_portion(line, language)):
             hits.append((lineno, line))
     return hits
 

@@ -5,6 +5,31 @@ from __future__ import annotations
 from typing import Any
 
 
+def bytes_per_correct_caller(response_bytes: int, true_positives: int) -> float | None:
+    """同一次查询的字节数除以这次答对的调用者个数。
+
+    分母若是别的查询的真阳性，这个比值会把一次回答的成本摊到更多调用者上。
+    """
+    if true_positives <= 0:
+        return None
+    return response_bytes / true_positives
+
+
+def search_hit(payload: dict[str, Any] | None, needle: str, *, field: str) -> bool:
+    """命中必须出现在 ``results`` 的字段里。顶层 ``query`` 会回显请求，不算命中。"""
+    if not payload or payload.get("verdict") == "NOT_FOUND":
+        return False
+    results = payload.get("results")
+    if not isinstance(results, list):
+        return False
+    for item in results:
+        if isinstance(item, dict):
+            value = item.get(field)
+            if isinstance(value, str) and needle in value:
+                return True
+    return False
+
+
 def percentile(values: list[float], fraction: float) -> float | None:
     """线性插值分位。空样本返回 None。"""
     if not values:
@@ -81,8 +106,10 @@ def completeness_of(payload: dict[str, Any] | None) -> str | None:
 
 
 def is_refusal(payload: dict[str, Any] | None, *, is_error: bool) -> bool:
-    """工具明确说自己不知道、没找到或证据不够。这不是一次完整声明。"""
-    if is_error or not payload:
+    """工具明确说自己不知道、没找到或证据不够。没有响应不是拒绝。"""
+    if payload is None:
+        return False
+    if is_error:
         return True
     if payload.get("success") is False:
         return True

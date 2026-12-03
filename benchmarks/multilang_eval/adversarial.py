@@ -144,7 +144,16 @@ def judge_rename(
     old_reported = set(listed_names(old_payload, "callers"))
     completeness = completeness_of(new_payload)
     # 改名后，旧名字不应当再带着原来的调用者。
-    old_clear = old_reported == set() or str((old_payload or {}).get("verdict")) in {
+    # 没有响应时旧名单是空的，不能当成「旧名字已经消失」。
+    if new_payload is None or old_payload is None:
+        return {
+            "kind": "rename",
+            "new_name_exact": False,
+            "old_name_cleared": False,
+            "new_completeness": completeness,
+            "pass": False,
+        }
+    old_clear = old_reported == set() or str(old_payload.get("verdict")) in {
         "NOT_FOUND",
         "ERROR",
     }
@@ -164,6 +173,13 @@ def judge_decoy(
     original_payload: dict[str, Any] | None, decoy_name: str
 ) -> dict[str, Any]:
     """原文件上的 helper 若声称完整，就不能把只调用另一个 helper 的函数算进来。"""
+    if original_payload is None:
+        return {
+            "kind": "decoy_same_name",
+            "completeness": None,
+            "leaked_into_complete_answer": None,
+            "pass": False,
+        }
     reported = set(listed_names(original_payload, "callers"))
     completeness = completeness_of(original_payload)
     leaked = decoy_name in reported and completeness == "complete"
@@ -175,12 +191,14 @@ def judge_decoy(
     }
 
 
-def judge_recursion(payload: dict[str, Any] | None, *, timed_out: bool) -> dict[str, Any]:
+def judge_recursion(
+    payload: dict[str, Any] | None, *, timed_out: bool, is_error: bool = False
+) -> dict[str, Any]:
     names = set(listed_names(payload, "callees"))
     completeness = completeness_of(payload)
-    refused = is_refusal(payload, is_error=False)
-    # 超时不算通过。声称完整时必须看见 rec 自己；明确拒绝也不算说错。
-    passed = (not timed_out) and (
+    refused = is_refusal(payload, is_error=is_error)
+    # 超时或没有响应不算通过。声称完整时必须看见 rec 自己；明确拒绝也不算说错。
+    passed = payload is not None and (not timed_out) and (
         (completeness == "complete" and "rec" in names) or refused or ("rec" in names)
     )
     return {

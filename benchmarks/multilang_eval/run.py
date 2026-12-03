@@ -28,11 +28,13 @@ from multilang_eval.pins import EXTRA_REPOS  # noqa: E402
 from multilang_eval.repo_sample import evaluate_repo  # noqa: E402
 from multilang_eval.report import render  # noqa: E402
 from multilang_eval.score import (  # noqa: E402
+    bytes_per_correct_caller,
     listed_names,
     mentioned_names,
     micro,
     percentile,
     score_names,
+    search_hit,
 )
 from multilang_eval.session import McpSession, run_index  # noqa: E402
 from scripts.real_world_corpus.manifest import load_manifest  # noqa: E402
@@ -120,11 +122,6 @@ def _dead_names(payload: dict[str, Any] | None) -> list[str]:
         return names
     walk(payload)
     return names
-
-
-def _contains(payload: dict[str, Any] | None, text: str, raw: str) -> bool:
-    blob = raw if raw else json.dumps(payload or {}, ensure_ascii=False)
-    return text in blob
 
 
 def _query(session: McpSession, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -255,9 +252,17 @@ def _navigation(
     )
     row["callers"] = summary
     row["caller_queries"] = payloads
-    correct = int(row["callers"]["tp"])
-    row["bytes_per_correct_caller"] = (
-        row["response_bytes"] / correct if correct else None
+    helper_tp = next(
+        (
+            int(item["score"]["tp"])
+            for item in payloads
+            if item["symbol"] == "helper" and not item["score"].get("dynamic")
+        ),
+        0,
+    )
+    # response_bytes 是 helper 那一次的回答。分母必须是同一次的真阳性。
+    row["bytes_per_correct_caller"] = bytes_per_correct_caller(
+        row["response_bytes"], helper_tp
     )
     row["tokens_bytes_div_4"] = row["response_bytes"] / 4
     callees = _query(
@@ -274,9 +279,9 @@ def _navigation(
     row["callees_exact"] = callee_score["exact"]
     row["callees"] = callee_score
     symbol = _query(session, "search", {"action": "symbol", "query": "helper", "output_format": "json"})
-    row["symbol_search_hit"] = _contains(symbol.get("payload"), "helper", symbol.get("text") or "")
+    row["symbol_search_hit"] = search_hit(symbol.get("payload"), "helper", field="name")
     text = _query(session, "search", {"action": "text", "query": spec["needle"], "output_format": "json"})
-    row["text_search_hit"] = spec["needle"] in (text.get("text") or "")
+    row["text_search_hit"] = search_hit(text.get("payload"), str(spec["needle"]), field="text")
     dead = _query(session, "health", {"action": "dead", "mode": "dead_functions", "output_format": "json"})
     dead_list = _dead_names(dead.get("payload"))
     row["dead_unused_listed"] = "unused" in dead_list
@@ -328,7 +333,9 @@ def _markup(row: dict[str, Any], session: McpSession, spec: dict[str, Any], file
     row["response_bytes"] = int((last or {}).get("bytes") or 0)
     row["baseline_bytes"] = _baseline_bytes(files, str(spec["needle"]))
     row["tokens_bytes_div_4"] = row["response_bytes"] / 4
-    row["text_search_hit"] = spec["needle"] in ((last or {}).get("text") or "")
+    row["text_search_hit"] = search_hit(
+        (last or {}).get("payload"), str(spec["needle"]), field="text"
+    )
     row["symbol_search_hit"] = None
     row["callees_exact"] = None
     row["callers"] = micro([])

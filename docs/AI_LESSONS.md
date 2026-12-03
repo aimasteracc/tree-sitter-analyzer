@@ -1,5 +1,28 @@
 # AI Lessons
 
+## 2026-12 — 记分卡把一次回答的字节摊到了别的查询上
+
+### Context
+
+`benchmarks/multilang_eval` 第一次提交的 Python 行：`response_bytes` 是 warm 的
+`helper` 回答，4867 字节，里面 5 个真阳性。`bytes_per_correct_caller` 用的分母是
+全部静态查询的真阳性之和 9，写成 540.8。C# 同样被写成 422.6。缺测的
+`warm_p50_seconds` 在 Markdown 里被 `or 0` 收成 0.0 毫秒，php-monolog 和标记语言
+看起来比每一次测到的查询都快。
+
+### Lessons learned
+
+1. 一个比值的分子和分母必须是同一次测量。字节数来自 helper，分母就只能是 helper 的真阳性。
+2. 缺测是 None。渲染时用 `or 0` 会把没跑的格子写成测到了 0。
+3. 搜索命中不能在整段 JSON 里找请求字符串：`query` 字段会把请求原样回显，包括 NOT_FOUND。
+
+### Required guardrail
+
+`benchmarks/multilang_eval/score.py` 的 `bytes_per_correct_caller` 与 `search_hit`。
+`benchmarks/multilang_eval/report.py` 的 `_scaled`。
+`tests/benchmarks/claims/test_multilang_eval_inventory.py` 锁定：10 字节 / 2 个真阳性等于 5，
+缺测延迟保持空白，回显的 `query` 不算搜索命中。
+
 ## 2026-12 — 冷库上的逐文件重置是空操作，却让建库二次增长
 
 ### Context
