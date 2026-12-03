@@ -1,5 +1,5 @@
 {
-  "commit": "23b8b314d963b2b9dd1d0dbbcacfd369f0ef7c33",
+  "commit": "42782af76634deacf881cb7c47ad62cfbf404659",
   "machine": "Linux-6.12.113+-x86_64-with-glibc2.39 cpus=4",
   "python": "3.12.3",
   "languages": [
@@ -9,24 +9,24 @@
       "extension": ".sh",
       "navigation": true,
       "parse_errors": 0,
-      "cold_index_seconds": 0.24291373299979568,
-      "index_rss_bytes": 42074112,
+      "cold_index_seconds": 0.24267765000013242,
+      "index_rss_bytes": 42098688,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.0027265909998277493,
-      "warm_p95_seconds": 0.003774605499984318,
+      "warm_p50_seconds": 0.002515003000098659,
+      "warm_p95_seconds": 0.0029269940000631323,
       "warm_samples": [
-        0.003859011000031387,
-        0.0028969909999432275,
-        0.0027265909998277493,
-        0.0022711479998633877,
-        0.0028628550001030817,
-        0.00231235100000049,
-        0.0036901999999372492,
-        0.002790984000057506,
-        0.0025438699999540404,
-        0.002664555999899676,
-        0.002700927999967462
+        0.003034166000361438,
+        0.0024712109998290543,
+        0.0024943910002548364,
+        0.002515003000098659,
+        0.002326323000033881,
+        0.0026460829999450652,
+        0.0028198219997648266,
+        0.002429726999707782,
+        0.0026571200000944373,
+        0.002233285000329488,
+        0.0027482059999783814
       ],
       "deterministic": true,
       "response_bytes": 2508,
@@ -208,7 +208,7 @@
       "dead_names": [],
       "dead_completeness": null,
       "plan_rename": "refused:validation",
-      "mcp_rss_bytes": 70918144
+      "mcp_rss_bytes": 76156928
     },
     {
       "language": "c",
@@ -216,24 +216,24 @@
       "extension": ".c",
       "navigation": true,
       "parse_errors": 0,
-      "cold_index_seconds": 0.26371487699998397,
-      "index_rss_bytes": 42549248,
+      "cold_index_seconds": 0.2626221840000653,
+      "index_rss_bytes": 42455040,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.0040308970001206035,
-      "warm_p95_seconds": 0.005167959000118572,
+      "warm_p50_seconds": 0.0036629629998969904,
+      "warm_p95_seconds": 0.004802965499948186,
       "warm_samples": [
-        0.005671605000088675,
-        0.004664313000148468,
-        0.004288523000013811,
-        0.004202966000093511,
-        0.0036048909998953604,
-        0.003999488000090423,
-        0.003694957000107024,
-        0.003378956999995353,
-        0.003387547999864182,
-        0.004328049000150713,
-        0.0040308970001206035
+        0.005489022999881854,
+        0.0036273599998821737,
+        0.0040019079997364315,
+        0.004116908000014519,
+        0.003734793000148784,
+        0.0038403869998546725,
+        0.0036629629998969904,
+        0.0034600609997141873,
+        0.003206443000181025,
+        0.0033048779996533995,
+        0.0035368560002098093
       ],
       "deterministic": true,
       "response_bytes": 4188,
@@ -399,7 +399,7 @@
           }
         }
       ],
-      "bytes_per_correct_caller": 523.5,
+      "bytes_per_correct_caller": 1047.0,
       "tokens_bytes_div_4": 1047.0,
       "callees_exact": true,
       "callees": {
@@ -437,7 +437,7 @@
       ],
       "dead_completeness": null,
       "plan_rename": "refused:validation",
-      "mcp_rss_bytes": 72237056
+      "mcp_rss_bytes": 72200192
     },
     {
       "language": "cpp",
@@ -445,24 +445,24 @@
       "extension": ".cpp",
       "navigation": true,
       "parse_errors": 0,
-      "cold_index_seconds": 0.2638735059999817,
-      "index_rss_bytes": 43749376,
+      "cold_index_seconds": 0.262777387999904,
+      "index_rss_bytes": 43790336,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.004658592999930988,
-      "warm_p95_seconds": 0.005884222999952726,
+      "warm_p50_seconds": 0.003825128000244149,
+      "warm_p95_seconds": 0.004755853500228113,
       "warm_samples": [
-        0.006657211999936408,
-        0.004561856999998781,
-        0.004950877000055698,
-        0.004658592999930988,
-        0.004796513999963281,
-        0.004512832000045819,
-        0.004484266999952524,
-        0.004509945000108928,
-        0.005111233999969045,
-        0.005101998000100139,
-        0.004450834999943254
+        0.005127062000156002,
+        0.0038720469997315377,
+        0.003804691999903298,
+        0.003788117000112834,
+        0.003777817999889521,
+        0.004025548999834427,
+        0.004384645000300225,
+        0.0037448519997269614,
+        0.003825128000244149,
+        0.004177641000296717,
+        0.0037066919999233505
       ],
       "deterministic": true,
       "response_bytes": 4469,
@@ -631,7 +631,7 @@
           }
         }
       ],
-      "bytes_per_correct_caller": 558.625,
+      "bytes_per_correct_caller": 1117.25,
       "tokens_bytes_div_4": 1117.25,
       "callees_exact": true,
       "callees": {
@@ -667,7 +667,7 @@
       ],
       "dead_completeness": null,
       "plan_rename": "refused:validation",
-      "mcp_rss_bytes": 73400320
+      "mcp_rss_bytes": 73322496
     },
     {
       "language": "csharp",
@@ -675,24 +675,24 @@
       "extension": ".cs",
       "navigation": true,
       "parse_errors": 0,
-      "cold_index_seconds": 0.26331821600001604,
-      "index_rss_bytes": 44539904,
+      "cold_index_seconds": 0.2631616779999604,
+      "index_rss_bytes": 44589056,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.0039805360001992085,
-      "warm_p95_seconds": 0.005579484500003673,
+      "warm_p50_seconds": 0.0039526529999420745,
+      "warm_p95_seconds": 0.005233014499935962,
       "warm_samples": [
-        0.00567994500011082,
-        0.005479023999896526,
-        0.004961152000078073,
-        0.004955212000140818,
-        0.0039805360001992085,
-        0.004059400999949503,
-        0.00377209899988884,
-        0.0037421669999275764,
-        0.003701138999986142,
-        0.003672973999982787,
-        0.0038643430000320222
+        0.00592374200004997,
+        0.004542286999821954,
+        0.003995808000126999,
+        0.004159012000400253,
+        0.004093302000001131,
+        0.0038817599997855723,
+        0.0034173359999840613,
+        0.0039526529999420745,
+        0.003948744000354054,
+        0.003556344000116951,
+        0.0035676469997270033
       ],
       "deterministic": true,
       "response_bytes": 3803,
@@ -863,7 +863,7 @@
           }
         }
       ],
-      "bytes_per_correct_caller": 422.55555555555554,
+      "bytes_per_correct_caller": 760.6,
       "tokens_bytes_div_4": 950.75,
       "callees_exact": true,
       "callees": {
@@ -895,7 +895,7 @@
       "dead_names": [],
       "dead_completeness": null,
       "plan_rename": "refused:validation",
-      "mcp_rss_bytes": 74309632
+      "mcp_rss_bytes": 74240000
     },
     {
       "language": "css",
@@ -903,12 +903,12 @@
       "extension": ".css",
       "navigation": false,
       "parse_errors": 0,
-      "cold_index_seconds": 0.2228283960000681,
-      "index_rss_bytes": 39641088,
+      "cold_index_seconds": 0.22239261200002147,
+      "index_rss_bytes": 39718912,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.06837212200002796,
-      "warm_p95_seconds": 0.06896236959996713,
+      "warm_p50_seconds": 0.06731866600011926,
+      "warm_p95_seconds": 0.07115048480018231,
       "response_bytes": 1047,
       "baseline_bytes": 89,
       "tokens_bytes_div_4": 261.75,
@@ -936,7 +936,7 @@
       "bytes_per_correct_caller": null,
       "markup_callers_completeness": "unknown",
       "markup_callers_lie": false,
-      "mcp_rss_bytes": 63795200
+      "mcp_rss_bytes": 63746048
     },
     {
       "language": "go",
@@ -944,24 +944,24 @@
       "extension": ".go",
       "navigation": true,
       "parse_errors": 0,
-      "cold_index_seconds": 0.26207126300005257,
-      "index_rss_bytes": 42078208,
+      "cold_index_seconds": 0.2424580239999159,
+      "index_rss_bytes": 42119168,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.0040387819999523344,
-      "warm_p95_seconds": 0.005911233000119864,
+      "warm_p50_seconds": 0.004075966000073095,
+      "warm_p95_seconds": 0.006054088499922727,
       "warm_samples": [
-        0.006924565000190341,
-        0.004897901000049387,
-        0.00396168299994315,
-        0.004114516000072399,
-        0.0040387819999523344,
-        0.004025972999897931,
-        0.0039913190000788745,
-        0.004117125999982818,
-        0.0039171399998849665,
-        0.003935716000114553,
-        0.004439116000185095
+        0.007017696999810141,
+        0.005090480000035313,
+        0.004733321000003343,
+        0.004355327999746805,
+        0.003951645999677567,
+        0.0041663539996079635,
+        0.0037848450001547462,
+        0.0038905209999029466,
+        0.0037864689998059475,
+        0.004075966000073095,
+        0.004052955000133807
       ],
       "deterministic": true,
       "response_bytes": 4663,
@@ -1134,7 +1134,7 @@
           }
         }
       ],
-      "bytes_per_correct_caller": 518.1111111111111,
+      "bytes_per_correct_caller": 932.6,
       "tokens_bytes_div_4": 1165.75,
       "callees_exact": true,
       "callees": {
@@ -1171,7 +1171,7 @@
       ],
       "dead_completeness": null,
       "plan_rename": "refused:validation",
-      "mcp_rss_bytes": 71921664
+      "mcp_rss_bytes": 71901184
     },
     {
       "language": "html",
@@ -1179,12 +1179,12 @@
       "extension": ".html",
       "navigation": false,
       "parse_errors": 0,
-      "cold_index_seconds": 0.24225973900001918,
-      "index_rss_bytes": 39727104,
+      "cold_index_seconds": 0.222629527999743,
+      "index_rss_bytes": 39694336,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.06875050799999372,
-      "warm_p95_seconds": 0.06983722139989368,
+      "warm_p50_seconds": 0.06685128299977805,
+      "warm_p95_seconds": 0.06779131219964256,
       "response_bytes": 1068,
       "baseline_bytes": 136,
       "tokens_bytes_div_4": 267.0,
@@ -1212,7 +1212,7 @@
       "bytes_per_correct_caller": null,
       "markup_callers_completeness": "unknown",
       "markup_callers_lie": false,
-      "mcp_rss_bytes": 63713280
+      "mcp_rss_bytes": 63893504
     },
     {
       "language": "java",
@@ -1220,24 +1220,24 @@
       "extension": ".java",
       "navigation": true,
       "parse_errors": 0,
-      "cold_index_seconds": 0.2633713530001387,
-      "index_rss_bytes": 42622976,
+      "cold_index_seconds": 0.26320381000005,
+      "index_rss_bytes": 42618880,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.0036477369999374787,
-      "warm_p95_seconds": 0.005819176000045445,
+      "warm_p50_seconds": 0.0036253519997444528,
+      "warm_p95_seconds": 0.0044248324998079624,
       "warm_samples": [
-        0.00676507599996512,
-        0.00487327600012577,
-        0.004049232999932428,
-        0.0036477369999374787,
-        0.003417442999989362,
-        0.003451889999951163,
-        0.003942789000120683,
-        0.0035669429998961277,
-        0.003655708999986018,
-        0.003426026999932219,
-        0.003419797999868024
+        0.005078852999758965,
+        0.00377081199985696,
+        0.0037279829998624336,
+        0.0037413310001284117,
+        0.0036110500000177126,
+        0.0036253519997444528,
+        0.0035403179999775602,
+        0.0034491770002205158,
+        0.0035062060001109785,
+        0.00365909099991768,
+        0.0034720410003501456
       ],
       "deterministic": true,
       "response_bytes": 3933,
@@ -1410,7 +1410,7 @@
           }
         }
       ],
-      "bytes_per_correct_caller": 437.0,
+      "bytes_per_correct_caller": 786.6,
       "tokens_bytes_div_4": 983.25,
       "callees_exact": true,
       "callees": {
@@ -1442,7 +1442,7 @@
       "dead_names": [],
       "dead_completeness": null,
       "plan_rename": "refused:validation",
-      "mcp_rss_bytes": 72069120
+      "mcp_rss_bytes": 72003584
     },
     {
       "language": "javascript",
@@ -1450,24 +1450,24 @@
       "extension": ".js",
       "navigation": true,
       "parse_errors": 0,
-      "cold_index_seconds": 0.28318986399995083,
-      "index_rss_bytes": 42496000,
+      "cold_index_seconds": 0.2630333070001143,
+      "index_rss_bytes": 42483712,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.004080259999909686,
-      "warm_p95_seconds": 0.005792774500037012,
+      "warm_p50_seconds": 0.003911898000296787,
+      "warm_p95_seconds": 0.004698224000094342,
       "warm_samples": [
-        0.006543858999975782,
-        0.005041690000098242,
-        0.004316298999810897,
-        0.0044347979999201925,
-        0.004053970000086338,
-        0.004080259999909686,
-        0.003975631000002977,
-        0.004065148999870871,
-        0.0041609699999298755,
-        0.003825470000037967,
-        0.0038597109999045642
+        0.004856246000144893,
+        0.003911898000296787,
+        0.003740263000054256,
+        0.0037756040001113433,
+        0.0037748220001958543,
+        0.003927333000319777,
+        0.003917785000339791,
+        0.0037323460001061903,
+        0.003476404999673832,
+        0.003948274999856949,
+        0.0045402020000437915
       ],
       "deterministic": true,
       "response_bytes": 4935,
@@ -1638,7 +1638,7 @@
           }
         }
       ],
-      "bytes_per_correct_caller": 548.3333333333334,
+      "bytes_per_correct_caller": 987.0,
       "tokens_bytes_div_4": 1233.75,
       "callees_exact": true,
       "callees": {
@@ -1675,7 +1675,7 @@
       ],
       "dead_completeness": null,
       "plan_rename": "refused:validation",
-      "mcp_rss_bytes": 72130560
+      "mcp_rss_bytes": 72175616
     },
     {
       "language": "json",
@@ -1683,12 +1683,12 @@
       "extension": ".json",
       "navigation": false,
       "parse_errors": 0,
-      "cold_index_seconds": 0.24225638500001878,
-      "index_rss_bytes": 39645184,
+      "cold_index_seconds": 0.22264322599994557,
+      "index_rss_bytes": 39600128,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.07548135100000763,
-      "warm_p95_seconds": 0.08344934620004096,
+      "warm_p50_seconds": 0.06752374500001679,
+      "warm_p95_seconds": 0.06919260200011194,
       "response_bytes": 1064,
       "baseline_bytes": 101,
       "tokens_bytes_div_4": 266.0,
@@ -1716,7 +1716,7 @@
       "bytes_per_correct_caller": null,
       "markup_callers_completeness": "unknown",
       "markup_callers_lie": false,
-      "mcp_rss_bytes": 63963136
+      "mcp_rss_bytes": 63873024
     },
     {
       "language": "kotlin",
@@ -1724,24 +1724,24 @@
       "extension": ".kt",
       "navigation": true,
       "parse_errors": 1,
-      "cold_index_seconds": 0.2628833950000171,
-      "index_rss_bytes": 43401216,
+      "cold_index_seconds": 0.24205068700030097,
+      "index_rss_bytes": 43495424,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.004491461000043273,
-      "warm_p95_seconds": 0.006948035000050368,
+      "warm_p50_seconds": 0.004189093000150024,
+      "warm_p95_seconds": 0.005642937499942491,
       "warm_samples": [
-        0.008717911000076128,
-        0.004330508000066402,
-        0.004995408000013413,
-        0.00430664399982561,
-        0.0045771220000006,
-        0.004064032000087536,
-        0.004226100000096267,
-        0.0043182929998693,
-        0.004750863000026584,
-        0.005178159000024607,
-        0.004491461000043273
+        0.005824091999784287,
+        0.004577303000132815,
+        0.0038267800000539864,
+        0.005461783000100695,
+        0.004189093000150024,
+        0.003946890999941388,
+        0.004233534000377404,
+        0.00395345000015368,
+        0.003955911999582895,
+        0.004211244000089209,
+        0.004095557000255212
       ],
       "deterministic": true,
       "response_bytes": 5233,
@@ -1908,7 +1908,7 @@
           }
         }
       ],
-      "bytes_per_correct_caller": 872.1666666666666,
+      "bytes_per_correct_caller": 1308.25,
       "tokens_bytes_div_4": 1308.25,
       "callees_exact": true,
       "callees": {
@@ -1944,7 +1944,7 @@
       ],
       "dead_completeness": null,
       "plan_rename": "refused:validation",
-      "mcp_rss_bytes": 73269248
+      "mcp_rss_bytes": 73281536
     },
     {
       "language": "lua",
@@ -1952,24 +1952,24 @@
       "extension": ".lua",
       "navigation": true,
       "parse_errors": 0,
-      "cold_index_seconds": 0.26286111499985054,
-      "index_rss_bytes": 41877504,
+      "cold_index_seconds": 0.24240625299989915,
+      "index_rss_bytes": 41816064,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.003212050999991334,
-      "warm_p95_seconds": 0.004363297500049157,
+      "warm_p50_seconds": 0.003356981000251835,
+      "warm_p95_seconds": 0.003773205000015878,
       "warm_samples": [
-        0.005134769000051165,
-        0.003591826000047149,
-        0.003315518000135853,
-        0.0031090310001218313,
-        0.0030312720000438276,
-        0.0032085959999221814,
-        0.003016019000142478,
-        0.0032015500000852626,
-        0.003226500999971904,
-        0.003212050999991334,
-        0.003229262000104427
+        0.003927931999896828,
+        0.0035152740001649363,
+        0.003590971000448917,
+        0.003618478000134928,
+        0.003356981000251835,
+        0.0033558199997969496,
+        0.0032698069999241852,
+        0.003099087000009604,
+        0.0034049989999402897,
+        0.003355522000219935,
+        0.0031515770001533383
       ],
       "deterministic": true,
       "response_bytes": 6411,
@@ -2135,7 +2135,7 @@
           }
         }
       ],
-      "bytes_per_correct_caller": 801.375,
+      "bytes_per_correct_caller": 1602.75,
       "tokens_bytes_div_4": 1602.75,
       "callees_exact": true,
       "callees": {
@@ -2172,7 +2172,7 @@
       ],
       "dead_completeness": null,
       "plan_rename": "refused:validation",
-      "mcp_rss_bytes": 71823360
+      "mcp_rss_bytes": 71651328
     },
     {
       "language": "markdown",
@@ -2180,12 +2180,12 @@
       "extension": ".md",
       "navigation": false,
       "parse_errors": 0,
-      "cold_index_seconds": 0.22221159199989415,
-      "index_rss_bytes": 39571456,
+      "cold_index_seconds": 0.22230664199969397,
+      "index_rss_bytes": 39604224,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.07080240200002663,
-      "warm_p95_seconds": 0.0722310824000033,
+      "warm_p50_seconds": 0.06780487499963783,
+      "warm_p95_seconds": 0.06951329379980961,
       "response_bytes": 1049,
       "baseline_bytes": 60,
       "tokens_bytes_div_4": 262.25,
@@ -2213,7 +2213,7 @@
       "bytes_per_correct_caller": null,
       "markup_callers_completeness": "unknown",
       "markup_callers_lie": false,
-      "mcp_rss_bytes": 63954944
+      "mcp_rss_bytes": 63787008
     },
     {
       "language": "php",
@@ -2221,24 +2221,24 @@
       "extension": ".php",
       "navigation": true,
       "parse_errors": 0,
-      "cold_index_seconds": 0.2630725619999339,
-      "index_rss_bytes": 42840064,
+      "cold_index_seconds": 0.2424112920002699,
+      "index_rss_bytes": 42774528,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.004612061999978323,
-      "warm_p95_seconds": 0.006106369500002984,
+      "warm_p50_seconds": 0.004090877999715303,
+      "warm_p95_seconds": 0.004586166500075706,
       "warm_samples": [
-        0.007328462000032232,
-        0.004884276999973736,
-        0.00479323900003692,
-        0.004325025000071037,
-        0.004438418000063393,
-        0.00425942800006851,
-        0.004431738999983281,
-        0.004721278000033635,
-        0.004475573000036093,
-        0.004612061999978323,
-        0.0046945300000516
+        0.004752230000121926,
+        0.004063213999870641,
+        0.004087026999968657,
+        0.004090877999715303,
+        0.004070725000019593,
+        0.004384818999824347,
+        0.0038962880003055034,
+        0.004352977000053215,
+        0.004420103000029485,
+        0.004410753999763983,
+        0.003940926999803196
       ],
       "deterministic": true,
       "response_bytes": 4972,
@@ -2409,7 +2409,7 @@
           }
         }
       ],
-      "bytes_per_correct_caller": 552.4444444444445,
+      "bytes_per_correct_caller": 994.4,
       "tokens_bytes_div_4": 1243.0,
       "callees_exact": true,
       "callees": {
@@ -2448,7 +2448,7 @@
       ],
       "dead_completeness": null,
       "plan_rename": "refused:validation",
-      "mcp_rss_bytes": 72691712
+      "mcp_rss_bytes": 72577024
     },
     {
       "language": "python",
@@ -2456,24 +2456,24 @@
       "extension": ".py",
       "navigation": true,
       "parse_errors": 0,
-      "cold_index_seconds": 0.3039899919999698,
-      "index_rss_bytes": 42881024,
+      "cold_index_seconds": 0.2629738859995996,
+      "index_rss_bytes": 42795008,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.004584696999927473,
-      "warm_p95_seconds": 0.006686128500064115,
+      "warm_p50_seconds": 0.004194858000118984,
+      "warm_p95_seconds": 0.005571959500002777,
       "warm_samples": [
-        0.007779008999932557,
-        0.005593248000195672,
-        0.004952460000140491,
-        0.0040878029999475984,
-        0.004674509000096805,
-        0.004818959999965955,
-        0.004584696999927473,
-        0.004335211000125128,
-        0.004494704000080674,
-        0.0040425120000691095,
-        0.004169977999936236
+        0.006476576999830286,
+        0.0046673420001752675,
+        0.0038479079998978705,
+        0.004115511000236438,
+        0.0042294600002605875,
+        0.0038677710003867105,
+        0.0037705800000367162,
+        0.004194858000118984,
+        0.0043291649999446236,
+        0.003999536000264925,
+        0.004230672999710805
       ],
       "deterministic": true,
       "response_bytes": 4867,
@@ -2644,7 +2644,7 @@
           }
         }
       ],
-      "bytes_per_correct_caller": 540.7777777777778,
+      "bytes_per_correct_caller": 973.4,
       "tokens_bytes_div_4": 1216.75,
       "callees_exact": true,
       "callees": {
@@ -2681,7 +2681,7 @@
       ],
       "dead_completeness": null,
       "plan_rename": "mentions_lib",
-      "mcp_rss_bytes": 71925760
+      "mcp_rss_bytes": 72015872
     },
     {
       "language": "ruby",
@@ -2689,24 +2689,24 @@
       "extension": ".rb",
       "navigation": true,
       "parse_errors": 0,
-      "cold_index_seconds": 0.30643990399994436,
-      "index_rss_bytes": 43159552,
+      "cold_index_seconds": 0.2430085829996642,
+      "index_rss_bytes": 43184128,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.004591165999954683,
-      "warm_p95_seconds": 0.006134564000035425,
+      "warm_p50_seconds": 0.0038060759998188587,
+      "warm_p95_seconds": 0.005258339500187503,
       "warm_samples": [
-        0.0072572250001030625,
-        0.004643763000103718,
-        0.004893890999937867,
-        0.004931734000138022,
-        0.004591165999954683,
-        0.004507118999981685,
-        0.004293299999972078,
-        0.004407519999858778,
-        0.004259566999962772,
-        0.005011902999967788,
-        0.004546623999885924
+        0.005687045000286162,
+        0.0038060759998188587,
+        0.0036177839997435512,
+        0.00360465399990062,
+        0.003543110999999044,
+        0.0035009220000574715,
+        0.003655314999832626,
+        0.00416140200013615,
+        0.004147545999785507,
+        0.003936878999866167,
+        0.004829634000088845
       ],
       "deterministic": true,
       "response_bytes": 4857,
@@ -2877,7 +2877,7 @@
           }
         }
       ],
-      "bytes_per_correct_caller": 539.6666666666666,
+      "bytes_per_correct_caller": 971.4,
       "tokens_bytes_div_4": 1214.25,
       "callees_exact": true,
       "callees": {
@@ -2918,7 +2918,7 @@
       ],
       "dead_completeness": null,
       "plan_rename": "refused:validation",
-      "mcp_rss_bytes": 73007104
+      "mcp_rss_bytes": 72978432
     },
     {
       "language": "rust",
@@ -2926,24 +2926,24 @@
       "extension": ".rs",
       "navigation": true,
       "parse_errors": 0,
-      "cold_index_seconds": 0.3643217819999336,
-      "index_rss_bytes": 42999808,
+      "cold_index_seconds": 0.24226269400014644,
+      "index_rss_bytes": 42950656,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.004317060999937894,
-      "warm_p95_seconds": 0.006712511000046106,
+      "warm_p50_seconds": 0.004001070999947842,
+      "warm_p95_seconds": 0.004437287999962791,
       "warm_samples": [
-        0.008133915000144043,
-        0.004301387999930739,
-        0.004091642000048523,
-        0.0042460769998342585,
-        0.004823818000204483,
-        0.00529110699994817,
-        0.004458104999912393,
-        0.004342736000126024,
-        0.004317060999937894,
-        0.004233105999901454,
-        0.004062222000129623
+        0.0046175279999260965,
+        0.004100751999885688,
+        0.004001070999947842,
+        0.004257047999999486,
+        0.003947064999920258,
+        0.003910023999651457,
+        0.003950867999719776,
+        0.004022750999865821,
+        0.00404705799974181,
+        0.003990583999893715,
+        0.003841177999674983
       ],
       "deterministic": true,
       "response_bytes": 4938,
@@ -3114,7 +3114,7 @@
           }
         }
       ],
-      "bytes_per_correct_caller": 548.6666666666666,
+      "bytes_per_correct_caller": 987.6,
       "tokens_bytes_div_4": 1234.5,
       "callees_exact": true,
       "callees": {
@@ -3151,7 +3151,7 @@
       ],
       "dead_completeness": null,
       "plan_rename": "refused:validation",
-      "mcp_rss_bytes": 72626176
+      "mcp_rss_bytes": 72740864
     },
     {
       "language": "scala",
@@ -3159,24 +3159,24 @@
       "extension": ".scala",
       "navigation": true,
       "parse_errors": 0,
-      "cold_index_seconds": 0.262887487999933,
-      "index_rss_bytes": 43888640,
+      "cold_index_seconds": 0.24245596499986277,
+      "index_rss_bytes": 43925504,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.002676668999811227,
-      "warm_p95_seconds": 0.0036884495000322204,
+      "warm_p50_seconds": 0.0023864580002737057,
+      "warm_p95_seconds": 0.003245766000190997,
       "warm_samples": [
-        0.004179332999910912,
-        0.0025975030000608967,
-        0.002706312999862348,
-        0.0028525539999009197,
-        0.002648572999987664,
-        0.003197566000153529,
-        0.002528530000063256,
-        0.002631016999885105,
-        0.002676668999811227,
-        0.0022745390001546184,
-        0.0030218539998259075
+        0.003595941000185121,
+        0.002674778999789851,
+        0.0019951659996877424,
+        0.002352771000005305,
+        0.0021323159999155905,
+        0.0024642640000820393,
+        0.002895591000196873,
+        0.0023864580002737057,
+        0.002356260999931692,
+        0.0021602079996227985,
+        0.0024620110002615547
       ],
       "deterministic": true,
       "response_bytes": 2529,
@@ -3363,7 +3363,7 @@
       "dead_names": [],
       "dead_completeness": null,
       "plan_rename": "refused:validation",
-      "mcp_rss_bytes": 70971392
+      "mcp_rss_bytes": 71118848
     },
     {
       "language": "sql",
@@ -3371,12 +3371,12 @@
       "extension": ".sql",
       "navigation": false,
       "parse_errors": 0,
-      "cold_index_seconds": 0.2434856800000489,
-      "index_rss_bytes": 39632896,
+      "cold_index_seconds": 0.22244942300039838,
+      "index_rss_bytes": 39641088,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.07215811600008237,
-      "warm_p95_seconds": 0.07254111580000426,
+      "warm_p50_seconds": 0.06682167600001776,
+      "warm_p95_seconds": 0.06775214599983884,
       "response_bytes": 1047,
       "baseline_bytes": 197,
       "tokens_bytes_div_4": 261.75,
@@ -3404,7 +3404,7 @@
       "bytes_per_correct_caller": null,
       "markup_callers_completeness": "unknown",
       "markup_callers_lie": false,
-      "mcp_rss_bytes": 63721472
+      "mcp_rss_bytes": 63860736
     },
     {
       "language": "swift",
@@ -3412,24 +3412,24 @@
       "extension": ".swift",
       "navigation": true,
       "parse_errors": 0,
-      "cold_index_seconds": 0.2630862920000254,
-      "index_rss_bytes": 43728896,
+      "cold_index_seconds": 0.24250375900010113,
+      "index_rss_bytes": 43782144,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.004892919000212714,
-      "warm_p95_seconds": 0.005763662499930433,
+      "warm_p50_seconds": 0.004251342999850749,
+      "warm_p95_seconds": 0.005719359000067925,
       "warm_samples": [
-        0.005962925999938307,
-        0.005297694999853775,
-        0.005154229000027044,
-        0.004711013999894931,
-        0.004812493000144968,
-        0.005004642000130843,
-        0.00556439899992256,
-        0.004841507000037382,
-        0.004538034000006519,
-        0.004892919000212714,
-        0.004627080999853206
+        0.006583332000445807,
+        0.004855385999690043,
+        0.004123295999761467,
+        0.004429585999787378,
+        0.0042555260001790884,
+        0.00431742699993265,
+        0.004051066000101855,
+        0.004104039999674569,
+        0.004137239000101545,
+        0.004171935000158555,
+        0.004251342999850749
       ],
       "deterministic": true,
       "response_bytes": 5002,
@@ -3600,7 +3600,7 @@
           }
         }
       ],
-      "bytes_per_correct_caller": 555.7777777777778,
+      "bytes_per_correct_caller": 1000.4,
       "tokens_bytes_div_4": 1250.5,
       "callees_exact": true,
       "callees": {
@@ -3637,7 +3637,7 @@
       ],
       "dead_completeness": null,
       "plan_rename": "refused:validation",
-      "mcp_rss_bytes": 73752576
+      "mcp_rss_bytes": 73637888
     },
     {
       "language": "typescript",
@@ -3645,24 +3645,24 @@
       "extension": ".ts",
       "navigation": true,
       "parse_errors": 0,
-      "cold_index_seconds": 0.26350558800004364,
-      "index_rss_bytes": 43347968,
+      "cold_index_seconds": 0.26259454099999857,
+      "index_rss_bytes": 43233280,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.004724959999975908,
-      "warm_p95_seconds": 0.0060672945000987966,
+      "warm_p50_seconds": 0.004218492999825685,
+      "warm_p95_seconds": 0.005108482000196091,
       "warm_samples": [
-        0.006475801000078718,
-        0.005658788000118875,
-        0.005250261000128376,
-        0.004724959999975908,
-        0.004915335000077903,
-        0.004325659999949494,
-        0.004522352000094543,
-        0.004185615999858783,
-        0.0042070709998824896,
-        0.0043765479999819945,
-        0.004949314999976195
+        0.005783990000054473,
+        0.004327522999574285,
+        0.004264739000063855,
+        0.004218492999825685,
+        0.004432974000337708,
+        0.004325685999901907,
+        0.004090684999937366,
+        0.0037689709997721366,
+        0.0038864580001245486,
+        0.0037834989998373203,
+        0.0036677799998869887
       ],
       "deterministic": true,
       "response_bytes": 5007,
@@ -3833,7 +3833,7 @@
           }
         }
       ],
-      "bytes_per_correct_caller": 556.3333333333334,
+      "bytes_per_correct_caller": 1001.4,
       "tokens_bytes_div_4": 1251.75,
       "callees_exact": true,
       "callees": {
@@ -3870,7 +3870,7 @@
       ],
       "dead_completeness": null,
       "plan_rename": "refused:validation",
-      "mcp_rss_bytes": 72863744
+      "mcp_rss_bytes": 72888320
     },
     {
       "language": "yaml",
@@ -3878,12 +3878,12 @@
       "extension": ".yaml",
       "navigation": false,
       "parse_errors": 0,
-      "cold_index_seconds": 0.24265696099996603,
-      "index_rss_bytes": 39653376,
+      "cold_index_seconds": 0.22242455299965513,
+      "index_rss_bytes": 39706624,
       "index_exit": 0,
       "index_timed_out": false,
-      "warm_p50_seconds": 0.07225610099999358,
-      "warm_p95_seconds": 0.07361989400001222,
+      "warm_p50_seconds": 0.0658700370004226,
+      "warm_p95_seconds": 0.0665078794002511,
       "response_bytes": 1052,
       "baseline_bytes": 72,
       "tokens_bytes_div_4": 263.0,
@@ -3911,7 +3911,7 @@
       "bytes_per_correct_caller": null,
       "markup_callers_completeness": "unknown",
       "markup_callers_lie": false,
-      "mcp_rss_bytes": 63856640
+      "mcp_rss_bytes": 63909888
     }
   ],
   "adversarial": [
@@ -4278,7 +4278,7 @@
       "language": "python",
       "kind": "huge_file",
       "pass": true,
-      "detail": "index_s=0.891 wall_s=1.496"
+      "detail": "index_s=0.707 wall_s=1.190"
     },
     {
       "language": "ruby",
@@ -4476,8 +4476,8 @@
       "language": "python",
       "commit": "3c7baaa05ab4aa49cc819ce3a819d260de19c157",
       "repo": "https://github.com/psf/requests.git",
-      "cold_index_seconds": 1.6169998069999565,
-      "index_rss_bytes": 72933376,
+      "cold_index_seconds": 1.5347574970001006,
+      "index_rss_bytes": 72544256,
       "index_timed_out": false,
       "sample": {
         "file": "src/requests/adapters.py",
@@ -4486,8 +4486,8 @@
           "proxy_manager_for"
         ]
       },
-      "warm_p50_seconds": 0.006762546000004477,
-      "warm_p95_seconds": 0.009171030750053433,
+      "warm_p50_seconds": 0.006382122000104573,
+      "warm_p95_seconds": 0.007878326250192913,
       "response_bytes": 8049,
       "agreement": true,
       "completeness": "complete",
@@ -4501,8 +4501,8 @@
       "language": "javascript",
       "commit": "43fca52d28a422c8be48fd489cbd4f2d6152bab6",
       "repo": "https://github.com/expressjs/express.git",
-      "cold_index_seconds": 2.018693819999953,
-      "index_rss_bytes": 87621632,
+      "cold_index_seconds": 1.8361387160002778,
+      "index_rss_bytes": 87932928,
       "index_timed_out": false,
       "sample": {
         "file": "lib/response.js",
@@ -4512,8 +4512,8 @@
           "setImmediate"
         ]
       },
-      "warm_p50_seconds": 0.004408468000065113,
-      "warm_p95_seconds": 0.005504417749989443,
+      "warm_p50_seconds": 0.0038418445003571833,
+      "warm_p95_seconds": 0.006414199499999995,
       "response_bytes": 7964,
       "agreement": false,
       "completeness": "incomplete",
@@ -4527,8 +4527,8 @@
       "language": "typescript",
       "commit": "d40c329910436e528d3c26cb1b9179e05abebf05",
       "repo": "https://github.com/colinhacks/zod.git",
-      "cold_index_seconds": 9.8174574210002,
-      "index_rss_bytes": 334647296,
+      "cold_index_seconds": 9.021621285000037,
+      "index_rss_bytes": 334241792,
       "index_timed_out": false,
       "sample": {
         "file": "packages/bench/bench-invalid.ts",
@@ -4539,8 +4539,8 @@
           "safeParse"
         ]
       },
-      "warm_p50_seconds": 0.012105493500030207,
-      "warm_p95_seconds": 0.01410115824995728,
+      "warm_p50_seconds": 0.010408005000044795,
+      "warm_p95_seconds": 0.030521956250140647,
       "response_bytes": 8400,
       "agreement": true,
       "completeness": "complete",
@@ -4554,7 +4554,7 @@
       "language": "typescript",
       "commit": "8a6fce9b72f769b22533f0979fbc2e73180f8112",
       "repo": "https://github.com/typicode/lowdb.git",
-      "cold_index_seconds": 0.3842425860000276,
+      "cold_index_seconds": 0.3435887979999279,
       "index_rss_bytes": 45346816,
       "index_timed_out": false,
       "sample": {
@@ -4564,8 +4564,8 @@
           "constructor"
         ]
       },
-      "warm_p50_seconds": 0.005618911500050672,
-      "warm_p95_seconds": 0.006586014249990058,
+      "warm_p50_seconds": 0.004888764999805062,
+      "warm_p95_seconds": 0.006500357500158316,
       "response_bytes": 5833,
       "agreement": true,
       "completeness": "complete",
@@ -4579,8 +4579,8 @@
       "language": "go",
       "commit": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8",
       "repo": "https://github.com/gin-gonic/gin.git",
-      "cold_index_seconds": 2.6874380780000138,
-      "index_rss_bytes": 90935296,
+      "cold_index_seconds": 2.524091747000057,
+      "index_rss_bytes": 91267072,
       "index_timed_out": false,
       "sample": {
         "file": "auth.go",
@@ -4590,8 +4590,8 @@
           "BasicAuthForRealm"
         ]
       },
-      "warm_p50_seconds": 0.0063739650000798065,
-      "warm_p95_seconds": 0.009471458250004616,
+      "warm_p50_seconds": 0.005937165500199626,
+      "warm_p95_seconds": 0.00701804049981547,
       "response_bytes": 4981,
       "agreement": false,
       "completeness": "complete",
@@ -4607,8 +4607,8 @@
       "language": "rust",
       "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
       "repo": "https://github.com/BurntSushi/ripgrep.git",
-      "cold_index_seconds": 3.8523956870001257,
-      "index_rss_bytes": 145014784,
+      "cold_index_seconds": 3.6721941170003447,
+      "index_rss_bytes": 145747968,
       "index_timed_out": false,
       "sample": {
         "file": "build.rs",
@@ -4617,8 +4617,8 @@
           "main"
         ]
       },
-      "warm_p50_seconds": 0.003113819499958481,
-      "warm_p95_seconds": 0.0038321772499898543,
+      "warm_p50_seconds": 0.0034052695000355016,
+      "warm_p95_seconds": 0.004849106500159905,
       "response_bytes": 6338,
       "agreement": true,
       "completeness": "incomplete",
@@ -4632,8 +4632,8 @@
       "language": "java",
       "commit": "6b2ad3e46f086bcafdb102314a605e837f582e1e",
       "repo": "https://github.com/spring-projects/spring-petclinic.git",
-      "cold_index_seconds": 0.7687152109999715,
-      "index_rss_bytes": 61267968,
+      "cold_index_seconds": 0.7275637269999606,
+      "index_rss_bytes": 61169664,
       "index_timed_out": false,
       "sample": {
         "file": "src/main/java/org/springframework/samples/petclinic/model/NamedEntity.java",
@@ -4642,8 +4642,8 @@
           "toString"
         ]
       },
-      "warm_p50_seconds": 0.0033023629999888726,
-      "warm_p95_seconds": 0.0053649162499027625,
+      "warm_p50_seconds": 0.003337612000223089,
+      "warm_p95_seconds": 0.005082342749801683,
       "response_bytes": 10915,
       "agreement": false,
       "completeness": "incomplete",
@@ -4668,8 +4668,8 @@
       "language": "csharp",
       "commit": "52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa",
       "repo": "https://github.com/JamesNK/Newtonsoft.Json.git",
-      "cold_index_seconds": 8.716551082000024,
-      "index_rss_bytes": 349163520,
+      "cold_index_seconds": 8.236997070000143,
+      "index_rss_bytes": 350310400,
       "index_timed_out": false,
       "sample": {
         "file": "Src/Newtonsoft.Json/Utilities/DynamicProxyMetaObject.cs",
@@ -4679,8 +4679,8 @@
           "CallMethodWithResult"
         ]
       },
-      "warm_p50_seconds": 0.00417469000001347,
-      "warm_p95_seconds": 0.007123527749911318,
+      "warm_p50_seconds": 0.0037120135000350274,
+      "warm_p95_seconds": 0.006879587250068653,
       "response_bytes": 9571,
       "agreement": false,
       "completeness": "incomplete",
@@ -4698,8 +4698,8 @@
       "language": "c",
       "commit": "15d19442c4cd02add8763c858b19d549684eada9",
       "repo": "https://github.com/redis/redis.git",
-      "cold_index_seconds": 18.346234048000042,
-      "index_rss_bytes": 356810752,
+      "cold_index_seconds": 17.985047145999943,
+      "index_rss_bytes": 406138880,
       "index_timed_out": false,
       "sample": {
         "file": "modules/vector-sets/expr.c",
@@ -4709,8 +4709,8 @@
           "exprRun"
         ]
       },
-      "warm_p50_seconds": 0.06929608949997146,
-      "warm_p95_seconds": 0.07303723325003375,
+      "warm_p50_seconds": 0.04919120949966782,
+      "warm_p95_seconds": 0.052078662000212717,
       "response_bytes": 7555,
       "agreement": false,
       "completeness": "complete",
@@ -4726,8 +4726,8 @@
       "language": "cpp",
       "commit": "4a2bc149a30e3eb53e6c70cadf02835f1a0ce8ce",
       "repo": "https://github.com/fmtlib/fmt.git",
-      "cold_index_seconds": 3.635431056000016,
-      "index_rss_bytes": 108101632,
+      "cold_index_seconds": 3.2694812380000258,
+      "index_rss_bytes": 108150784,
       "index_timed_out": false,
       "sample": {
         "file": "test/core-test.cc",
@@ -4736,8 +4736,8 @@
           "format"
         ]
       },
-      "warm_p50_seconds": 0.02299395199997889,
-      "warm_p95_seconds": 0.024402808250158614,
+      "warm_p50_seconds": 0.02220613250005954,
+      "warm_p95_seconds": 0.02268655774992112,
       "response_bytes": 11383,
       "agreement": true,
       "completeness": "incomplete",
@@ -4751,8 +4751,8 @@
       "language": "ruby",
       "commit": "2e3f79139154b8bfdaad7ad516f35dcb0e70446a",
       "repo": "https://github.com/sinatra/sinatra.git",
-      "cold_index_seconds": 2.182282498999939,
-      "index_rss_bytes": 106016768,
+      "cold_index_seconds": 1.9579614079998464,
+      "index_rss_bytes": 105910272,
       "index_timed_out": false,
       "sample": {
         "file": "lib/sinatra/indifferent_hash.rb",
@@ -4765,8 +4765,8 @@
           "value"
         ]
       },
-      "warm_p50_seconds": 0.0059266685000238795,
-      "warm_p95_seconds": 0.006947434999972302,
+      "warm_p50_seconds": 0.005755040999929406,
+      "warm_p95_seconds": 0.007158012999980201,
       "response_bytes": 12605,
       "agreement": false,
       "completeness": "unknown",
@@ -4780,8 +4780,8 @@
       "language": "php",
       "commit": "6d4cf3a1199b8fa9e38fdb540569579354242fc7",
       "repo": "https://github.com/Seldaek/monolog.git",
-      "cold_index_seconds": 1.819905247999941,
-      "index_rss_bytes": 100569088,
+      "cold_index_seconds": 1.697321840999848,
+      "index_rss_bytes": 100777984,
       "index_timed_out": false,
       "agreement": "no_intra_file_sample"
     },
@@ -4790,8 +4790,8 @@
       "language": "kotlin",
       "commit": "ca1de370e032afc144b87883aa0f01bf5ce23137",
       "repo": "https://github.com/pinterest/ktlint.git",
-      "cold_index_seconds": 4.968687561000024,
-      "index_rss_bytes": 326131712,
+      "cold_index_seconds": 4.472591959000056,
+      "index_rss_bytes": 326668288,
       "index_timed_out": false,
       "sample": {
         "file": "build-logic/src/main/kotlin/KotlinCommonPlugin.kt",
@@ -4800,8 +4800,8 @@
           "apply"
         ]
       },
-      "warm_p50_seconds": 0.0030914975001223866,
-      "warm_p95_seconds": 0.004859164749859701,
+      "warm_p50_seconds": 0.0027227049999964947,
+      "warm_p95_seconds": 0.004178094500048246,
       "response_bytes": 3408,
       "agreement": true,
       "completeness": "incomplete",
@@ -4815,8 +4815,8 @@
       "language": "swift",
       "commit": "d0c82bba2866cf4e62da6e7f49c2b7f0f050c9ca",
       "repo": "https://github.com/Alamofire/Alamofire.git",
-      "cold_index_seconds": 3.5567381629998636,
-      "index_rss_bytes": 149094400,
+      "cold_index_seconds": 3.391300811000292,
+      "index_rss_bytes": 149516288,
       "index_timed_out": false,
       "sample": {
         "file": "Example/Source/MasterViewController.swift",
@@ -4825,8 +4825,8 @@
           "prepare"
         ]
       },
-      "warm_p50_seconds": 0.010173023999982433,
-      "warm_p95_seconds": 0.012753943500001697,
+      "warm_p50_seconds": 0.009962972500034084,
+      "warm_p95_seconds": 0.012442406999980449,
       "response_bytes": 7140,
       "agreement": true,
       "completeness": "complete",
@@ -4840,7 +4840,7 @@
       "language": "scala",
       "commit": "872dfbe8766a3d01af6bfbf3a063298c1be4e2bb",
       "repo": "https://github.com/com-lihaoyi/cask.git",
-      "cold_index_seconds": 0.6877841279999757,
+      "cold_index_seconds": 0.645480363000388,
       "index_rss_bytes": 47587328,
       "index_timed_out": false,
       "sample": {
@@ -4850,8 +4850,8 @@
           "wrapFunction"
         ]
       },
-      "warm_p50_seconds": 0.007169004000047607,
-      "warm_p95_seconds": 0.008685751499854177,
+      "warm_p50_seconds": 0.006817335499818,
+      "warm_p95_seconds": 0.009273093999922821,
       "response_bytes": 4061,
       "agreement": false,
       "completeness": "unknown",
@@ -4865,8 +4865,8 @@
       "language": "bash",
       "commit": "8b3fb2506ec35ab5c5ad63be2494041b829bd881",
       "repo": "https://github.com/bats-core/bats-core.git",
-      "cold_index_seconds": 0.24299645300015982,
-      "index_rss_bytes": 38588416,
+      "cold_index_seconds": 0.22211768700026369,
+      "index_rss_bytes": 38555648,
       "index_timed_out": false,
       "index_exit": 1,
       "index_error": "t; no write phases were run\"\n    }\n  },\n  \"candidate_snapshot\": {\n    \"discovered\": 371,\n    \"selected\": 52,\n    \"excluded\": 0,\n    \"skipped\": 317,\n    \"errors\": 2,\n    \"limited_by_max_files\": 0,\n    \"truncated_by_max_files\": false,\n    \"discovery_reconciled\": true,\n    \"discovery_complete\": true,\n    \"truncated_by_discovery_error\": false,\n    \"processed\": 0,\n    \"changed_during_run\": 0,\n    \"changed_during_run_files\": []\n  },\n  \"published\": false,\n  \"error_code\": \"INDEX_RUN_FAILED\",\n  \"error\": \"index not published: INDEX_RUN_FAILED (phase ast_cache: error)\",\n  \"next_step\": \"Nothing was published and the active index (if any) is unchanged. Fix the cause named in `error` (see `phases` for per-phase details), then re-run index action=full mode=full.\",\n  \"error_type\": \"index_not_published\"\n}\n"
@@ -4876,8 +4876,8 @@
       "language": "lua",
       "commit": "eef9c81a7c62b4ffbf4445d7cc25195c79e11dae",
       "repo": "https://github.com/lunarmodules/Penlight.git",
-      "cold_index_seconds": 1.595004624000012,
-      "index_rss_bytes": 79921152,
+      "cold_index_seconds": 1.4339389339997979,
+      "index_rss_bytes": 79843328,
       "index_timed_out": false,
       "sample": {
         "file": "examples/symbols.lua",
@@ -4886,8 +4886,8 @@
           "balance"
         ]
       },
-      "warm_p50_seconds": 0.003362370500099132,
-      "warm_p95_seconds": 0.005586649249949005,
+      "warm_p50_seconds": 0.0032707155003208754,
+      "warm_p95_seconds": 0.004776525000011134,
       "response_bytes": 8496,
       "agreement": true,
       "completeness": "incomplete",
@@ -4901,8 +4901,8 @@
       "language": "html",
       "commit": "257742f715f4b495ae6547fc0be1c82233e0c64b",
       "repo": "https://github.com/h5bp/html5-boilerplate.git",
-      "cold_index_seconds": 0.3239728829998967,
-      "index_rss_bytes": 42979328,
+      "cold_index_seconds": 0.28294366899990564,
+      "index_rss_bytes": 43032576,
       "index_timed_out": false,
       "agreement": "no_intra_file_sample"
     },
@@ -4911,8 +4911,8 @@
       "language": "css",
       "commit": "a07563ddc856e6ed31a740e33b0397814227d469",
       "repo": "https://github.com/picocss/pico.git",
-      "cold_index_seconds": 0.30362899599981574,
-      "index_rss_bytes": 42835968,
+      "cold_index_seconds": 0.2827251809999325,
+      "index_rss_bytes": 42979328,
       "index_timed_out": false,
       "agreement": "no_intra_file_sample"
     },
@@ -4921,8 +4921,8 @@
       "language": "sql",
       "commit": "6ea53f812254c91a602f61c0ef62beca3fa676b1",
       "repo": "https://github.com/devrimgunduz/pagila.git",
-      "cold_index_seconds": 0.2427550180000253,
-      "index_rss_bytes": 42586112,
+      "cold_index_seconds": 0.24246510200009652,
+      "index_rss_bytes": 42463232,
       "index_timed_out": false,
       "agreement": "no_intra_file_sample"
     },
@@ -4931,8 +4931,8 @@
       "language": "yaml",
       "commit": "6b3a2a93e77c30ded1aa8264307e74d1208a6eae",
       "repo": "https://github.com/compose-spec/compose-spec.git",
-      "cold_index_seconds": 0.22232778699981282,
-      "index_rss_bytes": 39546880,
+      "cold_index_seconds": 0.22221009899976707,
+      "index_rss_bytes": 39497728,
       "index_timed_out": false,
       "agreement": "no_intra_file_sample"
     },
@@ -4941,8 +4941,8 @@
       "language": "markdown",
       "commit": "8a5f7646e9f67c3004f023d262b3e6b596afc2ed",
       "repo": "https://github.com/commonmark/commonmark-spec.git",
-      "cold_index_seconds": 0.36404149700001653,
-      "index_rss_bytes": 44802048,
+      "cold_index_seconds": 0.32367462299998806,
+      "index_rss_bytes": 45006848,
       "index_timed_out": false,
       "agreement": "no_intra_file_sample"
     },
@@ -4951,8 +4951,8 @@
       "language": "json",
       "commit": "e2a68a15cd490750fd6b95e604e4054d7d978d1f",
       "repo": "https://github.com/json-schema-org/JSON-Schema-Test-Suite.git",
-      "cold_index_seconds": 0.36508568400017793,
-      "index_rss_bytes": 47353856,
+      "cold_index_seconds": 0.34350231899998107,
+      "index_rss_bytes": 47316992,
       "index_timed_out": false,
       "agreement": "no_intra_file_sample"
     }
