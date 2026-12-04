@@ -848,3 +848,83 @@ def test_write_graph_edges_logs_operational_error(
         assert written is False
     finally:
         conn.close()
+
+
+def test_compact_metadata_drops_column_copies_and_the_unconditional_branch() -> None:
+    # #1993：列上已有的字段和无条件分支不再进 JSON；条件分支留下。
+    from tree_sitter_analyzer.graph.edge_metadata import compact_metadata
+
+    encoded = compact_metadata(
+        {
+            "language": "java",
+            "caller_name": "run",
+            "caller_line": 4,
+            "callee_name": "work",
+            "callee_full": "work",
+            "callee_resolution": "unknown",
+            "callee_resolved_file": "",
+            "branch": {
+                "condition_text": None,
+                "kind": "unconditional",
+                "nesting_depth": 0,
+            },
+            "argument_count": 0,
+        }
+    )
+    assert encoded == '{"argument_count": 0}'
+    assert (
+        compact_metadata(
+            {
+                "branch": {
+                    "condition_text": "flag",
+                    "kind": "if_true",
+                    "nesting_depth": 1,
+                }
+            }
+        )
+        == '{"branch": {"condition_text": "flag", "kind": "if_true", "nesting_depth": 1}}'
+    )
+
+
+def test_upsert_stores_empty_object_for_a_default_call(tmp_path: Path) -> None:
+    store = EdgeStore(str(tmp_path / "edges.db"))
+    try:
+        store.upsert_edges(
+            [
+                Edge(
+                    "pkg/a.py:caller:2",
+                    "pkg/a.py:target:4",
+                    EdgeKind.CALLS,
+                    3,
+                    metadata={
+                        "language": "python",
+                        "caller_name": "caller",
+                        "caller_line": 2,
+                        "callee_name": "target",
+                        "callee_full": "target",
+                        "callee_resolution": "unknown",
+                        "callee_resolved_file": "",
+                        "branch": {
+                            "condition_text": None,
+                            "kind": "unconditional",
+                            "nesting_depth": 0,
+                        },
+                    },
+                )
+            ]
+        )
+        row = store.conn.execute(
+            "SELECT metadata, caller_name, callee_name, language, caller_line "
+            "FROM edges"
+        ).fetchone()
+        assert tuple(row) == ("{}", "caller", "target", "python", 2)
+        names = {
+            item[0]
+            for item in store.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+            )
+        }
+        assert "idx_edges_kind" not in names
+        assert "idx_edges_callee_name" in names
+    finally:
+        store.close()

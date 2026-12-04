@@ -357,9 +357,8 @@ def get_stats(
             symbols_by_language = {}
 
     # -- Beyond CodeGraph: edge-kind breakdown --------------------------------
-    # ``edges`` has an indexed ``kind`` column (idx_edges_kind).  Two
-    # GROUP-BY queries are effectively free.  Degrade to {} if the table is
-    # absent (no-edges build) without raising.
+    # ``edges.kind`` 不再单独建索引（#1993：选择性太低，还会抢走更好的计划）。
+    # GROUP BY 扫一遍表。表不存在时降级为 {}，不抛错。
     edges_by_kind: dict[str, int] = {}
     total_edges = 0
     try:

@@ -85,20 +85,20 @@ def reset_call_edge_rows(conn: sqlite3.Connection, rows: list[Any]) -> None:
     #1696：解析写入的 ``receiver_binding`` / ``import_alias`` 也一并移除，否则重新
     解析为未知或别的目标时，旧来源会留在 metadata 里，与全新重建不同。
 
-    Rows that carry ``callee_resolution`` / ``callee_resolved_file`` /
-    ``callee_symbol_id`` and are already in that form are not rewritten: the
-    UPDATE would store the same values. On a first index almost every incoming
-    edge is still unresolved, so this skips thousands of identical writes.
+    已经是未解析形态的行不再写一遍：冷建时入边几乎都是这种行。
     """
+    from ..graph.edge_metadata import compact_metadata
+
     for row in rows:
         stored = row["metadata"]
         metadata = json.loads(stored or "{}")
-        metadata.update({"callee_resolution": "unknown", "callee_resolved_file": ""})
-        # 与新提取的未解析边同形（无此键）：增量删除后的索引须与全新重建逐字节
-        # 相同（#1671 等价门）；读者以缺键与 null 同义。
+        # 与新提取的未解析边同形：解析键和列上已有的默认值都不进 JSON
+        # （#1671 等价门；#1993 压缩）。读者以缺键与列默认值同义。
         for key in _RESOLUTION_METADATA_KEYS:
             metadata.pop(key, None)
-        encoded = json.dumps(metadata, ensure_ascii=False, sort_keys=True)
+        metadata.pop("callee_resolution", None)
+        metadata.pop("callee_resolved_file", None)
+        encoded = compact_metadata(metadata)
         if _already_reset(row, stored, encoded):
             continue
         conn.execute(

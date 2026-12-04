@@ -360,38 +360,6 @@ def run_index_project(
         # expire later frozen inputs before their reads begin.
         frozen_read_deadline = None
         workers = cache._resolve_worker_count(workers, candidates)
-        if workers and workers >= 2 and len(candidates) >= 2:
-            results = index_parallel(
-                cache,
-                candidates,
-                workers,
-                candidate_fingerprints,
-                candidate_frozen_paths,
-                candidate_frozen_identities,
-                frozen_read_deadline,
-            )
-        else:
-            from .extraction import _worker_index_file
-            from .helpers import IndexProgress
-
-            progress = IndexProgress.if_enabled("extract", len(candidates))
-            results = []
-            for done, (path, language) in enumerate(candidates, start=1):
-                results.append(
-                    _worker_index_file(
-                        (
-                            path,
-                            cache.project_root,
-                            language,
-                            candidate_fingerprints.get(path),
-                            candidate_frozen_paths.get(path),
-                            candidate_frozen_identities.get(path),
-                            frozen_read_deadline,
-                        )
-                    )
-                )
-                if progress is not None:
-                    progress.update(done)
         indexed_at = datetime.now(timezone.utc).isoformat()
         from .. import ast_cache as _ast_cache_mod
 
@@ -425,28 +393,80 @@ def run_index_project(
             else None
         )
         from . import write as _write
+        from .helpers import _COMMIT_BATCH_SIZE
 
         # #1993：提交循环只写入未解析的边。循环开始时库里一条带解析的边都没有，
         # 逐文件的入边查询就不可能命中任何行；整轮跳过查询（改动文件照常登记），
         # 省掉随边数二次增长的重置。
+        # 解析结果按批写入并立刻丢掉，父进程最多留住一批 JSON。
         cold_commit = not force and not _write.any_resolved_call_edges(conn)
-        _ast_cache_mod._commit_index_results(
+        insert = partial(
+            insert_index_row,
+            cache,
             conn,
-            results,
-            stats,
-            partial(
-                insert_index_row,
-                cache,
-                conn,
-                extractor_version=_AST_CACHE_EXTRACTOR_VERSION,
-                invalidate_affected_resolutions=not force,
-                skip_incoming_reset=cold_commit,
-            ),
-            indexed_at,
-            activation_enabled,
-            result_guard=result_guard,
-            batch_guard=batch_guard,
+            extractor_version=_AST_CACHE_EXTRACTOR_VERSION,
+            invalidate_affected_resolutions=not force,
+            skip_incoming_reset=cold_commit,
         )
+        pending: list[dict[str, Any]] = []
+
+        def _flush_pending(*, final: bool) -> None:
+            while len(pending) >= _COMMIT_BATCH_SIZE or (final and pending):
+                count = min(len(pending), _COMMIT_BATCH_SIZE)
+                batch = pending[:count]
+                del pending[:count]
+                _ast_cache_mod._commit_index_results(
+                    conn,
+                    batch,
+                    stats,
+                    insert,
+                    indexed_at,
+                    activation_enabled,
+                    result_guard=result_guard,
+                    batch_guard=batch_guard,
+                )
+                if count < _COMMIT_BATCH_SIZE:
+                    break
+
+        def _accept(chunk: list[dict[str, Any]]) -> None:
+            pending.extend(chunk)
+            _flush_pending(final=False)
+
+        if workers and workers >= 2 and len(candidates) >= 2:
+            index_parallel(
+                cache,
+                candidates,
+                workers,
+                candidate_fingerprints,
+                candidate_frozen_paths,
+                candidate_frozen_identities,
+                frozen_read_deadline,
+                on_chunk=_accept,
+            )
+        else:
+            from .extraction import _worker_index_file
+            from .helpers import IndexProgress
+
+            progress = IndexProgress.if_enabled("extract", len(candidates))
+            for done, (path, language) in enumerate(candidates, start=1):
+                _accept(
+                    [
+                        _worker_index_file(
+                            (
+                                path,
+                                cache.project_root,
+                                language,
+                                candidate_fingerprints.get(path),
+                                candidate_frozen_paths.get(path),
+                                candidate_frozen_identities.get(path),
+                                frozen_read_deadline,
+                            )
+                        )
+                    ]
+                )
+                if progress is not None:
+                    progress.update(done)
+        _flush_pending(final=True)
         if snapshot_entries is not None:
             if all(
                 entry.frozen_path is not None for entry in snapshot_entries.values()

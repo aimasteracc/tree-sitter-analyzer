@@ -19,6 +19,7 @@ from typing import Any, cast
 
 from ..cached_annotated_binding import ANNOTATED_RECEIVER
 from .alias_edges import alias_call_rows, import_alias_of
+from .edge_metadata import compact_metadata
 from .es_import_sites import imported_unresolved_rows, row_ids
 
 
@@ -111,7 +112,8 @@ CREATE TABLE IF NOT EXISTS edges (
 """.strip(),
     "CREATE INDEX IF NOT EXISTS idx_edges_source_kind ON edges(source_node_id, kind)",
     "CREATE INDEX IF NOT EXISTS idx_edges_target_kind ON edges(target_node_id, kind)",
-    "CREATE INDEX IF NOT EXISTS idx_edges_kind ON edges(kind)",
+    # idx_edges_kind 选择性太低，规划器还会误选它去做全表扫描（#1993）。
+    # kind 总是和名字或端点一起过滤，那些复合索引够用。
     "CREATE INDEX IF NOT EXISTS idx_edges_callee_name ON edges(callee_name, kind)",
     "CREATE INDEX IF NOT EXISTS idx_edges_caller_name ON edges(caller_name, kind)",
     "CREATE INDEX IF NOT EXISTS idx_edges_file_path ON edges(file_path)",
@@ -318,7 +320,7 @@ class EdgeStore:
                     edge.normalized_kind(),
                     edge.line,
                     edge.provenance,
-                    json.dumps(edge.metadata, ensure_ascii=False, sort_keys=True),
+                    compact_metadata(edge.metadata),
                     *(
                         real_columns[col]
                         for col in (

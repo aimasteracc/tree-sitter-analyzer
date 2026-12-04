@@ -566,8 +566,10 @@ SELECT id, hop FROM reachable
                 for r in db.execute(
                     "SELECT callee_name FROM edges "
                     "WHERE kind = 'calls' "
-                    "AND json_extract(metadata, '$.branch.kind') = ?",
-                    (branch_kind,),
+                    "AND (json_extract(metadata, '$.branch.kind') = ? OR "
+                    "(? = 'unconditional' AND "
+                    "json_extract(metadata, '$.branch.kind') IS NULL))",
+                    (branch_kind, branch_kind),
                 )
             }
             return [c for c in cands if c.get("name") in matched]

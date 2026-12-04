@@ -47,7 +47,21 @@ def _import_targets(dump: dict) -> dict[str, str]:
         source = next(v for v in texts if v.startswith("file:"))
         target = next(v for v in texts if v.startswith("module:"))
         metadata = next(json.loads(v) for v in texts if v.startswith("{"))
-        out[f"{source} -> {target}"] = metadata.get("callee_resolved_file", "")
+        # #1993：新写入把解析文件放在列上，JSON 不再重复这份路径。
+        # 导入方自己的路径和 ``./`` 说明符都不是解析结果。
+        source_path = source.removeprefix("file:")
+        resolved = metadata.get("callee_resolved_file") or next(
+            (
+                value
+                for value in texts
+                if value.endswith(".js")
+                and "/" in value
+                and value != source_path
+                and not value.startswith(("file:", "module:", ".", "{"))
+            ),
+            "",
+        )
+        out[f"{source} -> {target}"] = resolved
     return out
 
 
@@ -172,5 +186,6 @@ def test_the_pass_rewrites_only_well_formed_js_edges_whose_target_changed() -> N
         "SELECT line, callee_resolved_file, metadata FROM edges ORDER BY line"
     ).fetchall()
     assert stats == {"total": 3, "resolved": 1, "unchanged": 2, "errors": 0}
-    assert stored[0] == (1, _TARGET, meta(_TARGET))
+    # 列更新为目标文件；JSON 与全新写入一样不再重复该路径和 language。
+    assert stored[0] == (1, _TARGET, "{}")
     assert [row[1:] for row in stored[1:]] == [(row[4], row[3]) for row in rows[1:]]

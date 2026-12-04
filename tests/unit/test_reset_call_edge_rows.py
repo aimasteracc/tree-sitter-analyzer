@@ -15,10 +15,10 @@ def _reset_db() -> sqlite3.Connection:
     conn.executemany(
         "INSERT INTO edges VALUES (?, ?, ?, ?, ?)",
         [
-            # Already in reset form: freshly extracted and unresolved.
+            # 已经是新提取的压缩形态：缺省即未解析，重置应跳过。
             (
                 1,
-                '{"callee_resolution": "unknown", "callee_resolved_file": ""}',
+                "{}",
                 "unknown",
                 "",
                 None,
@@ -69,13 +69,9 @@ def test_reset_call_edge_rows_skips_rows_already_in_reset_form() -> None:
 
     assert len(updates) == 2
     assert _reset_contents(skipping) == _reset_contents(plain)
-    assert _reset_contents(skipping)[1] == (
-        2,
-        '{"callee_resolution": "unknown", "callee_resolved_file": ""}',
-        "unknown",
-        "",
-        None,
-    )
+    # 解析键被撤销后，列上已有的默认值也不再写回 JSON（#1993）。
+    assert _reset_contents(skipping)[1] == (2, "{}", "unknown", "", None)
+    assert _reset_contents(skipping)[2] == (3, "{}", "unknown", "", None)
 
 
 def test_incoming_reset_selects_only_rows_that_carry_a_resolution(monkeypatch) -> None:
@@ -140,3 +136,135 @@ def test_incoming_reset_selects_only_rows_that_carry_a_resolution(monkeypatch) -
         (3, "unknown", "", None, 0),
         (4, "unknown", "", None, 0),
     ]
+
+
+def test_commit_session_drops_each_batch_after_commit() -> None:
+    # #1993：凑满一批就提交并丢掉载荷，失败只回滚当前批。
+    from tree_sitter_analyzer.cache.helpers import IndexCommitSession
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE t (name TEXT)")
+    inserted: list[str] = []
+
+    def insert(row: dict, indexed_at: str, include_activation: bool) -> None:
+        assert indexed_at == "now"
+        assert include_activation is False
+        conn.execute("INSERT INTO t VALUES (?)", (row["rel_path"],))
+        inserted.append(row["rel_path"])
+
+    stats = {"indexed": 0, "errors": 0, "files": []}
+    session = IndexCommitSession(
+        conn,
+        stats,
+        insert,
+        "now",
+        False,
+        files_total=3,
+        batch_size=2,
+    )
+    session.add(
+        [
+            {
+                "status": "ok",
+                "rel_path": "a.py",
+                "symbols_count": 1,
+                "content_hash": "a" * 16,
+            },
+            {
+                "status": "ok",
+                "rel_path": "b.py",
+                "symbols_count": 1,
+                "content_hash": "b" * 16,
+            },
+        ]
+    )
+    assert session.pending_results == []
+    assert conn.in_transaction is True
+    assert [row[0] for row in conn.execute("SELECT name FROM t ORDER BY name")] == [
+        "a.py",
+        "b.py",
+    ]
+    session.add(
+        [
+            {
+                "status": "ok",
+                "rel_path": "c.py",
+                "symbols_count": 1,
+                "content_hash": "c" * 16,
+            },
+        ]
+    )
+    session.finish()
+    assert session.pending_results == []
+    assert conn.in_transaction is False
+    assert inserted == ["a.py", "b.py", "c.py"]
+    assert stats["indexed"] == 3
+
+
+def test_compact_edges_keep_caller_callee_and_symbol_answers(tmp_path) -> None:
+    # #1993：压缩后的调用边与把默认字段写回 JSON 的旧行，调用方、被调用方、符号相同。
+    import json
+
+    from tests.unit._ast_cache_helpers import legacy_cache
+    from tree_sitter_analyzer.graph.edge_store import EdgeStore
+
+    (tmp_path / "a.py").write_text(
+        "def caller():\n    target()\n\ndef target():\n    return 1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "b.py").write_text(
+        "def flag(ok):\n    if ok:\n        helper()\n\ndef helper():\n    return 2\n",
+        encoding="utf-8",
+    )
+    cache = legacy_cache(str(tmp_path))
+    try:
+        cache.index_project(workers=0, include_activation=False)
+        conn = cache.get_conn()
+
+        def answers() -> tuple:
+            store = EdgeStore(conn, ensure_schema=False)
+            symbols = [
+                tuple(row)
+                for row in conn.execute(
+                    "SELECT name, kind, file_path, line FROM ast_symbol_rows "
+                    "WHERE kind = 'function' ORDER BY file_path, line, name"
+                )
+            ]
+            return (
+                store.query_callers("target"),
+                store.query_callees("caller"),
+                store.query_callees("flag"),
+                symbols,
+            )
+
+        compact = answers()
+        unconditional = conn.execute(
+            "SELECT metadata FROM edges WHERE kind = 'calls' AND callee_name = 'target'"
+        ).fetchone()[0]
+        conditional = json.loads(
+            conn.execute(
+                "SELECT metadata FROM edges WHERE kind = 'calls' AND callee_name = 'helper'"
+            ).fetchone()[0]
+        )
+        assert unconditional == "{}"
+        assert conditional["branch"]["kind"] == "if_true"
+        conn.execute(
+            """UPDATE edges SET metadata = json_set(
+                   COALESCE(NULLIF(metadata, ''), '{}'),
+                   '$.language', language,
+                   '$.caller_name', caller_name,
+                   '$.caller_line', caller_line,
+                   '$.callee_name', callee_name,
+                   '$.callee_full', callee_full,
+                   '$.callee_resolution', callee_resolution,
+                   '$.callee_resolved_file', callee_resolved_file
+               )
+               WHERE kind = 'calls' AND callee_name = 'target'"""
+        )
+        assert answers() == compact
+        assert [row[0] for row in compact[3]] == ["caller", "target", "flag", "helper"]
+        assert compact[0][0]["caller_name"] == "caller"
+        assert [item["callee_name"] for item in compact[1]] == ["target"]
+        assert [item["callee_name"] for item in compact[2]] == ["helper"]
+    finally:
+        cache.close()
