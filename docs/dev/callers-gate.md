@@ -72,10 +72,14 @@ become `complete` without #1931; 27 targets whose answers change without
 #1928 (bare calls in class bodies and receiver lambdas, #1926); overrides of
 project supertypes, companion and `object` members, top-level and member
 extensions, top-level and local functions, and plain members of main and test
-code. Its labels (68 targets) are **AI-drafted (by Claude) and pending human
-review**: every `git grep -n -w -C1` hit was read, but no person has checked
-them yet. The hard cases (calls inside receiver lambdas, bare calls in class
-bodies, external overrides) are the ones to review first.
+code. Its labels (68 targets) are **AI-drafted (by Claude)**: every
+`git grep -n -w -C1` hit was read when they were written. A second, independent
+agent review at tag 2.4.0 (`97e504bb`) read all 299 grep hits over the 68 names
+and agreed with 67 labels; it corrected one, `computeSignature`, whose target key
+(file, name) names two same-named private extensions, so all four call sites are
+now `calls` (a `complete` that omits two of them is a label miss). **No person has
+checked the labels yet**; the hard cases (calls inside receiver lambdas, bare
+calls in class bodies, external overrides) are the ones to review first.
 
 A label with `external` (a reason string) says that code outside the project
 calls the target: an override of a JDK or library supertype (#1930), a JUnit

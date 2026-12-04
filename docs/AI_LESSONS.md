@@ -27,6 +27,85 @@
 `tree_sitter_analyzer/knowledge_graph/builder.py` 构图时从 `callee_name` 列补回时序图用的名字。
 `tests/unit/test_knowledge_graph.py` 锁定压缩后的调用边在时序图里仍标出被调用方。
 
+## 2026-12 — 记分卡把一次回答的字节摊到了别的查询上
+
+### Context
+
+`benchmarks/multilang_eval` 第一次提交的 Python 行：`response_bytes` 是 warm 的
+`helper` 回答，4867 字节，里面 5 个真阳性。`bytes_per_correct_caller` 用的分母是
+全部静态查询的真阳性之和 9，写成 540.8。C# 同样被写成 422.6。缺测的
+`warm_p50_seconds` 在 Markdown 里被 `or 0` 收成 0.0 毫秒，php-monolog 和标记语言
+看起来比每一次测到的查询都快。
+
+### Lessons learned
+
+1. 一个比值的分子和分母必须是同一次测量。字节数来自 helper，分母就只能是 helper 的真阳性。
+2. 缺测是 None。渲染时用 `or 0` 会把没跑的格子写成测到了 0。
+3. 搜索命中不能在整段 JSON 里找请求字符串：`query` 字段会把请求原样回显，包括 NOT_FOUND。
+
+### Required guardrail
+
+`benchmarks/multilang_eval/score.py` 的 `bytes_per_correct_caller` 与 `search_hit`。
+`benchmarks/multilang_eval/report.py` 的 `_scaled`。
+`tests/benchmarks/claims/test_multilang_eval_inventory.py` 锁定：10 字节 / 2 个真阳性等于 5，
+缺测延迟保持空白，回显的 `query` 不算搜索命中。
+
+## 2026-12 — “No dead code found” 出现在一个候选都没被认证的时候
+
+### Context
+
+Java 与 C# 的死代码探测：`health action=dead` 的 `verdict` 是 INFO，`status` 是
+`none_found`，`dead_functions` 是空列表。同一份答案的 `possibly_dead_functions`
+列出 `unused`、`caller`、`same`、`use_box`、`测量`。统计是
+`candidates_after_filters=6`、`dead_functions_not_certified=6`、
+`dead_functions_listed=0`。`next_step` 的第一句是
+“No dead code found among 11 function(s) in 2 file(s) in scope.”，后面才补
+“6 candidate(s) are not certified dead”。非 Python 的带接收者方法被
+`OVERRIDE_UNCHECKED` 挡住，认证永远失败，于是一个真正无人调用的 `unused`
+也被这句首句盖掉。#1958 要求这种答案保持 `none_found`，原因留在
+`possibly_dead`，不改成 `unknown`。
+
+### Lessons learned
+
+1. 代理读第一句。后面补的限定句救不了已经写成“没有死代码”的开头。
+2. `status=none_found` 的意思是“没有已认证的死代码”，不是“证明没有死代码”。
+   有未认证候选时，首句必须说成未认证，而不是没有。
+3. 不要为了这句话把答案改成 `INSUFFICIENT_EVIDENCE`。锁定的测试要求每个候选都
+   问过且无一认证时，原因在 `possibly_dead`。
+
+### Required guardrail
+
+`tree_sitter_analyzer/mcp/tools/dead_code_answer.py` 的 `no_dead_code_step`。
+`tests/unit/mcp/test_dead_code_evidence.py` 的
+`test_uncertified_candidates_are_not_announced_as_no_dead_code` 锁定：
+候选全部未认证时 `status` 仍是 `none_found`，`next_step` 不含
+“No dead code found”，并写明这不是证明。
+
+## 2026-12 — 指针返回值的 C 函数在调用图里是 `<module>`
+
+### Context
+
+redis `modules/vector-sets/expr.c:630` 的 `exprTokenRetain(token)` 在
+`exprCompile`（593–680 行，`exprstate *exprCompile(...)`）体内。语言插件能抽出
+`exprCompile`，`walk_tree` 抽不出：名字在 `pointer_declarator` 里，
+`_func_name_c` 只看直接子节点。调用图把这一行记成 `<module>`，`nav action=callers`
+对 `exprTokenRetain` 给出 `completeness=complete`、`caller_count=3`，其中一个调用者是
+`<module>`。重建索引后同一条边的调用者是 `exprCompile`。
+
+### Lessons learned
+
+1. 插件抽取和调用图抽取是两套遍历。插件测试全绿不证明调用者名字对。
+2. `completeness=complete` 只说明收集过程没有中途放弃，不说明包住调用的函数被命名了。
+3. C/C++ 的函数名可能穿过 `pointer_declarator`、`reference_declarator`、
+   `parenthesized_declarator`。只看 `function_declarator` 的直接子节点会漏。
+
+### Required guardrail
+
+`tree_sitter_analyzer/function_extraction.py` 的 `_func_name_c` 与 `_declarator_name`。
+`tests/unit/test_multilang_extraction_activation.py` 的
+`test_c_pointer_return_name_is_the_enclosing_function` 锁定 typedef 指针返回值的
+函数名，以及体内调用落在该函数的行范围内。
+
 ## 2026-12 — 冷库上的逐文件重置是空操作，却让建库二次增长
 
 ### Context

@@ -37,18 +37,20 @@ def _run_reference_task(capsys, task_id: str):
 
 
 def _assert_only_full_index_progress(err: str, files: int) -> None:
-    """#1993：参考任务会做完整索引，stderr 只应有结束时的两行进度。"""
+    """#1993：参考任务会做完整索引，stderr 只应有每个阶段开头与结束时的进度行。"""
     lines = err.splitlines()
-    prefixes = []
-    for line in lines:
-        prefix, sep, elapsed = line.rpartition(", elapsed ")
-        assert sep == ", elapsed "
-        assert elapsed.endswith("s")
-        prefixes.append(prefix)
-    assert prefixes == [
+    assert [line.split(", elapsed ", 1)[0] for line in lines] == [
+        # 每个阶段先报告规模，再在最后一个文件报告一次。
+        f"full-index: extract 0/{files} files",
         f"full-index: extract {files}/{files} files",
+        f"full-index: write 0/{files} files",
         f"full-index: write {files}/{files} files",
     ]
+    assert all(
+        elapsed.endswith("s")
+        for _prefix, sep, elapsed in (line.rpartition(", elapsed ") for line in lines)
+        if sep
+    )
 
 
 def _fake_verification(monkeypatch, *, exit_code: int = 0) -> None:

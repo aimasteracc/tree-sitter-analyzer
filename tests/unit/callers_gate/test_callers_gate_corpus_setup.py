@@ -182,3 +182,21 @@ def test_setup_installs_the_corpus_before_cloning(
     with pytest.raises(corpus.CorpusError, match="not reproducible"):
         corpus.setup(Layout(tmp_path / "root"), python, _quiet)
     assert cloned == []
+
+
+def test_kotlinpoet_label_counts_every_call_of_the_same_named_declarations() -> None:
+    """#1933 复核：目标只按（文件, 名字）标识。
+
+    KmTypes.kt 有两个同名的私有扩展函数；门禁无法把它们分开，所以四处调用点
+    都是“目标的调用”。只列两处时，一个漏掉另两处却声称 complete 的答案能通过标签检查。
+    """
+    labels = json.loads(
+        (corpus.VERSIONED_CORPUS / "labels" / "kotlinpoet.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    label = labels["computeSignature"]
+    path = label["file"]
+
+    assert label["calls"] == [[path, 270], [path, 271], [path, 285], [path, 286]]
+    assert label["other"] == []
