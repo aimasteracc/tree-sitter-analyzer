@@ -16,12 +16,16 @@
 1. 选择性低是规划器会选错索引的问题，字节数要按 `dbstat` 的每个索引单独看。kind 索引两边都小。
 2. 路径文本键和唯一约束的自动索引才是边索引的体积。删索引之前先确认删除语句是不是靠它避免全表扫描。
 3. 探针上的倍数不能乘到另一台机器的 10 GB 上。比例只在测过的那份库里成立。
+4. 从 JSON 里拿 `callee_name` 的读者，在压缩后的新行上会拿到空。列上仍有名字；
+   要在读入内存时补回，不能为了图的标签把字段写回数据库。
 
 ### Required guardrail
 
 `docs/full-index-cold-cost.md` 记录探针的分项字节和因此没有删掉的路径索引。
 `tree_sitter_analyzer/graph/edge_metadata.py` 的 `compact_metadata` 只去掉列上已有的默认值。
 `tests/unit/test_edge_store.py` 锁定新库不建 `idx_edges_kind`，并且默认调用边的 JSON 是 `{}`、列上仍有名字。
+`tree_sitter_analyzer/knowledge_graph/builder.py` 构图时从 `callee_name` 列补回时序图用的名字。
+`tests/unit/test_knowledge_graph.py` 锁定压缩后的调用边在时序图里仍标出被调用方。
 
 ## 2026-12 — 冷库上的逐文件重置是空操作，却让建库二次增长
 

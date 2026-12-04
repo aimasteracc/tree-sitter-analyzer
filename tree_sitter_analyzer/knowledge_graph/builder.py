@@ -242,6 +242,14 @@ class KnowledgeGraphBuilder:
         metadata = _json_obj(row["metadata"])
         if row["callee_resolved_file"]:
             metadata["callee_resolved_file"] = row["callee_resolved_file"]
+        # #1993：落盘 JSON 不再重复 callee_name。时序图从 metadata 取它，
+        # 压缩后的行要从列补回，否则消息会变成字面量 calls。
+        if (
+            "callee_name" not in metadata
+            and "callee_name" in row.keys()
+            and row["callee_name"]
+        ):
+            metadata["callee_name"] = row["callee_name"]
         self._add_edge(
             edges,
             source=source,

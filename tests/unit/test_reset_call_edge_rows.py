@@ -201,6 +201,136 @@ def test_commit_session_drops_each_batch_after_commit() -> None:
     assert stats["indexed"] == 3
 
 
+def _ok(name: str) -> dict[str, object]:
+    return {
+        "status": "ok",
+        "rel_path": name,
+        "symbols_count": 1,
+        "content_hash": "a" * 16,
+    }
+
+
+def test_commit_session_skips_rows_the_guard_rejects() -> None:
+    # #1993：结果守卫拒绝的行不写入，同批其余行照常提交。
+    from tree_sitter_analyzer.cache.helpers import IndexCommitSession
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE t (name TEXT)")
+    inserted: list[str] = []
+
+    def insert(row: dict, indexed_at: str, include_activation: bool) -> None:
+        conn.execute("INSERT INTO t VALUES (?)", (row["rel_path"],))
+        inserted.append(row["rel_path"])
+
+    session = IndexCommitSession(
+        conn,
+        {"indexed": 0, "errors": 0, "files": []},
+        insert,
+        "now",
+        False,
+        files_total=2,
+        batch_size=2,
+        result_guard=lambda row: row["rel_path"] == "keep.py",
+    )
+    session.add([_ok("keep.py"), _ok("drop.py")])
+    session.finish()
+    assert inserted == ["keep.py"]
+    assert [row[0] for row in conn.execute("SELECT name FROM t")] == ["keep.py"]
+
+
+def test_commit_session_rolls_back_the_open_batch_when_insert_fails() -> None:
+    # #1993：写入失败只回滚当前未提交的批。
+    from tree_sitter_analyzer.cache.helpers import IndexCommitSession
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE t (name TEXT)")
+
+    def insert(row: dict, indexed_at: str, include_activation: bool) -> None:
+        raise RuntimeError("boom")
+
+    session = IndexCommitSession(
+        conn,
+        {"indexed": 0, "errors": 0, "files": []},
+        insert,
+        "now",
+        False,
+        files_total=1,
+        batch_size=2,
+    )
+    try:
+        session.add([_ok("a.py")])
+    except RuntimeError as exc:
+        assert str(exc) == "boom"
+    else:
+        raise AssertionError("insert failure must propagate")
+    assert conn.in_transaction is False
+    assert list(conn.execute("SELECT name FROM t")) == []
+
+
+def test_commit_session_rolls_back_when_the_final_commit_fails() -> None:
+    # #1993：收尾提交失败同样回滚，不留下半截事务。
+    from tree_sitter_analyzer.cache.helpers import IndexCommitSession
+
+    class _Conn:
+        def __init__(self) -> None:
+            self.inner = sqlite3.connect(":memory:")
+            self.inner.execute("CREATE TABLE t (name TEXT)")
+
+        def execute(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
+            return self.inner.execute(sql, params)
+
+        def commit(self) -> None:
+            raise sqlite3.OperationalError("disk")
+
+        def rollback(self) -> None:
+            self.inner.rollback()
+
+    conn = _Conn()
+
+    def insert(row: dict, indexed_at: str, include_activation: bool) -> None:
+        conn.execute("INSERT INTO t VALUES (?)", (row["rel_path"],))
+
+    session = IndexCommitSession(
+        conn,
+        {"indexed": 0, "errors": 0, "files": []},
+        insert,
+        "now",
+        False,
+        files_total=1,
+        batch_size=2,
+    )
+    session.add([_ok("a.py")])
+    try:
+        session.finish()
+    except sqlite3.OperationalError as exc:
+        assert str(exc) == "disk"
+    else:
+        raise AssertionError("commit failure must propagate")
+    assert conn.inner.in_transaction is False
+    assert list(conn.inner.execute("SELECT name FROM t")) == []
+
+
+def test_a_full_batch_does_not_stop_the_flush(tmp_path, monkeypatch) -> None:
+    # #1993：一批刚好写满时还要继续写后面的文件。
+    from tests.unit._ast_cache_helpers import legacy_cache
+
+    monkeypatch.setattr("tree_sitter_analyzer.cache.helpers._COMMIT_BATCH_SIZE", 1)
+    (tmp_path / "a.py").write_text("def left():\n    return 1\n", encoding="utf-8")
+    (tmp_path / "b.py").write_text("def right():\n    return 2\n", encoding="utf-8")
+    cache = legacy_cache(str(tmp_path))
+    try:
+        cache.index_project(workers=0, include_activation=False)
+        names = [
+            row[0]
+            for row in cache.get_conn().execute(
+                "SELECT name FROM ast_symbol_rows WHERE kind = 'function' ORDER BY name"
+            )
+        ]
+    finally:
+        cache.close()
+    assert names == ["left", "right"]
+
+
 def test_compact_edges_keep_caller_callee_and_symbol_answers(tmp_path) -> None:
     # #1993：压缩后的调用边与把默认字段写回 JSON 的旧行，调用方、被调用方、符号相同。
     import json
