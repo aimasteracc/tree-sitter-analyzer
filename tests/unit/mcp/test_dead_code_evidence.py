@@ -325,6 +325,30 @@ class TestDeadToolWithEvidence:
         assert resp["stats"]["files_in_scope"] == 2
 
     @pytest.mark.asyncio
+    async def test_uncertified_candidates_are_not_announced_as_no_dead_code(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Java/C# 方法因 OVERRIDE_UNCHECKED 全部不认证时，首句仍写 No dead code found。
+        _patch(
+            monkeypatch,
+            _fake(["unused"]),
+            lambda funcs: dead_code_certify.Certification(
+                verdicts={
+                    func: dead_code_certify.Verdict(False, ("OVERRIDE_UNCHECKED",))
+                    for func in funcs
+                }
+            ),
+        )
+
+        resp = await _dead(tmp_path)
+
+        assert resp["success"] is True
+        assert resp["status"] == "none_found"
+        assert "No dead code found" not in resp["next_step"]
+        assert "not proof" in resp["next_step"]
+        assert resp["possibly_dead_functions"][0]["name"] == "unused"
+
+    @pytest.mark.asyncio
     async def test_found_names_counts(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
