@@ -468,7 +468,10 @@ def test_full_index_progress_on_stderr_json_on_stdout(tmp_path, capsys):
     assert json.loads(out)["success"] is True
     assert "full-index:" not in out
     assert [line.split(", elapsed ", 1)[0] for line in progress] == [
+        # 每个阶段先报告规模（#1993），再在最后一个文件报告一次。
+        "full-index: extract 0/2 files",
         "full-index: extract 2/2 files",
+        "full-index: write 0/2 files",
         "full-index: write 2/2 files",
     ]
 
@@ -481,6 +484,7 @@ def test_index_progress_emits_one_line_per_stride():
     writes, prefixes = _progress_prefixes(list(range(1, 251)), 250)
     assert writes == 3
     assert prefixes == [
+        "full-index: extract 0/250 files",
         "full-index: extract 100/250 files",
         "full-index: extract 200/250 files",
         "full-index: extract 250/250 files",
@@ -492,7 +496,56 @@ def test_index_progress_chunk_jumps_stay_on_the_stride():
     writes, prefixes = _progress_prefixes(list(range(8, 249, 8)) + [250], 250)
     assert writes == 3
     assert prefixes == [
+        "full-index: extract 0/250 files",
         "full-index: extract 104/250 files",
         "full-index: extract 200/250 files",
         "full-index: extract 250/250 files",
     ]
+
+
+def test_index_progress_announces_the_total_before_the_first_mark():
+    # Issue #1993：开跑就报告文件总数，不用等到第 100 个文件。
+    import io
+
+    from tree_sitter_analyzer.cache.helpers import IndexProgress
+
+    stream = io.StringIO()
+    progress = IndexProgress("extract", 29_907, stream=stream, started=0.0)
+
+    assert stream.getvalue().splitlines() == ["full-index: extract 0/29907 files"]
+    assert progress.writes == 0
+
+
+def test_index_progress_estimates_the_rest_of_the_phase_from_the_second_mark(
+    monkeypatch,
+):
+    # Issue #1993：第二个刻度起、已用时不少于 1 秒，才按当前速率给出本阶段剩余时间。
+    import io
+    import types
+
+    from tree_sitter_analyzer.cache import helpers
+    from tree_sitter_analyzer.cache.helpers import IndexProgress
+
+    clock = iter([0.4, 1.2, 2.4, 3.6])
+    # 只替换 helpers 模块看到的时间，不动进程里其他调用方。
+    monkeypatch.setattr(
+        helpers, "time", types.SimpleNamespace(monotonic=lambda: next(clock))
+    )
+    stream = io.StringIO()
+    progress = IndexProgress("write", 1_000, stream=stream, started=0.0)
+
+    progress.update(100)
+    progress.update(200)
+    progress.update(300)
+    progress.update(1_000)
+
+    assert stream.getvalue().splitlines() == [
+        "full-index: write 0/1000 files",
+        "full-index: write 100/1000 files, elapsed 0.4s",
+        # 1.2 秒写 200 个：剩 800 个约 4.8 秒。
+        "full-index: write 200/1000 files, elapsed 1.2s, about 5s left in this phase at this rate",
+        "full-index: write 300/1000 files, elapsed 2.4s, about 6s left in this phase at this rate",
+        # 最后一个刻度没有剩余，不给出估算。
+        "full-index: write 1000/1000 files, elapsed 3.6s",
+    ]
+    assert progress.writes == 4
