@@ -112,6 +112,8 @@ _COMMIT_BATCH_SIZE = 500
 _INDEX_PROGRESS: ContextVar[bool] = ContextVar("tsa_full_index_progress", default=False)
 #: 每这么多个已完成文件打一行。30k 文件约 300 行，而不是每文件一行。
 INDEX_PROGRESS_STRIDE = 100
+#: #1993：估算本阶段剩余时间所需的最少已用秒数。
+_ESTIMATE_MIN_SECONDS = 1.0
 
 
 def index_progress_enabled() -> bool:
@@ -162,6 +164,9 @@ class IndexProgress:
         self.started = time.monotonic() if started is None else started
         self.last_mark = 0
         self.writes = 0
+        # #1993：阶段一开始就报告规模，不用等到第一个刻度。
+        self.stream.write(f"full-index: {phase} 0/{files_total} files\n")
+        self.stream.flush()
 
     @classmethod
     def if_enabled(cls, phase: str, files_total: int) -> IndexProgress | None:
@@ -169,6 +174,19 @@ class IndexProgress:
         if files_total <= 0 or not index_progress_enabled():
             return None
         return cls(phase, files_total)
+
+    def _left_in_phase(self, mark: int, elapsed: float) -> str:
+        """按当前速率估算本阶段剩余时间；样本不够或已到最后一刻时不给。
+
+        #1993：至少要有一个先前的刻度（两次观测）且已用时不少于 1 秒，
+        否则速率还没有意义。
+        """
+        if self.writes < 1 or elapsed < _ESTIMATE_MIN_SECONDS:
+            return ""
+        if mark >= self.files_total:
+            return ""
+        left = elapsed / mark * (self.files_total - mark)
+        return f", about {left:.0f}s left in this phase at this rate"
 
     def update(self, files_done: int) -> bool:
         """在步长边界或最后一文件写一行。返回是否写了。"""
@@ -179,7 +197,8 @@ class IndexProgress:
         elapsed = time.monotonic() - self.started
         self.stream.write(
             f"full-index: {self.phase} {mark}/{self.files_total} files, "
-            f"elapsed {elapsed:.1f}s\n"
+            f"elapsed {elapsed:.1f}s"
+            f"{self._left_in_phase(mark, elapsed)}\n"
         )
         self.stream.flush()
         self.writes += 1
