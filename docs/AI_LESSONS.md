@@ -1,5 +1,36 @@
 # AI Lessons
 
+## 2026-12 — “No dead code found” 出现在一个候选都没被认证的时候
+
+### Context
+
+Java 与 C# 的死代码探测：`health action=dead` 的 `verdict` 是 INFO，`status` 是
+`none_found`，`dead_functions` 是空列表。同一份答案的 `possibly_dead_functions`
+列出 `unused`、`caller`、`same`、`use_box`、`测量`。统计是
+`candidates_after_filters=6`、`dead_functions_not_certified=6`、
+`dead_functions_listed=0`。`next_step` 的第一句是
+“No dead code found among 11 function(s) in 2 file(s) in scope.”，后面才补
+“6 candidate(s) are not certified dead”。非 Python 的带接收者方法被
+`OVERRIDE_UNCHECKED` 挡住，认证永远失败，于是一个真正无人调用的 `unused`
+也被这句首句盖掉。#1958 要求这种答案保持 `none_found`，原因留在
+`possibly_dead`，不改成 `unknown`。
+
+### Lessons learned
+
+1. 代理读第一句。后面补的限定句救不了已经写成“没有死代码”的开头。
+2. `status=none_found` 的意思是“没有已认证的死代码”，不是“证明没有死代码”。
+   有未认证候选时，首句必须说成未认证，而不是没有。
+3. 不要为了这句话把答案改成 `INSUFFICIENT_EVIDENCE`。锁定的测试要求每个候选都
+   问过且无一认证时，原因在 `possibly_dead`。
+
+### Required guardrail
+
+`tree_sitter_analyzer/mcp/tools/dead_code_answer.py` 的 `no_dead_code_step`。
+`tests/unit/mcp/test_dead_code_evidence.py` 的
+`test_uncertified_candidates_are_not_announced_as_no_dead_code` 锁定：
+候选全部未认证时 `status` 仍是 `none_found`，`next_step` 不含
+“No dead code found”，并写明这不是证明。
+
 ## 2026-12 — 指针返回值的 C 函数在调用图里是 `<module>`
 
 ### Context
