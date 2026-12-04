@@ -70,8 +70,13 @@ def _load_index(conn: Any) -> _BindingIndex:
         )
     }
     bases: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    # 基类按声明顺序排列：提取器按源码顺序写出同一个类的 extends 边，rowid 就是这个
+    # 顺序。不写 ORDER BY 时行序取决于查询计划（有 idx_edges_kind 时恰好是 rowid 序，
+    # 没有时是唯一索引的字符串序），MRO 会随计划变化（#2071 的
+    # test_receiver_shapes_1699 回归）。
     for row in conn.execute(
-        "SELECT source_node_id, target_node_id FROM edges WHERE kind = 'extends'"
+        "SELECT source_node_id, target_node_id FROM edges "
+        "WHERE kind = 'extends' ORDER BY rowid"
     ):
         child, parent = _class_node(row[0]), _class_node(row[1])
         if child is not None and parent is not None:
