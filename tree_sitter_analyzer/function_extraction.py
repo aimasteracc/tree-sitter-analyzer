@@ -233,20 +233,34 @@ def _func_name_go(node: Any) -> str | None:
     return None
 
 
+# 指针 / 引用返回值把 function_declarator 再包一层。名字在内层。
+_C_DECLARATOR_NEST = (
+    "pointer_declarator",
+    "reference_declarator",
+    "abstract_pointer_declarator",
+    "parenthesized_declarator",
+    "function_declarator",
+)
+
+
 def _declarator_name(declarator_node: Any) -> str | None:
-    """Find the first identifier inside a ``function_declarator`` node."""
+    """函数声明符里的名字。指针返回值要穿过包装节点。"""
     for sub in declarator_node.children:
-        if sub.type in ("identifier", "field_identifier"):
+        if sub.type in ("identifier", "field_identifier", "destructor_name"):
             return _node_text_value(sub)
+        if sub.type in _C_DECLARATOR_NEST:
+            result = _declarator_name(sub)
+            if result:
+                return result
     return None
 
 
 def _func_name_c(node: Any) -> str | None:
-    """C / C++: direct identifier types, or recurse into function_declarator."""
+    """C / C++：名字在 function_declarator 里，指针返回值时再套一层。"""
     for child in node.children:
         if child.type in _IDENT_TYPES_C:
             return _node_text_value(child)
-        if child.type == "function_declarator":
+        if child.type in _C_DECLARATOR_NEST:
             result = _declarator_name(child)
             if result:
                 return result
