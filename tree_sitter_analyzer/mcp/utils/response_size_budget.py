@@ -221,23 +221,42 @@ def _append_note(payload: dict[str, Any], note: str) -> None:
 
 def _strip_nested(node: Any, omitted: dict[str, dict[str, int]]) -> None:
     """删掉嵌套大列表，父对象和已有计数字段不动。"""
-    if isinstance(node, dict):
-        for key in list(node):
-            value = node[key]
+    frames: list[tuple[Any, list[Any] | None, int]] = [(node, None, 0)]
+    while frames:
+        current, seq, index = frames[-1]
+        if isinstance(current, dict) and seq is None:
+            frames[-1] = (current, list(current), 0)
+            continue
+        if isinstance(current, dict):
+            keys = seq or []
+            if index >= len(keys):
+                frames.pop()
+                continue
+            key = keys[index]
+            frames[-1] = (current, keys, index + 1)
+            if key not in current:
+                continue
+            value = current[key]
             if key in _NESTED_OMIT_KEYS and isinstance(value, list) and value:
                 bucket = omitted.setdefault(
                     key, {"total": 0, "listed": 0, "omitted": 0}
                 )
                 bucket["total"] += len(value)
                 bucket["omitted"] += len(value)
-                node.pop(key)
+                current.pop(key)
                 if key == "caller_files":
-                    node["caller_files_truncated"] = True
+                    current["caller_files_truncated"] = True
                 continue
-            _strip_nested(value, omitted)
-    elif isinstance(node, list):
-        for item in node:
-            _strip_nested(item, omitted)
+            frames.append((value, None, 0))
+            continue
+        if isinstance(current, list):
+            if index >= len(current):
+                frames.pop()
+                continue
+            frames[-1] = (current, seq, index + 1)
+            frames.append((current[index], None, 0))
+            continue
+        frames.pop()
 
 
 def _shrink(

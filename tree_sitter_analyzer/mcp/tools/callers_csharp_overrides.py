@@ -324,39 +324,70 @@ def _ns_name(parsed: Parsed, decl: Any) -> str:
 
 
 def _segments(parsed: Parsed, node: Any) -> tuple[list[tuple[str, int]], str] | None:
-    """``A.B<int>`` -> ``([("A", 0), ("B", 1)], "")``; the second item is the
-    alias of an ``x::`` prefix (``global`` included). None for other shapes."""
-    if node.type == "identifier":
-        return [(parsed.text(node), 0)], ""
-    if node.type == "generic_name":
-        ident = next((c for c in node.named_children if c.type == "identifier"), None)
-        args = next(
-            (c for c in node.named_children if c.type == "type_argument_list"), None
-        )
-        if ident is None or args is None:
-            return None
-        count = (
-            len(args.named_children)
-            or sum(1 for c in args.children if c.type == ",") + 1
-        )
-        return [(parsed.text(ident), count)], ""
-    if node.type == "alias_qualified_name":
-        alias = node.child_by_field_name("alias")
-        name = node.child_by_field_name("name")
-        inner = None if name is None else _segments(parsed, name)
-        if alias is None or inner is None:
-            return None
-        return inner[0], parsed.text(alias)
-    if node.type == "qualified_name":
-        qualifier = node.child_by_field_name("qualifier")
-        name = node.child_by_field_name("name")
-        if qualifier is None or name is None:
-            return None
-        head, tail = _segments(parsed, qualifier), _segments(parsed, name)
-        if head is None or tail is None or tail[1]:
-            return None
-        return head[0] + tail[0], head[1]
-    return None
+    """``A.B<int>`` -> ``([("A", 0), ("B", 1)], "")``。``x::`` 前缀记在第二项。
+
+    限定名用显式栈从左往右拼，不随嵌套占用调用栈。
+    """
+    results: list[tuple[list[tuple[str, int]], str] | None] = []
+    pending: list[tuple[Any, tuple[Any, ...] | None]] = [(node, None)]
+    while pending:
+        current, state = pending.pop()
+        if state is not None:
+            if state[0] == "alias":
+                inner = results.pop()
+                alias = state[1]
+                if inner is None or alias is None:
+                    results.append(None)
+                else:
+                    results.append((inner[0], parsed.text(alias)))
+                continue
+            tail = results.pop()
+            head = results.pop()
+            if head is None or tail is None or tail[1]:
+                results.append(None)
+            else:
+                results.append((head[0] + tail[0], head[1]))
+            continue
+        if current.type == "identifier":
+            results.append(([(parsed.text(current), 0)], ""))
+            continue
+        if current.type == "generic_name":
+            ident = next(
+                (c for c in current.named_children if c.type == "identifier"), None
+            )
+            args = next(
+                (c for c in current.named_children if c.type == "type_argument_list"),
+                None,
+            )
+            if ident is None or args is None:
+                results.append(None)
+                continue
+            count = len(args.named_children) or sum(
+                1 for child in args.children if child.type == ","
+            ) + 1
+            results.append(([(parsed.text(ident), count)], ""))
+            continue
+        if current.type == "alias_qualified_name":
+            alias = current.child_by_field_name("alias")
+            name = current.child_by_field_name("name")
+            if alias is None or name is None:
+                results.append(None)
+                continue
+            pending.append((current, ("alias", alias)))
+            pending.append((name, None))
+            continue
+        if current.type == "qualified_name":
+            qualifier = current.child_by_field_name("qualifier")
+            name = current.child_by_field_name("name")
+            if qualifier is None or name is None:
+                results.append(None)
+                continue
+            pending.append((current, ("qual",)))
+            pending.append((name, None))
+            pending.append((qualifier, None))
+            continue
+        results.append(None)
+    return results[-1]
 
 
 class _Reader:

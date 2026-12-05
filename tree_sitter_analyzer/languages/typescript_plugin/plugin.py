@@ -20,6 +20,7 @@ except ImportError:
 
 from ...models import AnalysisResult, CodeElement
 from ...plugins.base import ElementExtractor, LanguagePlugin
+from ...tree_walk import count_nodes
 from ...utils import log_debug, log_error
 from . import extractor as extractor_module
 from .extractor import TypeScriptElementExtractor
@@ -166,12 +167,6 @@ class TypeScriptPlugin(LanguagePlugin):
             elements.extend(classes)
             elements.extend(variables)
             elements.extend(imports)
-
-            def count_nodes(node: tree_sitter.Node) -> int:
-                count = 1
-                for child in node.children:
-                    count += count_nodes(child)
-                return count
 
             return AnalysisResult(
                 file_path=file_path,

@@ -354,26 +354,32 @@ def _deterministic_find_cycles(graph: DependencyGraph) -> list[list[str]]:
     on_stack: set[str] = set()
     raw_cycles: list[tuple[str, ...]] = []
 
-    def dfs(node: str) -> None:
+    frames: list[tuple[str, tuple[str, ...], int]] = []
+
+    def _enter(node: str) -> None:
         visited.add(node)
         stack.append(node)
         on_stack.add(node)
-
-        for neighbor in graph.dependencies_of(node):  # already sorted
-            if neighbor not in visited:
-                dfs(neighbor)
-            elif neighbor in on_stack:
-                # back-edge → cycle from neighbor down to current
-                idx = stack.index(neighbor)
-                cycle_nodes = tuple(stack[idx:] + [neighbor])
-                raw_cycles.append(cycle_nodes)
-
-        stack.pop()
-        on_stack.discard(node)
+        neighbors = tuple(graph.dependencies_of(node))
+        frames.append((node, neighbors, 0))
 
     for root in nodes_sorted:
         if root not in visited:
-            dfs(root)
+            _enter(root)
+        while frames:
+            current, neighbors, index = frames[-1]
+            if index >= len(neighbors):
+                frames.pop()
+                stack.pop()
+                on_stack.discard(current)
+                continue
+            frames[-1] = (current, neighbors, index + 1)
+            neighbor = neighbors[index]
+            if neighbor not in visited:
+                _enter(neighbor)
+            elif neighbor in on_stack:
+                idx = stack.index(neighbor)
+                raw_cycles.append(tuple(stack[idx:] + [neighbor]))
 
     # Canonicalise each cycle: rotate the node list (excluding the closing
     # duplicate) to start at its lexicographically smallest element, then

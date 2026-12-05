@@ -387,11 +387,18 @@ def _hint_class(
     hint: dict[str, Any], caller_file: str, caller_name: str, ctx: ResolverContext
 ) -> tuple[str, str] | None:
     index = annotation_index(ctx)
-    if "module_attr" in hint or "imported" in hint:
+    seen: set[tuple[str, str]] = set()
+    while "module_attr" in hint or "imported" in hint:
         located = _module_variable(hint, caller_file, ctx)
         if located is None:
             return None
-        return _hint_class(located[1], located[0], "", ctx)
+        caller_file = located[0]
+        hint = located[1]
+        caller_name = ""
+        marker = (caller_file, repr(sorted(hint.items())))
+        if marker in seen:
+            raise RecursionError("hint cycle")
+        seen.add(marker)
     if "type" in hint:
         name = normalize_annotation(str(hint["type"]))
         if name is None or name == "Self":

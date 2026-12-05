@@ -17,3 +17,18 @@ def walk_preorder(node: Any) -> Iterator[Any]:
             continue
         for child in reversed(children):
             stack.append(child)
+
+
+def count_nodes(node: Any) -> int:
+    """数一棵树的节点。``children`` 只接受 list / tuple，避免把异步 mock 属性推进栈。"""
+    if node is None:
+        return 0
+    count = 0
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        count += 1
+        children = getattr(current, "children", None)
+        if isinstance(children, (list, tuple)):
+            stack.extend(children)
+    return count

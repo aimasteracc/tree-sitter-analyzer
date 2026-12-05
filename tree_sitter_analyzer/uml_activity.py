@@ -165,33 +165,33 @@ def _find_function_node(root: Any, function_name: str) -> Any | None:
     Supports qualified lookup: ``"outer.inner"`` splits into ``["outer",
     "inner"]`` and searches for ``inner`` only inside the body of ``outer``.
     """
-    if "." in function_name:
-        parts = function_name.split(".", 1)
-        outer_node = _find_function_node(root, parts[0])
-        if outer_node is None:
-            return None
-        return _find_function_node(outer_node, parts[1])
-
-    if root is None:
+    if root is None or not function_name:
         return None
-    # tree-sitter node kinds for function definitions
     func_kinds = {"function_definition", "async_function_definition"}
-    if root.type in func_kinds:
-        # function name is the first identifier child
-        for child in root.children:
-            if child.type == "identifier":
-                try:
-                    name = child.text.decode("utf-8", errors="replace")
-                except Exception:
-                    name = ""
-                if name == function_name:
-                    return root
-                break  # identifier found but name mismatch — skip subtree
-    for child in root.children:
-        found = _find_function_node(child, function_name)
-        if found is not None:
-            return found
-    return None
+    for part in function_name.split("."):
+        found = None
+        stack = [root]
+        while stack:
+            current = stack.pop()
+            if getattr(current, "type", None) in func_kinds:
+                for child in current.children:
+                    if child.type != "identifier":
+                        continue
+                    try:
+                        name = child.text.decode("utf-8", errors="replace")
+                    except Exception:
+                        name = ""
+                    if name == part:
+                        found = current
+                    break
+            if found is not None:
+                break
+            for child in reversed(getattr(current, "children", ())):
+                stack.append(child)
+        if found is None:
+            return None
+        root = found
+    return root
 
 
 # ---------------------------------------------------------------------------

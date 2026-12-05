@@ -21,8 +21,36 @@ elastic/elasticsearch `12601b3ce75eb0533b61f739c003a8cbd6ac2991` 的
 `tests/unit/test_nested_function_call_edges.py` 的
 test_deeply_nested_generated_java_extracts_every_call 锁定 600 层调用全部抽出，
 并且树深大于进程的默认递归上限。
+`tests/contracts/test_iterative_tree_walk.py` 锁定两件事：包内自调用必须落在
+有硬顶的允许名单里，以及每个语言插件在默认递归上限下分析 5000 层嵌套。
+`tree_sitter_analyzer/tree_walk.py` 的先序遍历和节点计数，
 `tree_sitter_analyzer/function_extraction.py` 的注释遍历与调用提取，
 以及 `tree_sitter_analyzer/java_receiver_hints.py` 的局部变量收集，都用显式栈。
+
+## 2026-12 — 沿 parent 逐节点爬深树是深度的三次方
+
+### Context
+
+5000 层 JSON 数组能在 0.00 秒解析完，语法树大约 1.5 万个节点。抽取时每个
+数组再沿 `node.parent` 数一层。tree-sitter 的单次 `parent` 在 2000 层上要
+0.047 秒，5000 层对每个节点各爬一次大约是几百秒。pytest-timeout 打在
+`json_plugin.py` 的 parent 循环和 `yaml_helpers.py` 的
+`_find_parent_mapping_pair` 上。先序显式栈本身不是热点。
+
+### Lessons learned
+
+1. `node.parent` 不是 O(1)。深树上对每个节点各爬一次，代价按深度的三次方涨。
+2. 层数、document 序号、最近的 mapping pair 都要在一次向下遍历里记下，键用
+   `node.id`。跨两次 `children` 访问不能用 Python 对象的 `id()`。
+3. 没有索引时仍保留原来的 parent 循环，浅树和旧测试的结果不变。
+
+### Required guardrail
+
+`tests/contracts/test_iterative_tree_walk.py` 的
+test_plugin_analyzes_5000_deep_nesting 覆盖 JSON 和 YAML 的 5000 层样本。
+`tree_sitter_analyzer/languages/json_plugin.py` 在抽取时把层数随子节点往下传。
+`tree_sitter_analyzer/languages/yaml_helpers.py` 的 `index_yaml_ancestors`
+在一次向下遍历里记下层数、document 序号和 mapping pair。
 
 ## 2026-12 — 记分卡把一次回答的字节摊到了别的查询上
 

@@ -71,10 +71,13 @@ def _count_node_types(node: Any) -> Counter[str]:
         Counter 对象，映射 node type → count
     """
     counts: Counter[str] = Counter()
-    if node.is_named:
-        counts[node.type] += 1
-    for child in node.children:
-        counts.update(_count_node_types(child))
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        if current.is_named:
+            counts[current.type] += 1
+        for child in reversed(current.children):
+            pending.append(child)
     return counts
 
 
@@ -203,36 +206,23 @@ def _walk_ast_into_index(
     node_count: list[int],
 ) -> None:
     """Recursive walker for _build_ast_line_index — module-level to reduce nesting depth."""
-    if depth > max_depth:
-        return
-    node_count[0] += 1
-    if node_count[0] > max_nodes:
-        return
-    if not node.is_named:
-        for child in node.children:
-            _walk_ast_into_index(
-                child,
-                parent_path,
-                depth + 1,
-                max_depth,
-                max_nodes,
-                line_index,
-                node_count,
-            )
-        return
-    key = (node.start_point[0], node.end_point[0])
-    line_index.setdefault(key, []).append((node.type, parent_path))
-    new_parent_path = parent_path + (node.type,)
-    for child in node.children:
-        _walk_ast_into_index(
-            child,
-            new_parent_path,
-            depth + 1,
-            max_depth,
-            max_nodes,
-            line_index,
-            node_count,
-        )
+    pending: list[tuple[Any, tuple[str, ...], int]] = [(node, parent_path, depth)]
+    while pending:
+        current, path, current_depth = pending.pop()
+        if current_depth > max_depth:
+            continue
+        node_count[0] += 1
+        if node_count[0] > max_nodes:
+            continue
+        if not current.is_named:
+            for child in reversed(current.children):
+                pending.append((child, path, current_depth + 1))
+            continue
+        key = (current.start_point[0], current.end_point[0])
+        line_index.setdefault(key, []).append((current.type, path))
+        new_path = path + (current.type,)
+        for child in reversed(current.children):
+            pending.append((child, new_path, current_depth + 1))
 
 
 def _build_ast_line_index(

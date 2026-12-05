@@ -334,13 +334,16 @@ def _analyze_child_nodes(
     results: list[UnreachableBlock],
 ) -> None:
     block_type = _BLOCK_TYPES.get(language)
-    for child in getattr(node, "children", []):
+    pending = list(reversed(getattr(node, "children", [])))
+    while pending:
+        child = pending.pop()
         if block_type and child.type == block_type:
             _analyze_block_unreachable(
                 child, source, language, func_name, file_path, results
             )
-        else:
-            _analyze_child_nodes(child, source, language, func_name, file_path, results)
+            continue
+        for grandchild in reversed(getattr(child, "children", [])):
+            pending.append(grandchild)
 
 
 # ---------------------------------------------------------------------------
@@ -567,27 +570,19 @@ def _walk_functions_in_tree(
     """
     counter = [0]  # mutable int — avoids nonlocal in a closure
 
-    def _visit(node: Any) -> None:
+    pending = [root]
+    while pending:
+        node = pending.pop()
         if not hasattr(node, "type"):
-            return
+            continue
         if node.type in func_def_types:
             counter[0] += 1
             func_name = _get_function_name(node, source, language)
             _analyze_function_body(
                 node, block_type, source, language, func_name, file_path, results
             )
-            # Recurse into the function's body to find nested function definitions.
-            for child in getattr(node, "children", []):
-                _visit(child)
-            return
-        if node.type in _CLASS_DEF_TYPES_SET:
-            for child in getattr(node, "children", []):
-                _visit(child)
-            return
-        for child in getattr(node, "children", []):
-            _visit(child)
-
-    _visit(root)
+        for child in reversed(getattr(node, "children", [])):
+            pending.append(child)
     return counter[0]
 
 

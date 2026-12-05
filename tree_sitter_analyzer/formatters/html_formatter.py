@@ -196,18 +196,33 @@ class HtmlJsonFormatter(IFormatter):
         return json.dumps(result, indent=2, ensure_ascii=False)
 
     def _markup_to_dict(self, element: MarkupElement) -> dict[str, Any]:
-        """Convert MarkupElement to dictionary"""
-        return {
-            "name": element.name,
-            "tag_name": element.tag_name,
-            "element_class": element.element_class,
-            "start_line": element.start_line,
-            "end_line": element.end_line,
-            "attributes": element.attributes,
-            "children_count": len(element.children),
-            "children": [self._markup_to_dict(child) for child in element.children],
-            "language": element.language,
-        }
+        """把标记元素转成字典。子节点先算完，再装进父节点。"""
+        results: list[dict[str, Any]] = []
+        pending: list[tuple[MarkupElement, int | None]] = [(element, None)]
+        while pending:
+            current, count = pending.pop()
+            if count is None:
+                pending.append((current, len(current.children)))
+                for child in reversed(current.children):
+                    pending.append((child, None))
+                continue
+            children = results[-count:] if count else []
+            if count:
+                del results[-count:]
+            results.append(
+                {
+                    "name": current.name,
+                    "tag_name": current.tag_name,
+                    "element_class": current.element_class,
+                    "start_line": current.start_line,
+                    "end_line": current.end_line,
+                    "attributes": current.attributes,
+                    "children_count": count,
+                    "children": children,
+                    "language": current.language,
+                }
+            )
+        return results[-1]
 
     def _style_to_dict(self, element: StyleElement) -> dict[str, Any]:
         """Convert StyleElement to dictionary"""

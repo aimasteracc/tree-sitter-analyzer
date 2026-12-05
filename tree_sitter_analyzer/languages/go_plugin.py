@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 from ..encoding_utils import extract_text_slice, safe_encode
 from ..models import Class, Function, Import, Package, Variable
 from ..plugins.base import ElementExtractor, LanguagePlugin
-from ..tree_walk import walk_preorder
+from ..tree_walk import count_nodes, walk_preorder
 from ..utils import log_debug, log_error
 from ._go_common import (
     extract_docstring as _extract_docstring_standalone,
@@ -499,14 +499,8 @@ class GoPlugin(LanguagePlugin):
             )
 
     def _count_tree_nodes(self, node: Any) -> int:
-        """Recursively count nodes."""
-        if node is None:
-            return 0
-        count = 1
-        if hasattr(node, "children"):
-            for child in node.children:
-                count += self._count_tree_nodes(child)
-        return count
+        """用显式栈数节点，嵌套多深也不占用调用栈。"""
+        return count_nodes(node)
 
     def get_tree_sitter_language(self) -> Any | None:
         """Get the tree-sitter language for Go."""
