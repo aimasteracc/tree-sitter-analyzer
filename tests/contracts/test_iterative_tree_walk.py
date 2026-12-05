@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.contracts.iterative_walk_cycles import _MUTUAL, _mutual_components
 from tree_sitter_analyzer.core.analysis_engine import AnalysisRequest
 from tree_sitter_analyzer.plugins.manager import PluginManager
 
@@ -224,3 +225,151 @@ def test_unreachable_5000_nested_if_stays_under_recursion_limit(tmp_path: Path) 
     assert result.errors == 0
     assert result.functions_analyzed == 1
     assert result.unreachable_blocks == []
+
+
+def test_tree_walks_do_not_recurse_through_each_other() -> None:
+    # #2075：if / try / block 这种互调没有自调用，旧守卫看不见。
+    assert sys.getrecursionlimit() == 1000
+    found = set(_mutual_components())
+    unexpected = sorted(found - set(_MUTUAL))
+    missing = sorted(set(_MUTUAL) - found)
+    assert unexpected == []
+    assert missing == []
+    for key, reason in _MUTUAL.items():
+        assert reason
+        assert key in found
+
+
+def test_ast_diff_2000_node_chain_stays_under_recursion_limit() -> None:
+    # #2075：父子 diff 互相调用。2000 层同名节点必须仍是 2000 条 BODY_CHANGED。
+    from tree_sitter_analyzer.ast_diff import (
+        ASTNodeInfo,
+        ASTNodeKind,
+        DiffKind,
+        _diff_matched_nodes,
+    )
+
+    assert sys.getrecursionlimit() == 1000
+
+    def chain(hash_prefix: str) -> ASTNodeInfo:
+        node = ASTNodeInfo(
+            "identifier", ASTNodeKind.OTHER, "n", 1, 0, 1, 1, f"{hash_prefix}-0", "", []
+        )
+        for depth in range(1, 2000):
+            node = ASTNodeInfo(
+                "identifier",
+                ASTNodeKind.OTHER,
+                "n",
+                1,
+                0,
+                1,
+                1,
+                f"{hash_prefix}-{depth}",
+                "",
+                [node],
+            )
+        return node
+
+    hunks = _diff_matched_nodes(chain("old"), chain("new"))
+    assert len(hunks) == 2000
+    assert [hunk.diff_kind for hunk in hunks] == [DiffKind.BODY_CHANGED] * 2000
+    assert hunks[0].old_node is not None
+    assert hunks[0].old_node.text_hash == "old-1999"
+
+
+class _CfgNode:
+    def __init__(self, type_: str, children: tuple[object, ...] = (), text: bytes = b"x") -> None:
+        self.type = type_
+        self.children = children
+        self.text = text
+
+
+def test_uml_2000_nested_if_stays_under_recursion_limit() -> None:
+    # #2075：控制流的 if、循环和 try 互相调用。2000 层 if 不能撞上递归上限。
+    from tree_sitter_analyzer.uml_activity import _CFGWalker
+
+    assert sys.getrecursionlimit() == 1000
+    inner: object = _CfgNode("return_statement", text=b"return")
+    for _ in range(2000):
+        inner = _CfgNode("if_statement", (_CfgNode("block", (inner,)),), b"if")
+    function = _CfgNode("function_definition", (_CfgNode("block", (inner,)),))
+    cfg = _CFGWalker("m", max_nodes=10000).build(function)
+    assert cfg.truncated is False
+    assert len(cfg.nodes) == 2003
+    assert cfg.nodes[0].kind == "entry"
+    assert cfg.nodes[-1].kind == "exit"
+    assert sum(node.kind == "condition" for node in cfg.nodes) == 2000
+    assert sum(node.kind == "return" for node in cfg.nodes) == 1
+
+
+def test_hyphae_parser_2000_not_stays_under_recursion_limit() -> None:
+    # #2075：伪类参数回到 parse。2000 层 :not 不能撞上递归上限。
+    from tree_sitter_analyzer.hyphae.parser import parse
+
+    assert sys.getrecursionlimit() == 1000
+    text = "*" + ":not(*" * 1999 + ":not(#x" + ")" * 2000
+    selector = parse(text).selectors[0]
+    depth = 0
+    while selector.pseudo_classes:
+        depth += 1
+        arg = selector.pseudo_classes[0].arg
+        assert len(arg.selectors) == 1
+        selector = arg.selectors[0]
+    assert depth == 2000
+    assert selector.base == ("name", "x")
+
+
+def test_hyphae_eval_2000_not_stays_under_recursion_limit() -> None:
+    # #2075：:not 会重新求值内层选择器。偶数层排除空集，结果仍是 f。
+    from tree_sitter_analyzer.hyphae.evaluator import Evaluator
+    from tree_sitter_analyzer.hyphae.parser import parse
+
+    assert sys.getrecursionlimit() == 1000
+
+    class _Cache:
+        def get_functions(self) -> list[dict[str, object]]:
+            return [{"name": "f", "file": "a.py", "line": 1}]
+
+        def get_symbols_by_kind(self, kind: str) -> list[dict[str, object]]:
+            assert kind == "class"
+            return []
+
+        def search_symbols_cascade(self, query: str, limit: int = 100) -> list[dict[str, object]]:
+            assert limit == 500
+            if query == "f":
+                return [{"name": "f", "file": "a.py", "line": 1}]
+            return []
+
+    text = "*" + ":not(*" * 1999 + ":not(#f" + ")" * 2000
+    evaluator = Evaluator(_Cache())
+    rows = evaluator.eval(parse(text))
+    assert [row["name"] for row in rows] == ["f"]
+    assert evaluator.total_matches() == 1
+    assert evaluator.was_truncated() is False
+
+
+def test_hyphae_eval_2000_combinators_stays_under_recursion_limit() -> None:
+    # #2075：组合器左结合。2000 个 > 不能撞上递归上限。
+    from tree_sitter_analyzer.hyphae.evaluator import Evaluator
+    from tree_sitter_analyzer.hyphae.parser import parse
+
+    assert sys.getrecursionlimit() == 1000
+
+    class _Cache:
+        def get_functions(self) -> list[dict[str, object]]:
+            return []
+
+        def get_symbols_by_kind(self, kind: str) -> list[dict[str, object]]:
+            assert kind == "class"
+            return []
+
+        def search_symbols_cascade(self, query: str, limit: int = 100) -> list[dict[str, object]]:
+            assert query in {"a", "b"}
+            assert limit == 500
+            return []
+
+    text = "#a" + " > #b" * 1999
+    evaluator = Evaluator(_Cache())
+    assert evaluator.eval(parse(text)) == []
+    assert evaluator.total_matches() == 0
+    assert evaluator.was_truncated() is False

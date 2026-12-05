@@ -22,7 +22,12 @@
 `tests/contracts/test_iterative_tree_walk.py` 的
 test_unreachable_5000_nested_if_stays_under_recursion_limit 在默认递归上限下
 分析 5000 层 Java if。`tree_sitter_analyzer/unreachable_code.py` 的
-`_drive_unreachable` 用显式栈走块、if 和 try。
+`_drive_unreachable` 用显式栈走块、if 和 try。同一个文件里的
+test_tree_walks_do_not_recurse_through_each_other 会失败，只要包里还有
+没有硬顶的互调环。`tree_sitter_analyzer/ast_diff.py`、
+`tree_sitter_analyzer/uml_activity_walk.py`、
+`tree_sitter_analyzer/hyphae/parser.py` 和
+`tree_sitter_analyzer/hyphae/evaluator.py` 的深嵌套回归走的是显式栈。
 
 ## 2026-12 — 深语法树不能靠提高递归上限
 
