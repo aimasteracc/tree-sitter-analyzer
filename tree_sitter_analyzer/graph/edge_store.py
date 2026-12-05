@@ -538,6 +538,7 @@ class EdgeStore:
         """
         sites: list[dict[str, Any]] = []
         direct = _direct_callers(self._conn, callee_name, callee_file)
+
         # #1764: an unresolved TS/JS call through an import keeps its placeholder
         # target in the calling file, so the declaring-file filter above drops it.
         imported = (
@@ -547,7 +548,7 @@ class EdgeStore:
                 callee_file.replace("\\", "/"),
                 row_ids(direct),
                 is_resolved=_resolution_is_resolved,
-                source_file=lambda row, conn=self._conn: _source_file(conn, row),
+                source_file=lambda row: _source_file(row, self._conn),
             )
             if callee_file
             else []
@@ -999,8 +1000,12 @@ def _read_direct_callers(
     return rows or fallback_rows
 
 
-def _source_file(conn: sqlite3.Connection, row: sqlite3.Row) -> str:
-    """调用边所在文件（含 ``file:`` 前缀的模块节点）。"""
+def _source_file(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> str:
+    """调用边所在文件（含 ``file:`` 前缀的模块节点）。
+
+    第二个参数可省略：测试把这个函数直接当作单参数回调。传入连接时才把
+    ``#id`` 路径解回真实路径。
+    """
     source = parse_node_id(_edge_from_row(row, conn).source_node_id)
     return str(source.file_path or "").replace("\\", "/")
 

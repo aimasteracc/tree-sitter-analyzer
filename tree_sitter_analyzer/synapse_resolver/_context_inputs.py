@@ -173,7 +173,7 @@ def read_state(
         symbol_rows = []
     _add_symbols(symbol_rows, file_symbols, global_name_table, line_idx, line_keys)
     try:
-        import_rows = conn.execute(_IMPORT_SQL + " ORDER BY id")
+        import_rows: Iterable[Any] = conn.execute(_IMPORT_SQL + " ORDER BY id")
     except sqlite3.Error:
         import_rows = []
     imports_by_file: dict[str, list[ImportEntry]] = {}
