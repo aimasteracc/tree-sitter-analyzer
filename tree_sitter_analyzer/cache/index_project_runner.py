@@ -392,14 +392,24 @@ def run_index_project(
             if snapshot_entries is not None
             else None
         )
+        from ..graph.edge_store import (
+            drop_secondary_edge_indexes,
+            ensure_secondary_edge_indexes,
+        )
         from . import write as _write
-        from .helpers import _COMMIT_BATCH_SIZE, IndexProgress
+        from .helpers import _COMMIT_BATCH_BYTES, _COMMIT_BATCH_SIZE, IndexProgress
 
         # #1993：提交循环只写入未解析的边。循环开始时库里一条带解析的边都没有，
         # 逐文件的入边查询就不可能命中任何行；整轮跳过查询（改动文件照常登记），
         # 省掉随边数二次增长的重置。
         # 解析结果按批写入并立刻丢掉，父进程最多留住一批 JSON。
         cold_commit = not force and not _write.any_resolved_call_edges(conn)
+        if cold_commit:
+            # 这一代从空表装入，逐文件删除命中零行；卸下二级索引，装完再一次性建。
+            # 没有未提交事务时 commit 是空操作。
+            conn.commit()
+            drop_secondary_edge_indexes(conn)
+            conn.commit()
         insert = partial(
             insert_index_row,
             cache,
@@ -407,16 +417,45 @@ def run_index_project(
             extractor_version=_AST_CACHE_EXTRACTOR_VERSION,
             invalidate_affected_resolutions=not force,
             skip_incoming_reset=cold_commit,
+            skip_edge_deletes=cold_commit,
         )
         pending: list[dict[str, Any]] = []
         # 写入进度按整轮计：分批提交共用同一个进度，每批带上此前已提交的文件数。
         write_progress = IndexProgress.if_enabled("write", len(candidates))
         written = 0
 
+        def _row_bytes(row: dict[str, Any]) -> int:
+            return (
+                len(row.get("symbols_json") or "")
+                + len(row.get("call_edges_json") or "")
+                + len(row.get("structure_json") or "")
+                + len(row.get("imports_json") or "")
+            )
+
+        def _take_count(*, final: bool) -> int:
+            if not pending:
+                return 0
+            total = 0
+            for row in pending:
+                total += _row_bytes(row)
+            over = len(pending) >= _COMMIT_BATCH_SIZE or total >= _COMMIT_BATCH_BYTES
+            if not final and not over:
+                return 0
+            used = 0
+            count = 0
+            for row in pending:
+                used += _row_bytes(row)
+                count += 1
+                if count >= _COMMIT_BATCH_SIZE or used >= _COMMIT_BATCH_BYTES:
+                    break
+            return count
+
         def _flush_pending(*, final: bool) -> None:
             nonlocal written
-            while len(pending) >= _COMMIT_BATCH_SIZE or (final and pending):
-                count = min(len(pending), _COMMIT_BATCH_SIZE)
+            while True:
+                count = _take_count(final=final)
+                if count <= 0:
+                    break
                 batch = pending[:count]
                 del pending[:count]
                 _ast_cache_mod._commit_index_results(
@@ -432,8 +471,6 @@ def run_index_project(
                     done_before=written,
                 )
                 written += count
-                if count < _COMMIT_BATCH_SIZE:
-                    break
 
         def _accept(chunk: list[dict[str, Any]]) -> None:
             pending.extend(chunk)
@@ -474,6 +511,11 @@ def run_index_project(
                 if progress is not None:
                     progress.update(done)
         _flush_pending(final=True)
+        if cold_commit:
+            if conn.in_transaction:
+                conn.commit()
+            ensure_secondary_edge_indexes(conn)
+            conn.commit()
         if write_progress is not None:
             # 有候选没有产出结果时最后一行也要出现，数字是实际写入数。
             write_progress.finish(written)

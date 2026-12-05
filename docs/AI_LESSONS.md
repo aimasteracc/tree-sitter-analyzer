@@ -1,5 +1,32 @@
 # AI Lessons
 
+## 2026-12 — 5.44 GiB 是整表调用边，不是那 500 个文件的 JSON
+
+### Context
+
+冷建 elastic/elasticsearch（29,907 个已索引文件）时，父进程 `VmHWM` 是 5.44 GiB。
+流式提交已经把解析 JSON 限制在一批里，所以这不是“3 万份 JSON 同时活着”。
+同一台 4 核虚拟机上，2,500 个真实 Java 副本（含 `EsqlBaseLexer.java`）在回填阶段
+匿名 RSS 到 1,628,148 KiB。当时 `gc` 里有 149,980 个 `ResolvedEdge`，
+旁边还有整表调用边字典。全量路径是 `get_call_edges()` 把约 291 万条调用边
+一次做成元组、字典和 `ResolvedEdge`，Synapse 再 `fetchall` 未解析边。
+按 8192 条一批之后，同一份 2,500 文件的峰值降到 610,376 KiB。
+全量语料的峰值从 5.44 GiB 降到 2.66 GiB（VmHWM 2,786,752 KiB）。
+tracemalloc 的快照本身会把 RSS 撑过产品堆，这次的对象名单来自 `gc`，不是 tracemalloc。
+
+### Lessons learned
+
+1. 父进程峰值要和阶段对齐。写库阶段的一批 JSON 解释不了回填阶段才出现的那一块。
+2. `fetchall` 再转字典再转对象，是三份同时活着的边。批的大小决定峰值，文件总数不决定。
+3. 不要用 tracemalloc 的快照去读 `VmHWM`。跟踪结构会成为峰值本身。
+
+### Required guardrail
+
+`docs/full-index-cold-cost.md` 记下 2,500 文件的前后峰值和全量的 2.66 GiB。
+`tree_sitter_analyzer/cache/graph_input_rows.py` 的 `iter_call_edge_dict_batches` 按批产出调用边。
+`tree_sitter_analyzer/cache/query.py` 的 `backfill_cross_file_edges` 全量路径走这个迭代器。
+`tree_sitter_analyzer/cache/synapse.py` 的 `run_synapse_backfill` 用 `fetchmany`，不再 `fetchall` 未解析边。
+
 ## 2026-12 — 低选择性索引不是那 4.3 GB
 
 ### Context

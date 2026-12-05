@@ -24,6 +24,7 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
+from .graph.path_ids import decode_node_id
 from .synapse_resolver._constants import STDLIB_NAMES_PY
 
 #: 线性化最多访问的类数，防止异常索引拖慢解析。
@@ -170,7 +171,7 @@ def load_hierarchy(conn: sqlite3.Connection) -> Hierarchy:
         extends = conn.execute(_EXTENDS_SQL).fetchall()
     except sqlite3.Error:
         return Hierarchy()
-    return _hierarchy_from_rows(classes, method_rows, extends)
+    return _hierarchy_from_rows(classes, method_rows, _decode_extends(conn, extends))
 
 
 def load_hierarchy_update(
@@ -197,7 +198,7 @@ def load_hierarchy_update(
         extends = conn.execute(_EXTENDS_SQL).fetchall()
     except sqlite3.Error:
         return load_hierarchy(conn)
-    part = _hierarchy_from_rows(classes, method_rows, extends)
+    part = _hierarchy_from_rows(classes, method_rows, _decode_extends(conn, extends))
     keep = set(wanted)
     updated = Hierarchy()
     updated.parents = {k: v for k, v in base.parents.items() if k.file not in keep}
@@ -249,6 +250,14 @@ def _ordered_parents(
     # 文本里没有对应项的已解析边（解析器的别名等）：无法定序，记为未知基类。
     ordered.extend(f"<unordered {key.name}>" for key in remaining)
     return ordered
+
+
+def _decode_extends(conn: sqlite3.Connection, rows: list[Any]) -> list[tuple[str, str]]:
+    """节点 id 里的 ``#id`` 换回路径，才能和 ``ast_index.file_path`` 对上。"""
+    return [
+        (decode_node_id(conn, str(source)), decode_node_id(conn, str(target)))
+        for source, target in rows
+    ]
 
 
 def _node(node_id: Any) -> tuple[str, str, int] | None:

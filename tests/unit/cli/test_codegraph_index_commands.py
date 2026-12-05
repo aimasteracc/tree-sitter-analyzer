@@ -577,3 +577,29 @@ def test_full_index_write_progress_spans_every_commit_batch(
     assert code == 0
     assert json.loads(out)["success"] is True
     assert write == ["full-index: write 0/7 files", "full-index: write 7/7 files"]
+
+
+def test_index_progress_finish_skips_a_mark_already_reported():
+    # 最后一次刻度已经写过同一完成数时，收尾不再重复一行。
+    import io
+
+    from tree_sitter_analyzer.cache.helpers import IndexProgress
+
+    stream = io.StringIO()
+    progress = IndexProgress("write", 10, stream=stream, started=0.0, stride=10)
+
+    assert progress.update(10) is True
+    assert progress.finish(10) is False
+
+
+def test_index_progress_finish_reports_a_count_between_strides():
+    # 收尾时完成数还没到下一个刻度，也要写出这一次。
+    import io
+
+    from tree_sitter_analyzer.cache.helpers import IndexProgress
+
+    stream = io.StringIO()
+    progress = IndexProgress("write", 10, stream=stream, started=0.0, stride=10)
+
+    assert progress.finish(4) is True
+    assert "full-index: write 4/10 files" in stream.getvalue()

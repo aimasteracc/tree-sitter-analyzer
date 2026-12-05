@@ -387,9 +387,9 @@ def test_replace_edges_for_file_deletes_use_indexes_not_full_scan(
             for sql, params in capture.calls
             if sql.strip().upper().startswith("DELETE")
         ]
-        # Three index-driven deletes replace the one OR-scan; the fourth removes
-        # placeholder-sourced edges by target range (#1673), also index-driven.
-        assert len(delete_calls) == 4
+        # 文件列 1 条，源节点 2 条（完整路径与 #id），源前缀 2 条，空 file_path
+        # 的目标前缀 2 条。每条单独走索引（#990 / #1673 / #1993）。
+        assert len(delete_calls) == 7
 
         scan_steps = []
         for sql, params in delete_calls:
@@ -925,6 +925,13 @@ def test_upsert_stores_empty_object_for_a_default_call(tmp_path: Path) -> None:
             )
         }
         assert "idx_edges_kind" not in names
+        assert "idx_edges_source_kind" not in names
         assert "idx_edges_callee_name" in names
+        stored = store.conn.execute("SELECT source_node_id FROM edges").fetchone()[0]
+        assert stored == "#1:caller:2"
+        callers = store.query_callers("target", "pkg/a.py")
+        assert len(callers) == 1
+        assert callers[0]["caller_file"] == "pkg/a.py"
+        assert callers[0]["caller_name"] == "caller"
     finally:
         store.close()

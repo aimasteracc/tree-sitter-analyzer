@@ -38,30 +38,22 @@ def _fresh_guard():
 
 
 def _import_targets(dump: dict) -> dict[str, str]:
-    """``imports`` 边：``导入方 -> 模块节点`` 映射到写入的 ``callee_resolved_file``。"""
+    """``imports`` 边：``导入方 -> 模块节点`` 映射到写入的 ``callee_resolved_file``。
+
+    转储列序与 ``edges`` 建表一致（去掉 ``id``）：下标 0 是源节点，1 是目标，
+    8 是 ``file_path``，14 是 ``callee_resolved_file``。源节点可能是 ``file:#id``，
+    键仍用 ``file_path`` 列上的真实路径。
+    """
     out: dict[str, str] = {}
     for edge in dump["edges"]:
         if "imports" not in edge:
             continue
-        texts = [value for value in edge if isinstance(value, str)]
-        source = next(v for v in texts if v.startswith("file:"))
-        target = next(v for v in texts if v.startswith("module:"))
-        metadata = next(json.loads(v) for v in texts if v.startswith("{"))
-        # #1993：新写入把解析文件放在列上，JSON 不再重复这份路径。
-        # 导入方自己的路径和 ``./`` 说明符都不是解析结果。
-        source_path = source.removeprefix("file:")
-        resolved = metadata.get("callee_resolved_file") or next(
-            (
-                value
-                for value in texts
-                if value.endswith(".js")
-                and "/" in value
-                and value != source_path
-                and not value.startswith(("file:", "module:", ".", "{"))
-            ),
-            "",
-        )
-        out[f"{source} -> {target}"] = resolved
+        source = str(edge[0])
+        target = str(edge[1])
+        file_path = str(edge[8])
+        resolved = str(edge[14] or "")
+        shown = source if not source.startswith("file:#") else f"file:{file_path}"
+        out[f"{shown} -> {target}"] = resolved
     return out
 
 

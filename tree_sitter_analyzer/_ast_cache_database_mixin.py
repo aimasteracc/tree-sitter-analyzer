@@ -63,6 +63,9 @@ from .cache.schema import (
     apply_migration_v18 as _apply_migration_v18,
 )
 from .cache.schema import (
+    apply_migration_v19 as _apply_migration_v19,
+)
+from .cache.schema import (
     backfill_schema_version_row as _backfill_schema_version_row,
 )
 from .cache.schema import (
@@ -255,6 +258,7 @@ class ASTCacheDatabaseMixin(ASTCacheSurface):
             (16, _apply_migration_v16),
             (17, _apply_migration_v17),
             (18, _apply_migration_v18),
+            (19, _apply_migration_v19),
         ]
         versions_before = _schema_versions(conn)
         self._fts5_available = _schema_init_db(

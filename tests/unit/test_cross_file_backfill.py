@@ -119,7 +119,7 @@ class TestBackfillCrossFileEdges:
         )
         monkeypatch.setattr(
             "tree_sitter_analyzer.cross_file_resolver.CrossFileResolver.resolve_call_edges",
-            lambda _self: [proposal],
+            lambda _self, **_kwargs: [proposal],
         )
 
         cache.backfill_cross_file_edges()
@@ -156,7 +156,7 @@ class TestBackfillCrossFileEdges:
         )
         monkeypatch.setattr(
             "tree_sitter_analyzer.cross_file_resolver.CrossFileResolver.resolve_call_edges",
-            lambda _self: [proposal],
+            lambda _self, **_kwargs: [proposal],
         )
 
         cache.backfill_cross_file_edges()

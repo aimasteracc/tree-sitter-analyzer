@@ -482,6 +482,7 @@ def insert_index_row(
     include_activation: bool = True,
     invalidate_affected_resolutions: bool = True,
     skip_incoming_reset: bool = False,
+    skip_edge_deletes: bool = False,
 ) -> None:
     """Write one worker result to SQLite (main table + optional FTS5)."""
     rel_path = r["rel_path"]
@@ -522,7 +523,13 @@ def insert_index_row(
     # CALLS rows live in the unified ``edges`` table (B1.3 — no ast_call_edges).
     # Cross-file / synapse resolution UPDATEs these rows in the post-index pass.
     if not _write.write_graph_edges_for_file(
-        conn, rel_path, r["language"], symbols, imports_list, call_edges
+        conn,
+        rel_path,
+        r["language"],
+        symbols,
+        imports_list,
+        call_edges,
+        skip_deletes=skip_edge_deletes,
     ):
         raise sqlite3.OperationalError("GRAPH_EDGE_WRITE_FAILED")
     # 批量写入的调用方负责回滚整个批次；不得吞掉认证更新错误。

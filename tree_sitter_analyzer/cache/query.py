@@ -410,48 +410,68 @@ def get_cross_file_stats(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
+def _count_resolved_edges(conn: sqlite3.Connection, edges: Any) -> tuple[int, int, int]:
+    """把已解析的边写回 ``callee_resolved_file``，返回 (resolved, unchanged, errors)。"""
+    resolved = unchanged = errors = 0
+    for edge in edges:
+        if not edge.callee_resolved_file:
+            unchanged += 1
+            continue
+        params = (
+            edge.callee_resolved_file,
+            edge.caller_file,
+            edge.caller_line,
+            edge.caller_name,
+            edge.callee_line,
+        )
+        try:
+            cursor = conn.execute(_SQL_UPDATE_CALLEE_RESOLVED, params)
+            if cursor.rowcount > 0:
+                resolved += 1
+            else:
+                unchanged += 1
+        except Exception:
+            errors += 1
+    return resolved, unchanged, errors
+
+
 def backfill_cross_file_edges(cache: Any, conn: sqlite3.Connection) -> dict[str, Any]:
     """Resolve cross-file call edges and persist callee_resolved_file."""
     from ..cross_file_resolver import CrossFileResolver
     from .backfill_scope import current
+    from .graph_input_rows import iter_call_edge_dict_batches
 
     resolver = CrossFileResolver(cache)
     resolver.build()
     scope = current(conn)
-    if scope is None:
-        resolved_edges = resolver.resolve_call_edges()
-    else:
-        resolved_edges = resolver.resolve_call_edges(
-            edge_filter=lambda edge: scope.covers(
-                str(edge.get("caller_file") or ""),
-                str(edge.get("callee_name") or ""),
-                None,
-            ),
-            # #1749：只读出范围内的边（与全量读取后过滤逐项相同），不再读全部调用边。
-            edges=_scoped_call_edges(conn, scope),
-        )
-    total = len(resolved_edges)
-    resolved = unchanged = errors = 0
+    total = resolved = unchanged = errors = 0
     try:
-        for edge in resolved_edges:
-            if not edge.callee_resolved_file:
-                unchanged += 1
-                continue
-            params = (
-                edge.callee_resolved_file,
-                edge.caller_file,
-                edge.caller_line,
-                edge.caller_name,
-                edge.callee_line,
-            )
+        if scope is None:
+            # 全量冷索引按批解析：每批用完即丢，避免同时持有全部边的字典和解析对象。
+            # 缺表时与 ``get_call_edges`` 一样当成没有边，而不是让回填失败。
             try:
-                cursor = conn.execute(_SQL_UPDATE_CALLEE_RESOLVED, params)
-                if cursor.rowcount > 0:
-                    resolved += 1
-                else:
-                    unchanged += 1
-            except Exception:
-                errors += 1
+                for batch in iter_call_edge_dict_batches(conn):
+                    part = resolver.resolve_call_edges(edges=batch)
+                    total += len(part)
+                    counted = _count_resolved_edges(conn, part)
+                    resolved += counted[0]
+                    unchanged += counted[1]
+                    errors += counted[2]
+            except sqlite3.OperationalError:
+                if total:
+                    raise
+        else:
+            resolved_edges = resolver.resolve_call_edges(
+                edge_filter=lambda edge: scope.covers(
+                    str(edge.get("caller_file") or ""),
+                    str(edge.get("callee_name") or ""),
+                    None,
+                ),
+                # #1749：只读出范围内的边（与全量读取后过滤逐项相同），不再读全部调用边。
+                edges=_scoped_call_edges(conn, scope),
+            )
+            total = len(resolved_edges)
+            resolved, unchanged, errors = _count_resolved_edges(conn, resolved_edges)
         conn.commit()
     except Exception:
         conn.rollback()

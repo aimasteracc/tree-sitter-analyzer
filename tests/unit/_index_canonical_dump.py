@@ -16,6 +16,8 @@
 
 版本 / 写入身份
   * ``ast_writer_state``（缓存 UUID 与写入修订号，RFC-0032）
+  * ``path_ids``（路径到整数的登记表。节点 id 里的 ``#id`` 能换回
+    ``edges.file_path`` 上的路径；删除文件后留下的空号不影响查询答案）
   * ``ast_certification_leaves``（RFC-0039 认证树的叶：由含时间戳的行派生）
   * ``ast_certification_state``（RFC-0039 校验计划：增量盖章次数与时间）
   * ``sqlite_sequence``（AUTOINCREMENT 计数器）
@@ -50,6 +52,7 @@ EXCLUDED_TABLES = frozenset(
         "sqlite_sequence",
         "ast_certification_leaves",
         "ast_certification_state",
+        "path_ids",
     }
 )
 EXCLUDED_COLUMNS = {

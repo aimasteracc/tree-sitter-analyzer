@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sqlite3
 
+import pytest
+
 
 def _reset_db() -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:")
@@ -398,3 +400,35 @@ def test_compact_edges_keep_caller_callee_and_symbol_answers(tmp_path) -> None:
         assert [item["callee_name"] for item in compact[2]] == ["helper"]
     finally:
         cache.close()
+
+
+def test_commit_session_finish_rolls_back_when_commit_fails() -> None:
+    # 最后一批的提交失败要回滚，不能留下半截事务。
+    from tree_sitter_analyzer.cache.helpers import IndexCommitSession
+
+    class Conn:
+        def __init__(self) -> None:
+            self.rolled = False
+
+        def execute(self, _sql: str) -> None:
+            return None
+
+        def commit(self) -> None:
+            raise sqlite3.OperationalError("disk is full")
+
+        def rollback(self) -> None:
+            self.rolled = True
+
+    conn = Conn()
+    session = IndexCommitSession(
+        conn,
+        {"indexed": 0, "errors": 0, "files": []},
+        lambda *_args, **_kwargs: None,
+        "now",
+        False,
+        files_total=1,
+        batch_size=10,
+    )
+    with pytest.raises(sqlite3.OperationalError, match="disk is full"):
+        session.finish()
+    assert conn.rolled is True

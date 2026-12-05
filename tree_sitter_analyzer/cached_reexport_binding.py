@@ -21,6 +21,7 @@ from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from .graph.path_ids import decode_node_id
 from .synapse_resolver._context import _build_module_to_file, _resolve_module_to_file
 
 if TYPE_CHECKING:
@@ -78,7 +79,10 @@ def _load_index(conn: Any) -> _BindingIndex:
         "SELECT source_node_id, target_node_id FROM edges "
         "WHERE kind = 'extends' ORDER BY rowid"
     ):
-        child, parent = _class_node(row[0]), _class_node(row[1])
+        child, parent = (
+            _class_node(decode_node_id(conn, str(row[0]))),
+            _class_node(decode_node_id(conn, str(row[1]))),
+        )
         if child is not None and parent is not None:
             bases.setdefault(child, []).append(parent)
     return _BindingIndex(_build_module_to_file(files), reexports, classes, bases)

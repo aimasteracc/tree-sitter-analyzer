@@ -540,11 +540,13 @@ def extract_comments_from_body(root_node: Any, language: str) -> list[dict[str, 
         return []
 
     results: list[dict[str, Any]] = []
-
-    def _walk(node: Any) -> None:
+    # 生成的语法文件（#1993 的 EsqlBaseLexer）嵌套深过递归上限。用显式栈，
+    # 注释节点仍不进入子节点，子节点从左到右，和原来的递归顺序一致。
+    stack: list[Any] = [root_node]
+    while stack:
+        node = stack.pop()
         if node.type in comment_types:
             raw = _node_text_value(node)
-            # Strip leading comment markers and surrounding whitespace.
             cleaned = raw.strip()
             for prefix in ("/**", "/*", "//", "#", "*", "///", "--"):
                 if cleaned.startswith(prefix):
@@ -559,11 +561,10 @@ def extract_comments_from_body(root_node: Any, language: str) -> list[dict[str, 
                     "kind": kind,
                 }
             )
-            return  # do not recurse into comment children
-        for child in getattr(node, "children", []):
-            _walk(child)
-
-    _walk(root_node)
+            continue
+        children = getattr(node, "children", None) or []
+        if children:
+            stack.extend(reversed(children))
     return results
 
 
@@ -890,6 +891,52 @@ def _extract_recursive(
     go_signatures: dict[str, list[str]] | None = None,
     go_factory: dict[str, list[_GoFactoryBinding]] | None = None,
 ) -> None:
+    # 同一份深树（生成的 lexer）在按节点递归时也会溢出。显式栈保持
+    # 先序、从左到右，函数体使用当时算出的局部类型。
+    stack: list[tuple[Any, ...]] = [
+        (node, enclosing_class, local_types, hint_scope, receiver_cutoff, go_factory)
+    ]
+    while stack:
+        (
+            node,
+            enclosing_class,
+            local_types,
+            hint_scope,
+            receiver_cutoff,
+            go_factory,
+        ) = stack.pop()
+        _extract_one(
+            node,
+            source,
+            language,
+            definitions,
+            calls,
+            enclosing_class,
+            local_types,
+            fixture_types,
+            hint_scope,
+            receiver_cutoff,
+            go_signatures,
+            go_factory,
+            stack,
+        )
+
+
+def _extract_one(
+    node: Any,
+    source: str,
+    language: str,
+    definitions: list[dict[str, Any]],
+    calls: list[dict[str, Any]],
+    enclosing_class: str | None,
+    local_types: dict[str, tuple[str, int]] | None,
+    fixture_types: dict[str, str] | None,
+    hint_scope: _HintScope | None,
+    receiver_cutoff: dict[str, int] | None,
+    go_signatures: dict[str, list[str]] | None,
+    go_factory: dict[str, list[_GoFactoryBinding]] | None,
+    stack: list[Any],
+) -> None:
     if not hasattr(node, "type"):
         return
 
@@ -953,20 +1000,16 @@ def _extract_recursive(
             func_hints = (
                 hint_scope.for_function(node) if hint_scope is not None else None
             )
-            for child in node.children:
-                _extract_recursive(
-                    child,
-                    source,
-                    language,
-                    definitions,
-                    calls,
-                    parent_class,
-                    func_types,
-                    fixture_types,
-                    func_hints,
-                    cutoff,
-                    go_signatures,
-                    body_factory,
+            for child in reversed(node.children):
+                stack.append(
+                    (
+                        child,
+                        parent_class,
+                        func_types,
+                        func_hints,
+                        cutoff,
+                        body_factory,
+                    )
                 )
             return
 
@@ -1038,20 +1081,16 @@ def _extract_recursive(
             call_info["branch"] = extract_branch_context(node, language)
             calls.append(call_info)
 
-    for child in node.children:
-        _extract_recursive(
-            child,
-            source,
-            language,
-            definitions,
-            calls,
-            enclosing_class,
-            local_types,
-            fixture_types,
-            hint_scope,
-            receiver_cutoff,
-            go_signatures,
-            go_factory,
+    for child in reversed(node.children):
+        stack.append(
+            (
+                child,
+                enclosing_class,
+                local_types,
+                hint_scope,
+                receiver_cutoff,
+                go_factory,
+            )
         )
 
 
@@ -1110,9 +1149,7 @@ def _argument_count(node: Any) -> int:
     if args is None:
         return 0
     return sum(
-        1
-        for child in args.children
-        if child.type not in {",", "(", ")", "comment"}
+        1 for child in args.children if child.type not in {",", "(", ")", "comment"}
     )
 
 
@@ -1523,9 +1560,7 @@ def _go_record_factory_binding(
         return
     func = call.child_by_field_name("function")
     callee = _node_text_value(func) if func is not None else ""
-    if any(
-        start <= call.start_byte <= end for start, end in shadows.get(callee, ())
-    ):
+    if any(start <= call.start_byte <= end for start, end in shadows.get(callee, ())):
         return
     types = signatures.get(callee) or []
     targets = left.children if left.type == "expression_list" else [left]
@@ -1580,7 +1615,11 @@ def _go_receiver_rebind_line(method_node: Any, source: str, name: str) -> int | 
     found: int | None = None
 
     def _binds(node: Any) -> bool:
-        if node.type in {"short_var_declaration", "assignment_statement", "range_clause"}:
+        if node.type in {
+            "short_var_declaration",
+            "assignment_statement",
+            "range_clause",
+        }:
             left = node.child_by_field_name("left")
             targets = (
                 left.children

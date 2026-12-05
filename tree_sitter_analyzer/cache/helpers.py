@@ -107,6 +107,8 @@ def _make_error_entry(rel_path: str, reason: str) -> dict[str, Any]:
 # a single transaction pushed RSS high enough to trigger OOM/swap and the apparent
 # "stall". Committing every _COMMIT_BATCH_SIZE files caps the dirty-page set.
 _COMMIT_BATCH_SIZE = 500
+# 一批 JSON 的字节上限。大文件的符号 JSON 远比“500 个文件”更占父进程堆（#1993）。
+_COMMIT_BATCH_BYTES = 8 * 1024 * 1024
 
 # #1993：完整索引的缓存仍写在项目内的 .ast-cache/。这里只控制 stderr 进度。
 _INDEX_PROGRESS: ContextVar[bool] = ContextVar("tsa_full_index_progress", default=False)
