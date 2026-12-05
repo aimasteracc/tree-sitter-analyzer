@@ -13,6 +13,7 @@ from typing import Any
 from ..ast_cache import ASTCache
 from ..doc_sync import extract_file_refs
 from ..graph.edge_store import file_node, parse_node_id, symbol_node
+from ..graph.path_ids import decode_node_id, encode_node_id
 from .models import KnowledgeEdge, KnowledgeGraphSnapshot, KnowledgeNode
 
 _DEFAULT_DOC_PATTERNS = ("**/*.md",)
@@ -63,7 +64,7 @@ class KnowledgeGraphBuilder:
             else:
                 edge_rows = conn.execute(edge_query + "LIMIT ?", (edge_cap,)).fetchall()
             for row in edge_rows:
-                self._add_existing_edge(nodes, edges, row)
+                self._add_existing_edge(nodes, edges, row, conn)
                 if _at_cap(len(nodes), node_cap) or _at_cap(len(edges), edge_cap):
                     break
 
@@ -131,8 +132,12 @@ class KnowledgeGraphBuilder:
             for row in rows:
                 self._add_file_and_symbols(nodes, edges, row)
             if nodes:
-                node_ids = list(nodes.keys())
-                id_placeholders = ",".join("?" * len(node_ids))
+                # 新行的节点 id 是 ``#id``，手工插入或旧库仍是完整路径：两种形式都查。
+                lookup_ids = sorted(
+                    {encode_node_id(conn, node_id, create=False) for node_id in nodes}
+                    | set(nodes)
+                )
+                id_placeholders = ",".join("?" * len(lookup_ids))
                 edge_rows = conn.execute(  # nosec B608 — id_placeholders is "?,?,?" (safe bind params)
                     f"SELECT source_node_id, target_node_id, kind, line, provenance, "
                     f"metadata, caller_name, callee_name, file_path, language, "
@@ -140,10 +145,10 @@ class KnowledgeGraphBuilder:
                     f"WHERE source_node_id IN ({id_placeholders}) "
                     f"OR target_node_id IN ({id_placeholders}) "
                     f"ORDER BY kind, source_node_id, target_node_id, line",
-                    node_ids + node_ids,
+                    lookup_ids + lookup_ids,
                 ).fetchall()
                 for row in edge_rows:
-                    self._add_existing_edge(nodes, edges, row)
+                    self._add_existing_edge(nodes, edges, row, conn)
             stats = {
                 "node_count": len(nodes),
                 "edge_count": len(edges),
@@ -232,9 +237,12 @@ class KnowledgeGraphBuilder:
         nodes: dict[str, KnowledgeNode],
         edges: dict[str, KnowledgeEdge],
         row: Any,
+        conn: Any,
     ) -> None:
-        source = row["source_node_id"]
-        target = row["target_node_id"]
+        # 节点 id 里的路径以 ``#id`` 存储；换回路径才能和按 ``ast_index`` 登记的符号、
+        # 文件节点对上。原样使用会给每个端点多记一个 ``#id`` 占位节点。
+        source = decode_node_id(conn, str(row["source_node_id"]))
+        target = decode_node_id(conn, str(row["target_node_id"]))
         if source not in nodes:
             self._add_placeholder_node(nodes, source, row["language"])
         if target not in nodes:

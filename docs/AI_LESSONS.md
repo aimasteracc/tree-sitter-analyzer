@@ -1,5 +1,29 @@
 # AI Lessons
 
+## 2026-12 — 为冷启动跳过一段工作，把增量运行需要的登记一起跳过了
+
+### Context
+
+`cache/write.py` 的 ``_reset_incoming_edge_resolutions`` 在库里还没有带解析的边时整段提前返回，
+想省掉冷启动里会退化成全表扫描的范围扫描。被跳过的代码块里有一句
+``record_file_write``：把改动文件登记给回填范围。库里有 80 个没有调用边的文件时改动其中一个，
+登记数是 0、改动数是 1，``decide`` 报 ``CHANGED_FILE_NOT_RECORDED``，回填从 ``scoped`` 退回
+``full``——每个增量修改都要付一次全量回填。函数文档本来就写着“改动文件仍照常登记”。
+
+### Lessons learned
+
+1. 提前返回的优化要逐项核对被跳过代码块里的副作用：登记、记录、通知可能服务于另一条路径。
+   “冷启动用不上”不等于“没人用”。
+2. 退回全量在功能上看不出错，只会变慢。锁住 ``mode`` 字符串的测试是这类回退唯一的声音，
+   不能因为它“只是性能”而放松。
+
+### Required guardrail
+
+`tests/unit/mcp/test_output_cost_invariants.py` 的
+`test_index_one_file_incremental_size_independent_of_file_count` 钉住 ``backfill == "scoped"``；
+`tests/unit/test_backfill_scope_units_1696.py` 与 `tests/unit/test_scoped_backfill_stable_failures_1735.py`
+覆盖范围回填的决定与退回原因。
+
 ## 2026-12 — 新增一种代理键，却没有把它加进等价门的规范化转储
 
 ### Context
@@ -12,13 +36,22 @@
 （新增、删除、重命名文件的场景才会不同），同一份逻辑内容就被判成不等价。把 ``#id`` 按同一
 份库的登记表换回路径再比较后，44 个用例全部通过；并没有陈旧的边。
 
+同一类遗漏还有一处读者：`class_hierarchy.py` 直接解析原始的 ``source_node_id``，
+拿到的文件是 ``#4`` 而不是路径，同名类消歧（#659）于是把经别名继承的 ``AliasPlugin``
+从 ``LanguagePlugin`` 的子类里丢了。第三处是 `knowledge_graph/builder.py`：边的端点原样使用，
+一个 9 个源文件的项目里图谱多出 9 个 ``#id`` 占位节点（``#3:PythonPlugin:3``、标签是 ``#1`` 的
+``file:#1``），按节点 id 取关联边的 ``IN (…)`` 查询一条也查不到；现有测试只断言节点存在，
+没有断言边的两端连到哪些节点。
+
 ### Lessons learned
 
 1. 等价门比较的是逻辑内容。存储里每新增一种代理键（自增 id、路径整数、哈希指针），
    规范化转储都要把它映射成自然键再比较；只排除登记表不够，引用它的列也要换。
-2. 代理键的分配顺序只在改变文件集合的场景下才分叉。只有 ``noop`` / ``edit`` 通过、
+2. 引入一种盘上编码时，列出所有直接读这两列的读者（``grep source_node_id``），逐个确认
+   它们拿到的是逻辑值；只改写路径和等价门不够。
+3. 代理键的分配顺序只在改变文件集合的场景下才分叉。只有 ``noop`` / ``edit`` 通过、
    ``add_delete`` / ``rename`` / 删除失败时，先怀疑比较口径，再怀疑写路径。
-3. “刷新后留下陈旧的边”是在看到转储样本后下的结论，没有展开 ``#id`` 去核对。
+4. “刷新后留下陈旧的边”是在看到转储样本后下的结论，没有展开 ``#id`` 去核对。
    在别处（PR 评论）写下根因之前，先做一个能证实它的最小实验。
 
 ### Required guardrail
@@ -27,6 +60,10 @@
 ``#id`` 换回路径，没登记的 id 原样保留。`tests/unit/test_refresh_equivalence_1671.py`、
 `tests/unit/test_refresh_equivalence_removals_1673.py` 与
 `tests/unit/test_refresh_equivalence_edit_kinds_1737.py` 的等价用例覆盖新增、删除、重命名。
+`tests/unit/test_unresolved_refs.py` 的 `test_class_hierarchy_cli_reads_resolved_cross_file_edge`
+与 `tests/unit/test_codegraph_class_hierarchy_tool.py` 锁定经别名继承的子类仍被列出。
+`tests/unit/test_knowledge_graph.py` 的 `test_builder_edges_join_index_nodes_instead_of_placeholders`
+锁定边的端点连到 ``ast_index`` 登记的节点上，图谱里没有 ``#id`` 节点。
 
 ## 2026-12 — 新的读路径把期限中断吞成“没登记”，答案仍是 complete
 

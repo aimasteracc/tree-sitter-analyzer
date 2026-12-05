@@ -158,12 +158,13 @@ def _reset_incoming_edge_resolutions(
     改动文件仍照常登记给回填范围。
     """
     # 冷启动这一代还没有带解析的边，也没有指向本文件的旧继承边。此时二级索引
-    # 被卸下，范围扫描会变成全表扫描，所以整段跳过（#1993）。
+    # 被卸下，范围扫描会变成全表扫描，所以整段跳过（#1993）。改动文件仍要登记：
+    # 回填范围据它判断，少登记一个文件就退回全量回填（CHANGED_FILE_NOT_RECORDED）。
+    # 未武装时 record_file_write 是空操作，冷启动不付代价。
     if not incoming:
+        record_file_write(conn, rel_path, (), ())
         return
-    rows = conn.execute(
-        INCOMING_RESOLUTION_ROWS_SQL, (rel_path, rel_path)
-    ).fetchall()
+    rows = conn.execute(INCOMING_RESOLUTION_ROWS_SQL, (rel_path, rel_path)).fetchall()
     from ..graph.path_ids import token_for
 
     prefixes = [f"{rel_path}:"]
