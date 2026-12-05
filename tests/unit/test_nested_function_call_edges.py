@@ -380,8 +380,8 @@ class TestNestedFunctionCallersTool:
 
 
 def test_deeply_nested_generated_java_extracts_every_call() -> None:
-    # #1993：EsqlBaseLexer.java 的语法树深过递归上限，注释遍历 RecursionError，
-    # 整份索引因此无法认证。600 层调用的树深 1207，超过默认递归上限。
+    # #2075（#1993）：EsqlBaseLexer.java 的语法树深过递归上限，注释遍历
+    # RecursionError，整份索引因此无法认证。600 层调用的树深 1207，超过默认递归上限。
     import sys
 
     depth = 600

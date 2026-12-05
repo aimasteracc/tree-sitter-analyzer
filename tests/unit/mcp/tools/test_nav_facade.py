@@ -847,6 +847,22 @@ def test_callers_limit_forwarded_to_point_inner() -> None:
     )
 
 
+def test_callers_call_segment_forwarded_to_point_inner() -> None:
+    facade, mocks = _build_facade_with_mock_inners()
+    asyncio.run(
+        facade.execute(
+            {
+                "action": "callers",
+                "function_name": "execute",
+                "scope": "point",
+                "call_segment": True,
+            }
+        )
+    )
+    call_args = mocks["callers_point"].call_args[0][0]
+    assert call_args.get("call_segment") is True
+
+
 def test_callees_limit_forwarded_to_point_inner() -> None:
     """DF-13: limit= must reach callees_point inner when action=callees scope=point."""
     facade, mocks = _build_facade_with_mock_inners()

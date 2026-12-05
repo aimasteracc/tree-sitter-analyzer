@@ -261,14 +261,19 @@ def _decode_extends(conn: sqlite3.Connection, rows: list[Any]) -> list[tuple[str
 
 
 def _node(node_id: Any) -> tuple[str, str, int] | None:
-    """``path:Class:line`` 节点；``class:Name`` 占位与无法解析的 id 返回 None。"""
-    parts = str(node_id).rsplit(":", 2)
-    if len(parts) != 3 or not parts[0] or not parts[1] or parts[0] == "class":
+    """``path:Class:line`` 节点；``class:Name`` 占位与无法解析的 id 返回 None。
+
+    类名里的 ``::`` 留在名字里（#2076），不从右边把限定名拆开。
+    """
+    from .graph.edge_store import split_node_id
+
+    text = str(node_id)
+    if text.startswith(("file:", "module:", "class:")):
         return None
-    try:
-        return parts[0], parts[1], int(parts[2])
-    except ValueError:
+    file_path, name, line = split_node_id(text)
+    if line is None or not file_path or not name:
         return None
+    return file_path, name, line
 
 
 __all__ = ["ClassKey", "Hierarchy", "external_lacks", "load_hierarchy"]

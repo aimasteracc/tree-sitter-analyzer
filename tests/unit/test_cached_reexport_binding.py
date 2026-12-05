@@ -37,6 +37,17 @@ def _method(path: str, cls: str, line: int) -> FunctionRef:
 def test_unresolved_parent_node_is_not_a_class() -> None:
     # #1578：未解析的基类以 ``class:Name`` 记录，不能当作项目内的类。
     assert _class_node("class:Exception") is None
+    assert _class_node("not-a-node") is None
+
+
+def test_class_node_keeps_a_double_colon_in_the_name() -> None:
+    # #2076：从右边 rsplit 会把 ``Foo::bar`` 拆成路径 ``src/lib.rs:Foo:``。
+    assert _class_node("src/lib.rs:Foo::bar:10") == ("src/lib.rs", "Foo::bar")
+
+
+def test_class_prefix_with_double_colon_is_not_a_class() -> None:
+    # #2076：``class:`` 前缀即使名字里有 ``::`` 也不是项目内的类节点。
+    assert _class_node("class:Foo::Bar") is None
 
 
 def test_reexport_to_missing_module_does_not_bind() -> None:

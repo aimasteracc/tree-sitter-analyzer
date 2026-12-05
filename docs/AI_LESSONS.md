@@ -1,5 +1,89 @@
 # AI Lessons
 
+## 2026-12 — file:#id 不是两次冷建之间的行身份
+
+### Context
+
+同一份 Elasticsearch `12601b3ce75eb0533b61f739c003a8cbd6ac2991`，两次关开关冷建的
+calls 都是 2,916,093 行，按原始节点 id 排序后的哈希不同。去掉 `#fid` 和
+`callee_symbol_id` 之后仍然不同（`4270ecc654361cbae602a81cd4577b87506b5a60e53c07a07679c358a44ebf2a`
+对 `c17f568ea55572ef76833b90d96c27b0088ebfc830511d520d932297c501ec27`）。
+差在源节点 `file:#163` 这种形式：163 是 `path_ids` 的插入序号，不是路径。
+Django `47fe39af56ecd0ad73b9c7562511015e96b91b80` 上，两份关开关索引各
+175,957 行，只还原 `#fid` 时差集 3,371 行；`file:#id` 也还原成路径之后差集为 0。
+还原之后 Elasticsearch 两次的逻辑指纹都是
+`3c6ec755fc1c72d48ecfa8383886645561d245008fe0019faae76fc037ef93b9`。
+
+### Lessons learned
+
+1. `#fid` 和 `file:#fid` 都按插入顺序编号。跨库比较先把两种都还原成路径，并丢掉 `callee_symbol_id`。
+2. 同一次构建的段和 SQLite 共用这一套编号，可以比原始列。另一次冷建不行。
+3. 行数相等不是多重集合相等。
+
+### Required guardrail
+
+`tree_sitter_analyzer/graph/path_ids.py` 的 `decode_node_id` 把 `file:#id` 还原成路径。
+`tests/unit/test_edge_store.py` 的
+`test_file_token_number_follows_insert_order_and_decodes_to_the_same_path`
+锁定同一路径在两份库里编号不同，解码后都回到原来的路径。
+
+## 2026-12 — 节点 id 不能从右边按冒号拆
+
+### Context
+
+符号节点是 ``路径:名字:行``。`parse_node_id` 用 `rsplit(":", 2)` 时，名字里的
+`::`（Rust 路径、C++ 限定名）会把路径和名字都拆错。develop `2af72a68` 上
+`src/main.rs:Foo::bar:10` 读成路径 `src/main.rs:Foo:`、名字 `bar`。边表的
+`callee_name` 由这次解析写入。BurntSushi/ripgrep `16.0.0`
+（`669cb4c755db20b26c3af3d923c042ae224c7496`）17869 条调用：修复前
+`callee_resolved_file` 空 13841、非空 4028，节点 id 含 `::` 的 2358 条里
+`callee_name` 含冒号的是 0。修复后空 14078、非空 3791，`callee_name` 含
+`::` 的是 2358。这 2358 条里 170 条原先靠截断后的裸名对上了文件，修复后变空；
+0 条从空变成有文件。另有 67 条裸名调用不再命中被截成同名的定义。fmt `12.2.1`
+（`208219daff58f2a7438f6931cc2ddc358acf33ef`）17968 条调用：修复前空 12917、
+非空 5051，id 含 `::` 的 3590 条、`callee_name` 含冒号的 0 条。修复后空
+14805、非空 3163，`callee_name` 含冒号 3594 条（其中 `::` 3590）。限定名里
+979 条失去原先的解析文件，0 条新增；另有 909 条裸名调用不再命中被截成同名的
+定义。两次旧解析全量索引的空行数相同、逐行解析文件无差异，所以上面的差额来自
+名字拆分，不是索引抖动。空行变多，是因为截断的裸名不再冒充定义。
+
+### Lessons learned
+
+1. 分隔符出现在名字里时，从右边数固定个数的冒号没有唯一拆法。
+2. 写入时转义名字里的 `:`，读取时从左按路径和行号拆，并仍能读旧的未转义 id。
+3. 同一套拆分要走所有手写的 `rsplit(":", 2)`，不能只改 `parse_node_id`。
+
+### Required guardrail
+
+`tree_sitter_analyzer/graph/edge_store.py` 的 `symbol_node` 与 `split_node_id`。
+`tree_sitter_analyzer/graph/path_ids.py` 的 `_split` 调用 `split_node_id`，写回 ``#id`` 时重新转义名字。
+`tests/unit/test_edge_store.py` 锁定 `Foo::bar`、非 ASCII、名字中的 `:`、
+以及调用边列上的完整 `callee_name`。
+
+## 2026-12 — 深语法树不能靠提高递归上限
+
+### Context
+
+elastic/elasticsearch `12601b3ce75eb0533b61f739c003a8cbd6ac2991` 的
+`EsqlBaseLexer.java` 能解析，树深 1697，默认递归上限 1000。注释遍历和调用提取
+抛 `RecursionError`，单文件索引不能认证。生成的 600 层 `a(a(...))` 树深 1207，
+同样溢出。#2071 已经在性能分支里改成显式栈；把上限调高会把同一棵树的失败推迟
+到下一层生成文件。
+
+### Lessons learned
+
+1. 生成语法的嵌套深度不是业务代码的深度。递归遍历碰到它就会在认证阶段整文件失败。
+2. 修复是显式栈，并且保持原来的先序、从左到右。`sys.setrecursionlimit` 不是修复。
+3. 这条遍历和冷建的堆、路径 id 无关，要单独进 `develop`，否则认证一直被一个未合并的性能分支挡住。
+
+### Required guardrail
+
+`tests/unit/test_nested_function_call_edges.py` 的
+test_deeply_nested_generated_java_extracts_every_call 锁定 600 层调用全部抽出，
+并且树深大于进程的默认递归上限。
+`tree_sitter_analyzer/function_extraction.py` 的注释遍历与调用提取，
+以及 `tree_sitter_analyzer/java_receiver_hints.py` 的局部变量收集，都用显式栈。
+
 ## 2026-12 — 5.44 GiB 是整表调用边，不是那 500 个文件的 JSON
 
 ### Context

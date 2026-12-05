@@ -592,6 +592,9 @@ def _post_index_backfill(
     root_fd: int | None = None,
 ) -> None:
     stats.setdefault("backfill_errors", 0)
+    from ..graph.call_segment import note_phase
+
+    note_phase(stats, "extraction")
     try:
         # #1746：相对导入说明符按最终文件集合解析（与索引顺序无关），先于其他回填。
         # 不单列统计（响应体积不变）；失败照常计入 ``backfill_errors``。
@@ -605,6 +608,7 @@ def _post_index_backfill(
         _record_backfill_result(
             stats, "cross_file_backfill", cache.backfill_cross_file_edges()
         )
+        note_phase(stats, "cross_file_backfill")
     except Exception:
         stats["backfill_errors"] += 1
         logger.debug("cross-file backfill failed", exc_info=True)
@@ -612,6 +616,7 @@ def _post_index_backfill(
         _record_backfill_result(
             stats, "synapse_backfill", cache._run_synapse_backfill()
         )
+        note_phase(stats, "synapse")
     except Exception:
         stats["backfill_errors"] += 1
         logger.debug("synapse backfill failed", exc_info=True)

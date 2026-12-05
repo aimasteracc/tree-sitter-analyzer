@@ -377,6 +377,12 @@ class EdgeStore:
     def has_edges(self, kind: EdgeKind | str | None = None) -> bool:
         """Return true when the store contains at least one edge."""
         kind_value = _kind_value(kind)
+        if kind_value == EdgeKind.CALLS.value:
+            from .call_segment import segment_has_calls
+
+            found = segment_has_calls(self._conn)
+            if found is not None:
+                return found
         if kind_value is None:
             row = self._conn.execute("SELECT 1 FROM edges LIMIT 1").fetchone()
         else:
@@ -693,12 +699,30 @@ class EdgeStore:
         )
 
 
+_WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def _encode_node_name(name: str) -> str:
+    """名字里的 ``:`` 不能当分隔符。先转义 ``%``，再转义 ``:``。"""
+    return name.replace("%", "%25").replace(":", "%3A")
+
+
+def _decode_node_name(name: str) -> str:
+    return name.replace("%3A", ":").replace("%25", "%")
+
+
+def _encode_node_path(file_path: str) -> str:
+    """路径里的 ``:`` 同样不能当分隔符。转义规则和名字相同。"""
+    return _encode_node_name(file_path)
+
+
 def symbol_node(file_path: str, name: str, line: int | None = None) -> str:
-    """Build a stable file-scoped symbol node id."""
-    clean = (name or "<anonymous>").replace("\n", " ").strip()
+    """文件内符号的稳定节点 id。路径和名字都不含冒号时与旧格式相同。"""
+    encoded_path = _encode_node_path(file_path)
+    clean = _encode_node_name((name or "<anonymous>").replace("\n", " ").strip())
     if line is None:
-        return f"{file_path}:{clean}"
-    return f"{file_path}:{clean}:{int(line)}"
+        return f"{encoded_path}:{clean}"
+    return f"{encoded_path}:{clean}:{int(line)}"
 
 
 def file_node(file_path: str) -> str:
@@ -713,25 +737,46 @@ def class_node(class_name: str) -> str:
     return f"class:{class_name}"
 
 
-def parse_node_id(node_id: str) -> NodeRef:
-    """Parse a stable node id into file/name/line components."""
+def split_node_id(node_id: str) -> tuple[str, str, int | None]:
+    """拆成路径、名字、行号。没有行号时第三项是 None。
+
+    ``file:`` / ``module:`` / ``class:`` 的第一个冒号是前缀，后面整段都算
+    路径或名字。符号 id 从左拆：Windows 盘符留在路径里，其后第一个冒号之前
+    是路径；末段能转成整数时是行号，中间是名字。路径和名字里的 ``%3A`` 都
+    还原成 ``:``。旧索引里未转义的 ``::`` 仍按这个从左规则读对。已经写入、
+    路径本身含未转义冒号的旧 id 无法和名字里的冒号区分。
+    """
     if node_id.startswith("file:"):
-        return NodeRef(file_path=node_id.removeprefix("file:"), name="", line=0)
+        return node_id.removeprefix("file:"), "", None
     if node_id.startswith("module:"):
-        return NodeRef(file_path="", name=node_id.removeprefix("module:"), line=0)
+        return "", _decode_node_name(node_id.removeprefix("module:")), None
     if node_id.startswith("class:"):
-        return NodeRef(file_path="", name=node_id.removeprefix("class:"), line=0)
-    parts = node_id.rsplit(":", 2)
-    if len(parts) == 3:
-        file_path, name, line_text = parts
+        return "", _decode_node_name(node_id.removeprefix("class:")), None
+    drive = ""
+    rest = node_id
+    if _WINDOWS_DRIVE.match(node_id):
+        drive = node_id[:2]
+        rest = node_id[2:]
+    path, sep, remainder = rest.partition(":")
+    if not sep:
+        return "", _decode_node_name(drive + rest), None
+    name = remainder
+    line: int | None = None
+    if ":" in remainder:
+        head, tail = remainder.rsplit(":", 1)
         try:
-            return NodeRef(file_path=file_path, name=name, line=int(line_text))
+            line = int(tail)
         except ValueError:
-            pass
-    parts = node_id.rsplit(":", 1)
-    if len(parts) == 2:
-        return NodeRef(file_path=parts[0], name=parts[1], line=0)
-    return NodeRef(file_path="", name=node_id, line=0)
+            name = remainder
+        else:
+            name = head
+    return _decode_node_name(drive + path), _decode_node_name(name), line
+
+
+def parse_node_id(node_id: str) -> NodeRef:
+    """把稳定节点 id 拆成路径、名字、行号。缺行号时行号为 0。"""
+    file_path, name, line = split_node_id(node_id)
+    return NodeRef(file_path=file_path, name=name, line=0 if line is None else line)
 
 
 def _edge_real_columns(edge: Edge) -> dict[str, Any]:
@@ -898,6 +943,12 @@ def _callers_by_name(conn: sqlite3.Connection, callee_name: str) -> list[sqlite3
     match in Python. Either way the SQL stays on ``idx_edges_callee_name``.
     """
     bare = callee_name.split(".")[-1] if "." in callee_name else callee_name
+    from .call_segment import rows_for_callee
+
+    names = [callee_name] if callee_name == bare else [callee_name, bare]
+    segment_rows = rows_for_callee(conn, names)
+    if segment_rows is not None:
+        return cast(list[sqlite3.Row], segment_rows)
     if callee_name == bare:
         return conn.execute(
             "SELECT * FROM edges WHERE kind = ? AND callee_name = ? "
@@ -915,6 +966,12 @@ def _callees_by_name(
     conn: sqlite3.Connection, caller_name: str, bare: str
 ) -> list[sqlite3.Row]:
     """CALLS rows whose caller matches ``caller_name``/``bare`` (index-backed)."""
+    from .call_segment import rows_for_caller
+
+    names = [caller_name] if caller_name == bare else [caller_name, bare]
+    segment_rows = rows_for_caller(conn, names)
+    if segment_rows is not None:
+        return cast(list[sqlite3.Row], segment_rows)
     if caller_name == bare:
         return conn.execute(
             "SELECT * FROM edges WHERE kind = ? AND caller_name = ? "

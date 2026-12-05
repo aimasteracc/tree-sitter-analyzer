@@ -343,6 +343,9 @@ class CodeGraphCalleesTool(CodeGraphRelationToolMixin, BaseMCPTool):
             "next_step": as_next_step,
         }
         apply_source_evidence(result, evidence, stale_files)
+        from ...graph.call_segment import stamp_response
+
+        stamp_response(result)
         result["answer_etag"] = answer_etag(result)
         requested_etag = str(arguments.get("if_none_match") or "").strip()
         if (

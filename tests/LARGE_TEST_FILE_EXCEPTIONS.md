@@ -68,6 +68,7 @@ match reality or CI fails). The threshold is 800 lines.
 | 1244 | `tests/unit/mcp/test_output_cost_invariants.py` | tracked: #2007 — the envelope-budget invariant stays in the existing cost suite (T-1); temporary growth past 800. Follow-up must split by behavior under the controlled migration contract. |
 | 914 | `tests/unit/test_codegraph_navigate_tool.py` | tracked: #2002 — Java type-reference regressions stay in the existing navigate suite (T-1); temporary growth past 800. Follow-up must split by behavior under the controlled migration contract. |
 | 804 | `tests/unit/mcp/test_project_overview_tool.py` | tracked: #1998 — Java overview count regressions stay in the existing overview suite (T-1); temporary growth past 800. Follow-up must split by behavior under the controlled migration contract. |
+| 826 | `tests/unit/graph/test_call_segment.py` | tracked: #2079 — the CALLS segment behaviors stay in the existing segment suite (T-1); temporary growth past 800. Follow-up must split by behavior under the controlled migration contract. |
 
 ## Exception Policy
 
