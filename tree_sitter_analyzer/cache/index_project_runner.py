@@ -512,8 +512,8 @@ def run_index_project(
                     progress.update(done)
         _flush_pending(final=True)
         if cold_commit:
-            if conn.in_transaction:
-                conn.commit()
+            # 没有打开的事务时 commit 是空操作。
+            conn.commit()
             ensure_secondary_edge_indexes(conn)
             conn.commit()
         if write_progress is not None:
