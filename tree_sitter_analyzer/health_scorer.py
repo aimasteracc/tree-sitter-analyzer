@@ -971,14 +971,14 @@ def score_structure(file_path: str, source: str, language: str | None) -> float:
 
         max_depth = 0
 
-        def walk(node: Any, depth: int) -> None:
-            nonlocal max_depth
-            max_depth = max(max_depth, depth)
-            if hasattr(node, "children"):
-                for child in node.children:
-                    walk(child, depth + 1)
-
-        walk(result.tree.root_node, 0)
+        stack = [(result.tree.root_node, 0)]
+        while stack:
+            current, depth = stack.pop()
+            if depth > max_depth:
+                max_depth = depth
+            if hasattr(current, "children"):
+                for child in current.children:
+                    stack.append((child, depth + 1))
 
         if max_depth <= STRUCTURE_DEPTH_IDEAL:
             return 100.0

@@ -258,19 +258,17 @@ class CssElementExtractor(ElementExtractor):
     def _traverse_for_css_rules(
         self, node: tree_sitter.Node, elements: list[StyleElement], source_code: str
     ) -> None:
-        """Traverse tree to find CSS rules using tree-sitter-css grammar"""
-        if hasattr(node, "type") and self._is_css_rule_node(node.type):
-            try:
-                element = self._create_style_element(node, source_code)
-                if element:
-                    elements.append(element)
-            except Exception as e:
-                log_debug(f"Failed to extract CSS rule: {e}")
+        """按先序找 CSS 规则。显式栈，嵌套多深都不递归。"""
+        from ..tree_walk import walk_preorder
 
-        # Continue traversing children
-        if hasattr(node, "children"):
-            for child in node.children:
-                self._traverse_for_css_rules(child, elements, source_code)
+        for current in walk_preorder(node):
+            if hasattr(current, "type") and self._is_css_rule_node(current.type):
+                try:
+                    element = self._create_style_element(current, source_code)
+                    if element:
+                        elements.append(element)
+                except Exception as e:
+                    log_debug(f"Failed to extract CSS rule: {e}")
 
     def _is_css_rule_node(self, node_type: str) -> bool:
         """Check if a node type represents a CSS rule in tree-sitter-css grammar"""

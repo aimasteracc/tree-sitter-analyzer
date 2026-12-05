@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     import tree_sitter
 
 from ...models import Function, SQLFunction, SQLParameter
+from ...tree_walk import walk_preorder
 from ...utils import log_debug
 from .identifier_validator import is_valid_identifier
 from .procedure_extractor import extract_procedure_parameters
@@ -354,8 +355,5 @@ def _legacy_function_name_from_text(
 
 
 def _traverse_nodes_default(node: Any) -> Iterator[Any]:
-    """Default traverse implementation."""
-    yield node
-    if hasattr(node, "children"):
-        for child in node.children:
-            yield from _traverse_nodes_default(child)
+    """先序遍历。用显式栈，不随嵌套深度占用调用栈。"""
+    yield from walk_preorder(node)

@@ -203,15 +203,34 @@ class SubscriptionRegistry:
 
 
 def _hashable(item: Any) -> Any:
-    """Convert a snapshot item to a hashable representation for set operations."""
-    if isinstance(item, dict):
+    """快照项转成可哈希值。嵌套容器用显式栈，排不了序就退回字符串。"""
+    results: list[Any] = []
+    pending: list[tuple[Any, tuple[str, int] | None]] = [(item, None)]
+    while pending:
+        current, state = pending.pop()
+        if state is None:
+            if isinstance(current, dict):
+                pairs = list(current.items())
+                pending.append((current, ("dict", len(pairs))))
+                for _key, value in reversed(pairs):
+                    pending.append((value, None))
+                continue
+            if isinstance(current, list):
+                pending.append((current, ("list", len(current))))
+                for value in reversed(current):
+                    pending.append((value, None))
+                continue
+            results.append(current)
+            continue
+        count = state[1]
+        built = results[-count:] if count else []
+        if count:
+            del results[-count:]
         try:
-            return tuple(sorted((k, _hashable(v)) for k, v in item.items()))
+            if state[0] == "dict":
+                results.append(tuple(sorted(zip(current, built, strict=True))))
+            else:
+                results.append(tuple(built))
         except TypeError:
-            return str(item)
-    if isinstance(item, list):
-        try:
-            return tuple(_hashable(v) for v in item)
-        except TypeError:
-            return str(item)
-    return item
+            results.append(str(current))
+    return results[-1]

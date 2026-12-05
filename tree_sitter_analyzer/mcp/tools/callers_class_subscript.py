@@ -212,18 +212,7 @@ def _has_dynamic_rebinding(tree: ast.Module) -> bool:
 
 def _plain_class(module: _Module, name: str, chain: set[str], seen: set[str]) -> bool:
     """``name`` 是本文件顶层、只绑定一次、无元类与 ``__class_getitem__`` 的类。"""
-    if name in seen:
-        return False
-    seen.add(name)
-    node = module.classes.get(name)
-    if node is None or not module.bound_once(name) or node.keywords:
-        return False
-    if not all(_dataclass_decorator(module, d) for d in node.decorator_list):
-        return False
-    if _defines_class_getitem(node):
-        return False
-    chain.add(name)
-    return all(_plain_base(module, base, chain, seen) for base in node.bases)
+    return _plain_answer(module, ("class", name), chain, seen)
 
 
 def _defines_class_getitem(node: ast.ClassDef) -> bool:
@@ -255,21 +244,91 @@ def _dataclass_decorator(module: _Module, node: ast.expr) -> bool:
 def _plain_base(
     module: _Module, base: ast.expr, chain: set[str], seen: set[str]
 ) -> bool:
-    if isinstance(base, ast.Subscript):
-        base = base.value
-    if isinstance(base, ast.Name):
-        if base.id == "object" and module.bindings[base.id] == 0:
-            return True
-        if module.is_from(base.id, _TYPING_MODULES, "Generic"):
-            chain.add(base.id)
-            return True
-        return _plain_class(module, base.id, chain, seen)
-    return (
-        isinstance(base, ast.Attribute)
-        and base.attr == "Generic"
-        and isinstance(base.value, ast.Name)
-        and module.is_module(base.value.id, _TYPING_MODULES)
-    )
+    return _plain_answer(module, ("base", base), chain, seen)
+
+
+def _plain_answer(
+    module: _Module,
+    start: tuple[str, Any],
+    chain: set[str],
+    seen: set[str],
+) -> bool:
+    """类和基类互相引用。显式栈，并且在第一个失败的基类处停住。"""
+    answer: list[bool | None] = [None]
+    stack: list[tuple[Any, ...]] = [("job", start, answer)]
+    while stack:
+        frame = stack.pop()
+        if frame[0] == "job":
+            _plain_job(module, stack, frame[1], frame[2], chain, seen)
+            continue
+        if frame[0] == "bases":
+            bases, index, box = frame[1], frame[2], frame[3]
+            if index >= len(bases):
+                box[0] = True
+                continue
+            child: list[bool | None] = [None]
+            stack.append(("bases_next", bases, index, box, child))
+            stack.append(("job", ("base", bases[index]), child))
+            continue
+        _bases, index, box, child = frame[1], frame[2], frame[3], frame[4]
+        if not child[0]:
+            box[0] = False
+            continue
+        stack.append(("bases", _bases, index + 1, box))
+    return bool(answer[0])
+
+
+def _plain_job(
+    module: _Module,
+    stack: list[tuple[Any, ...]],
+    job: tuple[str, Any],
+    answer: list[bool | None],
+    chain: set[str],
+    seen: set[str],
+) -> None:
+    tag, payload = job
+    if tag == "base":
+        base = payload
+        if isinstance(base, ast.Subscript):
+            stack.append(("job", ("base", base.value), answer))
+            return
+        if isinstance(base, ast.Name):
+            if base.id == "object" and module.bindings[base.id] == 0:
+                answer[0] = True
+                return
+            if module.is_from(base.id, _TYPING_MODULES, "Generic"):
+                chain.add(base.id)
+                answer[0] = True
+                return
+            stack.append(("job", ("class", base.id), answer))
+            return
+        answer[0] = bool(
+            isinstance(base, ast.Attribute)
+            and base.attr == "Generic"
+            and isinstance(base.value, ast.Name)
+            and module.is_module(base.value.id, _TYPING_MODULES)
+        )
+        return
+    name = payload
+    if name in seen:
+        answer[0] = False
+        return
+    seen.add(name)
+    node = module.classes.get(name)
+    if node is None or not module.bound_once(name) or node.keywords:
+        answer[0] = False
+        return
+    if not all(_dataclass_decorator(module, decorator) for decorator in node.decorator_list):
+        answer[0] = False
+        return
+    if _defines_class_getitem(node):
+        answer[0] = False
+        return
+    chain.add(name)
+    if not node.bases:
+        answer[0] = True
+        return
+    stack.append(("bases", list(node.bases), 0, answer))
 
 
 class _Sources:

@@ -155,24 +155,31 @@ class CSharpElementExtractor(ElementExtractor):
         Args:
             node: Root node of the AST
         """
-        if node.type in ("namespace_declaration", "file_scoped_namespace_declaration"):
+        namespace_types = (
+            "namespace_declaration",
+            "file_scoped_namespace_declaration",
+        )
+        if node.type in namespace_types:
             name_node = node.child_by_field_name("name")
             if name_node:
                 self.current_namespace = self._get_node_text_optimized(name_node)
                 return
-
-        # Recursively search for namespace
-        for child in node.children:
-            if child.type in (
-                "namespace_declaration",
-                "file_scoped_namespace_declaration",
-            ):
+        frames = [(node, 0)]
+        while frames:
+            current, index = frames[-1]
+            children = current.children
+            if index >= len(children):
+                frames.pop()
+                continue
+            frames[-1] = (current, index + 1)
+            child = children[index]
+            if child.type in namespace_types:
                 name_node = child.child_by_field_name("name")
                 if name_node:
                     self.current_namespace = self._get_node_text_optimized(name_node)
                     return
             elif child.child_count > 0:
-                self._extract_namespace(child)
+                frames.append((child, 0))
 
     def _extract_modifiers(self, node: tree_sitter.Node) -> list[str]:
         """Extract modifiers from a declaration node."""

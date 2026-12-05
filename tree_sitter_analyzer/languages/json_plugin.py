@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..models import AnalysisResult, Class, CodeElement, Function, Import, Variable
 from ..plugins.base import ElementExtractor, LanguagePlugin
+from ..tree_walk import walk_preorder
 from ..utils import log_debug, log_error, log_info, log_warning
 
 if TYPE_CHECKING:
@@ -84,6 +85,8 @@ class JSONElementExtractor(ElementExtractor):
         self.source_code: str = ""
         self.content_lines: list[str] = []
         self._node_text_cache: dict[tuple[int, int], str] = {}
+        self._nesting_for: int | None = None
+        self._nesting_level: int = 0
 
     def extract_functions(
         self, tree: tree_sitter.Tree, source_code: str
@@ -166,7 +169,10 @@ class JSONElementExtractor(ElementExtractor):
             return ""
 
     def _calculate_nesting_level(self, node: tree_sitter.Node) -> int:
-        """Calculate AST-based logical nesting level."""
+        """数 object/array 祖先。抽取时用向下遍历记下的层数，不再沿 parent 往上走。"""
+        node_id = getattr(node, "id", None)
+        if node_id is not None and node_id == self._nesting_for:
+            return self._nesting_level
         level = 0
         current = node.parent
         while current is not None:
@@ -178,20 +184,20 @@ class JSONElementExtractor(ElementExtractor):
         return level
 
     def _traverse_nodes(self, node: tree_sitter.Node) -> list[tree_sitter.Node]:
-        """Traverse all nodes in the tree."""
-        nodes = [node]
-        for child in node.children:
-            nodes.extend(self._traverse_nodes(child))
-        return nodes
+        """按先序收集节点。显式栈，嵌套多深都不递归。"""
+        return list(walk_preorder(node))
 
     def _extract_elements_by_type(
         self, root_node: tree_sitter.Node, elements: list[JSONElement]
     ) -> None:
-        """Extract all JSON elements by traversing the tree."""
-        for node in self._traverse_nodes(root_node):
+        """按先序抽取。层数随子节点往下传，避免每个节点再沿 parent 爬一层。"""
+        stack: list[tuple[tree_sitter.Node, int]] = [(root_node, 0)]
+        while stack:
+            node, level = stack.pop()
+            self._nesting_for = getattr(node, "id", None)
+            self._nesting_level = level
             node_type = node.type
 
-            # Extract based on node type
             if node_type == "object":
                 self._extract_object(node, elements)
             elif node_type == "array":
@@ -208,6 +214,10 @@ class JSONElementExtractor(ElementExtractor):
                 self._extract_boolean(node, elements, False)
             elif node_type == "null":
                 self._extract_null(node, elements)
+            bump = 1 if node_type in ("object", "array") else 0
+            for child in reversed(node.children):
+                stack.append((child, level + bump))
+        self._nesting_for = None
 
     def _make_element(
         self,

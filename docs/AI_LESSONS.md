@@ -85,6 +85,29 @@ tracemalloc 的快照本身会把 RSS 撑过产品堆，这次的对象名单来
 `tree_sitter_analyzer/knowledge_graph/builder.py` 构图时从 `callee_name` 列补回时序图用的名字。
 `tests/unit/test_knowledge_graph.py` 锁定压缩后的调用边在时序图里仍标出被调用方。
 
+## 2026-12 — 一个通过的测试把 output.txt 写进了仓库根目录
+
+### Context
+
+`tests/integration/mcp/test_mcp_integration.py` 的 `test_file_output_manager_tool` 给
+`read_partial_tool` 传了临时目录下的绝对路径作为 ``output_file``。
+``FileOutputManager`` 只把它当文件名用（取 stem、按内容类型补扩展名），写进自己的输出目录，
+而默认输出目录是当前工作目录。于是每跑一次全量套件，仓库根目录多一个未跟踪的
+``output.txt``；测试本身通过，没有任何门报告它。靠 ``git status`` 里反复出现这个文件才注意到，
+再用 ``-k`` 逐文件二分找到来源（循环变量在 zsh 里不分词，二分脚本要用 bash 跑）。
+
+### Lessons learned
+
+1. 工具的 ``output_file`` 是文件名，不是路径。文件落在 ``FileOutputManager`` 的输出目录：
+   ``TREE_SITTER_OUTPUT_PATH``，否则项目根，否则当前工作目录。
+2. 测试里调用会写文件的工具之前，先 ``monkeypatch.chdir(tmp_path)``，并断言返回的路径就在
+   ``tmp_path`` 里；“只断言 success”等于没检查文件写到了哪里。
+
+### Required guardrail
+
+`tests/integration/mcp/test_mcp_integration.py` 的 `test_file_output_manager_tool` 断言
+``file_saved`` 为真且 ``output_file_path`` 位于 ``tmp_path``。
+
 ## 2026-12 — 带期限的核验在大库上超时，已建成的调用图被报告成“未建成”
 
 ### Context
@@ -105,7 +128,8 @@ elasticsearch ``12601b3c``，560 万条边）：develop 的 ``incremental_sync``
 
 修法：两条核验改成“覆盖索引取 DISTINCT 解析目标，再做反连接”，配两个单项条件的
 部分覆盖索引（各约 93 MiB，打开库时幂等补建）。同一份索引的克隆上，单次核验从
-22-27 秒降到 0.04-0.09 秒（首次 1.5-2.2 秒）；读者 0.18 秒返回 ``True``，空操作同步
+22-27 秒降到暖态 0.04-0.09 秒（索引刚建好时首次 1.5-2.2 秒；索引页被逐出后一次实测
+8.5 秒 + 0.8 秒，仍会超过读者的 5 秒期限）；读者 0.18 秒返回 ``True``，空操作同步
 100 秒降到 58 秒。第一版把部分索引的 WHERE 写成 ``kind = 'calls' AND …`` 两项，
 ``EXPLAIN QUERY PLAN`` 断言当场发现规划器根本不选它——部分索引只在查询里的**单个**
 WHERE 项能蕴含整个索引 WHERE 时才可用。
@@ -132,6 +156,8 @@ WHERE 项能蕴含整个索引 WHERE 时才可用。
    并且把随页缓存冷热波动的阶段（认证的源码与全库哈希、旧核验本身）与稳定的阶段分开报告。
 7. 峰值内存是进程的高水位，受同时段负载与系统内存状态影响；看到“内存涨了 30%”先在同一
    时间窗重测对照，再去找机制。
+8. “首次”要说清页缓存的状态。索引刚建好的首次（1.5-2.2 秒）与索引页已被逐出的首次（一次实测
+   8.5 秒）相差数倍；写“冷启动 X 秒”之前先说明是哪一种。
 
 ### Required guardrail
 
@@ -141,6 +167,87 @@ WHERE 项能蕴含整个索引 WHERE 时才可用。
 `test_consistency_checks_read_covering_indexes_only` 锁定两条核验只读覆盖索引、不经
 `idx_edges_kind`、不建临时 B 树；`test_existing_cache_gets_the_covering_indexes_on_open`
 锁定旧缓存打开时补建索引且不改版本记录。
+
+## 2026-12 — 自调用守卫看不见互相递归
+
+### Context
+
+`tests/contracts/test_iterative_tree_walk.py` 的自调用检查通过之后，
+`unreachable_code.py` 里 `_analyze_block_unreachable`、`_analyze_if_statement`、
+`_analyze_try_statement` 仍然组成环。没有一个函数调用自己的名字。
+`develop` 上分析 5000 层 Java `if (true) { ... }` 抛 `RecursionError`。
+显式栈之后同一文件 `errors=0`、`functions_analyzed=1`、`unreachable_blocks=[]`，
+耗时 0.07 秒。Python 语法在大约 63 层缩进就解析失败，所以样本是 Java。
+
+### Lessons learned
+
+1. 函数 A 调用函数 B、B 再调用 A，深度一样跟输入走。只查「调用自己的名字」会放行。
+2. 深嵌套回归要用这份语法真能解析的形状。Python 的 if 缩进大约 63 层就不再是合法树。
+3. 返回值没人用，不代表这条路径可以留着。调用方忽略返回值时，栈只要保留最外层的结果。
+
+### Required guardrail
+
+`tests/contracts/test_iterative_tree_walk.py` 的
+test_unreachable_5000_nested_if_stays_under_recursion_limit 在默认递归上限下
+分析 5000 层 Java if。`tree_sitter_analyzer/unreachable_code.py` 的
+`_drive_unreachable` 用显式栈走块、if 和 try。同一个文件里的
+test_tree_walks_do_not_recurse_through_each_other 会失败，只要包里还有
+没有硬顶的互调环。`tree_sitter_analyzer/ast_diff.py`、
+`tree_sitter_analyzer/uml_activity_walk.py`、
+`tree_sitter_analyzer/hyphae/parser.py` 和
+`tree_sitter_analyzer/hyphae/evaluator.py` 的深嵌套回归走的是显式栈。
+
+## 2026-12 — 深语法树不能靠提高递归上限
+
+### Context
+
+elastic/elasticsearch `12601b3ce75eb0533b61f739c003a8cbd6ac2991` 的
+`EsqlBaseLexer.java` 能解析，树深 1697，默认递归上限 1000。注释遍历和调用提取
+抛 `RecursionError`，单文件索引不能认证。生成的 600 层 `a(a(...))` 树深 1207，
+同样溢出。#2071 已经在性能分支里改成显式栈；把上限调高会把同一棵树的失败推迟
+到下一层生成文件。
+
+### Lessons learned
+
+1. 生成语法的嵌套深度不是业务代码的深度。递归遍历碰到它就会在认证阶段整文件失败。
+2. 修复是显式栈，并且保持原来的先序、从左到右。`sys.setrecursionlimit` 不是修复。
+3. 这条遍历和冷建的堆、路径 id 无关，要单独进 `develop`，否则认证一直被一个未合并的性能分支挡住。
+
+### Required guardrail
+
+`tests/unit/test_nested_function_call_edges.py` 的
+test_deeply_nested_generated_java_extracts_every_call 锁定 600 层调用全部抽出，
+并且树深大于进程的默认递归上限。
+`tests/contracts/test_iterative_tree_walk.py` 锁定两件事：包内自调用必须落在
+有硬顶的允许名单里，以及每个语言插件在默认递归上限下分析 5000 层嵌套。
+`tree_sitter_analyzer/tree_walk.py` 的先序遍历和节点计数，
+`tree_sitter_analyzer/function_extraction.py` 的注释遍历与调用提取，
+以及 `tree_sitter_analyzer/java_receiver_hints.py` 的局部变量收集，都用显式栈。
+
+## 2026-12 — 沿 parent 逐节点爬深树是深度的三次方
+
+### Context
+
+5000 层 JSON 数组能在 0.00 秒解析完，语法树大约 1.5 万个节点。抽取时每个
+数组再沿 `node.parent` 数一层。tree-sitter 的单次 `parent` 在 2000 层上要
+0.047 秒，5000 层对每个节点各爬一次大约是几百秒。pytest-timeout 打在
+`json_plugin.py` 的 parent 循环和 `yaml_helpers.py` 的
+`_find_parent_mapping_pair` 上。先序显式栈本身不是热点。
+
+### Lessons learned
+
+1. `node.parent` 不是 O(1)。深树上对每个节点各爬一次，代价按深度的三次方涨。
+2. 层数、document 序号、最近的 mapping pair 都要在一次向下遍历里记下，键用
+   `node.id`。跨两次 `children` 访问不能用 Python 对象的 `id()`。
+3. 没有索引时仍保留原来的 parent 循环，浅树和旧测试的结果不变。
+
+### Required guardrail
+
+`tests/contracts/test_iterative_tree_walk.py` 的
+test_plugin_analyzes_5000_deep_nesting 覆盖 JSON 和 YAML 的 5000 层样本。
+`tree_sitter_analyzer/languages/json_plugin.py` 在抽取时把层数随子节点往下传。
+`tree_sitter_analyzer/languages/yaml_helpers.py` 的 `index_yaml_ancestors`
+在一次向下遍历里记下层数、document 序号和 mapping pair。
 
 ## 2026-12 — 记分卡把一次回答的字节摊到了别的查询上
 

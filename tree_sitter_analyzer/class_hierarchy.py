@@ -415,10 +415,36 @@ class ClassHierarchy:
         }
 
     def _measure_depth(self, name: str, visited: set[str]) -> int:
+        """继承深度。已见过的节点按 0 计，不把环再展开。"""
         if name in visited:
             return 0
-        visited.add(name)
-        children = self._children.get(name, [])
-        if not children:
-            return 0
-        return 1 + max(self._measure_depth(c, visited) for c in children)
+
+        def start(node: str) -> int | None:
+            if node in visited:
+                return 0
+            visited.add(node)
+            children = list(self._children.get(node, []))
+            if not children:
+                return 0
+            frames.append([children, 0, 0])
+            return None
+
+        frames: list[list[Any]] = []
+        done = start(name)
+        if done is not None:
+            return done
+        while frames:
+            children, index, best = frames[-1]
+            if index >= len(children):
+                frames.pop()
+                value = 1 + int(best)
+                if not frames:
+                    return value
+                frames[-1][2] = max(frames[-1][2], value)
+                frames[-1][1] += 1
+                continue
+            child_done = start(children[index])
+            if child_done is not None:
+                frames[-1][2] = max(frames[-1][2], child_done)
+                frames[-1][1] += 1
+        return 0

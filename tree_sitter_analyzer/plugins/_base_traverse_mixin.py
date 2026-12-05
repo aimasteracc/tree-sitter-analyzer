@@ -9,6 +9,7 @@ from ..models import Class as ModelClass
 from ..models import Function as ModelFunction
 from ..models import Import as ModelImport
 from ..models import Variable as ModelVariable
+from ..tree_walk import walk_preorder
 from ..utils import log_debug
 
 FUNCTION_NODE_TYPES = (
@@ -216,12 +217,10 @@ class DefaultTraverseMixin(DefaultTraverseAppendMixin):
         lines: list[str],
         source_code: str,
     ) -> None:
-        """Traverse tree to find function-like nodes."""
-        if self._is_function_node(getattr(node, "type", "")):
-            self._append_function(node, functions, source_code)
-
-        for child in _iter_children(node):
-            self._traverse_for_functions(child, functions, lines, source_code)
+        """按先序找函数节点。显式栈，嵌套多深都不递归。"""
+        for current in walk_preorder(node):
+            if self._is_function_node(getattr(current, "type", "")):
+                self._append_function(current, functions, source_code)
 
     def _traverse_for_classes(
         self,
@@ -230,12 +229,10 @@ class DefaultTraverseMixin(DefaultTraverseAppendMixin):
         lines: list[str],
         source_code: str,
     ) -> None:
-        """Traverse tree to find class-like nodes."""
-        if self._is_class_node(getattr(node, "type", "")):
-            self._append_class(node, classes, source_code)
-
-        for child in _iter_children(node):
-            self._traverse_for_classes(child, classes, lines, source_code)
+        """按先序找类节点。显式栈，嵌套多深都不递归。"""
+        for current in walk_preorder(node):
+            if self._is_class_node(getattr(current, "type", "")):
+                self._append_class(current, classes, source_code)
 
     def _traverse_for_variables(
         self,
@@ -244,12 +241,10 @@ class DefaultTraverseMixin(DefaultTraverseAppendMixin):
         lines: list[str],
         source_code: str,
     ) -> None:
-        """Traverse tree to find variable declarations."""
-        if self._is_variable_node(getattr(node, "type", "")):
-            self._append_variable(node, variables, source_code)
-
-        for child in _iter_children(node):
-            self._traverse_for_variables(child, variables, lines, source_code)
+        """按先序找变量声明。显式栈，嵌套多深都不递归。"""
+        for current in walk_preorder(node):
+            if self._is_variable_node(getattr(current, "type", "")):
+                self._append_variable(current, variables, source_code)
 
     def _traverse_for_imports(
         self,
@@ -258,9 +253,7 @@ class DefaultTraverseMixin(DefaultTraverseAppendMixin):
         lines: list[str],
         source_code: str,
     ) -> None:
-        """Traverse tree to find import statements."""
-        if self._is_import_node(getattr(node, "type", "")):
-            self._append_import(node, imports, source_code)
-
-        for child in _iter_children(node):
-            self._traverse_for_imports(child, imports, lines, source_code)
+        """按先序找 import。显式栈，嵌套多深都不递归。"""
+        for current in walk_preorder(node):
+            if self._is_import_node(getattr(current, "type", "")):
+                self._append_import(current, imports, source_code)
