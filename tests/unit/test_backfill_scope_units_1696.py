@@ -263,3 +263,45 @@ def test_node_id_with_double_colon_keeps_the_qualified_name() -> None:
 def test_backfill_node_rejects_a_class_prefix() -> None:
     # #2076：``class:`` 前缀不进入回填范围的符号拆分。
     assert bs._node("class:Foo::Bar") is None
+
+
+def test_go_factory_caller_file_follows_a_changed_result_type(conn) -> None:
+    # 返回类型变了的 Go 工厂，调用方文件要进入回填范围。不是字典的 metadata 不算。
+    symbols = json.dumps(
+        {
+            "go_package": "example.com/pkg",
+            "symbols": [
+                {
+                    "kind": "function",
+                    "name": "NewThing",
+                    "go_results": ["*Thing"],
+                }
+            ],
+        }
+    )
+    conn.execute(
+        "CREATE TEMP TABLE tsa_backfill_old "
+        "(path TEXT, language TEXT, symbols_json TEXT)"
+    )
+    conn.execute(
+        "INSERT INTO temp.tsa_backfill_old VALUES ('pkg/factory.go', 'go', ?)",
+        (symbols,),
+    )
+    conn.execute(
+        "INSERT INTO ast_index VALUES ('pkg/factory.go', 'go', ?, '[]')",
+        (symbols,),
+    )
+    conn.execute(
+        "INSERT INTO ast_index VALUES ('pkg/use.go', 'go', ?, '[]')",
+        (symbols,),
+    )
+    conn.execute(
+        "INSERT INTO edges (kind, file_path, metadata) VALUES ('calls', 'pkg/use.go', ?)",
+        (json.dumps({"receiver_factory": "NewThing"}),),
+    )
+    conn.execute(
+        "INSERT INTO edges (kind, file_path, metadata) VALUES ('calls', 'pkg/use.go', ?)",
+        ("[]",),
+    )
+    found = bs._go_factory_caller_files(conn, {"pkg/factory.go": {"NewThing"}})
+    assert found == {"pkg/use.go"}

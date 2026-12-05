@@ -227,6 +227,7 @@ def test_checksum_mismatch_falls_back(
     monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
     reset_open_cache()
     assert rows_for_callee(conn, ["work"]) is None
+    assert rows_for_callee(conn, ["work"]) is None
     from tree_sitter_analyzer.graph.call_segment import served_from
 
     assert served_from() == "sqlite"
@@ -297,8 +298,10 @@ def test_unbalanced_directions_are_not_complete(
         return count if seen["n"] == 1 else count + 1
 
     monkeypatch.setattr(segment, "_write_group", _second_count_differs)
+    stats: dict[str, object] = {}
     with pytest.raises(RuntimeError, match="forward call count"):
-        build(conn, path, extracted_call_sites=1)
+        build(conn, path, extracted_call_sites=1, stats=stats)
+    assert stats["certification_errors"] == 1
     assert read_state(Path(path).parent / "call-segment") == "failed"
 
 
@@ -334,3 +337,325 @@ def test_double_colon_node_id_roundtrips(
     assert len(rows) == 1
     assert rows[0]["caller_file"] == "filter.rs"
     assert rows[0]["callee_resolved_file"] == "filter.rs"
+
+
+def test_note_phase_records_vmhwm_only_when_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tree_sitter_analyzer.graph.call_segment import note_phase
+
+    stats: dict[str, object] = {}
+    note_phase(stats, "extraction")
+    assert "phase_vmhwm_kib" not in stats
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    note_phase(stats, "extraction")
+    recorded = stats["phase_vmhwm_kib"]
+    assert isinstance(recorded, dict)
+    assert recorded["extraction"] > 0
+
+
+def test_note_phase_records_zero_when_status_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tree_sitter_analyzer.graph import call_segment as segment
+
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+
+    def _unreadable(self: Path, encoding: str = "utf-8") -> str:
+        raise OSError("no status")
+
+    monkeypatch.setattr(segment.Path, "read_text", _unreadable)
+    stats: dict[str, object] = {}
+    segment.note_phase(stats, "extraction")
+    assert stats["phase_vmhwm_kib"] == {"extraction": 0}
+
+
+def test_note_phase_records_zero_when_status_has_no_high_water_mark(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tree_sitter_analyzer.graph import call_segment as segment
+
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    monkeypatch.setattr(
+        segment.Path, "read_text", lambda self, encoding="utf-8": "Name:\t1\n"
+    )
+    stats: dict[str, object] = {}
+    segment.note_phase(stats, "synapse")
+    assert stats["phase_vmhwm_kib"] == {"synapse": 0}
+
+
+def test_query_callees_reads_the_segment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    build(conn, path, extracted_call_sites=1)
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    reset_open_cache()
+    store = EdgeStore(conn, ensure_schema=False)
+    rows = store.query_callees("main")
+    assert [row["callee_name"] for row in rows] == ["work"]
+
+
+def test_has_edges_uses_the_segment_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    build(conn, path, extracted_call_sites=1)
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    reset_open_cache()
+    store = EdgeStore(conn, ensure_schema=False)
+    assert store.has_edges("calls") is True
+
+
+def test_alias_rows_come_from_the_segment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    _insert(
+        conn,
+        source_node_id="a.py:main:1",
+        target_node_id="b.py:local_work:4",
+        kind="calls",
+        line=4,
+        provenance="tree-sitter",
+        metadata=json.dumps({"import_alias": {"name": "work"}}),
+        caller_name="main",
+        callee_name="local_work",
+        file_path="a.py",
+        caller_line=1,
+        callee_full="local_work",
+        callee_line=4,
+        language="python",
+        callee_resolution="project",
+        callee_resolved_file="b.py",
+        callee_symbol_id=None,
+    )
+    conn.execute(
+        "CREATE TABLE ast_imports "
+        "(file_path TEXT, local_name TEXT, alias_of TEXT, is_star INTEGER)"
+    )
+    conn.execute("INSERT INTO ast_imports VALUES ('a.py', 'local_work', 'work', 0)")
+    conn.commit()
+    build(conn, path, extracted_call_sites=1)
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    reset_open_cache()
+    from tree_sitter_analyzer.graph.alias_edges import alias_call_rows
+
+    rows = alias_call_rows(conn, "work")
+    assert len(rows) == 1
+    assert rows[0]["callee_name"] == "local_work"
+
+
+def test_memory_connection_has_no_segment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    memory = sqlite3.connect(":memory:")
+    memory.row_factory = sqlite3.Row
+    ensure_edge_schema(memory)
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    assert rows_for_callee(memory, ["work"]) is None
+
+
+def test_unreadable_manifest_is_failed(tmp_path: Path) -> None:
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "manifest.json").write_text("{", encoding="utf-8")
+    assert read_state(broken) == "failed"
+
+
+def test_alias_edge_rows_use_sql_when_the_segment_is_off(tmp_path: Path) -> None:
+    conn, _path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    from tree_sitter_analyzer.graph.alias_edges import _alias_edge_rows
+
+    assert len(_alias_edge_rows(conn, "work")) == 1
+
+
+def test_finish_does_nothing_without_a_database_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    memory = sqlite3.connect(":memory:")
+
+    class _Cache:
+        def _get_conn(self) -> sqlite3.Connection:
+            return memory
+
+    from tree_sitter_analyzer.graph.call_segment import on_index_finished
+
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    on_index_finished(_Cache(), {}, force=True)
+
+
+def test_a_second_query_reuses_the_open_segment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    build(conn, path, extracted_call_sites=1)
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    reset_open_cache()
+    assert rows_for_callee(conn, ["work"]) is not None
+    assert rows_for_callee(conn, ["work"]) is not None
+
+
+def test_empty_table_fails_when_no_stats_are_supplied(tmp_path: Path) -> None:
+    conn, path = _db(tmp_path)
+    with pytest.raises(RuntimeError, match="extracted call sites"):
+        build(conn, path, extracted_call_sites=2)
+    assert read_state(Path(path).parent / "call-segment") == "failed"
+
+
+def test_unknown_callee_is_an_empty_segment_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    build(conn, path, extracted_call_sites=1)
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    reset_open_cache()
+    assert rows_for_callee(conn, ["absent"]) == []
+
+
+def test_blank_line_inside_a_name_span_is_not_a_row() -> None:
+    import io
+
+    from tree_sitter_analyzer.graph.call_segment import _read_names
+
+    blob = b"\n" + json.dumps({"callee_name": "work"}).encode("utf-8") + b"\n"
+    rows = _read_names(io.BytesIO(blob), {"work": (0, len(blob))}, ["work"])
+    assert [row["callee_name"] for row in rows] == ["work"]
+
+
+def test_broken_manifest_json_falls_back_to_sql(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    build(conn, path, extracted_call_sites=1)
+    manifest = Path(path).parent / "call-segment" / "manifest.json"
+    manifest.write_text("{", encoding="utf-8")
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    reset_open_cache()
+    assert rows_for_callee(conn, ["work"]) is None
+
+
+def test_missing_index_falls_back_to_sql(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    build(conn, path, extracted_call_sites=1)
+    (Path(path).parent / "call-segment" / "by_callee.index.json").unlink()
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    reset_open_cache()
+    assert rows_for_callee(conn, ["work"]) is None
+
+
+def test_rebuilding_replaces_the_previous_manifest(tmp_path: Path) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    first = build(conn, path, extracted_call_sites=1)
+    second = build(conn, path, extracted_call_sites=1)
+    assert first["state"] == "complete"
+    assert second["expected_calls"] == 1
+
+
+def test_empty_metadata_is_stored_as_an_object(tmp_path: Path) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.execute("UPDATE edges SET metadata = ''")
+    conn.commit()
+    build(conn, path, extracted_call_sites=1)
+    text = (Path(path).parent / "call-segment" / "by_callee.jsonl").read_text(
+        encoding="utf-8"
+    )
+    assert json.loads(text)["metadata"] == "{}"
+
+
+def test_segment_without_a_calls_kind_reports_no_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    build(conn, path, extracted_call_sites=1)
+    manifest_path = Path(path).parent / "call-segment" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["kinds"] = [item for item in manifest["kinds"] if item["kind"] != "calls"]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    reset_open_cache()
+    store = EdgeStore(conn, ensure_schema=False)
+    assert store.has_edges("calls") is False
+
+
+def test_incremental_ignores_a_corrupt_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    root = Path(path).parent / "call-segment"
+    root.mkdir()
+    (root / "manifest.json").write_text("{", encoding="utf-8")
+
+    class _Cache:
+        def _get_conn(self) -> sqlite3.Connection:
+            return conn
+
+    from tree_sitter_analyzer.graph.call_segment import on_index_finished
+
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    on_index_finished(_Cache(), {}, force=False)
+    assert (root / "manifest.json").read_text(encoding="utf-8") == "{"
+
+
+def test_in_memory_snapshot_uses_the_remembered_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    build(conn, path, extracted_call_sites=1)
+    memory = sqlite3.connect(":memory:")
+    from tree_sitter_analyzer.index_snapshot_registry import _remember_segment_source
+
+    _remember_segment_source(memory, path)
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    reset_open_cache()
+    rows = rows_for_callee(memory, ["work"])
+    assert rows is not None
+    assert len(rows) == 1
+
+
+def test_finish_records_a_phase_when_the_build_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+
+    class _Cache:
+        def _get_conn(self) -> sqlite3.Connection:
+            return conn
+
+    import tree_sitter_analyzer.graph.call_segment as segment
+
+    def _boom(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("build failed")
+
+    monkeypatch.setattr(segment, "build", _boom)
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    stats: dict[str, object] = {}
+    with pytest.raises(RuntimeError, match="build failed"):
+        segment.on_index_finished(_Cache(), stats, force=True)
+    assert stats["backfill_errors"] == 1
+    recorded = stats["phase_vmhwm_kib"]
+    assert isinstance(recorded, dict)
+    assert recorded["finish"] > 0

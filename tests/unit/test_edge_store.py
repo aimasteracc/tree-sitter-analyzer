@@ -23,6 +23,7 @@ from tree_sitter_analyzer.graph.edge_store import (
     parse_node_id,
     symbol_node,
 )
+from tree_sitter_analyzer.graph.path_ids import decode_node_id, encode_node_id
 
 
 def test_edge_kind_covers_unified_relationship_surface() -> None:
@@ -938,6 +939,7 @@ def test_upsert_stores_empty_object_for_a_default_call(tmp_path: Path) -> None:
     finally:
         store.close()
 
+
 def test_symbol_node_without_colon_keeps_the_historical_id() -> None:
     # #2076：转义只作用于名字里的冒号，旧的普通 id 一个字符都不能变。
     assert symbol_node("pkg/a.py", "foo", 10) == "pkg/a.py:foo:10"
@@ -1042,3 +1044,21 @@ def test_calls_row_keeps_qualified_callee_name(tmp_path: Path) -> None:
         assert tuple(row) == ("caller", "Foo::bar", "src/main.rs", "src/lib.rs")
     finally:
         store.close()
+
+
+def test_file_token_number_follows_insert_order_and_decodes_to_the_same_path() -> None:
+    # 两次冷建的 path_ids 按插入顺序编号。file:#N 不能当作跨库的行身份。
+    alone = sqlite3.connect(":memory:")
+    later = sqlite3.connect(":memory:")
+    try:
+        first = encode_node_id(alone, "file:b.py", create=True)
+        encode_node_id(later, "file:a.py", create=True)
+        second = encode_node_id(later, "file:b.py", create=True)
+        assert first == "file:#1"
+        assert second == "file:#2"
+        assert first != second
+        assert decode_node_id(alone, first) == "file:b.py"
+        assert decode_node_id(later, second) == "file:b.py"
+    finally:
+        alone.close()
+        later.close()

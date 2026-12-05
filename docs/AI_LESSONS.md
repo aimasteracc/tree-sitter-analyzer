@@ -1,5 +1,32 @@
 # AI Lessons
 
+## 2026-12 — file:#id 不是两次冷建之间的行身份
+
+### Context
+
+同一份 Elasticsearch `12601b3ce75eb0533b61f739c003a8cbd6ac2991`，两次关开关冷建的
+calls 都是 2,916,093 行，按原始节点 id 排序后的哈希不同。去掉 `#fid` 和
+`callee_symbol_id` 之后仍然不同（`4270ecc654361cbae602a81cd4577b87506b5a60e53c07a07679c358a44ebf2a`
+对 `c17f568ea55572ef76833b90d96c27b0088ebfc830511d520d932297c501ec27`）。
+差在源节点 `file:#163` 这种形式：163 是 `path_ids` 的插入序号，不是路径。
+Django `47fe39af56ecd0ad73b9c7562511015e96b91b80` 上，两份关开关索引各
+175,957 行，只还原 `#fid` 时差集 3,371 行；`file:#id` 也还原成路径之后差集为 0。
+还原之后 Elasticsearch 两次的逻辑指纹都是
+`3c6ec755fc1c72d48ecfa8383886645561d245008fe0019faae76fc037ef93b9`。
+
+### Lessons learned
+
+1. `#fid` 和 `file:#fid` 都按插入顺序编号。跨库比较先把两种都还原成路径，并丢掉 `callee_symbol_id`。
+2. 同一次构建的段和 SQLite 共用这一套编号，可以比原始列。另一次冷建不行。
+3. 行数相等不是多重集合相等。
+
+### Required guardrail
+
+`tree_sitter_analyzer/graph/path_ids.py` 的 `decode_node_id` 把 `file:#id` 还原成路径。
+`tests/unit/test_edge_store.py` 的
+`test_file_token_number_follows_insert_order_and_decodes_to_the_same_path`
+锁定同一路径在两份库里编号不同，解码后都回到原来的路径。
+
 ## 2026-12 — 节点 id 不能从右边按冒号拆
 
 ### Context

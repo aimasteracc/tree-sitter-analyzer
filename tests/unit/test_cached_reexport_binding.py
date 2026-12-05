@@ -37,6 +37,7 @@ def _method(path: str, cls: str, line: int) -> FunctionRef:
 def test_unresolved_parent_node_is_not_a_class() -> None:
     # #1578：未解析的基类以 ``class:Name`` 记录，不能当作项目内的类。
     assert _class_node("class:Exception") is None
+    assert _class_node("not-a-node") is None
 
 
 def test_class_node_keeps_a_double_colon_in_the_name() -> None:

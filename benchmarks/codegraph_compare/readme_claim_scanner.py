@@ -34,10 +34,10 @@ _SAFE_SPANS = (
     re.compile(r"1 ワークフロー|一个工作流"),
     # RFC-0041 新增 --uql/--uql-limit/--uql-cursor/--uql-detail 后为 371 个；
     # 2026-11-09 新增 --capabilities 后为 374 个；--help-all 后为 375 个。
-    # #1994 新增三个无索引健康扫描预算后，当前运行时为 378 个。
+    # #1994 新增三个无索引健康扫描预算后为 378 个。--call-segment 之后为 379 个。
     # 只放行经运行时与文档契约验证的精确数量，不允许任意数字。
-    re.compile(r"\b378 CLI flags\b", re.IGNORECASE),
-    re.compile(r"378 の CLI フラグ|378 个 CLI flag", re.IGNORECASE),
+    re.compile(r"\b379 CLI flags\b", re.IGNORECASE),
+    re.compile(r"379 の CLI フラグ|379 个 CLI flag", re.IGNORECASE),
     re.compile(r"\b(?:FTS5|BM25)\b"),
     re.compile(r"\bE[0-4]\b"),
     re.compile(r"\bE2E\b", re.IGNORECASE),

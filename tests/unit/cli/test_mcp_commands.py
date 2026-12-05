@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from argparse import Namespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -1510,3 +1511,19 @@ def test_verify_plan_cli_forwards_descriptor_and_output_format(output_format):
         "request": "descriptor",
         "output_format": output_format,
     }
+
+
+def test_cli_call_segment_sets_the_process_env(monkeypatch) -> None:
+    monkeypatch.delenv("TSA_CALL_SEGMENT", raising=False)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["tree_sitter_analyzer", "--call-segment", "--show-supported-languages"],
+    )
+    from tree_sitter_analyzer.cli_main import main
+
+    try:
+        code = main()
+    except SystemExit as exc:
+        code = exc.code
+    assert code in (None, 0)
+    assert os.environ["TSA_CALL_SEGMENT"] == "1"
