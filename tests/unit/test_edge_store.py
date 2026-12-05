@@ -995,6 +995,38 @@ def test_parse_node_id_round_trips_percent_and_colon_in_the_name() -> None:
     assert (parsed.file_path, parsed.name, parsed.line) == ("src/main.rs", "a%b:c", 1)
 
 
+def test_parse_node_id_round_trips_a_colon_inside_the_path() -> None:
+    # #2079：POSIX 路径里的冒号必须转义，不能被从左拆进名字。
+    parsed = parse_node_id(symbol_node("src/generated:old/client.py", "run", 12))
+    assert (parsed.file_path, parsed.name, parsed.line) == (
+        "src/generated:old/client.py",
+        "run",
+        12,
+    )
+
+
+def test_encoded_colon_path_round_trips_through_path_ids() -> None:
+    conn = sqlite3.connect(":memory:")
+    raw = symbol_node("src/generated:old/client.py", "Foo::bar", 12)
+    stored = encode_node_id(conn, raw, create=True)
+    restored = parse_node_id(decode_node_id(conn, stored))
+    assert (restored.file_path, restored.name, restored.line) == (
+        "src/generated:old/client.py",
+        "Foo::bar",
+        12,
+    )
+
+
+def test_parse_node_id_keeps_a_legacy_windows_drive() -> None:
+    # 旧 id 没有转义盘符。从左拆时盘符必须留在路径里。
+    parsed = parse_node_id("C:/src/main.rs:Foo::bar:8")
+    assert (parsed.file_path, parsed.name, parsed.line) == (
+        "C:/src/main.rs",
+        "Foo::bar",
+        8,
+    )
+
+
 def test_parse_node_id_keeps_windows_drive_and_rust_path() -> None:
     parsed = parse_node_id(symbol_node("C:/src/main.rs", "Foo::bar", 8))
     assert (parsed.file_path, parsed.name, parsed.line) == (

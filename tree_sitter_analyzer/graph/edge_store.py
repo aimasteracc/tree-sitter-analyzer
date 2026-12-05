@@ -711,12 +711,18 @@ def _decode_node_name(name: str) -> str:
     return name.replace("%3A", ":").replace("%25", "%")
 
 
+def _encode_node_path(file_path: str) -> str:
+    """路径里的 ``:`` 同样不能当分隔符。转义规则和名字相同。"""
+    return _encode_node_name(file_path)
+
+
 def symbol_node(file_path: str, name: str, line: int | None = None) -> str:
-    """文件内符号的稳定节点 id。不含冒号的名字与旧格式相同。"""
+    """文件内符号的稳定节点 id。路径和名字都不含冒号时与旧格式相同。"""
+    encoded_path = _encode_node_path(file_path)
     clean = _encode_node_name((name or "<anonymous>").replace("\n", " ").strip())
     if line is None:
-        return f"{file_path}:{clean}"
-    return f"{file_path}:{clean}:{int(line)}"
+        return f"{encoded_path}:{clean}"
+    return f"{encoded_path}:{clean}:{int(line)}"
 
 
 def file_node(file_path: str) -> str:
@@ -736,9 +742,9 @@ def split_node_id(node_id: str) -> tuple[str, str, int | None]:
 
     ``file:`` / ``module:`` / ``class:`` 的第一个冒号是前缀，后面整段都算
     路径或名字。符号 id 从左拆：Windows 盘符留在路径里，其后第一个冒号之前
-    是路径；末段能转成整数时是行号，中间是名字。``%3A`` 还原成 ``:``，因此
-    ``Foo::bar`` 与名字里的单个 ``:`` 都不会被当成路径。旧索引里未转义的
-    ``::`` 仍按这个从左规则读对。
+    是路径；末段能转成整数时是行号，中间是名字。路径和名字里的 ``%3A`` 都
+    还原成 ``:``。旧索引里未转义的 ``::`` 仍按这个从左规则读对。已经写入、
+    路径本身含未转义冒号的旧 id 无法和名字里的冒号区分。
     """
     if node_id.startswith("file:"):
         return node_id.removeprefix("file:"), "", None
@@ -764,7 +770,7 @@ def split_node_id(node_id: str) -> tuple[str, str, int | None]:
             name = remainder
         else:
             name = head
-    return drive + path, _decode_node_name(name), line
+    return _decode_node_name(drive + path), _decode_node_name(name), line
 
 
 def parse_node_id(node_id: str) -> NodeRef:

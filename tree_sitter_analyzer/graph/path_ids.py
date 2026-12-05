@@ -163,5 +163,10 @@ def decode_node_id(conn: sqlite3.Connection, node_id: str) -> str:
             real = path_for_token(conn, f"#{head}")
             if real is None:
                 return node_id
-            return f"{real}:{tail}" if sep else real
+            if not sep:
+                return real
+            # 路径写回 id 时重新转义，parse_node_id 才能把冒号还回路径。
+            from .edge_store import _encode_node_path
+
+            return f"{_encode_node_path(real)}:{tail}"
     return node_id

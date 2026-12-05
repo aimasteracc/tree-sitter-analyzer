@@ -14,6 +14,7 @@ from tree_sitter_analyzer.graph.call_segment import (
     read_state,
     reset_open_cache,
     rows_for_callee,
+    rows_for_caller,
     stamp_response,
 )
 from tree_sitter_analyzer.graph.edge_store import EdgeStore, ensure_edge_schema
@@ -659,3 +660,167 @@ def test_finish_records_a_phase_when_the_build_fails(
     recorded = stats["phase_vmhwm_kib"]
     assert isinstance(recorded, dict)
     assert recorded["finish"] > 0
+
+
+def test_indexing_with_the_flag_off_marks_an_existing_segment_stale(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    build(conn, path, extracted_call_sites=1)
+
+    class _Cache:
+        def _get_conn(self) -> sqlite3.Connection:
+            return conn
+
+    from tree_sitter_analyzer.graph.call_segment import on_index_finished
+
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    reset_open_cache()
+    assert rows_for_callee(conn, ["work"]) is not None
+    monkeypatch.delenv("TSA_CALL_SEGMENT", raising=False)
+    on_index_finished(_Cache(), {}, force=True)
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    assert read_state(Path(path).parent / "call-segment") == "stale"
+    assert rows_for_callee(conn, ["work"]) is None
+
+
+def test_two_databases_in_one_directory_keep_separate_segments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "custom"
+    directory.mkdir()
+    one = directory / "one.db"
+    two = directory / "two.db"
+    conn_one = sqlite3.connect(one)
+    conn_one.row_factory = sqlite3.Row
+    ensure_edge_schema(conn_one)
+    conn_two = sqlite3.connect(two)
+    conn_two.row_factory = sqlite3.Row
+    ensure_edge_schema(conn_two)
+    _call(conn_one, "main", "work", 4)
+    conn_one.commit()
+    _call(conn_two, "other", "work", 9)
+    conn_two.commit()
+    build(conn_one, str(one), extracted_call_sites=1)
+    build(conn_two, str(two), extracted_call_sites=1)
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    reset_open_cache()
+    first = rows_for_callee(conn_one, ["work"])
+    second = rows_for_callee(conn_two, ["work"])
+    assert first is not None and second is not None
+    assert (len(first), len(second)) == (1, 1)
+    assert (first[0]["caller_name"], second[0]["caller_name"]) == ("main", "other")
+
+
+def test_missing_callee_file_falls_back_to_sql(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    build(conn, path, extracted_call_sites=1)
+    (Path(path).parent / "call-segment" / "by_callee.jsonl").unlink()
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    reset_open_cache()
+    assert rows_for_callee(conn, ["work"]) is None
+
+
+def test_truncated_caller_file_falls_back_to_sql(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    build(conn, path, extracted_call_sites=1)
+    (Path(path).parent / "call-segment" / "by_caller.jsonl").write_bytes(b"")
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    reset_open_cache()
+    assert rows_for_caller(conn, ["main"]) is None
+
+
+def test_rewritten_offset_index_falls_back_to_sql(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    build(conn, path, extracted_call_sites=1)
+    index = Path(path).parent / "call-segment" / "by_callee.index.json"
+    index.write_text('{"names": ["work"], "offsets": [0, 0]}', encoding="utf-8")
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    reset_open_cache()
+    assert rows_for_callee(conn, ["work"]) is None
+
+
+def test_manifest_without_the_new_identity_fields_still_serves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    build(conn, path, extracted_call_sites=1)
+    manifest_path = Path(path).parent / "call-segment" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    del manifest["database_file"]
+    del manifest["checksums"]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    reset_open_cache()
+    rows = rows_for_callee(conn, ["work"])
+    assert rows is not None
+    assert len(rows) == 1
+
+
+def test_manifest_for_another_database_file_falls_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    build(conn, path, extracted_call_sites=1)
+    manifest_path = Path(path).parent / "call-segment" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["database_file"] = "other.db"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setenv("TSA_CALL_SEGMENT", "1")
+    reset_open_cache()
+    assert rows_for_callee(conn, ["work"]) is None
+
+
+def test_unbalanced_directions_fail_without_stats(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn, path = _db(tmp_path)
+    _call(conn, "main", "work", 4)
+    conn.commit()
+    import tree_sitter_analyzer.graph.call_segment as segment
+
+    real = segment._write_group
+    seen = {"count": 0}
+
+    def _second_direction_is_short(*args: object, **kwargs: object) -> int:
+        seen["count"] += 1
+        count = real(*args, **kwargs)
+        return count if seen["count"] == 1 else count + 1
+
+    monkeypatch.setattr(segment, "_write_group", _second_direction_is_short)
+    with pytest.raises(RuntimeError, match="forward call count"):
+        build(conn, path, extracted_call_sites=1)
+    assert read_state(Path(path).parent / "call-segment") == "failed"
+
+
+def test_disabled_finish_ignores_a_memory_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    memory = sqlite3.connect(":memory:")
+
+    class _Cache:
+        def _get_conn(self) -> sqlite3.Connection:
+            return memory
+
+    from tree_sitter_analyzer.graph.call_segment import on_index_finished
+
+    monkeypatch.delenv("TSA_CALL_SEGMENT", raising=False)
+    on_index_finished(_Cache(), {}, force=True)

@@ -22,6 +22,13 @@ _SERVED: ContextVar[str | None] = ContextVar(
 )
 _OPEN: dict[str, Any] = {}
 
+_CHECKSUM_FILES = (
+    "by_callee.jsonl",
+    "by_caller.jsonl",
+    "by_callee.index.json",
+    "by_caller.index.json",
+)
+
 _COLUMNS = (
     "id",
     "source_node_id",
@@ -210,34 +217,49 @@ def _segment_for(conn: sqlite3.Connection) -> Segment | None:
     return segment
 
 
+def _segment_root(db_path: str) -> Path:
+    """官方 ``index.db`` 的段目录仍叫 call-segment。其它文件名各自一个目录。"""
+    path = Path(db_path)
+    directory = (
+        "call-segment" if path.name == "index.db" else f"call-segment-{path.name}"
+    )
+    return path.parent / directory
+
+
 def _open(db_path: str) -> Segment | None:
-    root = Path(db_path).parent / "call-segment"
+    root = _segment_root(db_path)
     manifest_path = root / "manifest.json"
     if not manifest_path.is_file():
         return None
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if manifest.get("state") != "complete":
-        return None
-    if manifest.get("generation_id") != Path(db_path).parent.name:
-        return None
-    digest = _sha256(root / "by_callee.jsonl")
-    if digest != manifest.get("checksum"):
-        return None
-    try:
+        if manifest.get("state") != "complete":
+            return None
+        if manifest.get("generation_id") != Path(db_path).parent.name:
+            return None
+        recorded = manifest.get("database_file")
+        if recorded is not None and recorded != Path(db_path).name:
+            return None
+        if not _checksums_match(root, manifest):
+            return None
         return Segment(root, manifest)
-    except (OSError, json.JSONDecodeError, KeyError, IndexError):
+    except (OSError, json.JSONDecodeError, KeyError, IndexError, TypeError):
         return None
 
 
 def on_index_finished(cache: Any, stats: dict[str, Any], *, force: bool) -> None:
-    """完整重建结束后写段。增量把已有段标成 stale，不往旧段追加。"""
-    if not enabled():
-        return
+    """完整重建结束后写段。增量把已有段标成 stale，不往旧段追加。
+
+    开关关闭时不写新段，但已有的 complete 段必须标成 stale。否则同一份库
+    被原地更新之后，再次打开开关会读到旧边。
+    """
     conn = cache._get_conn()
     db_path = _db_path(conn)
+    if not enabled():
+        if db_path is not None:
+            _mark_stale(db_path)
+            _OPEN.pop(db_path, None)
+        return
     if db_path is None:
         return
     if not force:
@@ -248,7 +270,7 @@ def on_index_finished(cache: Any, stats: dict[str, Any], *, force: bool) -> None
         build(conn, db_path, int(stats.get("extracted_call_sites") or 0), stats)
     except Exception:
         _write_manifest(
-            Path(db_path).parent / "call-segment",
+            _segment_root(db_path),
             {"state": "failed", "generation_id": Path(db_path).parent.name},
         )
         stats["backfill_errors"] = int(stats.get("backfill_errors") or 0) + 1
@@ -265,7 +287,7 @@ def build(
     stats: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """从当前库的 calls 行写出段。expected_calls 是折叠后的行数。"""
-    root = Path(db_path).parent / "call-segment"
+    root = _segment_root(db_path)
     root.mkdir(parents=True, exist_ok=True)
     official = root / "manifest.json"
     if official.exists():
@@ -314,10 +336,13 @@ def build(
     (root / "receipt.json").write_text(
         json.dumps(receipt, ensure_ascii=False, sort_keys=True), encoding="utf-8"
     )
+    checksums = {name: _sha256(root / name) for name in _CHECKSUM_FILES}
     manifest = {
         "state": "complete",
         "generation_id": Path(db_path).parent.name,
-        "checksum": _sha256(root / "by_callee.jsonl"),
+        "database_file": Path(db_path).name,
+        "checksum": checksums["by_callee.jsonl"],
+        "checksums": checksums,
         "extracted_call_sites": extracted_call_sites,
         "expected_calls": expected,
         "kinds": [
@@ -389,7 +414,7 @@ def _kind_count(manifest: dict[str, Any], kind: str) -> int:
 
 
 def _mark_stale(db_path: str) -> None:
-    root = Path(db_path).parent / "call-segment"
+    root = _segment_root(db_path)
     manifest_path = root / "manifest.json"
     if not manifest_path.is_file():
         return
@@ -416,6 +441,18 @@ def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(temporary, path)
+
+
+def _checksums_match(root: Path, manifest: dict[str, Any]) -> bool:
+    """查询会读的四个文件都要对上清单。旧清单只有 by_callee 的一枚校验和。"""
+    recorded = manifest.get("checksums")
+    names = _CHECKSUM_FILES if isinstance(recorded, dict) else ("by_callee.jsonl",)
+    actual = {name: _sha256(root / name) for name in names}
+    if actual["by_callee.jsonl"] != manifest.get("checksum"):
+        return False
+    if isinstance(recorded, dict):
+        return all(actual[name] == recorded.get(name) for name in _CHECKSUM_FILES)
+    return True
 
 
 def _sha256(path: Path) -> str:
