@@ -187,12 +187,12 @@ class _Parser:
         ret: list[Any],
     ) -> None:
         _, base, attributes, pseudos = frame
-        token_type = self._peek().type
-        if token_type == "LBRACKET":
+        next_kind = self._peek().type
+        if next_kind == "LBRACKET":
             attributes.append(self._parse_attribute())
             stack.append(("simple_loop", base, attributes, pseudos))
             return
-        if token_type == "COLON":
+        if next_kind == "COLON":
             stack.append(("simple_got_pseudo", base, attributes, pseudos))
             stack.append(("pseudo",))
             return
