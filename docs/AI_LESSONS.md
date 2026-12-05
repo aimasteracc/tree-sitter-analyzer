@@ -1,5 +1,33 @@
 # AI Lessons
 
+## 2026-12 — 重写让旧的未覆盖行变成了“新增的未覆盖行”
+
+### Context
+
+#2071 的失败测试全部转绿之后，`scripts/check_patch_coverage.py --base origin/develop` 仍报
+56 行：`graph/path_ids.py` 的边角分支（不是中断的读库错误、空值与已是 token 的输入、并发登记
+撞上唯一约束、写入被中断），流式回填的错误分支（上下文建不起来、单行解析失败、整批更新失败），
+冷索引分批回填的中途失败，以及两处从来没有任何测试的代码：`backfill_edge_name_columns`
+（旧库三列为空的行从节点 id 回填）和按限定名取被调方时跳过另一个类的同名方法。闸门按整份
+PR 的 diff 算，重写过的行都是“新增”，哪怕它在 develop 上本来就没人测。另有两处防御分支只可能
+走一边（`get_edges` 按 id 去重、冷提交前的 ``if conn.in_transaction``）。
+
+### Lessons learned
+
+1. 提交前用**全量套件**的覆盖率跑补丁闸门。只拿聚焦测试的覆盖数据去跑，会把自己没改的行也
+   报出来；闸门按已提交的 diff 映射行号，工作区里没提交的改动还会让行号错位。
+2. 闸门报“分支部分覆盖”时先问这一边是否可达。不可达的防御分支删掉，或改成不需要分支的
+   写法，不要为它造畸形输入。
+3. 重写一段代码就等于替它原来的未覆盖行背书：顺手把错误分支补上测试，否则它们从
+   “历史欠账”变成“本次新增”。
+
+### Required guardrail
+
+`scripts/check_patch_coverage.py`（``--base origin/develop``，配合全量套件的 ``--cov``）。
+`tests/unit/test_path_ids.py`、`tests/unit/test_backfill_failure_paths.py`，以及
+`tests/unit/test_edge_store.py` 的 `test_backfill_edge_name_columns_decodes_path_tokens` 与
+`test_qualified_callees_skip_the_same_bare_name_in_another_class`。
+
 ## 2026-12 — 为冷启动跳过一段工作，把增量运行需要的登记一起跳过了
 
 ### Context
