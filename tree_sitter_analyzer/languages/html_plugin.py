@@ -205,15 +205,20 @@ class HtmlElementExtractor(ElementExtractor):
         r37ch (dogfood): tool flagged this at nesting depth 8 (L163). The
         per-html-node creation logic moved into ``_try_create_html_element``.
         """
-        if hasattr(node, "type") and self._is_html_element_node(node.type):
-            created = self._try_create_html_element(node, elements, source_code, parent)
-            if created:
-                return
-
-        # Continue traversing children if this node is not an HTML element
-        if hasattr(node, "children"):
-            for child in node.children:
-                self._traverse_for_html_elements(child, elements, source_code, parent)
+        # 创建成功的元素不再下降。子节点逆序入栈，顺序与原先的从左到右相同。
+        stack = [node]
+        while stack:
+            current = stack.pop()
+            if hasattr(current, "type") and self._is_html_element_node(current.type):
+                created = self._try_create_html_element(
+                    current, elements, source_code, parent
+                )
+                if created:
+                    continue
+            children = getattr(current, "children", None)
+            if children:
+                for child in reversed(children):
+                    stack.append(child)
 
     def _try_create_html_element(
         self,

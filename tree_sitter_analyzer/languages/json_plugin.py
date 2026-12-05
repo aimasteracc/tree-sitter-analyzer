@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..models import AnalysisResult, Class, CodeElement, Function, Import, Variable
 from ..plugins.base import ElementExtractor, LanguagePlugin
+from ..tree_walk import walk_preorder
 from ..utils import log_debug, log_error, log_info, log_warning
 
 if TYPE_CHECKING:
@@ -178,11 +179,8 @@ class JSONElementExtractor(ElementExtractor):
         return level
 
     def _traverse_nodes(self, node: tree_sitter.Node) -> list[tree_sitter.Node]:
-        """Traverse all nodes in the tree."""
-        nodes = [node]
-        for child in node.children:
-            nodes.extend(self._traverse_nodes(child))
-        return nodes
+        """按先序收集节点。显式栈，嵌套多深都不递归。"""
+        return list(walk_preorder(node))
 
     def _extract_elements_by_type(
         self, root_node: tree_sitter.Node, elements: list[JSONElement]

@@ -204,14 +204,14 @@ class KotlinElementExtractor(ElementExtractor):
         extractors: dict[str, Any],
         results: list[Any],
     ) -> None:
-        """Recursive traversal to find and extract elements"""
-        if node.type in extractors:
-            element = extractors[node.type](node)
-            if element:
-                results.append(element)
+        """按先序提取元素。显式栈，嵌套多深都不递归。"""
+        from ..tree_walk import walk_preorder
 
-        for child in node.children:
-            self._traverse_and_extract(child, extractors, results)
+        for current in walk_preorder(node):
+            if current.type in extractors:
+                element = extractors[current.type](current)
+                if element:
+                    results.append(element)
 
     def _extract_package(self, node: tree_sitter.Node) -> None:
         """Extract package declaration.
