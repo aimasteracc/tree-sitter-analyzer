@@ -1,5 +1,29 @@
 # AI Lessons
 
+## 2026-12 — 深语法树不能靠提高递归上限
+
+### Context
+
+elastic/elasticsearch `12601b3ce75eb0533b61f739c003a8cbd6ac2991` 的
+`EsqlBaseLexer.java` 能解析，树深 1697，默认递归上限 1000。注释遍历和调用提取
+抛 `RecursionError`，单文件索引不能认证。生成的 600 层 `a(a(...))` 树深 1207，
+同样溢出。#2071 已经在性能分支里改成显式栈；把上限调高会把同一棵树的失败推迟
+到下一层生成文件。
+
+### Lessons learned
+
+1. 生成语法的嵌套深度不是业务代码的深度。递归遍历碰到它就会在认证阶段整文件失败。
+2. 修复是显式栈，并且保持原来的先序、从左到右。`sys.setrecursionlimit` 不是修复。
+3. 这条遍历和冷建的堆、路径 id 无关，要单独进 `develop`，否则认证一直被一个未合并的性能分支挡住。
+
+### Required guardrail
+
+`tests/unit/test_nested_function_call_edges.py` 的
+test_deeply_nested_generated_java_extracts_every_call 锁定 600 层调用全部抽出，
+并且树深大于进程的默认递归上限。
+`tree_sitter_analyzer/function_extraction.py` 的注释遍历与调用提取，
+以及 `tree_sitter_analyzer/java_receiver_hints.py` 的局部变量收集，都用显式栈。
+
 ## 2026-12 — 记分卡把一次回答的字节摊到了别的查询上
 
 ### Context

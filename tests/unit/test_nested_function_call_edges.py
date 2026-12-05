@@ -377,3 +377,28 @@ class TestNestedFunctionCallersTool:
             f"outer should NOT be in callers of helper (outer only defines inner), "
             f"but got {caller_names}"
         )
+
+
+def test_deeply_nested_generated_java_extracts_every_call() -> None:
+    # #2075（#1993）：EsqlBaseLexer.java 的语法树深过递归上限，注释遍历
+    # RecursionError，整份索引因此无法认证。600 层调用的树深 1207，超过默认递归上限。
+    import sys
+
+    depth = 600
+    expr = "x"
+    for _ in range(depth):
+        expr = f"a({expr})"
+    source = f"class T {{\n  void m() {{\n    {expr};\n  }}\n}}\n"
+    tree = _parse(source, "java")
+    stack = [(tree.root_node, 1)]
+    max_depth = 0
+    while stack:
+        node, level = stack.pop()
+        if level > max_depth:
+            max_depth = level
+        stack.extend((child, level + 1) for child in node.children)
+    assert max_depth == 1207
+    assert max_depth > sys.getrecursionlimit()
+    edges = _extract_call_edges(tree, source, "java", {})
+    assert len(edges) == 600
+    assert {edge.get("callee_name") for edge in edges} == {"a"}
