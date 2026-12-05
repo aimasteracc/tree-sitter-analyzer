@@ -253,3 +253,13 @@ def test_forced_rebuild_runs_the_full_backfill(tmp_path) -> None:
     finally:
         cache.close()
     assert stats["backfill_scope"]["mode"] == "full"
+
+
+def test_node_id_with_double_colon_keeps_the_qualified_name() -> None:
+    # #2076：回填范围用的节点拆分必须和 parse_node_id 一样保留 ``::``。
+    assert bs._node("src/lib.rs:Foo::bar:10") == ("src/lib.rs", "Foo::bar")
+
+
+def test_backfill_node_rejects_a_class_prefix() -> None:
+    # #2076：``class:`` 前缀不进入回填范围的符号拆分。
+    assert bs._node("class:Foo::Bar") is None

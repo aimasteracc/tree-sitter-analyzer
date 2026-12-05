@@ -540,7 +540,10 @@ def _go_factory_caller_files(
             continue
         new_payload = _go_payload(new_row[0] if new_row is not None else None)
         old_payload = _go_payload(old_rows.get(path))
-        factories = (_go_receiverless_results(old_payload) | _go_receiverless_results(new_payload)) & names
+        factories = (
+            _go_receiverless_results(old_payload)
+            | _go_receiverless_results(new_payload)
+        ) & names
         package = new_payload.get("go_package") or old_payload.get("go_package")
         if not factories or not isinstance(package, str) or not package:
             continue
@@ -554,7 +557,10 @@ def _go_factory_caller_files(
         payload = _go_payload(row["symbols_json"])
         package = payload.get("go_package")
         if isinstance(package, str) and package:
-            packages[str(row["file_path"])] = (_go_directory_of(str(row["file_path"])), package)
+            packages[str(row["file_path"])] = (
+                _go_directory_of(str(row["file_path"])),
+                package,
+            )
     callers: set[str] = set()
     for row in conn.execute(
         "SELECT file_path, metadata FROM edges WHERE kind = 'calls' "
@@ -564,7 +570,9 @@ def _go_factory_caller_files(
             metadata = json.loads(row["metadata"] or "{}")
         except (TypeError, ValueError):
             continue
-        factory = metadata.get("receiver_factory") if isinstance(metadata, dict) else None
+        factory = (
+            metadata.get("receiver_factory") if isinstance(metadata, dict) else None
+        )
         if not isinstance(factory, str) or not factory:
             continue
         caller = str(row["file_path"])
@@ -922,10 +930,16 @@ def _edge_counts(conn: sqlite3.Connection, scope: BackfillScope) -> tuple[int, i
 
 
 def _node(node_id: Any) -> tuple[str, str] | None:
-    parts = str(node_id).rsplit(":", 2)
-    if len(parts) != 3 or not parts[0] or not parts[1] or parts[0] == "class":
+    """``path:Name:line``。名字里的 ``::`` 保留（#2076）；占位与缺行号的 id 不算。"""
+    from ..graph.edge_store import split_node_id
+
+    text = str(node_id)
+    if text.startswith(("file:", "module:", "class:")):
         return None
-    return parts[0], parts[1]
+    file_path, name, line = split_node_id(text)
+    if line is None or not file_path or not name:
+        return None
+    return file_path, name
 
 
 @contextmanager

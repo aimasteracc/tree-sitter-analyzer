@@ -18,6 +18,8 @@ from tree_sitter_analyzer.graph.edge_store import (
     Edge,
     EdgeKind,
     EdgeStore,
+    class_node,
+    module_node,
     parse_node_id,
     symbol_node,
 )
@@ -933,5 +935,110 @@ def test_upsert_stores_empty_object_for_a_default_call(tmp_path: Path) -> None:
         assert len(callers) == 1
         assert callers[0]["caller_file"] == "pkg/a.py"
         assert callers[0]["caller_name"] == "caller"
+    finally:
+        store.close()
+
+def test_symbol_node_without_colon_keeps_the_historical_id() -> None:
+    # #2076：转义只作用于名字里的冒号，旧的普通 id 一个字符都不能变。
+    assert symbol_node("pkg/a.py", "foo", 10) == "pkg/a.py:foo:10"
+    assert symbol_node("pkg/model.py", "Child") == "pkg/model.py:Child"
+
+
+def test_parse_node_id_round_trips_rust_path() -> None:
+    # #2076：``Foo::bar`` 被 rsplit(':', 2) 拆成名字 ``bar``。
+    parsed = parse_node_id(symbol_node("src/main.rs", "Foo::bar", 10))
+    assert (parsed.file_path, parsed.name, parsed.line) == (
+        "src/main.rs",
+        "Foo::bar",
+        10,
+    )
+
+
+def test_parse_node_id_reads_legacy_unescaped_rust_path() -> None:
+    # #2076：已经写入索引、名字未转义的 id 仍要读回完整限定名。
+    parsed = parse_node_id("src/main.rs:Foo::bar:10")
+    assert (parsed.file_path, parsed.name, parsed.line) == (
+        "src/main.rs",
+        "Foo::bar",
+        10,
+    )
+
+
+def test_parse_node_id_round_trips_non_ascii_name() -> None:
+    parsed = parse_node_id(symbol_node("src/lib.rs", "名字", 3))
+    assert (parsed.file_path, parsed.name, parsed.line) == ("src/lib.rs", "名字", 3)
+
+
+def test_parse_node_id_round_trips_a_colon_inside_the_name() -> None:
+    parsed = parse_node_id(symbol_node("include/fmt/core.h", "a:b", 4))
+    assert (parsed.file_path, parsed.name, parsed.line) == (
+        "include/fmt/core.h",
+        "a:b",
+        4,
+    )
+
+
+def test_parse_node_id_round_trips_a_numeric_suffix_inside_the_name() -> None:
+    # 没有行号时，名字本身可以以 ``:数字`` 结尾，不能被当成行号。
+    parsed = parse_node_id(symbol_node("include/fmt/core.h", "foo:10"))
+    assert (parsed.file_path, parsed.name, parsed.line) == (
+        "include/fmt/core.h",
+        "foo:10",
+        0,
+    )
+
+
+def test_parse_node_id_round_trips_percent_and_colon_in_the_name() -> None:
+    parsed = parse_node_id(symbol_node("src/main.rs", "a%b:c", 1))
+    assert (parsed.file_path, parsed.name, parsed.line) == ("src/main.rs", "a%b:c", 1)
+
+
+def test_parse_node_id_keeps_windows_drive_and_rust_path() -> None:
+    parsed = parse_node_id(symbol_node("C:/src/main.rs", "Foo::bar", 8))
+    assert (parsed.file_path, parsed.name, parsed.line) == (
+        "C:/src/main.rs",
+        "Foo::bar",
+        8,
+    )
+
+
+def test_class_node_id_keeps_a_double_colon() -> None:
+    assert class_node("Foo::Bar") == "class:Foo::Bar"
+    assert parse_node_id("class:Foo::Bar").name == "Foo::Bar"
+
+
+def test_module_node_id_keeps_a_double_colon() -> None:
+    assert module_node("std::io") == "module:std::io"
+    assert parse_node_id("module:std::io").name == "std::io"
+
+
+def test_file_node_id_keeps_a_windows_drive() -> None:
+    assert parse_node_id("file:C:/src/main.rs").file_path == "C:/src/main.rs"
+
+
+def test_calls_row_keeps_qualified_callee_name(tmp_path: Path) -> None:
+    # #2076：列上的 callee_name 来自 parse_node_id，限定名必须整段留下。
+    db_path = tmp_path / "edges.db"
+    store = EdgeStore(str(db_path))
+    try:
+        store.upsert_edges(
+            [
+                Edge(
+                    symbol_node("src/main.rs", "caller", 1),
+                    symbol_node("src/lib.rs", "Foo::bar", 4),
+                    EdgeKind.CALLS,
+                    2,
+                    metadata={
+                        "callee_full": "Foo::bar",
+                        "callee_resolved_file": "src/lib.rs",
+                    },
+                )
+            ]
+        )
+        row = store._conn.execute(
+            "SELECT caller_name, callee_name, file_path, callee_resolved_file "
+            "FROM edges WHERE kind = 'calls'"
+        ).fetchone()
+        assert tuple(row) == ("caller", "Foo::bar", "src/main.rs", "src/lib.rs")
     finally:
         store.close()

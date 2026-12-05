@@ -115,16 +115,10 @@ def path_for_token(conn: sqlite3.Connection, token: str) -> str | None:
 
 
 def _split(node_id: str) -> tuple[str, str, int | None]:
-    parts = node_id.rsplit(":", 2)
-    if len(parts) == 3:
-        try:
-            return parts[0], parts[1], int(parts[2])
-        except ValueError:
-            pass
-    if ":" in node_id:
-        path, name = node_id.rsplit(":", 1)
-        return path, name, None
-    return "", node_id, None
+    """与 ``split_node_id`` 同一规则。名字里的冒号不再被当成路径。"""
+    from .edge_store import split_node_id
+
+    return split_node_id(node_id)
 
 
 def encode_node_id(conn: sqlite3.Connection, node_id: str, *, create: bool) -> str:
@@ -147,9 +141,13 @@ def encode_node_id(conn: sqlite3.Connection, node_id: str, *, create: bool) -> s
     token = intern_path(conn, path) if create else token_for(conn, path)
     if not token:
         return node_id
+    # split_node_id 会把 %3A 还原。写回时重新转义，才能和 symbol_node 的 id 相同。
+    from .edge_store import _encode_node_name
+
+    encoded = _encode_node_name(name) if name else ""
     if line is None:
-        return f"{token}:{name}" if name else token
-    return f"{token}:{name}:{line}"
+        return f"{token}:{encoded}" if encoded else token
+    return f"{token}:{encoded}:{line}"
 
 
 def decode_node_id(conn: sqlite3.Connection, node_id: str) -> str:
