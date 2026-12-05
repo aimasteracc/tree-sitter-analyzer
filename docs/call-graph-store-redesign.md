@@ -66,7 +66,7 @@
 | extends | 38,538 | 38,538 |
 | implements | （表里没写） | 复测库 0 行；第二轮没有单独计数 |
 
-五类发表数相加是 5,604,631，比全表 5,603,631 多 1,000。复测库 generation `35d9290d770a4966b0f5e306aa7c84f1` 的 `GROUP BY kind` 在 `docs/call-graph-store-redesign/probe-sql-evidence.txt`：calls 2,916,044、references 1,812,663、imports 511,860、contains 324,367、extends 38,537、implements 0，合计 5,603,471。5,603,631 − 5,603,471 = 160，等于先前在第二轮库上量到的 lexer 边（calls 49、references 71、imports 9、contains 30、extends 1）。references 用复测数加 lexer 的 71 是 1,812,734。发表的 1,813,734 比这个数多 1,000，这一千就是全表对不上的全部。implements 不是这 1,000。带 `receiver_binding` 的 calls 是 347,166，distinct 绑定 55,307。`import_alias` 在这批 calls 上是 0。
+五类发表数相加是 5,604,631，比全表 5,603,631 多 1,000。复测库 generation `35d9290d770a4966b0f5e306aa7c84f1` 的 `GROUP BY kind` 在 `docs/call-graph-store-redesign/probe-sql-evidence.txt`：calls 2,916,044、references 1,812,663、imports 511,860、contains 324,367、extends 38,537、implements 0，合计 5,603,471。5,603,631 − 5,603,471 = 160，等于先前在第二轮库上量到的 lexer 边（calls 49、references 71、imports 9、contains 30、extends 1）。references 用复测数加 lexer 的 71 是 1,812,734。发表的 1,813,734 比这个数多 1,000，这一千就是全表对不上的全部。implements 不是这 1,000。lexer 的分种类 49 / 71 / 9 / 30 / 1 是在已删除的第二轮库 `9e62a0f8320d40eeb10086877f79f443` 上数的，当时的 SQL 输出没有存档。磁盘上只剩复测库，对得上的是合计差 160，不是那四条查询的原始输出。带 `receiver_binding` 的 calls 是 347,166，distinct 绑定 55,307。`import_alias` 在这批 calls 上是 0。
 
 ## 4. 目标
 
@@ -215,7 +215,7 @@ SQLite 复测的对应数：跨文件 `total` 2,916,044、`resolved` 8,413；Syn
 
 `cache/query.py` 的 `_SQL_UPDATE_CALLEE_RESOLVED` 按 `file_path`、`caller_line`、`caller_name`、`callee_line` 更新，不按 `callee_name`，也不改 `callee_resolution`。`super.createAllocationDeciders` 的解析文件因此写到了仍是 `unknown` 的兄弟行 `new AllocationDecider` 上。该文件的 `symbols_json` 没有名为 AllocationDecider 的 function 或 method；匿名类抽出的函数是 `canRebalance`（行 309）。类定义在 `server/src/main/java/org/elasticsearch/cluster/routing/allocation/decider/AllocationDecider.java`。段按边下标写回填，这一边自己的解析文件是空，所以只差这一列。`receiver_binding` 和 `import_alias` 两边都是空，不是绑定差异。
 
-同一库的规模（calls 2,916,044）：同一 `(file_path, caller_line, caller_name, callee_line)` 上 `callee_name` 多于一个的有 669,817 组、1,866,113 行。`resolution` 仍为 `unknown`、解析文件非空、且该文件等于另一 `callee_name` 兄弟行的解析文件的，有 1,334 行。`unknown` 且解析文件非空的一共 1,379 行。1,334 是上界：两行合法解析到同一文件时也会计入。样本里确认被兄弟行写上的是这一条。粗键的修复是单独问题。阶段 1 的答案门零豁免：段走和 SQLite 相同的回填，比较同一份代码的两份索引。粗键先修好，两边都显示修好的文件；没修好，两边都显示同一个兄弟文件。
+同一库的规模（calls 2,916,044）：同一 `(file_path, caller_line, caller_name, callee_line)` 上 `callee_name` 多于一个的有 669,817 组、1,866,113 行。`resolution` 仍为 `unknown`、解析文件非空、且该文件等于另一 `callee_name` 兄弟行的解析文件的，有 1,334 行。`unknown` 且解析文件非空的一共 1,379 行，查询已补进 `probe-sql-evidence.txt` 的 Q10。1,334 是上界：两行合法解析到同一文件时也会计入。样本里确认被兄弟行写上的是这一条。粗键的修复是单独问题。阶段 1 的答案门零豁免：段走和 SQLite 相同的回填，比较同一份代码的两份索引。粗键先修好，两边都显示修好的文件；没修好，两边都显示同一个兄弟文件。
 
 对照第 4 节：wall 313.256 s 低于 398 s，但是单次；1b 取三次的最大值。磁盘 1,756,913,216 字节低于 2 GiB，而且只在其它种类被丢掉时成立，所以它是 1b 的参照，不是 1a 的成绩。published 为真。certified 是上面的假绿。查询 p95 没有变差。没有去重字典的 2,890,428 KiB 已经比 2,786,752 KiB 高 103,676 KiB。后一版 3,559,792 KiB 更高。两版都没有一个可以写成「去掉字典就过门」的测量。
 
@@ -264,7 +264,7 @@ Python 仓库钉死为 `https://github.com/django/django` 的 `47fe39af56ecd0ad7
 
 **1b 单写。** 另一个实现 PR，1a 的独立验收通过之后才开工。`calls` 的 `store=segment`。references、imports、contains、extends、implements 的 `store=sqlite`，不是 `absent`，也不是「没建」。段不可用或 `stale` 时回退 SQLite。表里没有所要的 calls、而抽取合计又大于 0，就报告不完整。开关打开时回退回答带 `served_from=sqlite`。
 
-走（1a）：两次 SQLite 基线的全表多重集合先相等；候选与基线的全表多重集合加分层样本，零豁免；开关打开时 `served_from=segment`；第 8 节的完成语义用例通过；父进程 VmHWM 的三次最大值不超过预测量写下的门。Elasticsearch 与 Django `47fe39af` 都做全表核对。`make real-world-corpus` 在默认关闭时仍绿，这只覆盖默认路径。查询 p95 用完整的 `query_callers`，含打开 generation 时的那一次校验，对照第 6 节的 108.359 ms。
+走（1a）：两次 SQLite 基线的全表多重集合先相等；同一次双写里段与 SQLite 的全表多重集合相等，再加分层样本，零豁免；开关打开时 `served_from=segment`；第 8 节的完成语义用例通过；父进程 VmHWM 的三次最大值不超过预测量写下的门。Elasticsearch 与 Django `47fe39af` 都做这次同构建核对。`make real-world-corpus` 在默认关闭时仍绿，这只覆盖默认路径。查询 p95 用完整的 `query_callers`，含打开 generation 时的那一次校验，对照第 6 节的 108.359 ms。
 
 走（1b）：1a 已经在它自己的 PR 里通过独立验收；1b 的答案门和完成语义仍然成立；磁盘 < 2 GiB 且标注仅 CALLS；三次冷建 wall 的最大值 < 398 s，wall 含校验和计算；published 且 certified，认证对照的是抽取合计。
 
@@ -283,7 +283,7 @@ Python 仓库钉死为 `https://github.com/django/django` 的 `47fe39af56ecd0ad7
 
 ### 阶段 3 — 其它边种类
 
-references、imports、contains、extends，以及表里已有的 implements，进段或留在 SQLite，并且被工具读到。种类缺席时工具报告不完整。空的成功结果只留给清单写明「这个种类已完成且计数为 0」。
+references、imports、contains、extends，以及表里已有的 implements，进段或留在 SQLite，并且被工具读到。种类缺席时工具报告不完整。空的成功结果只留给抽取合计为 0 且清单 count 为 0 的种类，与第 8 节和阶段 1 RFC 第 4.3 节同一条规则。
 
 走：与全部种类仍在 SQLite 的基线多重集合一致。磁盘门改成那次测到的数，写进该阶段的 RFC。
 停：某个工具在种类还没搬完时返回空并标成成功。
@@ -309,7 +309,7 @@ references、imports、contains、extends，以及表里已有的 implements，�
 
 `complete` 的不变量：清单列出的文件都在，校验和一致；每个 `store=segment` 的种类正向边数等于反向边数，也等于该种类的边数；清单里的 generation id 等于当前代。校验和在冷建里计算，时间算进 wall。进程打开一个 generation 时校验一次并记住结果；查询 p95 含这次打开，不在每条查询上重算整份校验和。
 
-认证的对照是抽取阶段，不是清单。每个文件的抽取结果已经带 `call_edges` 这个整数（`cache/indexer_io.py` 返回的长度）。`expected_calls` 是这些整数之和，写进代的抽取收据，在清单改名之前。存储里的 calls 行数必须等于 `expected_calls`。`expected_calls > 0` 而存储行数是 0，或者存储行数不等于 `expected_calls`，认证失败。`complete` 且计数 0 只在 `expected_calls` 也是 0 时算「确实没有调用」。1b 不得把清单上的 count 抄进认证字段再跟自己比。其它种类同样：抽取阶段按种类留下每文件计数，合计是对照。SQLite 里该种类 0 行，只有合计也是 0 才是「没有这种边」；合计大于 0 就是空表，认证失败。
+认证的对照是抽取阶段，不是清单。每个文件的抽取结果已经带 `call_edges` 这个整数（`cache/indexer_io.py` 返回的长度）。收据有两个数。`extracted_call_sites` 是这些整数之和，在去重之前，只决定空成功：`complete` 且存储为 0 仅当这个和是 0。`expected_calls` 是同一批调用点按 `(source_node_id, target_node_id, kind, line)` 做与 `INSERT OR REPLACE` 相同的折叠之后的行数。存储行数对 `expected_calls`。折叠前的和可以更大；拿它去对 SQLite 行数，在有重复键时不可达。`expected_calls` 从抽出的边上算，不从清单 count 抄。1a 还要求同一次双写里段与 SQLite 的全表多重集合相等。其它种类同样：折叠前合计大于 0 而 SQLite 为 0 是空表，认证失败；折叠前合计为 0 才是「没有这种边」。
 
 `kinds` 覆盖全部种类：calls、references、imports、contains、extends、implements。每一项有 `store`（`segment`、`sqlite` 或 `absent`）和 `count`。`absent` 表示没写进任何存储，读者报告不完整（`EDGE_KIND_ABSENT`）。`store=sqlite` 且对照合计为 0、count 为 0，是「没有这种边」。1b 里 calls 是 `segment`，其余五种是 `sqlite`，不是 `absent`。`has_call_edges` 为真只表示 calls 可查。`scope_complete` 仍只表示文件范围。用例在阶段 1 RFC 第 8 节：只有 yaml/md/json 的仓库、一个没有调用的脚本、一个有调用的源码仓库。
 

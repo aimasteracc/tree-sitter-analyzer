@@ -87,16 +87,21 @@
 
 探针的失败形态：`scope_complete` 真、`certification_errors` 0、`SELECT COUNT(*) FROM edges` 是 0。认证只看了文件范围。
 
-对照是抽取阶段留下的收据，不是清单上的 count。`cache/indexer_io.py` 对每个成功文件返回 `call_edges`（该文件抽出的调用点数）。`expected_calls` 是这些整数之和，写在代的抽取收据里，并且在清单 `rename` 之前写好。认证比较的是存储中的 calls 行数和这份收据。
+对照是抽取阶段留下的收据，不是清单上的 count。`cache/indexer_io.py` 对每个成功文件返回 `call_edges`（该文件抽出的调用点数）。收据在清单 `rename` 之前写好，里面有两个数：
 
-- `expected_calls > 0` 且存储 calls 为 0：失败。
-- `expected_calls > 0` 且存储 calls 不等于 `expected_calls`：失败。
-- `expected_calls == 0` 且存储 calls 为 0，代为 `complete`：空成功，表示确实没有调用。
-- 1a：SQLite 的 calls 行数和段的 calls 行数都要等于 `expected_calls`。
+- `extracted_call_sites`：这些整数之和，去重之前。它只用来区分「确实没有调用」和「不该是空的」。`complete` 且存储为 0，只有这个和也是 0 才算空成功。
+- `expected_calls`：同一批抽出的调用点，按 `edges` 的唯一键 `(source_node_id, target_node_id, kind, line)` 做与 `INSERT OR REPLACE` 相同的折叠之后的行数。存储里的 calls 行数对这个数。折叠前的和可以大于它；用折叠前的和去对 SQLite 行数，在有重复键时永远失败，所以那条不变量不可达。`expected_calls` 从抽出的边上算，不从清单的 count 抄。
+
+规则：
+
+- `extracted_call_sites > 0` 且存储 calls 为 0：失败。
+- 存储 calls 不等于 `expected_calls`：失败。
+- `extracted_call_sites == 0` 且存储 calls 为 0，代为 `complete`：空成功。此时 `expected_calls` 也是 0。
+- 1a：同一次双写里，SQLite 的 calls 行数和段的 calls 行数都等于 `expected_calls`，并且两边的全表多重集合相等。这是同一次构建的对照，不是两次分开的冷建。
 - 1b：段的 calls 行数等于 `expected_calls`。SQLite 的 calls 行数是 0，`store=segment`。认证字段记录收据里的 `expected_calls`，不把清单 count 抄进去再和清单比。
-- 其它种类用抽取阶段按种类留下的每文件计数之和，规则相同。SQLite 上 0 行只有在该种类合计为 0 时才是「没有这种边」。
+- 其它种类用抽取阶段按种类留下的每文件计数之和（折叠前）判断空与非空；存储行数对折叠后的合计。SQLite 上 0 行只有在该种类折叠前合计为 0 时才是「没有这种边」。
 
-夹具三份，认证结果必须不同：只有 yaml/md/json 的仓库（`expected_calls` 为 0，空成功）；一个没有调用的源码脚本（同样是 0，空成功）；一个有调用的源码仓库（合计大于 0，存储 0 行则失败，存储等于合计才通过）。
+夹具三份。只有 yaml/md/json 的仓库和一个没有调用的脚本都是空成功，认证结果相同。有调用的源码仓库与这两份不同：折叠前合计大于 0 时存储 0 行则失败，存储等于 `expected_calls` 才通过。
 
 清单写 `complete` 而校验和、计数或 generation id 对不上，认证失败，读者按段不可用处理。
 
@@ -125,7 +130,7 @@ SQLite 仍写入全部种类。段再写一份 `calls`。磁盘不设门。
 | 调用方 / 被调用方 | 段的 `calls` 可用 | 段，`served_from=segment` |
 | 调用方 / 被调用方 | 段不可用 | 回退 SQLite。表里没有 `calls` 时结果是不完整，`served_from=sqlite`。禁止返回和「真的没有调用方」一样的成功空列表 |
 | 需要 references / imports / contains / extends / implements 的工具 | 该种类在 SQLite | SQLite |
-| 同上 | 该种类在表里也不在清单里 | 不完整 |
+| 同上 | `store=absent` | 不完整 |
 
 单写下每个会读边的工具都要有一条用例：抽掉它需要的种类，结果带不完整。实现 PR 从代码里枚举 `FROM edges` 的读者（设计稿写文档时看到的模块包括 `graph/edge_store.py`、`cache/query.py`、`call_path.py`、`class_mro.py`、`knowledge_graph/builder.py`、`hyphae/evaluator.py`），清单以那次枚举为准，缺一个读者即验收失败。
 
@@ -184,7 +189,7 @@ lexer 是阶段 1「已认证」的前置。修法是 #2071 的迭代遍历（`e
 1. **状态和空调用分得开。** `not_built`、`building`、`failed`、`stale` 对 `query_callers` 给出 `completeness=incomplete` 和对应原因码。三份夹具：只有 yaml/md/json 的仓库、一个没有调用的脚本，这两份 `expected_calls` 为 0，`complete` 且 count 为 0 是空成功；一个有调用的源码仓库，存储 calls 为 0 则认证失败。1a 下边表 0 行且抽取合计大于 0 时，`certification_errors` 不为 0。
 2. **增量之后没有可读的过期段。** 在有段的代上跑增量：要么拒绝，要么状态为 `stale`。开关打开时随后的 `query_callers` 是 `served_from=sqlite`。段文件的字节数不因这次增量增加。
 3. **单写下按工具报告不完整。** 1b 的索引里抽掉某个非 calls 种类，每个需要该种类的读者都报告不完整，而不是空的成功。
-4. **全表多重集合。** 同一代码、同一 lexer 修复上的 SQLite 基线与段，调用方和被调用方多重集合相等。分层样本四类都出现，并且含 `::` 的那一类覆盖到 `callee_resolved_file`。差一行即失败。
+4. **全表多重集合。** 1a 是同一次双写：段与这次构建写入的 SQLite 做调用方和被调用方全表多重集合核对，不是另一次冷建。分层样本四类都出现，并且含 `::` 的那一类覆盖到 `callee_resolved_file`。差一行即失败。另一次只写 SQLite 的基线只用于 R5 的确定性，不代替这次同构建对照。
 5. **lexer。** 两边文件数都是 29,908，都含 `EsqlBaseLexer.java`。实现里搜不到把递归上限调高的调用。
 6. **性能。** 预测量的三次 VmHWM 最大值已写回第 7 节。1a 三次的最大值不超过那个数，并留下四段 VmHWM。1a 不报磁盘门。1b 的磁盘 < 2 GiB 且标注仅 CALLS；wall 三次的最大值 < 398 s，含校验和计算；查询 p95 含打开 generation 时的一次校验。
 7. **回滚。** 开关关闭后新的冷建只写 `edges`，回答里没有 `served_from`。删掉段目录之后，1a 的查询仍从 SQLite 答出同一多重集合。1b 删段之后查询变为 `completeness=incomplete`，再跑一次冷建写回 SQLite 之后恢复。没有把段反解回 SQLite 的路径。
