@@ -1,5 +1,37 @@
 # AI Lessons
 
+## 2026-12 — 节点 id 不能从右边按冒号拆
+
+### Context
+
+符号节点是 ``路径:名字:行``。`parse_node_id` 用 `rsplit(":", 2)` 时，名字里的
+`::`（Rust 路径、C++ 限定名）会把路径和名字都拆错。develop `2af72a68` 上
+`src/main.rs:Foo::bar:10` 读成路径 `src/main.rs:Foo:`、名字 `bar`。边表的
+`callee_name` 由这次解析写入。BurntSushi/ripgrep `16.0.0`
+（`669cb4c755db20b26c3af3d923c042ae224c7496`）17869 条调用：修复前
+`callee_resolved_file` 空 13841、非空 4028，节点 id 含 `::` 的 2358 条里
+`callee_name` 含冒号的是 0。修复后空 14078、非空 3791，`callee_name` 含
+`::` 的是 2358。这 2358 条里 170 条原先靠截断后的裸名对上了文件，修复后变空；
+0 条从空变成有文件。另有 67 条裸名调用不再命中被截成同名的定义。fmt `12.2.1`
+（`208219daff58f2a7438f6931cc2ddc358acf33ef`）17968 条调用：修复前空 12917、
+非空 5051，id 含 `::` 的 3590 条、`callee_name` 含冒号的 0 条。修复后空
+14805、非空 3163，`callee_name` 含冒号 3594 条（其中 `::` 3590）。限定名里
+979 条失去原先的解析文件，0 条新增；另有 909 条裸名调用不再命中被截成同名的
+定义。两次旧解析全量索引的空行数相同、逐行解析文件无差异，所以上面的差额来自
+名字拆分，不是索引抖动。空行变多，是因为截断的裸名不再冒充定义。
+
+### Lessons learned
+
+1. 分隔符出现在名字里时，从右边数固定个数的冒号没有唯一拆法。
+2. 写入时转义名字里的 `:`，读取时从左按路径和行号拆，并仍能读旧的未转义 id。
+3. 同一套拆分要走所有手写的 `rsplit(":", 2)`，不能只改 `parse_node_id`。
+
+### Required guardrail
+
+`tree_sitter_analyzer/graph/edge_store.py` 的 `symbol_node` 与 `split_node_id`。
+`tests/unit/test_edge_store.py` 锁定 `Foo::bar`、非 ASCII、名字中的 `:`、
+以及调用边列上的完整 `callee_name`。
+
 ## 2026-12 — 记分卡把一次回答的字节摊到了别的查询上
 
 ### Context
