@@ -5,7 +5,7 @@
 - `probe-baseline.json`：每组数对应的提交、语料、调用计数差的算术。
 - `probe-segment.patch`：从 `stash@{0}`（`perf/compact-call-segment-e359`）导出的未提交探针。补丁里把递归上限调到 10000，那条路已经被评审否掉。
 - `probe-name-lists.json`：旧的 40+40+40 名字。阶段 1 验收改用全表多重集合和分层样本，这份名单只留作当时查询的索引。
-- `probe-segment.summary.json`、`probe-segment.log`、`probe-segment.tool.json`：后一版段探针（存了 hint，并在 `finish()` 去重）的原始摘要和工具 JSON。
-- `probe-sqlite-samecode.summary.json`、`probe-sqlite-samecode.log`、`probe-sqlite-samecode.tool.json`：同一份代码、环境变量关闭的 SQLite 复测。
+- `probe-segment.summary.json`、`probe-segment.run.txt`、`probe-segment.tool.json`：后一版段探针（存了 hint，并在 `finish()` 去重）的原始摘要、运行日志和工具 JSON。日志用 `.txt`，因为仓库忽略 `*.log`。
+- `probe-sqlite-samecode.summary.json`、`probe-sqlite-samecode.run.txt`、`probe-sqlite-samecode.tool.json`：同一份代码、环境变量关闭的 SQLite 复测。
 
 前一版（未存 hint、未去重）的原始日志没有留下，设计稿第 6 节表的第一列是唯一记录。段目录在 SQLite 复测删掉 `.ast-cache` 时消失，收起后的段行数没有记下来。`es-api-before.json` 是 #2071 的 `#fid` 路径样本，逐字段不能当基线，没有放进本目录。
