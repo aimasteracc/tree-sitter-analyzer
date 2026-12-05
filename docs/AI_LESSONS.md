@@ -1,5 +1,31 @@
 # AI Lessons
 
+## 2026-12 — 新的读路径把期限中断吞成“没登记”，答案仍是 complete
+
+### Context
+
+#1873 之后，`nav callers` 的认证答案里每条语句都会被测试逐个中断
+（`test_callers_read_interrupt_1873`）。#2071 把节点 id 里的路径换成 ``#id``，
+`graph/path_ids.py` 的 `path_for_token` / `token_for` / `_file_key` 用
+``except sqlite3.OperationalError: return None`` 兜底。数过一次认证答案：共 43 条语句，
+第 20–27 条是 `edge_store._edge_from_row` 逐行翻译节点 id 时发出的（每行一条
+`PRAGMA database_list` 加一条 `SELECT path_ids`）。中断其中任何一条，翻译都返回“没登记”，
+``#id`` 被当成路径继续用，答案仍然是 ``complete``。
+
+### Lessons learned
+
+1. ``except sqlite3.OperationalError`` 会把期限中断（``interrupted``）一起吞掉。只捕获自己要处理的
+   错误（例如“没有这张表”），其余原样抛出。
+2. 新增一条读路径，就新增一条可能被中断的语句。读路径的兜底返回值必须是“这次没读到”，
+   而不是“没有这一行”。
+3. 逐行翻译节点 id 让语句数随结果行数增长（每行两条）。能在一条语句里读完的数据不要逐行读。
+
+### Required guardrail
+
+`tests/integration/test_callers_read_interrupt_1873.py` 的
+`test_any_interrupted_read_leaves_the_answer_unproven`：逐条中断认证答案里的每条语句。
+`tests/unit/test_path_ids_interrupt.py`：`path_ids` 被中断时抛出，没有这张表时才算没登记。
+
 ## 2026-12 — 5.44 GiB 是整表调用边，不是那 500 个文件的 JSON
 
 ### Context

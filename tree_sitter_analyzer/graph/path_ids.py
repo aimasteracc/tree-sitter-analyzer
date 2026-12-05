@@ -19,11 +19,22 @@ def _is_token(path: str) -> bool:
     return len(path) > 1 and path[0] == "#" and path[1:].isdigit()
 
 
+def _is_interrupt(exc: sqlite3.OperationalError) -> bool:
+    """读取被期限中断（``interrupted``）。
+
+    这种错误必须原样抛出。当成“没登记”返回 ``None`` 会让调用方把 ``#id`` 当成路径继续用，
+    一次没读完的查询就成了看似完整的答案（#1873）。
+    """
+    return "interrupted" in str(exc)
+
+
 def _file_key(conn: sqlite3.Connection) -> str | None:
     """磁盘库按文件名缓存。内存库不缓存：连接不能挂属性，id 关闭后会被复用。"""
     try:
         row = conn.execute("PRAGMA database_list").fetchone()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        if _is_interrupt(exc):
+            raise
         return None
     name = str(row[2] or "") if row is not None else ""
     return name or None
@@ -50,7 +61,9 @@ def intern_path(conn: sqlite3.Connection, path: str) -> str:
             return f"#{fid}"
     try:
         row = conn.execute("SELECT id FROM path_ids WHERE path = ?", (path,)).fetchone()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        if _is_interrupt(exc):
+            raise
         conn.execute(PATH_IDS_DDL)
         row = None
     if row is None:
@@ -83,7 +96,9 @@ def token_for(conn: sqlite3.Connection, path: str) -> str | None:
             return f"#{fid}"
     try:
         row = conn.execute("SELECT id FROM path_ids WHERE path = ?", (path,)).fetchone()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        if _is_interrupt(exc):
+            raise
         return None
     if row is None:
         return None
@@ -104,7 +119,9 @@ def path_for_token(conn: sqlite3.Connection, token: str) -> str | None:
             return found
     try:
         row = conn.execute("SELECT path FROM path_ids WHERE id = ?", (fid,)).fetchone()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        if _is_interrupt(exc):
+            raise
         return None
     if row is None:
         return None
