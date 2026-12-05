@@ -1,5 +1,28 @@
 # AI Lessons
 
+## 2026-12 — 一个通过的测试把 output.txt 写进了仓库根目录
+
+### Context
+
+`tests/integration/mcp/test_mcp_integration.py` 的 `test_file_output_manager_tool` 给
+`read_partial_tool` 传了临时目录下的绝对路径作为 ``output_file``。
+``FileOutputManager`` 只把它当文件名用（取 stem、按内容类型补扩展名），写进自己的输出目录，
+而默认输出目录是当前工作目录。于是每跑一次全量套件，仓库根目录多一个未跟踪的
+``output.txt``；测试本身通过，没有任何门报告它。靠 ``git status`` 里反复出现这个文件才注意到，
+再用 ``-k`` 逐文件二分找到来源（循环变量在 zsh 里不分词，二分脚本要用 bash 跑）。
+
+### Lessons learned
+
+1. 工具的 ``output_file`` 是文件名，不是路径。文件落在 ``FileOutputManager`` 的输出目录：
+   ``TREE_SITTER_OUTPUT_PATH``，否则项目根，否则当前工作目录。
+2. 测试里调用会写文件的工具之前，先 ``monkeypatch.chdir(tmp_path)``，并断言返回的路径就在
+   ``tmp_path`` 里；“只断言 success”等于没检查文件写到了哪里。
+
+### Required guardrail
+
+`tests/integration/mcp/test_mcp_integration.py` 的 `test_file_output_manager_tool` 断言
+``file_saved`` 为真且 ``output_file_path`` 位于 ``tmp_path``。
+
 ## 2026-12 — 带期限的核验在大库上超时，已建成的调用图被报告成“未建成”
 
 ### Context
