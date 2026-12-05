@@ -1,6 +1,6 @@
 # 调用图存储重设计（评审稿）
 
-状态：评审已经开过。TSA推进官与智囊·CEO 是有条件采纳，REA验证官是先改目标。三方一致：不替换默认的一行一条边；阶段 1 只做 CALLS 段且默认关闭；排除 `tree-sitter-analyzer-rs`；下一步是文档。本文按那些条件改过。阶段 1 的规格在 `docs/rfc-call-graph-segment-stage1.md`。两份都是文档，没有代码、没有开关、没有 schema 变更。
+状态：再评审过 `37aa1fe`。TSA推进官与智囊·CEO 采纳。REA验证官先改清单（R1–R6），改完再改成采纳。本文和阶段 1 RFC 按 R1–R6、T2、C1–C3 改过。方向不变：默认仍是一行一条边的 SQLite；阶段 1 只做 CALLS、默认关闭；排除 `tree-sitter-analyzer-rs`。仍然只有文档，没有代码，不合并。规格在 `docs/rfc-call-graph-segment-stage1.md`。
 
 #2071 不在这个分支上，本文不合并它。本文是会议材料，不代替 RFC。按 `rfcs/README.md`，实现前可以再抄一份带编号的 `rfcs/NNNN-*.md`，规格与阶段 1 RFC 一致。
 
@@ -55,8 +55,18 @@
 | 边表 + `idx_edges*` + `sqlite_autoindex_edges_1` | 3990.9 |
 | 其余 | 1498.8 |
 
-其余里面最大的是 `ast_index` 479.3 MiB。边的种类：calls 2,916,093；references 1,813,734；imports 511,869；contains 324,397；extends 38,538。
-带 `receiver_binding` 的 calls 是 347,166，distinct 绑定 55,307。`import_alias` 在这批 calls 上是 0。
+其余里面最大的是 `ast_index` 479.3 MiB。第二轮发表过的种类计数，和复测库对过之后的核对：
+
+| 种类 | 第二轮发表数 | 核对后 |
+|---|---:|---:|
+| calls | 2,916,093 | 2,916,093 |
+| references | 1,813,734 | 1,812,734 |
+| imports | 511,869 | 511,869 |
+| contains | 324,397 | 324,397 |
+| extends | 38,538 | 38,538 |
+| implements | （表里没写） | 复测库 0 行；第二轮没有单独计数 |
+
+五类发表数相加是 5,604,631，比全表 5,603,631 多 1,000。复测库 generation `35d9290d770a4966b0f5e306aa7c84f1` 的 `GROUP BY kind` 在 `docs/call-graph-store-redesign/probe-sql-evidence.txt`：calls 2,916,044、references 1,812,663、imports 511,860、contains 324,367、extends 38,537、implements 0，合计 5,603,471。5,603,631 − 5,603,471 = 160，等于先前在第二轮库上量到的 lexer 边（calls 49、references 71、imports 9、contains 30、extends 1）。references 用复测数加 lexer 的 71 是 1,812,734。发表的 1,813,734 比这个数多 1,000，这一千就是全表对不上的全部。implements 不是这 1,000。带 `receiver_binding` 的 calls 是 347,166，distinct 绑定 55,307。`import_alias` 在这批 calls 上是 0。
 
 ## 4. 目标
 
@@ -64,11 +74,11 @@
 
 同一台机器、同一语料见第 2 节。门按阶段、按边的种类分开。
 
-**阶段 1（1a 和 1b 都要过）的内存门。** 父进程 VmHWM 不得超过 #2071 第二轮的 2,786,752 KiB。探针后一版是 3,559,792 KiB，不过。`finish()` 里那张约 300 万项的去重字典要改成流式：写段时去重，或在工作进程里去重。每次冷建按阶段记下 VmHWM：抽取、跨文件回填、Synapse、`finish()`。这四笔是阶段 2 的输入。
+**阶段 1 的内存门还没有写成一个探针已经达到的数。** 没有去重字典的那一版父进程 VmHWM 是 2,890,428 KiB，比 #2071 第二轮的 2,786,752 KiB 高 103,676 KiB。去掉字典不等于过了 2,786,752 KiB 这条线。带字典的后一版是 3,559,792 KiB，更高。1a 开工前先做一次单变量测量：只改变去重方式（流式写出，父进程不留约 300 万项的字典），同一台机器、同一语料，冷建三次。阶段 1 的内存门改成这三次 VmHWM 的最大值，把这个数写回 RFC，然后才开 1a 的实现 PR。1a 自己的验收也取三次的最大值，不得超过预测量写下的那个最大值。抽取、跨文件回填、Synapse、`finish()` 四段 VmHWM 仍是阶段 2 的输入。
 
-**阶段 1a 双写。** 门是答案和完成语义。磁盘不设门。答案相同指全表多重集合，再加上分层样本：大扇出、没有调用方的名字、名字含 `::`、非 ASCII 名字。验收脚本调用完整的 `query_callers` / `query_callees` / `search_symbols`。计数落在 20 与 200 之间、按名字取前 40，只是第 6 节探针用过的样本，不再当门。
+**阶段 1a 双写。** 门是答案和完成语义。磁盘不设门。答案相同指全表多重集合，再加上第 7 节写明取法的分层样本。验收脚本调用完整的 `query_callers` / `query_callees` / `search_symbols`。开关打开时答案门断言 `served_from=segment`。比较候选之前，同一份代码先做两次冷的 SQLite 基线，两次的全表多重集合必须相等。计数落在 20 与 200 之间、按名字取前 40，只是第 6 节探针用过的样本，不再当门。
 
-**阶段 1b 单写，只含 CALLS。** 才设性能门。磁盘 < 2 GiB 必须写明「仅 CALLS」，这一句属于 1b 或更后，不属于 1a。wall < 398 s 用三次冷建的中位数。同机噪声约 3%：develop 534.552 s 和同代码复测 550.575 s 相差 16.023 s。单次 wall 不作数。published 且 certified 的 certified 依赖 lexer 的迭代修复（第 7 节），并且认证要能看见空的边表（第 8 节）。
+**阶段 1b 单写，只含 CALLS。** 单独的实现 PR，并且只在 1a 通过独立验收之后开工。才设性能门。磁盘 < 2 GiB 必须写明「仅 CALLS」。wall < 398 s 用三次冷建的最大值，不用中位数。同机噪声约 3%：develop 534.552 s 和同代码复测 550.575 s 相差 16.023 s。单次 wall 不作数。校验和的计算算进 wall，打开 generation 时的一次校验算进查询 p95（第 8 节）。certified 依赖 lexer 的迭代修复（第 7 节），并且调用行数对抽取阶段的合计，不对清单里抄回来的数（第 8 节）。
 
 **阶段 2 候选。** 父进程 VmHWM < 1 GiB 只在四段 VmHWM 测完之后才考虑写进阶段 2 的 RFC。现在它不是门。
 
@@ -173,7 +183,7 @@ Rust 抽取器：`aimasteracc/tree-sitter-analyzer-rs` 存在。公开仓库，2
 后一版的回填：跨文件 `total` 3,016,229、`resolved` 8,509、`unchanged` 3,007,720、`errors` 0。Synapse `total` 3,007,720、`resolved` 1,381,049、`unchanged` 1,626,671、`errors` 0。
 SQLite 复测的对应数：跨文件 `total` 2,916,044、`resolved` 8,413；Synapse `total` 2,916,044、`resolved` 1,339,523。
 
-调用计数差：3,016,229 − 2,916,044 = 100,185。第二轮库里 lexer 的 calls 是 49。剩下 100,136 是还没按唯一键收起的重复行，键是 `(source_node_id, target_node_id, kind, line)`，SQLite 用 `INSERT OR REPLACE` 收成一行。3,016,229 是收起之前的跨文件 `total`，不是段里的行数。收起之后的段行数没有记下来：段目录在这次 SQLite 复测删掉 `.ast-cache` 时消失了。这 100,185 不能写成「段比 SQLite 多十万条调用」，也不能写成「差在 lexer」。原始数在 `docs/call-graph-store-redesign/probe-baseline.json`。
+调用计数差：3,016,229 − 2,916,044 = 100,185。第二轮库里 lexer 的 calls 是 49。剩下 100,136。收起之后的段行数没有记下来，段目录在 SQLite 复测删掉 `.ast-cache` 时消失了。因此这 100,136 **未核实**，不能写成「已经按唯一键收掉的重复行」。3,016,229 是收起前的跨文件 `total`。这 100,185 也不能写成「段比 SQLite 多十万条调用」或「差在 lexer」。原始数在 `docs/call-graph-store-redesign/probe-baseline.json`。
 
 和同一次代码的 SQLite 冷建比查询（同一 40+40+40，完整 API，先热身再记）：
 
@@ -207,13 +217,13 @@ SQLite 复测的对应数：跨文件 `total` 2,916,044、`resolved` 8,413；Syn
 
 同一库的规模（calls 2,916,044）：同一 `(file_path, caller_line, caller_name, callee_line)` 上 `callee_name` 多于一个的有 669,817 组、1,866,113 行。`resolution` 仍为 `unknown`、解析文件非空、且该文件等于另一 `callee_name` 兄弟行的解析文件的，有 1,334 行。`unknown` 且解析文件非空的一共 1,379 行。1,334 是上界：两行合法解析到同一文件时也会计入。样本里确认被兄弟行写上的是这一条。粗键的修复是单独问题。阶段 1 的答案门零豁免：段走和 SQLite 相同的回填，比较同一份代码的两份索引。粗键先修好，两边都显示修好的文件；没修好，两边都显示同一个兄弟文件。
 
-对照第 4 节：wall 313.256 s 低于 398 s，但是单次，1b 要三次。磁盘 1,756,913,216 字节低于 2 GiB，而且只在其它种类被丢掉时成立，所以它是 1b 的参照，不是 1a 的成绩。published 为真。certified 是上面的假绿。查询 p95 没有变差。父进程 3,559,792 KiB 超过 2,786,752 KiB，阶段 1 的内存门失败。
+对照第 4 节：wall 313.256 s 低于 398 s，但是单次；1b 取三次的最大值。磁盘 1,756,913,216 字节低于 2 GiB，而且只在其它种类被丢掉时成立，所以它是 1b 的参照，不是 1a 的成绩。published 为真。certified 是上面的假绿。查询 p95 没有变差。没有去重字典的 2,890,428 KiB 已经比 2,786,752 KiB 高 103,676 KiB。后一版 3,559,792 KiB 更高。两版都没有一个可以写成「去掉字典就过门」的测量。
 
 磁盘命中有一个必须写明的条件：references、imports、contains、extends **没有**写进段，也没有留在 SQLite。空的 `edges` 表几乎不占页。若这些种类要留下来，磁盘会高于 1.64 GiB。高多少没有测，不要用第 5 节 A 的「估计数百 MiB」去承诺仍低于 2 GiB。
 
-RSS 从 2,890,428 KiB 升到 3,559,792 KiB，多出来的是 `finish()` 里那张约 300 万项的去重字典，不是段文件。段文件只增加了约 22 MiB（hint 和额外字段）。字典要改成流式，见第 4 节。四段 VmHWM（抽取、跨文件回填、Synapse、`finish()`）这次没记，阶段 2 以补记的四笔为准。
+RSS 从 2,890,428 KiB 升到 3,559,792 KiB，升幅对应 `finish()` 里那张约 300 万项的去重字典，段文件只增加了约 22 MiB。起点 2,890,428 KiB 已经高于 2,786,752 KiB。流式去重是 1a 前那次单变量测量要改的唯一变量，测量结果出来之前不把内存门写成已通过。四段 VmHWM 这次没记。
 
-探针的提交、补丁、40 个名字和原始日志在 `docs/call-graph-store-redesign/`。基线树是 develop `2af72a68`，探针代码未提交。develop 列是 `23b8b314`。第二轮冷建是 `9bfb9d95`。前一版探针（未存 hint、未去重）的原始日志没有留下，上表第一列是唯一记录。
+探针的提交、补丁、40 个名字、SQL 和原始日志在 `docs/call-graph-store-redesign/`。基线树是 develop `2af72a68`。补丁不完整：它 import `graph/call_segment.py`，stash 里没有这个文件。develop 列是 `23b8b314`。第二轮冷建是 `9bfb9d95`。前一版探针的原始日志没有留下，上表第一列是唯一记录。
 
 ## 7. 建议的组合和分阶段
 
@@ -236,22 +246,29 @@ RSS 从 2,890,428 KiB 升到 3,559,792 KiB，多出来的是 `finish()` 里那�
 
 ### 阶段 1 — 仅 CALLS，默认关闭，拆成 1a 和 1b
 
-规格在阶段 1 RFC。前置是 lexer 的迭代遍历，单独 PR，沿 #2071 的三处改写。禁止 `setrecursionlimit`。基线和候选都用那份代码来建，文件数 29,908。阶段 1 的 certified 依赖这个前置。
+规格在阶段 1 RFC。前置有两件，都在 1a 的实现 PR 之前：
 
-**1a 双写。** SQLite 留全部种类。段再写一份 `calls`。磁盘不设门。
+1. lexer 的迭代遍历，单独 PR，沿 #2071 的三处改写。禁止 `setrecursionlimit`。基线和候选都用那份代码来建，文件数 29,908。certified 依赖它。
+2. 确定性：同一份代码、开关关闭，对 Elasticsearch 和下面的 Django 各做两次冷的 SQLite 全建。两次的调用方全表多重集合相等，被调用方也相等。有差行就不开始拿候选来比。
+
+分层样本的取法写死，运行记录列出抽到的名字。调用方查询的总体是被调用名字，被调用方查询的总体是调用方名字。每一层按名字的 UTF-8 字节序取前 20 个，不足 20 就全取。大扇出这一层先按该名字的调用边行数从高到低，行数相同再按名字排，只保留行数至少 50 的名字，再取前 20。无调用方：入边行数为 0。含 `::`：名字里有这两个字符；Elasticsearch 这一层不得为空。非 ASCII：名字含大于 U+007F 的码点；这一层若为空，记录写 0。全表多重集合仍是门，分层不能代替它。
+
+Python 仓库钉死为 `https://github.com/django/django` 的 `47fe39af56ecd0ad73b9c7562511015e96b91b80`（5.2.8）。该提交的 git tree 未截断，`.py` blob 是 2,818 个。Django 和 Elasticsearch 都做全表多重集合，Django 不是只冒烟。
+
+**1a 双写。** SQLite 留全部种类。段再写一份 `calls`。磁盘不设门。下表是开关打开时的读法。开关关闭时回答不带 `served_from`。
 
 | 读 | 段可用（`calls` 为 complete，generation 一致，校验和通过） | 段缺失、过期或校验失败 |
 |---|---|---|
 | `query_callers`、`query_callees`、`has_call_edges` | 段，`served_from=segment` | SQLite，`served_from=sqlite` |
 | 其它 `FROM edges` 的读者 | SQLite | SQLite |
 
-**1b 单写。** `calls` 只进段。其它种类仍进 SQLite。性能门在这一档。段不可用时回退 SQLite；表里没有 `calls` 就报告不完整，`served_from=sqlite`。需要某个种类的工具在该种类两边都缺席时报告不完整。
+**1b 单写。** 另一个实现 PR，1a 的独立验收通过之后才开工。`calls` 的 `store=segment`。references、imports、contains、extends、implements 的 `store=sqlite`，不是 `absent`，也不是「没建」。段不可用或 `stale` 时回退 SQLite。表里没有所要的 calls、而抽取合计又大于 0，就报告不完整。开关打开时回退回答带 `served_from=sqlite`。
 
-走（1a）：全表多重集合加第 4 节的分层样本，零豁免；第 8 节的完成语义用例通过；父进程 VmHWM ≤ 2,786,752 KiB；开关打开时，Elasticsearch 和一个中等规模 Python 仓库的验收都跑过。`make real-world-corpus` 在默认关闭时仍绿，这只覆盖默认路径。查询 p95 用完整的 `query_callers`，对照第 6 节的 108.359 ms。
+走（1a）：两次 SQLite 基线的全表多重集合先相等；候选与基线的全表多重集合加分层样本，零豁免；开关打开时 `served_from=segment`；第 8 节的完成语义用例通过；父进程 VmHWM 的三次最大值不超过预测量写下的门。Elasticsearch 与 Django `47fe39af` 都做全表核对。`make real-world-corpus` 在默认关闭时仍绿，这只覆盖默认路径。查询 p95 用完整的 `query_callers`，含打开 generation 时的那一次校验，对照第 6 节的 108.359 ms。
 
-走（1b）：1a 的答案门和完成语义仍然成立；磁盘 < 2 GiB 且标注仅 CALLS；三次冷建的 wall 中位数 < 398 s；published 且 certified。
+走（1b）：1a 已经在它自己的 PR 里通过独立验收；1b 的答案门和完成语义仍然成立；磁盘 < 2 GiB 且标注仅 CALLS；三次冷建 wall 的最大值 < 398 s，wall 含校验和计算；published 且 certified，认证对照的是抽取合计。
 
-停：VmHWM 超过 2,786,752 KiB；多重集合有差行；默认关闭时现有测试变红；用提高递归上限换认证。1 GiB 留在阶段 2，既不是阶段 1 的走，也不是阶段 1 的停。
+停：预测量还没写下内存门就开 1a；1a 未独立通过就开 1b；多重集合有差行；默认关闭时现有测试或默认 JSON 字节变了；用提高递归上限换认证。1 GiB 留在阶段 2。
 
 构建代码的代理和跑验收的代理必须是两个。会触发发布的合并需要 Yu 的明确批准。
 
@@ -280,21 +297,23 @@ references、imports、contains、extends，以及表里已有的 implements，�
 
 ## 8. MCP 兼容和完成语义
 
-阶段 1 切到段上的 `query_callers` / `query_callees` / `has_call_edges` 保持今天的字段：`caller_name`、`caller_file`、`caller_line`、`callee_name`、`callee_full`、`callee_file`、`callee_resolved_file`、`callee_line`、`depth`，以及有注解绑定时的 `receiver_binding`、有改名导入时的 `import_alias`。回答增加 `served_from`。`callee_line` 今天是 `target.line or edge.line or 0`，0 是假值，这个怪癖保留。
+阶段 1 切到段上的 `query_callers` / `query_callees` / `has_call_edges` 保持今天的字段：`caller_name`、`caller_file`、`caller_line`、`callee_name`、`callee_full`、`callee_file`、`callee_resolved_file`、`callee_line`、`depth`，以及有注解绑定时的 `receiver_binding`、有改名导入时的 `import_alias`。`callee_line` 今天是 `target.line or edge.line or 0`，0 是假值，这个怪癖保留。
+
+开关关闭时，MCP 和 CLI 的默认 JSON 与今天逐字节相同：不出现 `served_from`，也不新增不完整字段。本设计不把任何字段标成「默认可加」。`tree-sitter-analyzer-rs` 按字节比较 v3.12 信封金样，所以默认路径用省略，而不是先加字段再改金样。开关打开时回答才带 `served_from`（`segment` 或 `sqlite`）。不完整用现有的 `completeness=incomplete`，加上现有的 `completeness_reason` / `completeness_reasons`。实现时往现有闭集加原因码：`EDGE_KIND_ABSENT`、`EDGE_SEGMENT_STALE`、`EDGE_SEGMENT_UNAVAILABLE`。开关关闭时不发出这些码。
 
 深度大于 1 的下一跳：调用方队列带文件，被调用方队列的文件是空。这是现行 BFS 的行为。
 
 `search_symbols` 有结果上限。符号是否相同要分两层看：`ast_symbol_rows` 的全表，和被上限截断的 API。
 
-完成状态是四种，不是一个布尔：`not_built`（没有清单）、`building`（文件可以在临时名下，清单还没改名）、`failed`（正式清单写着失败）、`complete`。清单最后写入，先 fsync 再 `rename` 成正式名，然后才发布 generation。已发布的代里没有正式清单，读者按 `not_built`。
+完成状态五种：`not_built`（没有清单）、`building`（文件可以在临时名下，清单还没改名）、`failed`（正式清单写着失败）、`complete`、`stale`（曾经 complete，增量或代已前进，段不再可读）。清单最后写入，先 fsync 再 `rename` 成正式名，然后才发布 generation。已发布的代里没有正式清单，读者按 `not_built`。`stale` 不读段，回退 SQLite。
 
-`complete` 的不变量：清单列出的文件都在，校验和一致；每个种类的正向边数等于反向边数，也等于该种类的边数；这些计数和认证字段一致；清单里的 generation id 等于当前代。
+`complete` 的不变量：清单列出的文件都在，校验和一致；每个 `store=segment` 的种类正向边数等于反向边数，也等于该种类的边数；清单里的 generation id 等于当前代。校验和在冷建里计算，时间算进 wall。进程打开一个 generation 时校验一次并记住结果；查询 p95 含这次打开，不在每条查询上重算整份校验和。
 
-认证必须看见空边表。探针是 `edges` 0 行且 `certification_errors` 0，这个结果在阶段 1 算失败。1a：SQLite 的 `calls` 行数是 0，认证失败；清单计数还要等于表的行数。1b：SQLite 的 `calls` 可以是 0，仅当清单里 `calls` 为 `complete`、边数大于 0、正向等于反向、认证字段抄的是清单计数。段和表都是 0，认证失败。
+认证的对照是抽取阶段，不是清单。每个文件的抽取结果已经带 `call_edges` 这个整数（`cache/indexer_io.py` 返回的长度）。`expected_calls` 是这些整数之和，写进代的抽取收据，在清单改名之前。存储里的 calls 行数必须等于 `expected_calls`。`expected_calls > 0` 而存储行数是 0，或者存储行数不等于 `expected_calls`，认证失败。`complete` 且计数 0 只在 `expected_calls` 也是 0 时算「确实没有调用」。1b 不得把清单上的 count 抄进认证字段再跟自己比。其它种类同样：抽取阶段按种类留下每文件计数，合计是对照。SQLite 里该种类 0 行，只有合计也是 0 才是「没有这种边」；合计大于 0 就是空表，认证失败。
 
-完成按种类记一份 `kinds` 清单。种类不在清单里，就是没建；每个需要该种类的 `FROM edges` 读者报告不完整。种类在清单里且代为 `complete`、边数是 0，才是「这种边确实没有」，这时空列表可以是成功。`has_call_edges` 为真只表示 `calls` 可查。`scope_complete` 仍只表示文件范围。缺席和零是红线，两者的认证结果和工具结果都要能分开。用例在阶段 1 RFC 第 8 节。
+`kinds` 覆盖全部种类：calls、references、imports、contains、extends、implements。每一项有 `store`（`segment`、`sqlite` 或 `absent`）和 `count`。`absent` 表示没写进任何存储，读者报告不完整（`EDGE_KIND_ABSENT`）。`store=sqlite` 且对照合计为 0、count 为 0，是「没有这种边」。1b 里 calls 是 `segment`，其余五种是 `sqlite`，不是 `absent`。`has_call_edges` 为真只表示 calls 可查。`scope_complete` 仍只表示文件范围。用例在阶段 1 RFC 第 8 节：只有 yaml/md/json 的仓库、一个没有调用的脚本、一个有调用的源码仓库。
 
-增量：第一份 RFC 只承诺冷建。对一个已经有段的代做增量，拒绝运行，或者把清单从 `complete` 改成过期并回退 SQLite。过期段不读。新边不追加进旧段。
+增量：第一份 RFC 只承诺冷建。对一个已经有段的代做增量，拒绝运行，或者把状态改成 `stale` 并回退 SQLite。`stale` 段不读。新边不追加进旧段。
 
 ## 9. Schema、迁移、回滚
 
@@ -308,7 +327,7 @@ schema 版本：只有在「CALLS 不再写入 `edges`」成为默认时才涨�
 
 回滚：
 
-1. 默认关。关了之后新的索引只写 `edges`，`served_from=sqlite`。
+1. 默认关。关了之后新的索引只写 `edges`，回答里没有 `served_from`。
 2. 删掉段目录不损坏 SQLite。1a 删段之后查询回到 B 树，多重集合仍在。
 3. 1b 的 `edges` 里没有 CALLS。删段之后查询变为不完整，回滚是再跑一次冷建把行写回去。发布说明里写这一句。没有把段反解回 SQLite 的计划，除非阶段 4 的 RFC 补上。
 4. 回滚是一次正常的索引。不提供绕过 GitFlow 或认证的 admin 开关。
@@ -317,8 +336,8 @@ schema 版本：只有在「CALLS 不再写入 `edges`」成为默认时才涨�
 
 ## 10. 风险
 
-- 阶段 1 的内存门是 2,786,752 KiB。探针 3,559,792 KiB 已经超过。流式去重若没去掉那张字典，阶段 1 在 1a 就会停。
-- 1b 把非调用边留在 SQLite。若实现把它们也丢掉，磁盘会看起来像第 6 节的 1.64 GiB，xref、类层次、导入、约束、UQL 会读到空表。空表和「确实没有这种边」必须靠第 8 节的清单分开。
+- 没有去重字典的探针是 2,890,428 KiB，已经比 2,786,752 KiB 高 103,676 KiB。把字典拿掉不会自动过门。门要等三次单变量测量的最大值写回来。
+- 1b 把非调用边留在 SQLite，`store=sqlite`。若实现改成 `absent`，xref、类层次、导入、约束、UQL 会把缺席读成空成功。空表和「确实没有」靠抽取合计分开，不靠 count 是否为 0 这一件事。
 - 递归上限 10000 能让 lexer 在这次探针里认证通过，C 栈不够时会段错误。AST 深度大约 1207。阶段 1 用迭代遍历，单独 PR。
 - `parse_node_id` 的 `rsplit(":", 2)` 影响 597 条 calls，不是样本里的 5 行。粗更新键会把兄弟行的解析文件写到 `new AllocationDecider` 这种行上，上界 1,334 行。两处都是单独修复。答案门零豁免，所以段必须走和 SQLite 相同的回填，比较才有同一份基线。
 - 完整 `query_callers` 在 SQLite 上是 108.359 ms p95。薄计数是亚毫秒。验收脚本调用完整路径。
@@ -331,8 +350,8 @@ schema 版本：只有在「CALLS 不再写入 `edges`」成为默认时才涨�
 
 1. 默认存储继续是一行一条边的 SQLite。
 2. 阶段 1 只做 CALLS，默认关闭。1a 双写，验收答案和完成语义，磁盘不设门。1b 单写，才设磁盘和 wall。
-3. 阶段 1 的内存门是父进程 VmHWM ≤ 2,786,752 KiB。1 GiB 是阶段 2 的候选，等四段 VmHWM。
-4. 磁盘 < 2 GiB 只标注「仅 CALLS」，属于 1b 或更后。wall 用多次运行。
+3. 阶段 1 的内存门由 1a 前的单变量测量决定：三次冷建的父进程 VmHWM 取最大值，写回 RFC 之后 1a 才开工。2,890,428 KiB 已经高于 2,786,752 KiB 共 103,676 KiB，去掉字典不算过门。1 GiB 仍是阶段 2 的候选。
+4. 磁盘 < 2 GiB 只标注「仅 CALLS」，属于 1b 或更后。wall 用三次的最大值。1b 是 1a 通过之后的另一个实现 PR。
 5. 答案门是全表多重集合加分层样本，零豁免。脚本走完整的 `query_callers`。
 6. `::` 的切分和 `new AllocationDecider` 的粗键各自另开 issue 和 PR。段用和 SQLite 相同的回填。
 7. lexer 用 #2071 的迭代遍历，单独 PR。禁止提高递归上限。certified 依赖它，两边都是 29,908 个文件。
