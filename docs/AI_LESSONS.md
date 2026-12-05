@@ -1,5 +1,28 @@
 # AI Lessons
 
+## 2026-12 — 空边表被认证成通过，40 个名字被当成全表
+
+### Context
+
+调用图存储的丢弃探针在 Elasticsearch 上 `edges` 表 0 行，`scope_complete` 为真，
+`certification_errors` 为 0。认证只看了文件范围。同一份探针把父进程 VmHWM
+3,559,792 KiB 拿去对 1 GiB，把单次 wall 313.256 s 拿去对 398 s，把按名字取的
+前 40 个样本当成答案相同。跨文件回填的 3,016,229 比 SQLite 的 2,916,044 多
+100,185，其中 lexer 只有 49，其余是收起前的重复行；收起后的段行数没有留下。
+评审要求先改目标和文档。
+
+### Lessons learned
+
+1. `scope_complete` 只说明文件范围抽完了。边表是空的时候，认证必须失败，除非清单写明这些边在另一份存储里并且计数对得上。
+2. 磁盘、wall、RSS 要按阶段和边的种类各写各的门。CALLS-only 的磁盘不能当成全种类的成绩，单次 wall 也不能当成有 3% 同机噪声时的门。
+3. 「答案相同」是全表多重集合。按名字取前 40 会漏掉 `::` 的 597 条和粗更新键写上的兄弟行。
+
+### Required guardrail
+
+`docs/call-graph-store-redesign.md` 第 4 节和第 8 节。
+`docs/rfc-call-graph-segment-stage1.md` 第 4.3 节和第 8 节。
+`docs/call-graph-store-redesign/probe-baseline.json` 记下 100,185 的拆分。
+
 ## 2026-12 — 记分卡把一次回答的字节摊到了别的查询上
 
 ### Context

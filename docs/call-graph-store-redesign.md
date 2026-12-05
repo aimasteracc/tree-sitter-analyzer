@@ -1,9 +1,8 @@
 # 调用图存储重设计（评审稿）
 
-状态：给评审会用的设计，不是实现。本 PR 只有这份文档，没有代码、没有开关、没有 schema 变更。
-#2071 不在这个分支上，本文不合并它。
+状态：评审已经开过。TSA推进官与智囊·CEO 是有条件采纳，REA验证官是先改目标。三方一致：不替换默认的一行一条边；阶段 1 只做 CALLS 段且默认关闭；排除 `tree-sitter-analyzer-rs`；下一步是文档。本文按那些条件改过。阶段 1 的规格在 `docs/rfc-call-graph-segment-stage1.md`。两份都是文档，没有代码、没有开关、没有 schema 变更。
 
-若会议采纳某个方向，下一步是 RFC，不是写代码。按 `rfcs/README.md`，性能 / SLA、`ast_cache` schema、CLI↔MCP 都要先有 RFC。本文是会议材料，不代替那份 RFC。
+#2071 不在这个分支上，本文不合并它。本文是会议材料，不代替 RFC。按 `rfcs/README.md`，实现前可以再抄一份带编号的 `rfcs/NNNN-*.md`，规格与阶段 1 RFC 一致。
 
 ## 1. 问题
 
@@ -61,18 +60,19 @@
 
 ## 4. 目标
 
-这些是后续实现要面对的目标，不是本文已经达成的声明。
+这些是后续实现要面对的目标，不是本文已经达成的声明。第 6 节的探针没有达成阶段 1 的内存门。1 GiB 不再写进阶段 1。
 
-在第 2 节的同一台机器、同一语料、同一次冷建上：
+同一台机器、同一语料见第 2 节。门按阶段、按边的种类分开。
 
-- 父进程 VmHWM < 1 GiB
-- 磁盘 < 2 GiB
-- wall < 398 s（严于 develop 的 534.552 s，也严于 #2071 第一轮的 398.466 s）
-- published 且 certified
-- 同一 40+40+40 样本上，调用方 / 被调用方 / 符号答案相同
-- 查询 p95 不差于对照
+**阶段 1（1a 和 1b 都要过）的内存门。** 父进程 VmHWM 不得超过 #2071 第二轮的 2,786,752 KiB。探针后一版是 3,559,792 KiB，不过。`finish()` 里那张约 300 万项的去重字典要改成流式：写段时去重，或在工作进程里去重。每次冷建按阶段记下 VmHWM：抽取、跨文件回填、Synapse、`finish()`。这四笔是阶段 2 的输入。
 
-40 个名字的取法：calls 或符号行的计数在 20 与 200 之间，按名字排序取前 40。答案比的是完整记录，不是 `COUNT(*)`。
+**阶段 1a 双写。** 门是答案和完成语义。磁盘不设门。答案相同指全表多重集合，再加上分层样本：大扇出、没有调用方的名字、名字含 `::`、非 ASCII 名字。验收脚本调用完整的 `query_callers` / `query_callees` / `search_symbols`。计数落在 20 与 200 之间、按名字取前 40，只是第 6 节探针用过的样本，不再当门。
+
+**阶段 1b 单写，只含 CALLS。** 才设性能门。磁盘 < 2 GiB 必须写明「仅 CALLS」，这一句属于 1b 或更后，不属于 1a。wall < 398 s 用三次冷建的中位数。同机噪声约 3%：develop 534.552 s 和同代码复测 550.575 s 相差 16.023 s。单次 wall 不作数。published 且 certified 的 certified 依赖 lexer 的迭代修复（第 7 节），并且认证要能看见空的边表（第 8 节）。
+
+**阶段 2 候选。** 父进程 VmHWM < 1 GiB 只在四段 VmHWM 测完之后才考虑写进阶段 2 的 RFC。现在它不是门。
+
+**全种类磁盘没有测。** 探针的 1,756,913,216 字节是 CALLS 进段、其它种类不落库。这个数不能外推成「全部种类仍低于 2 GiB」。
 
 ## 5. 四个选项
 
@@ -97,12 +97,7 @@
 
 探针之后要改口的部分：磁盘、wall、查询、认证可以同时成立；RSS 进 1 GiB 不成立。见第 6 节。边离开 SQLite 之后，父进程还握着 Synapse 的符号上下文和跨文件解析的函数索引。那一部分在边已经不在堆上时仍然大约 2.8 GiB。
 
-怎么验收：
-
-1. 用第 2 节的冷建协议跑通，记录 wall、ast_cache 秒数、父进程 VmHWM、父+子峰值、`.ast-cache` 字节和、段文件字节和、`published`、`scope_complete`、`certification_errors`、`errors`、`backfill_errors`、文件数、符号数。
-2. 对照库用**同一份代码、不开新存储**的冷建，不要用 #2071 的 `#fid` 路径记号库做逐字段比较。#2071 把文件存成 `#23236` 这种 id，字段表面全部不同，但图可能是同一个。
-3. 40+40+40 按排序后的记录比，不按 SQL 的 `ORDER BY source_node_id, target_node_id, line` 比。段的顺序是名字 id 序。
-4. p95 用同一次 API：`query_callers` / `query_callees` / `search_symbols`。不要把「只做 COUNT 的 0.25 ms」和「返回完整答案的 108 ms」放在同一格。
+怎么验收：协议和记录项见阶段 1 RFC 第 7、8 节。对照库用同一份代码、不开新存储的冷建。#2071 把文件存成 `#fid`，逐字段不能和真实路径比。比较用排序后的多重集合。段的顺序是名字 id 序。p95 用完整的 `query_callers` / `query_callees` / `search_symbols`。第 6 节 SQLite 复测的 callers p95 是 108.359 ms；早先材料里的 0.250 ms 是更薄的查询。
 
 停的条件见第 7 节。
 
@@ -136,8 +131,8 @@
 
 验收：
 
-1. 冷建结束时如果边不在，`scope_complete` 为假，并且有一个单独的 `call_edges_complete`（名字待定）为假。任何 MCP 工具在这个标志为假时不能把结果说成完整。
-2. 补边完成后，用第 4 节的 40 样本对完整 SQLite 基线。对上之前，标志保持为假。
+1. 冷建结束时如果边不在，清单状态不是 `complete`。需要某种边的工具在该种类缺席时报告不完整。一个布尔盖不住「calls 有了、references 没有」。
+2. 补边完成后，用第 4 节的全表多重集合对完整 SQLite 基线。对上之前，该种类保持缺席。
 3. 把补边的 wall 单独记一笔。若「冷建 + 补边」不小于 398 s，这个选项没有完成时间目标，只能作为「先给一个不完整但诚实的索引」的产品行为，不能作为性能方案。
 
 ### D. 工作进程直接写段，父进程不留解析上下文；Rust 抽取器仅在它真能抽 Java 时才考虑
@@ -160,7 +155,9 @@ Rust 抽取器：`aimasteracc/tree-sitter-analyzer-rs` 存在。公开仓库，2
 
 探针代码没有进入本 PR，也不作为实现保留。下面的数是那次运行的原始结果，用来否决或收紧第 5 节的预期。换一台机器或换语料，这些数作废。
 
-两版都是 published、`scope_complete` 真、`certification_errors` 0、`errors` 0、`backfill_errors` 0、文件 29,908、符号 1,007,825、`edges` 表 0 行。多出来的 1 个文件和 240 个符号是 `EsqlBaseLexer.java`。探针在这个模式下把递归上限调到 10000，所以这个文件能抽完。SQLite 复测没有这样做，所以文件数是 29,907。这是认证差异的原因，不是段格式的原因。#2071 用的是把三处递归改成迭代，那是另一条更稳的路，不在本文的实现范围里。
+两版都是 published、`scope_complete` 真、`certification_errors` 0、`errors` 0、`backfill_errors` 0、文件 29,908、符号 1,007,825、`edges` 表 0 行。这个「认证通过」是缺陷：认证只看了文件范围，边表 0 行仍然 `certification_errors` 0。阶段 1 的认证必须抓住空边表，规则在第 8 节和阶段 1 RFC 第 4.3 节。
+
+多出来的 1 个文件和 240 个符号是 `EsqlBaseLexer.java`。探针把递归上限调到 10000 才抽出这个文件。SQLite 复测没有这样做，文件数是 29,907。评审禁止用提高递归上限来过认证。前置是 #2071 的迭代遍历，单独 PR。阶段 1 的基线和候选都建在那份代码上，文件数 29,908。
 
 | | 未存 hint、未在 finish 去重 | 存了 hint，并在 finish 按唯一键留最后一次 |
 |---|---:|---:|
@@ -174,7 +171,9 @@ Rust 抽取器：`aimasteracc/tree-sitter-analyzer-rs` 存在。公开仓库，2
 工具 JSON 里的经过时间是 297.515 s 和 311.19 s。表里的 wall 含进程启动到退出。父+子峰值和父进程 VmHWM 几乎相同，峰值不在工作进程上。
 
 后一版的回填：跨文件 `total` 3,016,229、`resolved` 8,509、`unchanged` 3,007,720、`errors` 0。Synapse `total` 3,007,720、`resolved` 1,381,049、`unchanged` 1,626,671、`errors` 0。
-SQLite 复测的对应数：跨文件 `total` 2,916,044、`resolved` 8,413；Synapse `total` 2,916,044、`resolved` 1,339,523。段这边多出来的调用来自 lexer 文件，以及还没按唯一键收起之前的重复行（`INSERT OR REPLACE` 的键是 `(source_node_id, target_node_id, kind, line)`）。
+SQLite 复测的对应数：跨文件 `total` 2,916,044、`resolved` 8,413；Synapse `total` 2,916,044、`resolved` 1,339,523。
+
+调用计数差：3,016,229 − 2,916,044 = 100,185。第二轮库里 lexer 的 calls 是 49。剩下 100,136 是还没按唯一键收起的重复行，键是 `(source_node_id, target_node_id, kind, line)`，SQLite 用 `INSERT OR REPLACE` 收成一行。3,016,229 是收起之前的跨文件 `total`，不是段里的行数。收起之后的段行数没有记下来：段目录在这次 SQLite 复测删掉 `.ast-cache` 时消失了。这 100,185 不能写成「段比 SQLite 多十万条调用」，也不能写成「差在 lexer」。原始数在 `docs/call-graph-store-redesign/probe-baseline.json`。
 
 和同一次代码的 SQLite 冷建比查询（同一 40+40+40，完整 API，先热身再记）：
 
@@ -186,135 +185,169 @@ SQLite 复测的对应数：跨文件 `total` 2,916,044、`resolved` 8,413；Syn
 
 108 ms 是 `query_callers` 返回完整记录的 p95，已在 SQLite 复测上再测一次（106.372 / 108.359）。早先 #2071 材料里的 callers p95 0.250 ms 是更薄的查询，不能和这格混用。
 
-答案：
+答案（这是旧的 40+40+40，不是第 4 节的门）：
 
 - 被调用方：40 个名字逐条相同。
-- 调用方：38 个名字逐条相同。2 个名字共 6 行，段的 `callee_resolved_file` 为空，SQLite 里是调用所在文件。5 行是 Rust `resolve::<ThrowRuntimeExAndDefault>`：节点 id 含 `::`，`parse_node_id` 把文件切成 `filter.rs:resolve:`，SQLite 靠回填把解析文件填回真正的 `filter.rs`，探针没填上。1 行是 `new AllocationDecider`，其它字段相同，只有解析文件为空。
-- 符号：6 个名字不同（AND、ASSIGN、COLON、COMMA、DOT、FALSE）。差的都是 `EsqlBaseLexer.java` 里多出来的一行。`search_symbols` 在 100 条处封顶，AND / ASSIGN / DOT 被这一行挤掉了另一条。不开探针时这个文件抽不出来。
+- 调用方：38 个名字逐条相同。2 个名字共 6 行，段的 `callee_resolved_file` 为空，SQLite 里有文件。阶段 1 的答案门不豁免这 6 行。
+- 符号：6 个名字不同（AND、ASSIGN、COLON、COMMA、DOT、FALSE）。差的都是 `EsqlBaseLexer.java` 里多出来的一行。`search_symbols` 在 100 条处封顶，AND / ASSIGN / DOT 被这一行挤掉了另一条。两边都用迭代遍历抽出这个文件之后，这 6 个名字才有资格进比较。
 
-对照目标：wall 313.256 < 398，命中。磁盘 1,756,913,216 < 2 GiB，命中。published 且 certified，命中。查询 p95 没有变差，命中。父进程 3,559,792 KiB，没有进 1 GiB。也没有低于 #2071 第二轮的 2,786,752 KiB。
+**5 行 Rust。** 样本里是 `filter.rs` 的 `resolve::<ThrowRuntimeExAndDefault>`，调用方行 1315、1323、1331、1339、1347。节点 id 形如 `.../filter.rs:resolve::<ThrowRuntimeExAndDefault>:1318`。`graph/edge_store.py` 的 `parse_node_id` 用 `rsplit(":", 2)`，文件被切成 `.../filter.rs:resolve:`，名字变成 `<ThrowRuntimeExAndDefault>`。SQLite 的显示文件来自回填写入的 `callee_resolved_file`。探针没有走这步回填。全表规模在同代码复测库上：`target_node_id` 含 `::` 的 calls 是 597 条、29 个文件；71 条同时含 `<`，526 条不含。样本的 5 行只是子集。切分修复是单独的 issue 和 PR，那份 PR 重数这 597。段仍要用和 SQLite 相同的回填填上 `callee_resolved_file`。
+
+**1 行 `new AllocationDecider`。** 根因已在复测库 generation `35d9290d770a4966b0f5e306aa7c84f1` 上对过，不是未解释的缺口。
+
+`StatelessIndexBalanceAllocationDeciderIT.java` 的 `createAllocationDeciders`（caller_line 306）在 callee_line 308 上有三条不同的 `callee_name`：
+
+| callee_name | resolution | callee_resolved_file |
+|---|---|---|
+| `appendToCopy` | `project` | `.../CollectionUtils.java` |
+| `createAllocationDeciders`（`super.`） | `local` | 该 IT 文件自己 |
+| `AllocationDecider`（`new AllocationDecider`） | 仍是 `unknown` | 列被写成该 IT 文件；metadata JSON 里仍是空字符串 |
+
+`cache/query.py` 的 `_SQL_UPDATE_CALLEE_RESOLVED` 按 `file_path`、`caller_line`、`caller_name`、`callee_line` 更新，不按 `callee_name`，也不改 `callee_resolution`。`super.createAllocationDeciders` 的解析文件因此写到了仍是 `unknown` 的兄弟行 `new AllocationDecider` 上。该文件的 `symbols_json` 没有名为 AllocationDecider 的 function 或 method；匿名类抽出的函数是 `canRebalance`（行 309）。类定义在 `server/src/main/java/org/elasticsearch/cluster/routing/allocation/decider/AllocationDecider.java`。段按边下标写回填，这一边自己的解析文件是空，所以只差这一列。`receiver_binding` 和 `import_alias` 两边都是空，不是绑定差异。
+
+同一库的规模（calls 2,916,044）：同一 `(file_path, caller_line, caller_name, callee_line)` 上 `callee_name` 多于一个的有 669,817 组、1,866,113 行。`resolution` 仍为 `unknown`、解析文件非空、且该文件等于另一 `callee_name` 兄弟行的解析文件的，有 1,334 行。`unknown` 且解析文件非空的一共 1,379 行。1,334 是上界：两行合法解析到同一文件时也会计入。样本里确认被兄弟行写上的是这一条。粗键的修复是单独问题。阶段 1 的答案门零豁免：段走和 SQLite 相同的回填，比较同一份代码的两份索引。粗键先修好，两边都显示修好的文件；没修好，两边都显示同一个兄弟文件。
+
+对照第 4 节：wall 313.256 s 低于 398 s，但是单次，1b 要三次。磁盘 1,756,913,216 字节低于 2 GiB，而且只在其它种类被丢掉时成立，所以它是 1b 的参照，不是 1a 的成绩。published 为真。certified 是上面的假绿。查询 p95 没有变差。父进程 3,559,792 KiB 超过 2,786,752 KiB，阶段 1 的内存门失败。
 
 磁盘命中有一个必须写明的条件：references、imports、contains、extends **没有**写进段，也没有留在 SQLite。空的 `edges` 表几乎不占页。若这些种类要留下来，磁盘会高于 1.64 GiB。高多少没有测，不要用第 5 节 A 的「估计数百 MiB」去承诺仍低于 2 GiB。
 
-RSS 从 2,890,428 KiB 升到 3,559,792 KiB，多出来的是 `finish()` 里那张约 300 万项的去重字典，不是段文件。段文件只增加了约 22 MiB（hint 和额外字段）。
+RSS 从 2,890,428 KiB 升到 3,559,792 KiB，多出来的是 `finish()` 里那张约 300 万项的去重字典，不是段文件。段文件只增加了约 22 MiB（hint 和额外字段）。字典要改成流式，见第 4 节。四段 VmHWM（抽取、跨文件回填、Synapse、`finish()`）这次没记，阶段 2 以补记的四笔为准。
+
+探针的提交、补丁、40 个名字和原始日志在 `docs/call-graph-store-redesign/`。基线树是 develop `2af72a68`，探针代码未提交。develop 列是 `23b8b314`。第二轮冷建是 `9bfb9d95`。前一版探针（未存 hint、未去重）的原始日志没有留下，上表第一列是唯一记录。
 
 ## 7. 建议的组合和分阶段
 
-建议：**不要用新存储替换默认的一行一条边。** 会议若只采纳一件事，采纳这个判断。
+默认存储继续是一行一条边的 SQLite。评审已经采纳这个判断。
 
-理由来自已测数，不是来自方案听起来是否更彻底：
+理由来自已测数：
 
 - B 的折叠只有 1.65 倍，不能当主存储。
-- C 不能在「冷建结束即认证且答案相同」的定义下单独成立。它应该变成完成标志的规则：边没建完就不能说完整。
-- D 的 Rust 抽取器今天抽不了 Java。D 的「父进程不攒结果」要做，但做完之后 RSS 仍在 2.8 GiB 以上。
-- A 的段能把调用查询和磁盘、wall、认证一起做对，前提是其它边种类先不在，并且接受父进程仍有数 GiB。1 GiB 的 RSS 目标被探针否掉了，否掉的原因是解析上下文，不是 CSR 不够紧。
+- C 不能在「冷建结束即认证且答案相同」的定义下单独成立。它变成完成标志的规则：边没建完，工具就报告不完整。
+- D 的 Rust 抽取器今天抽不了 Java，排除出范围。父进程不攒解析结果仍然要做，做完之后 RSS 仍在 2.8 GiB 以上。
+- A 的段能把调用查询、wall 和磁盘一起做低，前提是阶段和种类分开设门。1 GiB 被探针否掉，原因是解析上下文，不是 CSR 不够紧。空边表上的认证通过也是缺陷，见第 6 节。
 
-分阶段。每一阶段有停和走。上一阶段没走，下一阶段不开工。
+分阶段。上一阶段没走，下一阶段不开工。评审结论和仍开放的问题在第 11 节。
 
 ### 阶段 0 — 这次评审
 
-只有本文。不写代码。评审要拍板的问题在第 10 节。
+结论已经写下。本修订和 `docs/rfc-call-graph-segment-stage1.md` 是这一阶段的产出。仍然不写代码。
 
-走：会议写出「采纳 / 不采纳 / 先改目标」的结论，并指定下一份 RFC 的范围。
-停：结论是继续在 SQLite 一行一条边里做第三轮削浪费。那就不要开 CSR 的实现 PR。
+停：若后续把结论改成继续只在 SQLite 里削浪费，就不开放段的实现 PR。
 
-### 阶段 1 — 仅 CALLS 的 CSR，默认关闭
+### 阶段 1 — 仅 CALLS，默认关闭，拆成 1a 和 1b
 
-只在 RFC 被接受之后。默认仍写 `edges`。新路径要让现有 MCP 的 `query_callers` / `query_callees` / `has_call_edges` 走段，答案形状对齐今天的 `_call_edge_entry`。其它 `FROM edges` 的工具在这个阶段仍读 SQLite，因此 CALLS 不能只存在于段里、表里却空着，否则那些工具会把「没有边」当成真的。阶段 1 的实现要二选一，写进 RFC：
+规格在阶段 1 RFC。前置是 lexer 的迭代遍历，单独 PR，沿 #2071 的三处改写。禁止 `setrecursionlimit`。基线和候选都用那份代码来建，文件数 29,908。阶段 1 的 certified 依赖这个前置。
 
-- 双写：段给调用方 / 被调用方，SQLite 仍留全部种类。磁盘目标 < 2 GiB **不会**在这个选法里成立（边索引还在）。这个选法只验证答案和查询。
-- 单写段，且其它工具在 CALLS 缺失时返回明确的不完整，而不是空列表。磁盘才可能沿用第 6 节的 1.64 GiB。这改变了 agent 可见的语义，必须先有完成标志。
+**1a 双写。** SQLite 留全部种类。段再写一份 `calls`。磁盘不设门。
 
-走（答案路径）：40+40+40 在排序后与同一代码的 SQLite 冷建一致；允许并单独列出的差异只有 lexer 文件（若这个阶段也修了递归）和评审明确接受的 `callee_resolved_file` 缺口。查询 p95 不差于第 6 节的 SQLite 复测。`make real-world-corpus` 在默认关闭时仍绿。默认路径的测试不因新代码变红。
+| 读 | 段可用（`calls` 为 complete，generation 一致，校验和通过） | 段缺失、过期或校验失败 |
+|---|---|---|
+| `query_callers`、`query_callees`、`has_call_edges` | 段，`served_from=segment` | SQLite，`served_from=sqlite` |
+| 其它 `FROM edges` 的读者 | SQLite | SQLite |
 
-走（性能路径，仅当选了单写段）：磁盘 < 2 GiB，wall < 398 s，published 且 certified。
+**1b 单写。** `calls` 只进段。其它种类仍进 SQLite。性能门在这一档。段不可用时回退 SQLite；表里没有 `calls` 就报告不完整，`served_from=sqlite`。需要某个种类的工具在该种类两边都缺席时报告不完整。
 
-停：调用方或被调用方出现第 6 节那种未解释的解析文件缺失，并且评审没有接受；或者默认关闭时现有测试变红。RSS < 1 GiB **不是**阶段 1 的走条件。探针已经说明阶段 1 做不到。把 1 GiB 放进阶段 1 的门，会迫使实现去删解析上下文，那是阶段 2。
+走（1a）：全表多重集合加第 4 节的分层样本，零豁免；第 8 节的完成语义用例通过；父进程 VmHWM ≤ 2,786,752 KiB；开关打开时，Elasticsearch 和一个中等规模 Python 仓库的验收都跑过。`make real-world-corpus` 在默认关闭时仍绿，这只覆盖默认路径。查询 p95 用完整的 `query_callers`，对照第 6 节的 108.359 ms。
+
+走（1b）：1a 的答案门和完成语义仍然成立；磁盘 < 2 GiB 且标注仅 CALLS；三次冷建的 wall 中位数 < 398 s；published 且 certified。
+
+停：VmHWM 超过 2,786,752 KiB；多重集合有差行；默认关闭时现有测试变红；用提高递归上限换认证。1 GiB 留在阶段 2，既不是阶段 1 的走，也不是阶段 1 的停。
+
+构建代码的代理和跑验收的代理必须是两个。会触发发布的合并需要 Yu 的明确批准。
 
 ### 阶段 2 — 把解析上下文移出父进程峰值
 
-目标改写：父进程 VmHWM 在同一次冷建上 < 1 GiB。做不到就改目标，把改过的数写进 RFC，不要在实现 PR 里悄悄换口径。
+1 GiB 是候选。四段 VmHWM 测完之后，阶段 2 的 RFC 要么写下 < 1 GiB，要么写下那时测到的新上限。实现 PR 里不改口径。
 
-方向（实现时再选，本文不规定代码）：Synapse 的符号上下文不要在父进程里一次建完；或者跨文件解析按文件批建批丢；或者工作进程做解析并把已解析的文件 id 写回段。阶段 1 的段格式要留得下 `callee_resolved_file`、解析种类、`receiver_binding`、`import_alias`，否则阶段 2 会把阶段 1 的答案打回去。
+段记录从阶段 1 起就留下 `callee_resolved_file`、解析种类、`receiver_binding`、`import_alias`。方向在实现时再选：Synapse 的符号上下文分批丢掉，或工作进程写回已经解析的文件。
 
-走：同机同语料父进程 VmHWM < 1 GiB，或者 RFC 里写明的新上限；第 6 节的 40 样本不比阶段 1 差。
-停：为了压内存把解析关掉，导致 `callee_resolved_file` 成片变空。那是退步，不是阶段 2 完成。
+走：同机同语料达到阶段 2 RFC 里的上限，全表多重集合不比阶段 1 差。
+停：为了压内存让 `callee_resolved_file` 成片变空。
 
 ### 阶段 3 — 其它边种类
 
-references、imports、contains、extends 要么进段，要么留在 SQLite 且被工具读到。xref、类层次、导入、约束、UQL 不能在阶段 1 的空表上继续假装自己看过图。
+references、imports、contains、extends，以及表里已有的 implements，进段或留在 SQLite，并且被工具读到。种类缺席时工具报告不完整。空的成功结果只留给清单写明「这个种类已完成且计数为 0」。
 
-走：这些工具的既有样本与「全部种类仍在 SQLite」的基线一致；磁盘仍 < 2 GiB，或者 RFC 把磁盘目标改成测到的新值。
-停：磁盘回到 4 GiB 以上，或者某个工具在种类还没搬完时返回空并标成成功。
+走：与全部种类仍在 SQLite 的基线多重集合一致。磁盘门改成那次测到的数，写进该阶段的 RFC。
+停：某个工具在种类还没搬完时返回空并标成成功。
 
 ### 阶段 4 — 默认打开，并准备回滚
 
-只有阶段 1 的答案门、阶段 2 的内存门、阶段 3 的种类门都走过。默认仍要能一键回到 SQLite 行。回滚办法见第 9 节。
+1a 的答案门、1b 的性能门、阶段 2 的内存上限、阶段 3 的种类门都走过之后，才把默认拨到段。回滚见第 9 节。
 
-走：默认打开后，`make real-world-corpus` 绿，README 的计数登记不变（除非这个阶段真的改了 CLI 旗标或 MCP 工具名；改了就要同时改 `docs/CODEMAPS/`）。
-停：默认打开后认证从真变假，或 40 样本出现新的差异。立刻把默认拨回去，不在默认打开的状态下修。
+走：默认打开后 `make real-world-corpus` 绿，并且开关打开的验收也绿。改了 CLI 旗标或 MCP 工具名，就在同一提交改 `docs/CODEMAPS/`。
+停：认证从真变假，或多重集合出现新的差异。默认拨回 SQLite，在默认打开的状态下不修。
 
 ## 8. MCP 兼容和完成语义
 
-阶段 1 若只切调用方 / 被调用方 / `has_call_edges`，这三处的返回形状保持今天的字段：`caller_name`、`caller_file`、`caller_line`、`callee_name`、`callee_full`、`callee_file`、`callee_resolved_file`、`callee_line`、`depth`，以及有注解绑定时的 `receiver_binding`、有改名导入时的 `import_alias`。`callee_line` 今天是 `target.line or edge.line or 0`，0 是假值，这个怪癖要保留，否则行号会对不上。
+阶段 1 切到段上的 `query_callers` / `query_callees` / `has_call_edges` 保持今天的字段：`caller_name`、`caller_file`、`caller_line`、`callee_name`、`callee_full`、`callee_file`、`callee_resolved_file`、`callee_line`、`depth`，以及有注解绑定时的 `receiver_binding`、有改名导入时的 `import_alias`。回答增加 `served_from`。`callee_line` 今天是 `target.line or edge.line or 0`，0 是假值，这个怪癖保留。
 
-深度大于 1 的下一跳：调用方队列带文件，被调用方队列的文件是空。这是现行 BFS 的行为，段要照做，否则深度 2 的样本会对不上。
+深度大于 1 的下一跳：调用方队列带文件，被调用方队列的文件是空。这是现行 BFS 的行为。
 
-`search_symbols` 有结果上限。符号是否相同要分两层看：`ast_symbol_rows` 的全表，和被上限截断的 API。只比 API 会把「多了一行 lexer、挤掉另一行」说成符号丢了。
+`search_symbols` 有结果上限。符号是否相同要分两层看：`ast_symbol_rows` 的全表，和被上限截断的 API。
 
-完成语义：
+完成状态是四种，不是一个布尔：`not_built`（没有清单）、`building`（文件可以在临时名下，清单还没改名）、`failed`（正式清单写着失败）、`complete`。清单最后写入，先 fsync 再 `rename` 成正式名，然后才发布 generation。已发布的代里没有正式清单，读者按 `not_built`。
 
-- `scope_complete` 和 `certification_errors` 继续表示「这次索引的文件范围有没有抽完」，不表示「边的种类全不全」。
-- 新增一个调用图完成标志（RFC 里定名）。段还在写、回填还在跑、或者 references/imports/contains/extends 被故意不写时，这个标志为假。
-- `has_call_edges` 为真只表示调用边可查。它不能被读成「整张 `edges` 表是满的」。
-- 工具在完成标志为假时返回空列表，必须带不完整，不能返回和「真的没有调用方」一样的成功空结果。这是 agent 信任的边界：没建完就不能说建完。
+`complete` 的不变量：清单列出的文件都在，校验和一致；每个种类的正向边数等于反向边数，也等于该种类的边数；这些计数和认证字段一致；清单里的 generation id 等于当前代。
 
-增量重索引：段若是追加的，同一调用点会重复。冷建可以先删目录。在有增量设计之前，新存储只承诺冷建。增量路径继续走 SQLite，或者拒绝运行并说明原因。不要静默写出一份重复边的段。
+认证必须看见空边表。探针是 `edges` 0 行且 `certification_errors` 0，这个结果在阶段 1 算失败。1a：SQLite 的 `calls` 行数是 0，认证失败；清单计数还要等于表的行数。1b：SQLite 的 `calls` 可以是 0，仅当清单里 `calls` 为 `complete`、边数大于 0、正向等于反向、认证字段抄的是清单计数。段和表都是 0，认证失败。
+
+完成按种类记一份 `kinds` 清单。种类不在清单里，就是没建；每个需要该种类的 `FROM edges` 读者报告不完整。种类在清单里且代为 `complete`、边数是 0，才是「这种边确实没有」，这时空列表可以是成功。`has_call_edges` 为真只表示 `calls` 可查。`scope_complete` 仍只表示文件范围。缺席和零是红线，两者的认证结果和工具结果都要能分开。用例在阶段 1 RFC 第 8 节。
+
+增量：第一份 RFC 只承诺冷建。对一个已经有段的代做增量，拒绝运行，或者把清单从 `complete` 改成过期并回退 SQLite。过期段不读。新边不追加进旧段。
 
 ## 9. Schema、迁移、回滚
 
 不给 `edges` 加列。现有插入是按位置的，加列会把行写坏。
 
-段文件放在数据库文件旁边，例如 `call-segment/lexicon.bin`、`rev.csr`、`fwd.csr`。SQLite 继续放符号行、FTS、`ast_index`、认证和清单。内存库没有目录，就不写段。
+段文件放在该代的数据库旁边，例如 `call-segment/lexicon.bin`、`rev.csr`、`fwd.csr`，外加最后改名发布的清单。SQLite 继续放符号行、FTS、`ast_index`、认证。内存库没有目录，就不写段。段记录从第一天留下 `callee_resolved_file`、解析种类、`receiver_binding`、`import_alias`。
 
-schema 版本：只有在「CALLS 不再写入 `edges`」成为默认时才涨。在那之前，段是旁边的文件，旧读者可以忽略。快照 schema 不要为了段去涨，除非快照本身要携带段。
+schema 版本：只有在「CALLS 不再写入 `edges`」成为默认时才涨。在那之前，段是旁边的文件。快照 schema 不为段去涨，除非快照本身要携带段。
 
 迁移：不做 10 GiB 库的原地改写。下一次冷的 full index 写出新目录。旧库留到这次冷建替换它，和今天换 generation 的方式一样。
 
 回滚：
 
-1. 默认关。关了之后新的索引只写 `edges`，和今天一样。
-2. 删掉 `call-segment/` 不会损坏 SQLite。若当时是双写，删段只是回到 B 树查询。
-3. 若当时是单写段、`edges` 里没有 CALLS，回滚就是再跑一次冷建把行写回去。要在发布说明里写这一句。没有「把段反解回 SQLite 而不重新解析」的计划，除非阶段 4 的 RFC 补上。
-4. 不提供 admin 开关去绕过 GitFlow 或认证。回滚是一次正常的索引，不是改一行隐藏配置。
+1. 默认关。关了之后新的索引只写 `edges`，`served_from=sqlite`。
+2. 删掉段目录不损坏 SQLite。1a 删段之后查询回到 B 树，多重集合仍在。
+3. 1b 的 `edges` 里没有 CALLS。删段之后查询变为不完整，回滚是再跑一次冷建把行写回去。发布说明里写这一句。没有把段反解回 SQLite 的计划，除非阶段 4 的 RFC 补上。
+4. 回滚是一次正常的索引。不提供绕过 GitFlow 或认证的 admin 开关。
 
-#2071 的 `path_ids`（文件存成整数、节点 id 变成 `#fid:...`）是另一条线。本文的答案比较用真实路径。两套不要在同一次迁移里绑在一起，否则对不齐的时候分不清是路径编码变了还是边丢了。
+#2071 的 `path_ids`（文件存成整数、节点 id 变成 `#fid:...`）是另一条线。本文的答案比较用真实路径。两套不在同一次迁移里绑在一起。
 
 ## 10. 风险
 
-- 1 GiB RSS 被探针否了。若会议保持这个目标，阶段 1 不能宣布完成，必须有阶段 2。若会议把目标改成「低于第二轮的 2.66 GiB」，也要写成新数，不能沿用 1 GiB 的句子。
-- 丢掉非调用边会让磁盘看起来达标，同时让 xref、类层次、导入、约束、UQL 读到空表。空表和「没有这种边」在今天的工具里长得一样。这是 agent 信任风险，不是实现细节。
-- 递归上限 10000 能让 lexer 认证通过，也能在 C 栈不够时段错误。AST 深度大约 1207，探针这次没段错误，这不证明所有文件都安全。更稳的做法是 #2071 那种迭代遍历，它不在本设计的必选路径里。
-- `parse_node_id` 用 `rsplit(":", 2)`。Rust 的 `resolve::<Type>` 会把文件切坏。SQLite 今天靠 `callee_resolved_file` 把显示文件救回来。段若没把这个字段填上，调用方答案就会差在这几行。阶段 1 要把它当成已知缺口修掉，或者评审明确接受。
-- `finish()` 的去重字典把峰值从 2.89 GiB 抬到 3.56 GiB。唯一键收起若要做，不能用一张活过整次 Synapse 的大字典。探针后一版是在 `finish()` 才建字典，峰值仍然被它抬上去。
-- 查询口径。完整 `query_callers` 在 SQLite 上是约 108 ms p95；薄计数是亚毫秒。验收脚本必须调用同一函数。
-- 数字不要写进 README 或宣称登记。本文的数有机器、提交、语料。落地的实现要重测之后才能出现在 README 里。
-- 双写会让阶段 1 失去磁盘收益。单写会让阶段 1 承担完成语义。评审不选其中一个，实现会两个都没做对。
+- 阶段 1 的内存门是 2,786,752 KiB。探针 3,559,792 KiB 已经超过。流式去重若没去掉那张字典，阶段 1 在 1a 就会停。
+- 1b 把非调用边留在 SQLite。若实现把它们也丢掉，磁盘会看起来像第 6 节的 1.64 GiB，xref、类层次、导入、约束、UQL 会读到空表。空表和「确实没有这种边」必须靠第 8 节的清单分开。
+- 递归上限 10000 能让 lexer 在这次探针里认证通过，C 栈不够时会段错误。AST 深度大约 1207。阶段 1 用迭代遍历，单独 PR。
+- `parse_node_id` 的 `rsplit(":", 2)` 影响 597 条 calls，不是样本里的 5 行。粗更新键会把兄弟行的解析文件写到 `new AllocationDecider` 这种行上，上界 1,334 行。两处都是单独修复。答案门零豁免，所以段必须走和 SQLite 相同的回填，比较才有同一份基线。
+- 完整 `query_callers` 在 SQLite 上是 108.359 ms p95。薄计数是亚毫秒。验收脚本调用完整路径。
+- 本文的数留在本文和 `docs/call-graph-store-redesign/`。不写进 README 或宣称登记。实现重测之后才能出现在 README 里。
+- 1a 的磁盘会高于今天的 SQLite。拿 1a 的磁盘去对 2 GiB，会把阶段 1 判错。
 
-## 11. 请评审拍板的问题
+## 11. 评审结论和仍开放的问题
 
-1. 1 GiB 的父进程 RSS 还是目标吗？探针在边已经离开堆之后仍是 2,890,428 KiB。保持 1 GiB，就等于阶段 2 是门。改成一个更高的数，请在会上写下来。
-2. 阶段 1 是双写（答案对、磁盘不达标）还是单写段（磁盘可能达标、其它工具必须说不完整）？
-3. references / imports / contains / extends 允许在阶段 1 不存在吗？若不允许，磁盘 < 2 GiB 就不是阶段 1 的门。
-4. 6 行 `callee_resolved_file` 为空（5 行 Rust turbofish，1 行 `new AllocationDecider`）算阶段 1 的失败，还是允许的已知差异？
-5. lexer 的认证修不修进这条线？#2071 的迭代遍历和「把递归上限调高」是两条路，后者有段错误风险。
-6. 增量重索引要不要进第一份 RFC？本文建议第一份 RFC 只承诺冷建。
-7. 要不要把 Rust 抽取器排除出范围，直到那个仓库能抽 Java？本文的建议是排除。
-8. 下一份 RFC 的范围是「阶段 1 的 CALLS 段 + 完成标志」，还是连阶段 2 的内存目标一起写？
+已经定下的：
+
+1. 默认存储继续是一行一条边的 SQLite。
+2. 阶段 1 只做 CALLS，默认关闭。1a 双写，验收答案和完成语义，磁盘不设门。1b 单写，才设磁盘和 wall。
+3. 阶段 1 的内存门是父进程 VmHWM ≤ 2,786,752 KiB。1 GiB 是阶段 2 的候选，等四段 VmHWM。
+4. 磁盘 < 2 GiB 只标注「仅 CALLS」，属于 1b 或更后。wall 用多次运行。
+5. 答案门是全表多重集合加分层样本，零豁免。脚本走完整的 `query_callers`。
+6. `::` 的切分和 `new AllocationDecider` 的粗键各自另开 issue 和 PR。段用和 SQLite 相同的回填。
+7. lexer 用 #2071 的迭代遍历，单独 PR。禁止提高递归上限。certified 依赖它，两边都是 29,908 个文件。
+8. 第一份 RFC 只承诺冷建。增量拒绝，或把段标过期并回退 SQLite。
+9. 排除 `tree-sitter-analyzer-rs`，直到它能抽 Java。
+10. 阶段 1 RFC 只写 CALLS 段和完成清单，不把阶段 2 的 1 GiB 写进门。
+11. 构建代理和验收代理分开。会触发发布的合并需要 Yu 的明确批准。
+12. 下一步仍然是文档。本 PR 不写代码，不合并。
+
+仍开放的只有一件：四段 VmHWM 测完之后，阶段 2 的上限写 < 1 GiB，还是写一个更高的已测数。那份决定放在阶段 2 的 RFC，不在实现 PR 里临时改。
 
 ## 12. 本文不做什么
 
 - 不改索引代码，不加环境变量，不加 CLI 旗标，不涨 schema 版本。
 - 不合并 #2071，不改 #2071 的分支。
 - 不把第 6 节的数写进 README。
-- 不把丢弃探针的代码补进这个 PR。那些数只说明预期哪里是错的，以及阶段门应该怎么写。
+- 不把探针打进可运行的代码。补丁、名单和原始日志只在 `docs/call-graph-store-redesign/`，供核对第 6 节。
+- 不把本修订当成实现许可。实现等阶段 1 RFC 被接受。
