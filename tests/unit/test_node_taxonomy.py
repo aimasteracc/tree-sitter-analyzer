@@ -104,6 +104,23 @@ def test_tsx_alias_uses_typescript_local_variable_scope() -> None:
     ]
 
 
+def test_rust_extern_crate_is_stored_as_an_import() -> None:
+    # #2076：``pub extern crate grep_printer as printer`` 必须进入导入文本，
+    # 限定名才能顺着再导出找到定义文件。
+    from tree_sitter_analyzer.cache.extraction import _extract_symbols
+    from tree_sitter_analyzer.core.parser import Parser
+
+    source = "pub extern crate grep_printer as printer;\n"
+    parsed = Parser().parse_code(source, "rust")
+    assert parsed.success
+    imports = [
+        symbol["text"]
+        for symbol in _extract_symbols(parsed.tree, source, "rust")["symbols"]
+        if symbol["kind"] == "import"
+    ]
+    assert imports == ["pub extern crate grep_printer as printer;"]
+
+
 def test_unknown_language_does_not_reuse_another_grammar_categories() -> None:
     """未知语言不会通过共享节点名称意外产生函数。"""
     from tree_sitter_analyzer.cache.extraction import _extract_symbols

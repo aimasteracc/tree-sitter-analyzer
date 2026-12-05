@@ -39,6 +39,7 @@ from .qualified_callee import (
     parse_rust_use,
     resolve_qualified_file,
 )
+from .qualified_reexport import ReexportMap, index_rust_reexports
 from .receiver_proof import has_unproven_receiver, is_own_instance_call
 
 logger = logging.getLogger(__name__)
@@ -173,6 +174,8 @@ class CrossFileResolver:
         self._qualified_defs: list[QualifiedDef] = []
         self._rust_modules: dict[str, RustModule] = {}
         self._rust_aliases: dict[str, dict[str, str]] = {}
+        self._rust_use_texts: dict[str, list[str]] = {}
+        self._rust_reexports: ReexportMap = {}
         self._cpp_includes: dict[str, set[str]] = {}
         self._built = False
 
@@ -188,6 +191,9 @@ class CrossFileResolver:
         ]
         root = str(getattr(self._cache, "project_root", "") or "")
         self._rust_modules = discover_rust_crates(root, rust_files) if root else {}
+        self._rust_reexports = index_rust_reexports(
+            self._rust_use_texts, self._rust_modules
+        )
         self._callee_resolver = CalleeResolver(
             functions_by_name=self._functions_by_name,
             functions_by_file=self._functions_by_file,
@@ -349,6 +355,7 @@ class CrossFileResolver:
             rust_modules=self._rust_modules,
             aliases=aliases,
             includes=self._cpp_includes.get(caller_file, set()),
+            reexports=self._rust_reexports,
         )
 
     def _included_paths(self, text: str) -> set[str]:
@@ -484,7 +491,9 @@ class CrossFileResolver:
             for imp in imports_raw:
                 imp_text = imp["text"] if isinstance(imp, dict) else imp
                 if lang == "rust":
-                    aliases = parse_rust_use(str(imp_text))
+                    text = str(imp_text)
+                    self._rust_use_texts.setdefault(fp, []).append(text)
+                    aliases = parse_rust_use(text)
                     if aliases:
                         self._rust_aliases.setdefault(fp, {}).update(aliases)
                 if lang in ("cpp", "c"):

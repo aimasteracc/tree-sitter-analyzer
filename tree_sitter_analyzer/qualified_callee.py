@@ -3,7 +3,8 @@
 只在限定名能对上外层类型、命名空间或模块时给出文件。``std::``（以及 Rust 的
 ``core::`` / ``alloc::``）留空。限定名对不上项目内的类型或模块时，不退回裸名，
 避免把 ``log::debug`` 接到项目里另一个同名定义。裸名在本模块里没有结论，调用方
-继续走原来的裸名解析。
+继续走原来的裸名解析。Rust 的 ``pub use`` 和 ``pub extern crate`` 会先追到
+定义所在的文件（#2076）。
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ def resolve_qualified_file(
     rust_modules: dict[str, RustModule],
     aliases: dict[str, str],
     includes: set[str],
+    reexports: dict[tuple[str, tuple[str, ...], str], str] | None = None,
 ) -> str | None:
     """限定名的定义文件。
 
@@ -81,6 +83,18 @@ def resolve_qualified_file(
         )
         if module_file:
             return module_file
+        if reexports:
+            from .qualified_reexport import reexported_rust_file
+
+            redirected = reexported_rust_file(
+                f"{owner}::{simple}",
+                caller_file,
+                rust_modules,
+                definitions,
+                reexports,
+            )
+            if redirected is not None:
+                return redirected
     matched = _owner_files(owner, simple, language, definitions)
     if len(matched) == 1:
         return next(iter(matched))

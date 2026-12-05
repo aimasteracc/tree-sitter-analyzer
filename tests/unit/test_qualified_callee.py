@@ -3,6 +3,7 @@
 新模块 ``qualified_callee`` 的行为测试。索引接线仍在 ``test_cross_file_resolver``。
 """
 
+
 def test_qualified_type_method_matches_the_defining_file() -> None:
     # #2076：``Type::method`` 对到该类的定义，而不是另一个同名方法。
     from tree_sitter_analyzer.qualified_callee import (
@@ -245,6 +246,51 @@ def test_crate_path_matches_the_module_file() -> None:
     assert found == "src/inner.rs"
 
 
+def test_reexport_chain_resolves_to_the_defining_file() -> None:
+    # #2076：``grep::printer::default_color_specs`` 经
+    # ``pub extern crate grep_printer as printer`` 和
+    # ``pub use crate::color::default_color_specs`` 落到 color.rs。
+    # 另一个 crate 里的同名函数不能被选中。
+    from tree_sitter_analyzer.qualified_callee import (
+        QualifiedDef,
+        RustModule,
+        resolve_qualified_file,
+    )
+    from tree_sitter_analyzer.qualified_reexport import index_rust_reexports
+
+    modules = {
+        "crates/grep/src/lib.rs": RustModule("grep", ()),
+        "crates/printer/src/lib.rs": RustModule("grep_printer", ()),
+        "crates/printer/src/color.rs": RustModule("grep_printer", ("color",)),
+        "crates/other/src/lib.rs": RustModule("other", ()),
+    }
+    reexports = index_rust_reexports(
+        {
+            "crates/grep/src/lib.rs": ["pub extern crate grep_printer as printer;"],
+            "crates/printer/src/lib.rs": [
+                "pub use crate::{\n"
+                "    color::{ColorError, ColorSpecs, UserColorSpec, default_color_specs},\n"
+                "};"
+            ],
+        },
+        modules,
+    )
+    found = resolve_qualified_file(
+        "grep::printer::default_color_specs",
+        "crates/core/src/flags/hiargs.rs",
+        language="rust",
+        definitions=[
+            QualifiedDef("default_color_specs", "crates/printer/src/color.rs", "rust"),
+            QualifiedDef("default_color_specs", "crates/other/src/lib.rs", "rust"),
+        ],
+        rust_modules=modules,
+        aliases={},
+        includes=set(),
+        reexports=reexports,
+    )
+    assert found == "crates/printer/src/color.rs"
+
+
 def test_rust_use_group_records_each_imported_name() -> None:
     # #2076：``use crate::escape::{escape, escape_os}`` 两个名字都要留。
     from tree_sitter_analyzer.qualified_callee import parse_rust_use
@@ -253,5 +299,3 @@ def test_rust_use_group_records_each_imported_name() -> None:
         "escape": "crate::escape::escape",
         "escape_os": "crate::escape::escape_os",
     }
-
-

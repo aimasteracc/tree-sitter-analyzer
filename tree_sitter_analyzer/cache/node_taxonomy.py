@@ -198,7 +198,8 @@ LANGUAGE_NODES: Final[dict[str, dict[str, frozenset[str]]]] = {
     "rust": {
         "function_like": frozenset({"function_item"}),
         "class_like": frozenset({"struct_item", "impl_item", "trait_item"}),
-        "import_like": frozenset({"use_declaration"}),
+        # ``extern_crate_declaration`` 是 ``pub extern crate x as y``（#2076）。
+        "import_like": frozenset({"use_declaration", "extern_crate_declaration"}),
         "var_decl_like": frozenset({"let_declaration", "assignment_expression"}),
         "const_like": frozenset({"const_item", "static_item"}),
         # ``block`` is needed for const-initializer block expressions; mod
