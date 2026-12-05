@@ -770,3 +770,25 @@ def test_reindexing_a_callee_file_resets_its_incoming_resolutions(tmp_path):
     finally:
         cache.close()
     assert (before, after) == ([("project", "b.py")], [("unknown", "")])
+
+
+def test_edge_table_has_rows_distinguishes_absent_empty_and_populated() -> None:
+    """``cold_commit`` 只属于空表装入：没有 ``edges`` 表、空表、已有行要分得开。
+
+    已有行（哪怕都还没解析）时跳过逐文件删除，会把旧行留在增量刷新里。
+    """
+    from tree_sitter_analyzer.cache.write import edge_table_has_rows
+    from tree_sitter_analyzer.graph.edge_store import EdgeStore
+
+    conn = sqlite3.connect(":memory:")
+    try:
+        assert edge_table_has_rows(conn) is False  # 还没有 edges 表
+        EdgeStore(conn)
+        assert edge_table_has_rows(conn) is False  # 空表
+        conn.execute(
+            "INSERT INTO edges (source_node_id, target_node_id, kind) "
+            "VALUES ('a.py:run:1', 'a.py:helper:2', 'calls')"
+        )
+        assert edge_table_has_rows(conn) is True
+    finally:
+        conn.close()

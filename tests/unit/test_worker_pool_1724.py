@@ -241,3 +241,37 @@ def test_std_handles_are_restored_after_the_pool_starts() -> None:
 
     assert inside != before[0]
     assert after == before
+
+
+def test_on_chunk_returns_nothing_and_hands_each_batch_over() -> None:
+    # #1993：父进程按块拿走结果，不再把全部载荷留在返回列表里。
+    seen: list[list[int]] = []
+    out = worker_pool.run_pool(
+        get_context("spawn"),
+        2,
+        None,
+        abs,
+        [-3, -1, -2, -4],
+        chunksize=2,
+        on_chunk=seen.append,
+    )
+    assert out == []
+    assert sorted(item for batch in seen for item in batch) == [1, 2, 3, 4]
+    assert len(seen) == 2
+
+
+def test_on_chunk_still_reports_completion() -> None:
+    # #1993：按块取走结果时，完成回调仍按已完成文件数报告。
+    progress: list[tuple[int, int]] = []
+    out = worker_pool.run_pool(
+        get_context("spawn"),
+        2,
+        None,
+        abs,
+        [-3, -1, -2, -4],
+        chunksize=2,
+        on_chunk=lambda batch: None,
+        on_completed=lambda done, total: progress.append((done, total)),
+    )
+    assert out == []
+    assert progress == [(2, 4), (4, 4)]

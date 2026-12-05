@@ -16,6 +16,9 @@
 
 版本 / 写入身份
   * ``ast_writer_state``（缓存 UUID 与写入修订号，RFC-0032）
+  * ``path_ids``（路径到整数的登记表。``edges`` 的节点 id 先按同一份库的登记表
+    把 ``#id`` 换回路径再比较：增量刷新与全新重建给路径分配的整数顺序不同，
+    查询答案只取决于换回的路径。没登记的 ``#id`` 原样保留，差异应当被看见）
   * ``ast_certification_leaves``（RFC-0039 认证树的叶：由含时间戳的行派生）
   * ``ast_certification_state``（RFC-0039 校验计划：增量盖章次数与时间）
   * ``sqlite_sequence``（AUTOINCREMENT 计数器）
@@ -40,9 +43,13 @@ FTS5 影子表（``ast_symbols_fts_*``）的 B 树布局取决于写入历史，
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
+
+#: 节点 id 开头的路径占位符：``file:#12``、``#12:name:3`` 或单独的 ``#12``。
+_NODE_ID_TOKEN = re.compile(r"^(file:)?#(\d+)(?=:|$)")
 
 EXCLUDED_TABLES = frozenset(
     {
@@ -50,6 +57,7 @@ EXCLUDED_TABLES = frozenset(
         "sqlite_sequence",
         "ast_certification_leaves",
         "ast_certification_state",
+        "path_ids",
     }
 )
 EXCLUDED_COLUMNS = {
@@ -79,6 +87,33 @@ def _columns(conn: sqlite3.Connection, table: str) -> list[str]:
 
 def _sorted(rows: list[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
     return sorted(rows, key=repr)
+
+
+def _path_registry(conn: sqlite3.Connection) -> dict[int, str]:
+    try:
+        return {
+            int(row[0]): str(row[1])
+            for row in conn.execute("SELECT id, path FROM path_ids")
+        }
+    except sqlite3.OperationalError:
+        return {}
+
+
+def _expand_node_id(value: Any, paths: dict[int, str]) -> Any:
+    """把节点 id 开头的 ``#id`` 换回路径；没登记的 id 原样返回。"""
+    if (
+        not isinstance(value, str)
+        or not value.startswith("#")
+        and not value.startswith("file:#")
+    ):
+        return value
+    match = _NODE_ID_TOKEN.match(value)
+    if match is None:
+        return value
+    path = paths.get(int(match.group(2)))
+    if path is None:
+        return value
+    return f"{match.group(1) or ''}{path}{value[match.end() :]}"
 
 
 def canonical_dump(
@@ -144,10 +179,15 @@ def _dump(conn: sqlite3.Connection) -> dict[str, list[tuple[Any, ...]]]:
             "FROM ast_symbol_rows"
         )
     }
+    paths = _path_registry(conn)
     edge_keys: dict[int, tuple[Any, ...]] = {}
     if "edges" in tables:
         edge_keys = {
-            int(row[0]): tuple(row[1:])
+            int(row[0]): (
+                _expand_node_id(row[1], paths),
+                _expand_node_id(row[2], paths),
+                *row[3:],
+            )
             for row in conn.execute(
                 "SELECT id, source_node_id, target_node_id, kind, line FROM edges"
             )
@@ -171,6 +211,13 @@ def _dump(conn: sqlite3.Connection) -> dict[str, list[tuple[Any, ...]]]:
                 values[symbol_column] = symbols.get(int(values[symbol_column]), "?")
             if table == "lsp_resolution_cache" and values.get("edge_id") is not None:
                 values["edge_id"] = edge_keys.get(int(values["edge_id"]), "?")
+            if table == "edges":
+                values["source_node_id"] = _expand_node_id(
+                    values["source_node_id"], paths
+                )
+                values["target_node_id"] = _expand_node_id(
+                    values["target_node_id"], paths
+                )
             if table == "edges" and isinstance(values.get("metadata"), str):
                 values["metadata"] = _canonical_metadata(values["metadata"], symbols)
             if table == "ast_build_state" and values.get("building") == 0:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import sqlite3
 import sys
 import threading
 import urllib.request
@@ -243,6 +244,77 @@ def test_builder_projects_ast_cache_and_markdown_links(tmp_path: Path) -> None:
     assert snapshot.stats["edge_kinds"]["doc_links"] == 1
 
 
+def test_builder_edges_join_index_nodes_instead_of_placeholders(tmp_path: Path) -> None:
+    """#2071：节点 id 里的路径以 ``#id`` 存储。边的端点必须换回路径，连到按
+    ``ast_index`` 登记的节点上；原样使用会多出 ``#id`` 占位节点，边的两端对不上任何符号。"""
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "pkg" / "base.py").write_text(
+        "class Base:\n    pass\n", encoding="utf-8"
+    )
+    (tmp_path / "pkg" / "child.py").write_text(
+        "from pkg.base import Base\n\n\nclass Child(Base):\n    pass\n",
+        encoding="utf-8",
+    )
+    cache = ASTCache(str(tmp_path))
+    try:
+        cache.index_project(workers=0)
+    finally:
+        cache.close()
+
+    snapshot = KnowledgeGraphBuilder(str(tmp_path)).build()
+
+    node_ids = {node.id for node in snapshot.nodes}
+    assert not [node_id for node_id in node_ids if node_id.startswith("#")]
+    assert not [node_id for node_id in node_ids if node_id.startswith("file:#")]
+    assert {
+        "pkg/child.py:Child:4",
+        "pkg/base.py:Base:1",
+        "file:pkg/child.py",
+    } <= node_ids
+    edge_ends = {(edge.source, edge.target) for edge in snapshot.edges}
+    assert ("pkg/child.py:Child:4", "pkg/base.py:Base:1") in edge_ends
+
+    # 增量子图按节点 id 取关联边：存储形式与路径形式都要能查到。
+    delta = KnowledgeGraphBuilder(str(tmp_path)).build_delta(["pkg/child.py"])
+    assert ("pkg/child.py:Child:4", "pkg/base.py:Base:1") in {
+        (edge.source, edge.target) for edge in delta.edges
+    }
+
+
+def test_sequence_message_uses_callee_column_when_json_omits_it(tmp_path: Path) -> None:
+    # #1993 / PR #2071：压缩后的调用边 JSON 没有 callee_name，时序图仍标出被调用方。
+    from tree_sitter_analyzer.knowledge_graph.exporters import to_mermaid_uml
+
+    (tmp_path / "app.py").write_text(
+        "def helper():\n    return 1\n\n\ndef main():\n    return helper()\n",
+        encoding="utf-8",
+    )
+    cache = ASTCache(str(tmp_path))
+    try:
+        cache.index_project(workers=0, include_activation=False)
+        stored = (
+            cache.get_conn()
+            .execute(
+                "SELECT metadata FROM edges WHERE kind = 'calls' AND callee_name = 'helper'"
+            )
+            .fetchone()
+        )
+    finally:
+        cache.close()
+
+    assert stored[0] == "{}"
+    snapshot = KnowledgeGraphBuilder(str(tmp_path)).build(include_docs=False)
+    call = next(
+        edge
+        for edge in snapshot.edges
+        if edge.kind == "calls" and edge.metadata.get("callee_name") == "helper"
+    )
+    assert call.metadata["callee_name"] == "helper"
+    mermaid = to_mermaid_uml(snapshot, diagram="sequence")["mermaid"]
+    assert ": helper" in mermaid
+
+
 def test_builder_respects_caps_and_skips_bad_markdown_refs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -293,6 +365,8 @@ def test_builder_private_edge_and_value_boundaries() -> None:
     builder = KnowledgeGraphBuilder(".")
     nodes: dict[str, KnowledgeNode] = {}
     edges: dict[str, KnowledgeEdge] = {}
+    # 边的端点要经连接解码；这些 id 不是 token，不会读库。
+    conn = sqlite3.connect(":memory:")
 
     builder._add_file_and_symbols(
         nodes,
@@ -319,6 +393,7 @@ def test_builder_private_edge_and_value_boundaries() -> None:
             "callee_resolved_file": "resolved.py",
             "language": "python",
         },
+        conn,
     )
     assert "missing.py:caller:7" in nodes
     edge = next(edge for edge in edges.values() if edge.kind == "calls")
@@ -337,8 +412,10 @@ def test_builder_private_edge_and_value_boundaries() -> None:
             "callee_resolved_file": "",
             "language": "python",
         },
+        conn,
     )
     assert any(edge.kind == "imports" for edge in edges.values())
+    conn.close()
     assert _json_obj(None) == {}
     assert _json_obj("{bad") == {}
     assert _nullable_int(None) is None

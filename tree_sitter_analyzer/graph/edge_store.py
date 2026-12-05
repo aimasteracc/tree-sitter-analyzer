@@ -19,7 +19,9 @@ from typing import Any, cast
 
 from ..cached_annotated_binding import ANNOTATED_RECEIVER
 from .alias_edges import alias_call_rows, import_alias_of
+from .edge_metadata import compact_metadata
 from .es_import_sites import imported_unresolved_rows, row_ids
+from .path_ids import decode_node_id, encode_node_id, token_for
 
 
 class EdgeKind(str, Enum):
@@ -109,13 +111,25 @@ CREATE TABLE IF NOT EXISTS edges (
     UNIQUE(source_node_id, target_node_id, kind, line)
 )
 """.strip(),
-    "CREATE INDEX IF NOT EXISTS idx_edges_source_kind ON edges(source_node_id, kind)",
+    # idx_edges_source_kind 与 UNIQUE(source, target, kind, line) 的最左列重复，
+    # 新库不再建（#1993）。idx_edges_kind 选择性太低，规划器还会误选它做全表扫描。
     "CREATE INDEX IF NOT EXISTS idx_edges_target_kind ON edges(target_node_id, kind)",
-    "CREATE INDEX IF NOT EXISTS idx_edges_kind ON edges(kind)",
     "CREATE INDEX IF NOT EXISTS idx_edges_callee_name ON edges(callee_name, kind)",
     "CREATE INDEX IF NOT EXISTS idx_edges_caller_name ON edges(caller_name, kind)",
     "CREATE INDEX IF NOT EXISTS idx_edges_file_path ON edges(file_path)",
     "CREATE INDEX IF NOT EXISTS idx_edges_resolved ON edges(callee_resolved_file)",
+)
+
+# 冷启动批量写入时先丢掉这些二级索引，装完再一次性建（#1993）。
+# 唯一索引跟着表走，不能丢。
+_SECONDARY_EDGE_INDEXES: tuple[str, ...] = (
+    "idx_edges_target_kind",
+    "idx_edges_callee_name",
+    "idx_edges_caller_name",
+    "idx_edges_file_path",
+    "idx_edges_resolved",
+    "idx_edges_source_kind",
+    "idx_edges_kind",
 )
 
 EDGE_STORE_SCHEMA = ";\n\n".join(EDGE_STORE_SCHEMA_STATEMENTS) + ";"
@@ -174,6 +188,20 @@ def ensure_edge_schema(conn: sqlite3.Connection) -> None:
     for column, ddl in _EDGE_NAME_COLUMNS:
         if column not in existing:
             conn.execute(ddl)
+    from .path_ids import PATH_IDS_DDL
+
+    conn.execute(PATH_IDS_DDL)
+    ensure_secondary_edge_indexes(conn)
+
+
+def drop_secondary_edge_indexes(conn: sqlite3.Connection) -> None:
+    """冷启动装载前去掉二级索引。唯一索引保留，插入仍能去重。"""
+    for name in _SECONDARY_EDGE_INDEXES:
+        conn.execute(f"DROP INDEX IF EXISTS {name}")
+
+
+def ensure_secondary_edge_indexes(conn: sqlite3.Connection) -> None:
+    """建查询用的二级索引。已存在的同名索引不动。"""
     for statement in EDGE_STORE_SCHEMA_STATEMENTS[1:]:
         conn.execute(statement)
 
@@ -190,8 +218,8 @@ def backfill_edge_name_columns(conn: sqlite3.Connection) -> None:
         "WHERE caller_name = '' AND callee_name = '' AND file_path = ''"
     ).fetchall()
     for row in rows:
-        source = parse_node_id(row[1])
-        target = parse_node_id(row[2])
+        source = parse_node_id(decode_node_id(conn, row[1]))
+        target = parse_node_id(decode_node_id(conn, row[2]))
         conn.execute(
             "UPDATE edges SET caller_name = ?, callee_name = ?, file_path = ? "
             "WHERE id = ?",
@@ -235,6 +263,7 @@ class EdgeStore:
         edges: list[Edge],
         *,
         preserve_calls: bool = False,
+        skip_deletes: bool = False,
     ) -> None:
         """Replace all edges whose source belongs to ``file_path``.
 
@@ -264,40 +293,34 @@ class EdgeStore:
         the same index instead of a ``LIKE`` SCAN. Same row set, milliseconds
         instead of seconds.
         """
-        file_node_id = file_node(file_path)
-        calls_clause = "" if not preserve_calls else "kind != 'calls' AND "
-        # Equality predicates — each uses an index (idx_edges_file_path /
-        # idx_edges_source_kind). Covers edges tagged with the file's real
-        # ``file_path`` column and edges whose source is the synthetic
-        # ``file:<path>`` node.
-        self._conn.execute(
-            f"DELETE FROM edges WHERE {calls_clause}file_path = ?",  # nosec B608
-            (file_path,),
-        )
-        self._conn.execute(
-            f"DELETE FROM edges WHERE {calls_clause}source_node_id = ?",  # nosec B608
-            (file_node_id,),
-        )
-        # Symbol-prefixed sources (``<path>:Class:method:line``): a half-open
-        # range scan over idx_edges_source_kind replaces ``LIKE '<path>:%'``.
-        # BINARY (default) collation makes ``source_node_id >= '<path>:' AND
-        # source_node_id < '<path>:' || char(0x10FFFF)`` an index range that
-        # matches exactly the rows the prefix ``LIKE`` matched.
-        prefix = f"{file_path}:"
-        self._conn.execute(
-            f"DELETE FROM edges WHERE {calls_clause}"  # nosec B608 — constant clause
-            "source_node_id >= ? AND source_node_id < ?",
-            (prefix, prefix + "\U0010ffff"),
-        )
-        # #1673：源为占位节点（如 Java 枚举常量体中方法的 ``class:Operation``）的
-        # 边没有所属文件（``file_path`` 为空），却是本文件抽取出来的；按目标节点
-        # 的前缀删除，否则文件删除或重写后它们永久残留（与全新重建不同）。
-        # ``+file_path`` 让规划器走 idx_edges_target_kind 的范围扫描。
-        self._conn.execute(
-            f"DELETE FROM edges WHERE {calls_clause}"  # nosec B608 — constant clause
-            "+file_path = '' AND target_node_id >= ? AND target_node_id < ?",
-            (prefix, prefix + "\U0010ffff"),
-        )
+        if not skip_deletes:
+            calls_clause = "" if not preserve_calls else "kind != 'calls' AND "
+            # 节点 id 里的路径是 ``#id``。旧行仍是完整路径，两种前缀都删。
+            # 只查找、不登记：缺失文件的删除不能往 path_ids 插入，否则
+            # total_changes 会把已认证的调用图标记清掉（#1993）。
+            # 每条语句单独走索引：OR 会把删除变成全表扫描（#990）。
+            token = token_for(self._conn, file_path) or file_path
+            self._conn.execute(
+                f"DELETE FROM edges WHERE {calls_clause}file_path = ?",  # nosec B608
+                (file_path,),
+            )
+            for source_id in (file_node(file_path), f"file:{token}"):
+                self._conn.execute(
+                    f"DELETE FROM edges WHERE {calls_clause}source_node_id = ?",  # nosec B608
+                    (source_id,),
+                )
+            for prefix in (f"{file_path}:", f"{token}:"):
+                self._conn.execute(
+                    f"DELETE FROM edges WHERE {calls_clause}"  # nosec B608
+                    "source_node_id >= ? AND source_node_id < ?",
+                    (prefix, prefix + "\U0010ffff"),
+                )
+                # #1673：源为占位节点的边没有 file_path，按目标前缀删除。
+                self._conn.execute(
+                    f"DELETE FROM edges WHERE {calls_clause}"  # nosec B608
+                    "+file_path = '' AND target_node_id >= ? AND target_node_id < ?",
+                    (prefix, prefix + "\U0010ffff"),
+                )
         self.upsert_edges(edges)
 
     def backfill_name_columns(self) -> None:
@@ -313,12 +336,12 @@ class EdgeStore:
             real_columns = _edge_real_columns(edge)
             params.append(
                 (
-                    edge.source_node_id,
-                    edge.target_node_id,
+                    encode_node_id(self._conn, edge.source_node_id, create=True),
+                    encode_node_id(self._conn, edge.target_node_id, create=True),
                     edge.normalized_kind(),
                     edge.line,
                     edge.provenance,
-                    json.dumps(edge.metadata, ensure_ascii=False, sort_keys=True),
+                    compact_metadata(edge.metadata),
                     *(
                         real_columns[col]
                         for col in (
@@ -373,11 +396,28 @@ class EdgeStore:
         kind_value = _kind_value(kind)
         if direction not in {"outgoing", "incoming", "both"}:
             raise ValueError("direction must be outgoing, incoming, or both")
-        if kind_value is not None:
-            sql, params = _edge_query_with_kind(direction, node_id, kind_value)
-        else:
-            sql, params = _edge_query_without_kind(direction, node_id)
-        return [_edge_from_row(row) for row in self._conn.execute(sql, params)]
+        # 新行的节点 id 是 ``#id``，手工插入或旧库仍是完整路径。两种都查。
+        stored = encode_node_id(self._conn, node_id, create=False)
+        wanted = (node_id,) if stored == node_id else (stored, node_id)
+        # 两种形式的查询各返回自己的行；按 id 建字典去重，先见到的留在前面。
+        rows_by_id: dict[int, sqlite3.Row] = {}
+        for one in wanted:
+            if kind_value is not None:
+                sql, params = _edge_query_with_kind(direction, one, kind_value)
+            else:
+                sql, params = _edge_query_without_kind(direction, one)
+            for row in self._conn.execute(sql, params):
+                rows_by_id.setdefault(int(row["id"]), row)
+        edges = [_edge_from_row(row, self._conn) for row in rows_by_id.values()]
+        edges.sort(
+            key=lambda edge: (
+                edge.normalized_kind(),
+                edge.source_node_id,
+                edge.target_node_id,
+                -1 if edge.line is None else edge.line,
+            )
+        )
+        return edges
 
     def get_neighbors(
         self,
@@ -436,7 +476,7 @@ class EdgeStore:
                 f"%.{class_name}:%",
             ),
         ).fetchall()
-        return [_edge_from_row(row).to_dict() for row in rows]
+        return [_edge_from_row(row, self._conn).to_dict() for row in rows]
 
     def query_callers(
         self,
@@ -496,6 +536,7 @@ class EdgeStore:
         """
         sites: list[dict[str, Any]] = []
         direct = _direct_callers(self._conn, callee_name, callee_file)
+
         # #1764: an unresolved TS/JS call through an import keeps its placeholder
         # target in the calling file, so the declaring-file filter above drops it.
         imported = (
@@ -505,7 +546,7 @@ class EdgeStore:
                 callee_file.replace("\\", "/"),
                 row_ids(direct),
                 is_resolved=_resolution_is_resolved,
-                source_file=_source_file,
+                source_file=lambda row: _source_file(row, self._conn),
             )
             if callee_file
             else []
@@ -513,7 +554,7 @@ class EdgeStore:
         for row in [*direct, *imported]:
             if _resolution_is_resolved(row) or _bound_to(row, bound_targets):
                 continue
-            edge = _edge_from_row(row)
+            edge = _edge_from_row(row, self._conn)
             source = parse_node_id(edge.source_node_id)
             callee_full = _row_col(row, "callee_full", "callee_full", edge)
             caller = _row_col(row, "caller_name", "caller_name", edge)
@@ -564,7 +605,7 @@ class EdgeStore:
         for row in rows:
             if _resolution_is_resolved(row):
                 continue
-            edge = _edge_from_row(row)
+            edge = _edge_from_row(row, self._conn)
             callee_full = str(_row_col(row, "callee_full", "callee_full", edge) or "")
             reason = exclusion_reason(callee_full)
             site: dict[str, Any] = {
@@ -783,14 +824,19 @@ def _edge_query_without_kind(
     )
 
 
-def _edge_from_row(row: sqlite3.Row) -> Edge:
+def _edge_from_row(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> Edge:
     try:
         metadata = json.loads(row["metadata"] or "{}")
     except (TypeError, json.JSONDecodeError):
         metadata = {}
+    source = row["source_node_id"]
+    target = row["target_node_id"]
+    if conn is not None:
+        source = decode_node_id(conn, source)
+        target = decode_node_id(conn, target)
     return Edge(
-        source_node_id=row["source_node_id"],
-        target_node_id=row["target_node_id"],
+        source_node_id=source,
+        target_node_id=target,
         kind=row["kind"],
         line=row["line"],
         provenance=row["provenance"] or "tree-sitter",
@@ -821,7 +867,7 @@ def _bfs_call_edges(
             else _direct_callees(conn, current_name, current_file)
         )
         for row in rows:
-            edge = _edge_from_row(row)
+            edge = _edge_from_row(row, conn)
             source = parse_node_id(edge.source_node_id)
             target = parse_node_id(edge.target_node_id)
             key = (
@@ -929,7 +975,7 @@ def _read_direct_callers(
     aliased = alias_call_rows(conn, callee_name)
     alias_ids = {id(row) for row in aliased}
     for row in [*_callers_by_name(conn, callee_name), *aliased]:
-        edge = _edge_from_row(row)
+        edge = _edge_from_row(row, conn)
         source = parse_node_id(edge.source_node_id)
         target = parse_node_id(edge.target_node_id)
         if id(row) not in alias_ids and not _matches_callee(row, target, callee_name):
@@ -952,9 +998,13 @@ def _read_direct_callers(
     return rows or fallback_rows
 
 
-def _source_file(row: sqlite3.Row) -> str:
-    """The calling file of a CALLS row (``file:``-prefixed module nodes included)."""
-    source = parse_node_id(_edge_from_row(row).source_node_id)
+def _source_file(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> str:
+    """调用边所在文件（含 ``file:`` 前缀的模块节点）。
+
+    第二个参数可省略：测试把这个函数直接当作单参数回调。传入连接时才把
+    ``#id`` 路径解回真实路径。
+    """
+    source = parse_node_id(_edge_from_row(row, conn).source_node_id)
     return str(source.file_path or "").replace("\\", "/")
 
 
@@ -966,7 +1016,7 @@ def _direct_callees(
     rows: list[sqlite3.Row] = []
     bare = caller_name.split(".")[-1] if "." in caller_name else caller_name
     for row in _callees_by_name(conn, caller_name, bare):
-        edge = _edge_from_row(row)
+        edge = _edge_from_row(row, conn)
         source = parse_node_id(edge.source_node_id)
         if source.name not in {caller_name, bare}:
             continue

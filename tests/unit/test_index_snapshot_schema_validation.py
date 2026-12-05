@@ -108,7 +108,7 @@ def test_legacy_layout_upgrade_preserves_data_and_is_idempotent(tmp_path, layout
             for r in db.execute(
                 "SELECT version FROM ast_schema_version WHERE version>=13 ORDER BY version"
             )
-        ] == [13, 14, 15, 16, 17, 18]
+        ] == [13, 14, 15, 16, 17, 18, 19]
         assert validate_snapshot_schema(db) is None
         assert db.execute("SELECT certified_at FROM ast_index").fetchone()[0] == (
             456 if layout == "canonical15" else None
@@ -222,11 +222,11 @@ def test_entire_extension_upgrade_rolls_back_and_retries(tmp_path, layout, fault
 
 
 def test_future_schema_is_rejected_without_mutating_cache(tmp_path):
-    """PR #1350/#1352：未来 v19 在任何迁移写入之前被拒绝，原库保持可由新版处理。"""
+    """PR #1350/#1352：高于当前版本的行在任何迁移写入之前被拒绝，原库保持可由新版处理。"""
 
     root, path = _legacy_cache_layout(tmp_path, "experimental15")
     with sqlite3.connect(path) as db:
-        db.execute("INSERT INTO ast_schema_version VALUES (19,0,'future')")
+        db.execute("INSERT INTO ast_schema_version VALUES (20,0,'future')")
     with sqlite3.connect(path) as db:
         before = tuple(db.iterdump())
     with pytest.raises(ValueError, match="INCOMPATIBLE_SCHEMA"):
@@ -304,7 +304,7 @@ def test_schema_version_rejects_unknown_row_immediately():
     conn.close()
 
 
-@pytest.mark.parametrize("future_version", [None, 19])
+@pytest.mark.parametrize("future_version", [None, 20])
 def test_snapshot_reader_matches_latest_real_migration(tmp_path, future_version):
     # PR #1350/#1352：canonical 14/15 与新 16/17 必须同时存在，未来 19 不可接受。
     # RFC-0032 slice 5：18 只增加写入修订控制表，读者仍要求 17（不随 18 提升）。
@@ -323,7 +323,7 @@ def test_snapshot_reader_matches_latest_real_migration(tmp_path, future_version)
                 "SELECT version FROM ast_schema_version WHERE version >= 13 ORDER BY version"
             )
         ]
-        assert versions == [13, 14, 15, 16, 17, 18]
+        assert versions == [13, 14, 15, 16, 17, 18, 19]
         assert (SNAPSHOT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION) == (17, max(versions))
         assert "certified_at" in {
             row[1] for row in conn.execute("PRAGMA table_info(ast_index)")
