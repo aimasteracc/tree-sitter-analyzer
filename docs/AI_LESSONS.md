@@ -1,5 +1,88 @@
 # AI Lessons
 
+## 2026-12 — 一个通过的测试把 output.txt 写进了仓库根目录
+
+### Context
+
+`tests/integration/mcp/test_mcp_integration.py` 的 `test_file_output_manager_tool` 给
+`read_partial_tool` 传了临时目录下的绝对路径作为 ``output_file``。
+``FileOutputManager`` 只把它当文件名用（取 stem、按内容类型补扩展名），写进自己的输出目录，
+而默认输出目录是当前工作目录。于是每跑一次全量套件，仓库根目录多一个未跟踪的
+``output.txt``；测试本身通过，没有任何门报告它。靠 ``git status`` 里反复出现这个文件才注意到，
+再用 ``-k`` 逐文件二分找到来源（循环变量在 zsh 里不分词，二分脚本要用 bash 跑）。
+
+### Lessons learned
+
+1. 工具的 ``output_file`` 是文件名，不是路径。文件落在 ``FileOutputManager`` 的输出目录：
+   ``TREE_SITTER_OUTPUT_PATH``，否则项目根，否则当前工作目录。
+2. 测试里调用会写文件的工具之前，先 ``monkeypatch.chdir(tmp_path)``，并断言返回的路径就在
+   ``tmp_path`` 里；“只断言 success”等于没检查文件写到了哪里。
+
+### Required guardrail
+
+`tests/integration/mcp/test_mcp_integration.py` 的 `test_file_output_manager_tool` 断言
+``file_saved`` 为真且 ``output_file_path`` 位于 ``tmp_path``。
+
+## 2026-12 — 带期限的核验在大库上超时，已建成的调用图被报告成“未建成”
+
+### Context
+
+`call_graph_edges_are_consistent` 用两条 ``SELECT 1 FROM edges … NOT EXISTS`` 逐行
+核验悬空解析。本仓库 23 万条边时每次不到 5 秒；#2071 为了省空间删掉了低选择性的
+``idx_edges_kind``（提交说明写的是“kind 总是和名字或端点一起过滤”），而这两条核验
+恰恰只靠 ``kind = 'calls'`` 过滤。同机两轮冷启动全量建库（Apple Silicon，3 万文件的
+elasticsearch ``12601b3c``，560 万条边）：develop 的 ``incremental_sync`` 阶段
+71.5 / 102.4 秒，#2071 是 234.0 / 235.0 秒，其余阶段 #2071 都不慢。同一份索引上
+去掉 ``idx_edges_kind``，两条核验各慢 10-12 秒；每次同步要跑 4-6 次。
+
+更大的问题是读者。读侧只有 5 秒期限，超时与“确有悬空解析”返回同一个 ``False``。
+在同一份已发布、已认证的 elasticsearch 索引上，``cache.call_graph_built()``
+（``--callers`` 等工具实际调用的判断）两次都返回 ``False``，各 5.0 秒；给足时间是
+``True``，43 秒。写入方的 ``writer_marker_is_current`` 是 31 秒（页缓存暖后 13 秒），
+空操作的增量同步 100 秒。没有任何门在大库上跑过读者。
+
+修法：两条核验改成“覆盖索引取 DISTINCT 解析目标，再做反连接”，配两个单项条件的
+部分覆盖索引（各约 93 MiB，打开库时幂等补建）。同一份索引的克隆上，单次核验从
+22-27 秒降到暖态 0.04-0.09 秒（索引刚建好时首次 1.5-2.2 秒；索引页被逐出后一次实测
+8.5 秒 + 0.8 秒，仍会超过读者的 5 秒期限）；读者 0.18 秒返回 ``True``，空操作同步
+100 秒降到 58 秒。第一版把部分索引的 WHERE 写成 ``kind = 'calls' AND …`` 两项，
+``EXPLAIN QUERY PLAN`` 断言当场发现规划器根本不选它——部分索引只在查询里的**单个**
+WHERE 项能蕴含整个索引 WHERE 时才可用。
+
+冷启动总耗时的数字先后给出过三版：先测得 develop 839 / 861 秒对本 PR 585 / 608 秒，
+随后同一时间窗交替重测是 684 / 919 秒对 679 / 722 秒。峰值内存先看到 develop 4.6-4.8 GB
+对本 PR 5.9-6.5 GB，追了四个对照实验（develop 加索引、推迟建索引、真实回填重放、安静机器
+上重测 develop）才确认是测量时段不同：同时段 develop 5.97 GB，本 PR 5.9-6.0 GB。
+
+### Lessons learned
+
+1. 删除“低选择性、没人用”的索引之前，找出所有只靠这一列过滤的查询，逐条看执行计划。
+   “总是和别的列一起过滤”是假设，不是证据。
+2. 带期限的判定必须区分“超时”与“否定”。期限远小于实测耗时的规模上，读者给出的是
+   错误答案，而且没有任何报错。
+3. 只在本仓库上量过的耗时不等于大库上的耗时。发布“每次核验不到 5 秒”这类数字前，
+   先在一个 10 倍规模的语料上跑读者。
+4. 查询改写的收益取决于执行计划。无统计信息时规划器把 ``kind = 'calls'`` 估成约
+   10 行，总会改选低选择性的 ``idx_edges_kind``；要让它走覆盖索引，用 ``+kind``
+   禁止该项走索引，并把残余过滤用到的列放进索引。
+5. 先写 ``EXPLAIN QUERY PLAN`` 断言，再做大规模测量。计划不对的改法，测得再准也是 0。
+6. 不同时间窗的两次测量不能相减。同一台机器上 develop 的冷启动在 5 小时内从 839-861 秒
+   变成 684-919 秒，峰值内存从 4.6-4.8 GB 变成 5.97 GB。对比必须同一时间窗交替进行，
+   并且把随页缓存冷热波动的阶段（认证的源码与全库哈希、旧核验本身）与稳定的阶段分开报告。
+7. 峰值内存是进程的高水位，受同时段负载与系统内存状态影响；看到“内存涨了 30%”先在同一
+   时间窗重测对照，再去找机制。
+8. “首次”要说清页缓存的状态。索引刚建好的首次（1.5-2.2 秒）与索引页已被逐出的首次（一次实测
+   8.5 秒）相差数倍；写“冷启动 X 秒”之前先说明是哪一种。
+
+### Required guardrail
+
+`tree_sitter_analyzer/cache/callgraph_state.py` 的 `_DANGLING_RESOLVED_FILE_SQL` 与
+`_DANGLING_SYMBOL_ROW_SQL`，`tree_sitter_analyzer/cache/schema.py` 的
+`LARGE_REPO_INDEXES`。`tests/unit/test_incremental_sync_callgraph.py` 的
+`test_consistency_checks_read_covering_indexes_only` 锁定两条核验只读覆盖索引、不经
+`idx_edges_kind`、不建临时 B 树；`test_existing_cache_gets_the_covering_indexes_on_open`
+锁定旧缓存打开时补建索引且不改版本记录。
+
 ## 2026-12 — 自调用守卫看不见互相递归
 
 ### Context
