@@ -19,18 +19,28 @@
 979 条失去原先的解析文件，0 条新增；另有 909 条裸名调用不再命中被截成同名的
 定义。两次旧解析全量索引的空行数相同、逐行解析文件无差异，所以上面的差额来自
 名字拆分，不是索引抖动。空行变多，是因为截断的裸名不再冒充定义。
+接着按限定名对定义（类型、命名空间、Rust 模块、`use` 别名、被 include
+且路径含该命名空间的头文件）。同一行的回填带上 `callee_name`，不再把一个文件
+涂到同行的另一个调用上。2026-12-05 再索引：ripgrep 空 14635、非空 3234
+（其中 `::` 非空 970）；fmt 空 14480、非空 3488（其中 `::` 非空 965）。
+非空没有回到 4028 / 5051：差出来的是截断裸名和同行涂写，不是漏掉的正确定义。
+两个仓库各抽 50 条非空行（种子 2076），解析文件的源码里都有这个被调名。
 
 ### Lessons learned
 
 1. 分隔符出现在名字里时，从右边数固定个数的冒号没有唯一拆法。
-2. 写入时转义名字里的 `:`，读取时从左按路径和行号拆，并仍能读旧的未转义 id。
+2. 写入时转义名字和路径里的 `:`（Windows 盘符除外），读取时从左按路径和行号拆，并仍能读旧的未转义 id。
 3. 同一套拆分要走所有手写的 `rsplit(":", 2)`，不能只改 `parse_node_id`。
+4. 限定名对不上项目里的类型、命名空间或模块时留空。退回“全项目唯一的同名函数”会把 `grep::cli::resolve_binary` 接到另一个 crate。`std::` 保持为空。
 
 ### Required guardrail
 
 `tree_sitter_analyzer/graph/edge_store.py` 的 `symbol_node` 与 `split_node_id`。
+`tree_sitter_analyzer/qualified_callee.py` 的 `resolve_qualified_file`。
 `tests/unit/test_edge_store.py` 锁定 `Foo::bar`、非 ASCII、名字中的 `:`、
-以及调用边列上的完整 `callee_name`。
+路径中的 `:`、转义后的继承查询，以及调用边列上的完整 `callee_name`。
+`tests/unit/test_qualified_callee.py` 锁定类型、命名空间、`crate::`、
+`use` 别名、有歧义的同名、`std::`，以及另一个 crate 里的同名函数不得接上。
 
 ## 2026-12 — 记分卡把一次回答的字节摊到了别的查询上
 

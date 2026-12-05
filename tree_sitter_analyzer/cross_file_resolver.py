@@ -32,9 +32,18 @@ from .constants import (
     JS_TS_MODULE_EXTS_LONGEST_FIRST,
 )
 from .languages.lang_extension_map import EXT_TO_LANG
+from .qualified_callee import (
+    QualifiedDef,
+    RustModule,
+    discover_rust_crates,
+    parse_rust_use,
+    resolve_qualified_file,
+)
 from .receiver_proof import has_unproven_receiver, is_own_instance_call
 
 logger = logging.getLogger(__name__)
+
+_CPP_INCLUDE_RE = re.compile(r'#include\s*[<"]([^>"]+)[>"]')
 
 #: Extension probes for a relative-module lookup, chosen by the IMPORTING
 #: file's language. Kept as two disjoint lists on purpose: a Python file must
@@ -105,6 +114,7 @@ class FunctionDef:
     end_line: int
     language: str
     parent_class: str | None = None
+    namespace: str | None = None
 
     @property
     def key(self) -> str:
@@ -159,6 +169,11 @@ class CrossFileResolver:
         self._name_to_source: dict[str, dict[str, str]] = {}
         self._callee_resolver: CalleeResolver | None = None
         self._module_files: tuple[int, frozenset[str]] | None = None
+        self._file_language: dict[str, str] = {}
+        self._qualified_defs: list[QualifiedDef] = []
+        self._rust_modules: dict[str, RustModule] = {}
+        self._rust_aliases: dict[str, dict[str, str]] = {}
+        self._cpp_includes: dict[str, set[str]] = {}
         self._built = False
 
     def build(self) -> None:
@@ -168,6 +183,11 @@ class CrossFileResolver:
         self._build_function_index()
         self._build_import_index()
         self._build_name_resolution_map()
+        rust_files = [
+            path for path, lang in self._file_language.items() if lang == "rust"
+        ]
+        root = str(getattr(self._cache, "project_root", "") or "")
+        self._rust_modules = discover_rust_crates(root, rust_files) if root else {}
         self._callee_resolver = CalleeResolver(
             functions_by_name=self._functions_by_name,
             functions_by_file=self._functions_by_file,
@@ -254,35 +274,43 @@ class CrossFileResolver:
                         caller_name = cn
                         caller_line = cl
 
-            # #1669：这里只按裸名解析，看不到接收者；接收者未被证明的 `x.m()`
-            # （含同文件里的 `self._entries.append()`）不得因同名定义而写入文件。
-            # #1739：`self.m()` 只能经外围类的 MRO 确定，同名定义不是证据。
-            callee_candidates = (
-                []
-                if has_unproven_receiver(callee_full)
-                or (
-                    is_own_instance_call(callee_full)
-                    and caller_file.endswith((".py", ".pyi"))
+            # #2076：``::`` 限定名按类型、命名空间或模块对定义。对不上就留空，
+            # 不退回会把截断裸名接到另一个同名定义的旧行为。
+            qualified_file = self._qualified_file(callee_name, caller_file)
+            if qualified_file is not None:
+                callee_candidates = [(qualified_file, 1.0)] if qualified_file else []
+            else:
+                # #1669：这里只按裸名解析，看不到接收者；接收者未被证明的 `x.m()`
+                # （含同文件里的 `self._entries.append()`）不得因同名定义而写入文件。
+                # #1739：`self.m()` 只能经外围类的 MRO 确定，同名定义不是证据。
+                callee_candidates = (
+                    []
+                    if has_unproven_receiver(callee_full)
+                    or (
+                        is_own_instance_call(callee_full)
+                        and caller_file.endswith((".py", ".pyi"))
+                    )
+                    else self.resolve_callee(callee_name, caller_file)
                 )
-                else self.resolve_callee(callee_name, caller_file)
-            )
-            # 低置信度全局同名回退只适用于唯一的裸调用；带接收者的调用交给
-            # Synapse 的类型、内建对象和唯一方法规则，避免把 str.format
-            # 之类的调用误连到项目中的同名定义。
-            if (
-                callee_candidates
-                and callee_candidates[0][1] <= 0.5
-                and ("." in callee_full or len(callee_candidates) != 1)
-            ):
-                callee_candidates = []
-            if "." not in callee_full:
-                callee_candidates = self._bare_reachable(callee_name, callee_candidates)
-                if callee_candidates and self._imported_from_outside(
-                    caller_file, callee_name
+                # 低置信度全局同名回退只适用于唯一的裸调用；带接收者的调用交给
+                # Synapse 的类型、内建对象和唯一方法规则，避免把 str.format
+                # 之类的调用误连到项目中的同名定义。
+                if (
+                    callee_candidates
+                    and callee_candidates[0][1] <= 0.5
+                    and ("." in callee_full or len(callee_candidates) != 1)
                 ):
-                    # #1764：`import { f } from 'pkg'` 后的 `f()` 调用的是包里的 `f`，
-                    # 不能按名字绑定到项目里恰好同名的定义。
                     callee_candidates = []
+                if "." not in callee_full:
+                    callee_candidates = self._bare_reachable(
+                        callee_name, callee_candidates
+                    )
+                    if callee_candidates and self._imported_from_outside(
+                        caller_file, callee_name
+                    ):
+                        # #1764：`import { f } from 'pkg'` 后的 `f()` 调用的是包里的 `f`，
+                        # 不能按名字绑定到项目里恰好同名的定义。
+                        callee_candidates = []
             callee_resolved = callee_candidates[0][0] if callee_candidates else ""
 
             confidence = 1.0
@@ -304,6 +332,36 @@ class CrossFileResolver:
                 )
             )
         return resolved
+
+    def _qualified_file(self, callee_name: str, caller_file: str) -> str | None:
+        """``::`` 限定名的定义文件。``None`` 表示交给裸名解析。"""
+        language = self._file_language.get(caller_file, "")
+        aliases = self._rust_aliases.get(caller_file, {})
+        if "::" not in callee_name and callee_name not in aliases:
+            return None
+        if language not in ("rust", "cpp", "c"):
+            return None
+        return resolve_qualified_file(
+            callee_name,
+            caller_file,
+            language=language,
+            definitions=self._qualified_defs,
+            rust_modules=self._rust_modules,
+            aliases=aliases,
+            includes=self._cpp_includes.get(caller_file, set()),
+        )
+
+    def _included_paths(self, text: str) -> set[str]:
+        match = _CPP_INCLUDE_RE.search(text)
+        if match is None:
+            return set()
+        relative = match.group(1).replace("\\", "/")
+        found: set[str] = set()
+        for path in self._file_language:
+            normalized = path.replace("\\", "/")
+            if normalized == relative or normalized.endswith("/" + relative):
+                found.add(path)
+        return found
 
     def _imported_from_outside(self, caller_file: str, name: str) -> bool:
         """JS/TS 文件把 ``name`` 从解析不到项目文件的模块（包名）导入。"""
@@ -387,6 +445,7 @@ class CrossFileResolver:
         for row in rows:
             fp = row["file_path"]
             lang = row["language"]
+            self._file_language[fp] = lang or ""
             symbols = json.loads(row["symbols_json"])
             for sym in symbols.get("symbols", []):
                 if sym.get("kind") not in ("function", "method"):
@@ -398,9 +457,19 @@ class CrossFileResolver:
                     end_line=sym.get("end_line", sym.get("line", 0)),
                     language=lang,
                     parent_class=sym.get("class"),
+                    namespace=sym.get("namespace"),
                 )
                 self._functions_by_name.setdefault(func.name, []).append(func)
                 self._functions_by_file.setdefault(fp, []).append(func)
+                self._qualified_defs.append(
+                    QualifiedDef(
+                        name=func.name,
+                        file=fp,
+                        language=lang or "",
+                        owner=func.parent_class or "",
+                        namespace=func.namespace or "",
+                    )
+                )
 
     def _build_import_index(self) -> None:
         conn = self._cache.get_conn()
@@ -414,6 +483,14 @@ class CrossFileResolver:
             entries: list[ImportEntry] = []
             for imp in imports_raw:
                 imp_text = imp["text"] if isinstance(imp, dict) else imp
+                if lang == "rust":
+                    aliases = parse_rust_use(str(imp_text))
+                    if aliases:
+                        self._rust_aliases.setdefault(fp, {}).update(aliases)
+                if lang in ("cpp", "c"):
+                    included = self._included_paths(str(imp_text))
+                    if included:
+                        self._cpp_includes.setdefault(fp, set()).update(included)
                 parsed = self._parse_import(imp_text, fp, lang)
                 if parsed:
                     entries.append(parsed)

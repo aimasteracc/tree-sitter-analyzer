@@ -417,14 +417,18 @@ class EdgeStore:
 
     def get_inheritance_tree(self, class_name: str) -> list[dict[str, Any]]:
         """Return inheritance edges whose target is ``class_name``."""
+        plain_colon, plain_dot = _inheritance_like(class_name)
+        encoded_colon, encoded_dot = _inheritance_like(_encode_node_name(class_name))
         rows = self._conn.execute(
             """SELECT * FROM edges
                WHERE kind IN (?, ?)
                  AND (
                     target_node_id = ?
                     OR target_node_id = ?
-                    OR target_node_id LIKE ?
-                    OR target_node_id LIKE ?
+                    OR target_node_id LIKE ? ESCAPE '\\'
+                    OR target_node_id LIKE ? ESCAPE '\\'
+                    OR target_node_id LIKE ? ESCAPE '\\'
+                    OR target_node_id LIKE ? ESCAPE '\\'
                  )
                ORDER BY source_node_id, line""",
             (
@@ -432,8 +436,10 @@ class EdgeStore:
                 EdgeKind.IMPLEMENTS.value,
                 class_name,
                 class_node(class_name),
-                f"%:{class_name}:%",
-                f"%.{class_name}:%",
+                plain_colon,
+                plain_dot,
+                encoded_colon,
+                encoded_dot,
             ),
         ).fetchall()
         return [_edge_from_row(row).to_dict() for row in rows]
@@ -662,12 +668,26 @@ def _decode_node_name(name: str) -> str:
     return name.replace("%3A", ":").replace("%25", "%")
 
 
+def _inheritance_like(class_name: str) -> tuple[str, str]:
+    """LIKE 片段。名字里的 ``%`` / ``_`` 是字面量，两边的 ``%`` 才是通配。"""
+    escaped = class_name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%:{escaped}:%", f"%.{escaped}:%"
+
+
+def _encode_node_path(file_path: str) -> str:
+    """路径里的 ``:`` 也转义。Windows 盘符 ``C:`` 保持原样，它不是分隔符。"""
+    if _WINDOWS_DRIVE.match(file_path):
+        return file_path[:2] + _encode_node_name(file_path[2:])
+    return _encode_node_name(file_path)
+
+
 def symbol_node(file_path: str, name: str, line: int | None = None) -> str:
-    """文件内符号的稳定节点 id。不含冒号的名字与旧格式相同。"""
+    """文件内符号的稳定节点 id。不含冒号的路径和名字与旧格式相同。"""
+    path = _encode_node_path(file_path)
     clean = _encode_node_name((name or "<anonymous>").replace("\n", " ").strip())
     if line is None:
-        return f"{file_path}:{clean}"
-    return f"{file_path}:{clean}:{int(line)}"
+        return f"{path}:{clean}"
+    return f"{path}:{clean}:{int(line)}"
 
 
 def file_node(file_path: str) -> str:
@@ -715,7 +735,7 @@ def split_node_id(node_id: str) -> tuple[str, str, int | None]:
             name = remainder
         else:
             name = head
-    return drive + path, _decode_node_name(name), line
+    return drive + _decode_node_name(path), _decode_node_name(name), line
 
 
 def parse_node_id(node_id: str) -> NodeRef:

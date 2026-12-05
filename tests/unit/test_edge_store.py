@@ -852,6 +852,36 @@ def test_write_graph_edges_logs_operational_error(
         conn.close()
 
 
+def test_parse_node_id_round_trips_a_colon_inside_the_path() -> None:
+    # #2076：路径里的冒号以前被当成名字的起点，``src:copy/a.py`` 被拆成 ``src``。
+    parsed = parse_node_id(symbol_node("src:copy/a.py", "f", 10))
+    assert (parsed.file_path, parsed.name, parsed.line) == ("src:copy/a.py", "f", 10)
+
+
+def test_windows_drive_stays_unescaped_when_the_rest_of_the_path_has_a_colon() -> None:
+    parsed = parse_node_id(symbol_node("C:/src:copy/a.rs", "Foo::bar", 10))
+    assert (parsed.file_path, parsed.name, parsed.line) == (
+        "C:/src:copy/a.rs",
+        "Foo::bar",
+        10,
+    )
+
+
+def test_inheritance_tree_finds_an_escaped_qualified_base(tmp_path: Path) -> None:
+    # #2076：``ns::Base`` 存成 ``ns%3A%3ABase`` 后，继承查询仍要找到这条边。
+    db_path = tmp_path / "edges.db"
+    store = EdgeStore(str(db_path))
+    try:
+        child = symbol_node("base.h", "ns::Child", 10)
+        base = symbol_node("base.h", "ns::Base", 1)
+        store.upsert_edges([Edge(child, base, EdgeKind.EXTENDS)])
+        assert [
+            edge["source_node_id"] for edge in store.get_inheritance_tree("ns::Base")
+        ] == [child]
+    finally:
+        store.close()
+
+
 def test_symbol_node_without_colon_keeps_the_historical_id() -> None:
     # #2076：转义只作用于名字里的冒号，旧的普通 id 一个字符都不能变。
     assert symbol_node("pkg/a.py", "foo", 10) == "pkg/a.py:foo:10"
