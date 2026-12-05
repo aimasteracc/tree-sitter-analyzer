@@ -122,16 +122,22 @@ def _compile_regex(value: Any, *, case_sensitive: bool) -> re.Pattern[str] | Non
 
 
 def _text_matches(value: str, expected: Any, *, case_sensitive: bool) -> bool:
-    if isinstance(expected, list):
-        return any(
-            _text_matches(value, item, case_sensitive=case_sensitive)
-            for item in expected
-        )
-    if not isinstance(expected, str) or not expected:
-        return True
-    if case_sensitive:
-        return expected in value
-    return expected.lower() in value.lower()
+    pending = [expected]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, list):
+            for item in reversed(current):
+                pending.append(item)
+            continue
+        if not isinstance(current, str) or not current:
+            return True
+        if case_sensitive:
+            if current in value:
+                return True
+            continue
+        if current.lower() in value.lower():
+            return True
+    return False
 
 
 def _optional_bool(value: Any) -> bool | None:

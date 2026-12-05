@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 from ..encoding_utils import extract_text_slice, safe_encode
 from ..models import Class, Function, Import, Package, Variable
 from ..plugins.base import ElementExtractor, LanguagePlugin
+from ..tree_walk import walk_preorder
 from ..utils import log_debug, log_error
 from ..utils.tree_sitter_compat import count_nodes_iterative
 from .shared.complexity import CyclomaticCounter
@@ -143,28 +144,34 @@ class RustElementExtractor(ElementExtractor):
     def _collect_enum_variants(
         self, node: tree_sitter.Node, results: list[Variable]
     ) -> None:
-        """Recurse into non-enum children; extract variants from enum_item directly."""
-        if node.type == "enum_item":
-            variants = self._extract_enum_variants(node)
-            if variants:
-                results.extend(variants)
-            return  # Do not recurse: enum body fully handled above.
-        for child in node.children:
-            self._collect_enum_variants(child, results)
+        """遇到 enum_item 就取出变体并不再下降；其余节点按先序用显式栈走。"""
+        stack = [node]
+        while stack:
+            current = stack.pop()
+            if current.type == "enum_item":
+                variants = self._extract_enum_variants(current)
+                if variants:
+                    results.extend(variants)
+                continue
+            for child in reversed(current.children):
+                stack.append(child)
 
     def _collect_struct_fields(
         self, node: tree_sitter.Node, results: list[Variable]
     ) -> None:
-        """Walk the AST for struct fields, skipping enum_item subtrees (#960)."""
-        if node.type == "enum_item":
-            return
-        if node.type == "field_declaration":
-            field = self._extract_field(node)
-            if field is not None:
-                results.append(field)
-            return
-        for child in node.children:
-            self._collect_struct_fields(child, results)
+        """先序找结构体字段。enum_item 与 field_declaration 的子树不再下降（#960）。"""
+        stack = [node]
+        while stack:
+            current = stack.pop()
+            if current.type == "enum_item":
+                continue
+            if current.type == "field_declaration":
+                field = self._extract_field(current)
+                if field is not None:
+                    results.append(field)
+                continue
+            for child in reversed(current.children):
+                stack.append(child)
 
     def extract_imports(self, tree: tree_sitter.Tree, source_code: str) -> list[Import]:
         """Extract Rust use declarations"""
@@ -246,10 +253,9 @@ class RustElementExtractor(ElementExtractor):
 
     def _extract_modules(self, node: tree_sitter.Node) -> None:
         """Populate self.modules from mod_item nodes."""
-        if node.type == "mod_item":
-            self._extract_module(node)
-        for child in node.children:
-            self._extract_modules(child)
+        for current in walk_preorder(node):
+            if current.type == "mod_item":
+                self._extract_module(current)
 
     def _extract_module(self, node: tree_sitter.Node) -> None:
         """Extract single module"""

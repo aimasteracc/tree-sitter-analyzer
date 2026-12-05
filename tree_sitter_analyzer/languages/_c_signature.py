@@ -72,15 +72,19 @@ def _find_function_declarator(
     get_node_text: Callable[..., str],
     extract_params_fn: Callable[[Any], list[str]],
 ) -> tuple[str | None, list[str]]:
-    for child in node.children:
+    frames = [(node, 0)]
+    while frames:
+        current, index = frames[-1]
+        children = current.children
+        if index >= len(children):
+            frames.pop()
+            continue
+        frames[-1] = (current, index + 1)
+        child = children[index]
         if child.type == "function_declarator":
             return _function_declarator_info(child, get_node_text, extract_params_fn)
         if child.type == "pointer_declarator":
-            name, parameters = _find_function_declarator(
-                child, get_node_text, extract_params_fn
-            )
-            if name:
-                return name, parameters
+            frames.append((child, 0))
     return None, []
 
 

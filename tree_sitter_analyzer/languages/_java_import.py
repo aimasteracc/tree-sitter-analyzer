@@ -53,20 +53,19 @@ def extract_java_packages(
     :class:`Package` element so callers can treat them uniformly.
     """
     packages: list[Package] = []
-
-    def find_packages(node: Any) -> None:
-        if node.type == "package_declaration":
-            info = _extract_package_element(node, get_node_text)
+    pending = [tree.root_node]
+    while pending:
+        current = pending.pop()
+        if current.type == "package_declaration":
+            info = _extract_package_element(current, get_node_text)
             if info:
                 packages.append(info)
-        elif node.type == "module_declaration":
-            info = _extract_module_element(node, get_node_text)
+        elif current.type == "module_declaration":
+            info = _extract_module_element(current, get_node_text)
             if info:
                 packages.append(info)
-        for child in node.children:
-            find_packages(child)
-
-    find_packages(tree.root_node)
+        for child in reversed(current.children):
+            pending.append(child)
 
     log_debug(f"Extracted {len(packages)} Java packages")
     return packages

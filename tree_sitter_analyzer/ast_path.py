@@ -196,28 +196,28 @@ def _find_and_collect_siblings(
     Module-level extraction from _get_siblings so the nested-closure depth
     doesn't add to the tree-sitter AST nesting of ASTPathNavigator methods.
     """
-    if not hasattr(node, "start_point"):
-        return False
-    start = node.start_point[0] + 1
-    end = node.end_point[0] + 1
-    if start == scope_node.start_line and end == scope_node.end_line:
-        parent = node.parent
-        if parent and hasattr(parent, "children"):
-            for child in parent.children:
-                if _is_named_scope(child.type, language):
-                    sib = _build_ast_node(child, source, language)
-                    if sib.name and not (
-                        sib.start_line == scope_node.start_line
-                        and sib.end_line == scope_node.end_line
-                    ):
-                        siblings.append(sib)
-        return True
-    if hasattr(node, "children"):
-        for child in node.children:
-            if _find_and_collect_siblings(
-                child, scope_node, language, source, siblings
-            ):
-                return True
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if not hasattr(current, "start_point"):
+            continue
+        start = current.start_point[0] + 1
+        end = current.end_point[0] + 1
+        if start == scope_node.start_line and end == scope_node.end_line:
+            parent = current.parent
+            if parent and hasattr(parent, "children"):
+                for child in parent.children:
+                    if _is_named_scope(child.type, language):
+                        sib = _build_ast_node(child, source, language)
+                        if sib.name and not (
+                            sib.start_line == scope_node.start_line
+                            and sib.end_line == scope_node.end_line
+                        ):
+                            siblings.append(sib)
+            return True
+        if hasattr(current, "children"):
+            for child in reversed(current.children):
+                stack.append(child)
     return False
 
 
@@ -284,38 +284,37 @@ class ASTPathNavigator:
 
         path_nodes: list[ASTNode] = []
         leaf_node: ASTNode | None = None
-
-        def _walk(node: Any, field_name: str | None = None) -> bool:
+        pending: list[tuple[Any, str | None]] = [(root, None)]
+        while pending:
+            node, field_name = pending.pop()
             if not hasattr(node, "start_point"):
-                return False
+                continue
             start = node.start_point[0] + 1
             end = node.end_point[0] + 1
             if line < start or line > end:
-                return False
-
+                continue
             ast_node = _build_ast_node(node, source, lang, field_name)
             path_nodes.append(ast_node)
-
             if hasattr(node, "children"):
                 found = False
                 for i, child in enumerate(node.children):
+                    if not hasattr(child, "start_point"):
+                        continue
+                    child_start = child.start_point[0] + 1
+                    child_end = child.end_point[0] + 1
+                    if line < child_start or line > child_end:
+                        continue
                     cf = None
                     if hasattr(node, "field_name_for_child"):
                         try:
                             cf = node.field_name_for_child(i)
                         except Exception:  # nosec B110
                             pass
-                    if _walk(child, cf):
-                        found = True
-                        break
-
+                    pending.append((child, cf))
+                    found = True
+                    break
                 if not found:
-                    nonlocal leaf_node
                     leaf_node = ast_node
-
-            return True
-
-        _walk(root)
 
         enclosing = None
         for n in reversed(path_nodes):
@@ -365,21 +364,25 @@ class ASTPathNavigator:
         root = tree.root_node
         items: list[ASTNode] = []
 
-        def _collect(node: Any, depth: int) -> None:
-            if depth > max_depth:
-                return
-            if not hasattr(node, "children"):
-                return
-            for child in node.children:
-                if _is_named_scope(child.type, lang):
-                    ast_node = _build_ast_node(child, source, lang)
-                    if ast_node.name:
-                        items.append(ast_node)
-                    _collect(child, depth + 1)
-                elif depth == 0:
-                    _collect(child, depth + 1)
-
-        _collect(root, 0)
+        frames: list[tuple[Any, int, int]] = [(root, 0, 0)]
+        while frames:
+            node, depth, index = frames[-1]
+            if depth > max_depth or not hasattr(node, "children"):
+                frames.pop()
+                continue
+            children = node.children
+            if index >= len(children):
+                frames.pop()
+                continue
+            frames[-1] = (node, depth, index + 1)
+            child = children[index]
+            if _is_named_scope(child.type, lang):
+                ast_node = _build_ast_node(child, source, lang)
+                if ast_node.name:
+                    items.append(ast_node)
+                frames.append((child, depth + 1, 0))
+            elif depth == 0:
+                frames.append((child, depth + 1, 0))
 
         return ASTPathResult(
             file_path=file_path,

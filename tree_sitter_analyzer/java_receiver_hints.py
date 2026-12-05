@@ -124,44 +124,51 @@ def method_variables(func_node: Any) -> tuple[dict[str, str], dict[str, str]]:
 
 
 def _collect_locals(node: Any, out: dict[str, str]) -> None:
-    for child in node.children:
-        kind = child.type
-        if kind in _NESTED_SCOPES:
-            continue
-        if kind == "local_variable_declaration":
-            type_name = declared_type(child.child_by_field_name("type"))
-            for name in _declarators(child):
-                _record(out, name, type_name)
-        elif kind == "enhanced_for_statement":
-            name = child.child_by_field_name("name")
-            if name is not None:
-                _record(
-                    out, _text(name), declared_type(child.child_by_field_name("type"))
-                )
-        elif kind == "catch_formal_parameter":
-            name = child.child_by_field_name("name")
-            catch_types = [c for c in child.children if c.type == "catch_type"]
-            type_name = None
-            if len(catch_types) == 1 and len(catch_types[0].named_children) == 1:
-                type_name = declared_type(catch_types[0].named_children[0])
-            if name is not None:
-                _record(out, _text(name), type_name)
-        elif kind == "lambda_expression":
-            params = child.child_by_field_name("parameters")
-            for param in params.children if params is not None else ():
-                if param.type == "identifier":
-                    _record(out, _text(param), None)  # 推断类型：未知
-                elif param.type == "formal_parameter":
-                    pname = param.child_by_field_name("name")
-                    if pname is not None:
-                        _record(
-                            out,
-                            _text(pname),
-                            declared_type(param.child_by_field_name("type")),
-                        )
-            if params is not None and params.type == "identifier":
-                _record(out, _text(params), None)
-        _collect_locals(child, out)
+    # 生成文件的方法体可以深过递归上限（#1993）。显式栈，嵌套作用域仍不进入。
+    stack: list[Any] = [node]
+    while stack:
+        current = stack.pop()
+        children = list(current.children)
+        for child in reversed(children):
+            kind = child.type
+            if kind in _NESTED_SCOPES:
+                continue
+            if kind == "local_variable_declaration":
+                type_name = declared_type(child.child_by_field_name("type"))
+                for name in _declarators(child):
+                    _record(out, name, type_name)
+            elif kind == "enhanced_for_statement":
+                name = child.child_by_field_name("name")
+                if name is not None:
+                    _record(
+                        out,
+                        _text(name),
+                        declared_type(child.child_by_field_name("type")),
+                    )
+            elif kind == "catch_formal_parameter":
+                name = child.child_by_field_name("name")
+                catch_types = [c for c in child.children if c.type == "catch_type"]
+                type_name = None
+                if len(catch_types) == 1 and len(catch_types[0].named_children) == 1:
+                    type_name = declared_type(catch_types[0].named_children[0])
+                if name is not None:
+                    _record(out, _text(name), type_name)
+            elif kind == "lambda_expression":
+                params = child.child_by_field_name("parameters")
+                for param in params.children if params is not None else ():
+                    if param.type == "identifier":
+                        _record(out, _text(param), None)  # 推断类型：未知
+                    elif param.type == "formal_parameter":
+                        pname = param.child_by_field_name("name")
+                        if pname is not None:
+                            _record(
+                                out,
+                                _text(pname),
+                                declared_type(param.child_by_field_name("type")),
+                            )
+                if params is not None and params.type == "identifier":
+                    _record(out, _text(params), None)
+            stack.append(child)
 
 
 def class_fields(class_body: Any) -> dict[str, str]:

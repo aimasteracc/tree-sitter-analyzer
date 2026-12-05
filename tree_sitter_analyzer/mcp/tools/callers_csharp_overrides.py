@@ -70,6 +70,8 @@ from .evidence_file_cache import FILE_CACHE
 CSHARP_SUFFIXES = (".cs",)
 #: Members of ``System.Object`` an ``override`` may redefine.
 OBJECT_METHODS = frozenset({"ToString", "Equals", "GetHashCode", "Finalize"})
+# 嵌套类型互相解析时，进入下一层 closure 之前停住。128 层已经超过真实工程，也低于默认递归上限。
+_RESOLVE_DEPTH_MAX = 128
 #: Members a record synthesizes and calls itself.
 RECORD_METHODS = OBJECT_METHODS | {"PrintMembers", "Deconstruct"}
 _TYPES = frozenset(
@@ -324,39 +326,70 @@ def _ns_name(parsed: Parsed, decl: Any) -> str:
 
 
 def _segments(parsed: Parsed, node: Any) -> tuple[list[tuple[str, int]], str] | None:
-    """``A.B<int>`` -> ``([("A", 0), ("B", 1)], "")``; the second item is the
-    alias of an ``x::`` prefix (``global`` included). None for other shapes."""
-    if node.type == "identifier":
-        return [(parsed.text(node), 0)], ""
-    if node.type == "generic_name":
-        ident = next((c for c in node.named_children if c.type == "identifier"), None)
-        args = next(
-            (c for c in node.named_children if c.type == "type_argument_list"), None
-        )
-        if ident is None or args is None:
-            return None
-        count = (
-            len(args.named_children)
-            or sum(1 for c in args.children if c.type == ",") + 1
-        )
-        return [(parsed.text(ident), count)], ""
-    if node.type == "alias_qualified_name":
-        alias = node.child_by_field_name("alias")
-        name = node.child_by_field_name("name")
-        inner = None if name is None else _segments(parsed, name)
-        if alias is None or inner is None:
-            return None
-        return inner[0], parsed.text(alias)
-    if node.type == "qualified_name":
-        qualifier = node.child_by_field_name("qualifier")
-        name = node.child_by_field_name("name")
-        if qualifier is None or name is None:
-            return None
-        head, tail = _segments(parsed, qualifier), _segments(parsed, name)
-        if head is None or tail is None or tail[1]:
-            return None
-        return head[0] + tail[0], head[1]
-    return None
+    """``A.B<int>`` -> ``([("A", 0), ("B", 1)], "")``。``x::`` 前缀记在第二项。
+
+    限定名用显式栈从左往右拼，不随嵌套占用调用栈。
+    """
+    results: list[tuple[list[tuple[str, int]], str] | None] = []
+    pending: list[tuple[Any, tuple[Any, ...] | None]] = [(node, None)]
+    while pending:
+        current, state = pending.pop()
+        if state is not None:
+            if state[0] == "alias":
+                inner = results.pop()
+                alias = state[1]
+                if inner is None or alias is None:
+                    results.append(None)
+                else:
+                    results.append((inner[0], parsed.text(alias)))
+                continue
+            tail = results.pop()
+            head = results.pop()
+            if head is None or tail is None or tail[1]:
+                results.append(None)
+            else:
+                results.append((head[0] + tail[0], head[1]))
+            continue
+        if current.type == "identifier":
+            results.append(([(parsed.text(current), 0)], ""))
+            continue
+        if current.type == "generic_name":
+            ident = next(
+                (c for c in current.named_children if c.type == "identifier"), None
+            )
+            args = next(
+                (c for c in current.named_children if c.type == "type_argument_list"),
+                None,
+            )
+            if ident is None or args is None:
+                results.append(None)
+                continue
+            count = len(args.named_children) or sum(
+                1 for child in args.children if child.type == ","
+            ) + 1
+            results.append(([(parsed.text(ident), count)], ""))
+            continue
+        if current.type == "alias_qualified_name":
+            alias = current.child_by_field_name("alias")
+            name = current.child_by_field_name("name")
+            if alias is None or name is None:
+                results.append(None)
+                continue
+            pending.append((current, ("alias", alias)))
+            pending.append((name, None))
+            continue
+        if current.type == "qualified_name":
+            qualifier = current.child_by_field_name("qualifier")
+            name = current.child_by_field_name("name")
+            if qualifier is None or name is None:
+                results.append(None)
+                continue
+            pending.append((current, ("qual",)))
+            pending.append((name, None))
+            pending.append((qualifier, None))
+            continue
+        results.append(None)
+    return results[-1]
 
 
 class _Reader:
@@ -389,9 +422,13 @@ class _Reader:
         namespace, usings = levels[-1]
         return [*levels[:-1], (namespace, [*usings, *self._globals])]
 
-    def _closure_memo(self, t: _Type) -> list[_Type] | str:
+    def _closure_memo(self, t: _Type, *, depth: int = 0) -> list[_Type] | str:
+        if depth > _RESOLVE_DEPTH_MAX:
+            return "its supertype closure is too large to check"
         if t.key not in self._closures:
-            self._closures[t.key] = self.closure(t, interfaces_only=False)
+            self._closures[t.key] = self.closure(
+                t, interfaces_only=False, depth=depth
+            )
         return self._closures[t.key]
 
     def parse(self, rel: str) -> Parsed | None:
@@ -460,7 +497,9 @@ class _Reader:
                     return True
         return False
 
-    def closure(self, start: _Type, *, interfaces_only: bool) -> list[_Type] | str:
+    def closure(
+        self, start: _Type, *, interfaces_only: bool, depth: int = 0
+    ) -> list[_Type] | str:
         """Supertypes of ``start`` (transitively), or why they do not resolve.
 
         ``interfaces_only``: classes in the closure are not walked (their
@@ -470,7 +509,7 @@ class _Reader:
         queue = [start]
         while queue:
             current = queue.pop()
-            bases = self.direct(current, interfaces_only=interfaces_only)
+            bases = self.direct(current, interfaces_only=interfaces_only, depth=depth)
             if isinstance(bases, str):
                 return bases
             for base in bases:
@@ -485,7 +524,9 @@ class _Reader:
                 queue.append(base)
         return found
 
-    def direct(self, t: _Type, *, interfaces_only: bool = False) -> list[_Type] | str:
+    def direct(
+        self, t: _Type, *, interfaces_only: bool = False, depth: int = 0
+    ) -> list[_Type] | str:
         parts = self.parts(t)
         if isinstance(parts, str):
             return parts
@@ -508,13 +549,13 @@ class _Reader:
                     entry = entry.child_by_field_name("type") or entry
                 if entry.type == "predefined_type" and interfaces_only:
                     continue  # `object`: a class
-                resolved = self.resolve(part, entry)
+                resolved = self.resolve(part, entry, depth=depth)
                 if isinstance(resolved, str):
                     return resolved
                 found.append(resolved)
         return found
 
-    def resolve(self, user: _Type, entry: Any) -> _Type | str:
+    def resolve(self, user: _Type, entry: Any, *, depth: int = 0) -> _Type | str:
         parsed = self.parse(user.file)
         assert parsed is not None  # noqa: S101 — direct() parsed it
         raw = parsed.text(entry)
@@ -526,12 +567,18 @@ class _Reader:
             return f"its supertype `{raw}` names the using alias `{alias}`"
         if alias == "global" or len(names) > 1:
             return self._qualified(parsed, user, names, raw, absolute=bool(alias))
-        return self._simple(parsed, user, names[0], raw)
+        return self._simple(parsed, user, names[0], raw, depth=depth)
 
     def _simple(
-        self, parsed: Parsed, user: _Type, name: tuple[str, int], raw: str
+        self,
+        parsed: Parsed,
+        user: _Type,
+        name: tuple[str, int],
+        raw: str,
+        *,
+        depth: int = 0,
     ) -> _Type | str:
-        nested = self._nested_in_scope(user, name)
+        nested = self._nested_in_scope(user, name, depth=depth)
         if nested is not None:
             return nested
         named = self.named(name[0])
@@ -567,7 +614,7 @@ class _Reader:
         return f"its supertype `{raw}` is declared outside the project"
 
     def _nested_in_scope(
-        self, user: _Type, name: tuple[str, int]
+        self, user: _Type, name: tuple[str, int], *, depth: int = 0
     ) -> _Type | str | None:
         """A nested type of an enclosing type (declared or inherited)."""
         enclosing = [a for a in ancestors(user.node) if a.type in _TYPES]
@@ -580,7 +627,7 @@ class _Reader:
                 return "the supertypes of an enclosing type refer to each other"
             self._active.add(outer.key)
             try:
-                bases = self._closure_memo(outer)
+                bases = self._closure_memo(outer, depth=depth + 1)
             finally:
                 self._active.discard(outer.key)
             if isinstance(bases, str):

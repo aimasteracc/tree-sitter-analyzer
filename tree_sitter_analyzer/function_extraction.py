@@ -244,14 +244,20 @@ _C_DECLARATOR_NEST = (
 
 
 def _declarator_name(declarator_node: Any) -> str | None:
-    """函数声明符里的名字。指针返回值要穿过包装节点。"""
-    for sub in declarator_node.children:
+    """函数声明符里的名字。指针返回值要穿过包装节点，用显式栈。"""
+    frames = [(declarator_node, 0)]
+    while frames:
+        current, index = frames[-1]
+        children = current.children
+        if index >= len(children):
+            frames.pop()
+            continue
+        frames[-1] = (current, index + 1)
+        sub = children[index]
         if sub.type in ("identifier", "field_identifier", "destructor_name"):
             return _node_text_value(sub)
         if sub.type in _C_DECLARATOR_NEST:
-            result = _declarator_name(sub)
-            if result:
-                return result
+            frames.append((sub, 0))
     return None
 
 
@@ -540,11 +546,13 @@ def extract_comments_from_body(root_node: Any, language: str) -> list[dict[str, 
         return []
 
     results: list[dict[str, Any]] = []
-
-    def _walk(node: Any) -> None:
+    # 生成的语法文件（#1993 的 EsqlBaseLexer）嵌套深过递归上限。用显式栈，
+    # 注释节点仍不进入子节点，子节点从左到右，和原来的递归顺序一致。
+    stack: list[Any] = [root_node]
+    while stack:
+        node = stack.pop()
         if node.type in comment_types:
             raw = _node_text_value(node)
-            # Strip leading comment markers and surrounding whitespace.
             cleaned = raw.strip()
             for prefix in ("/**", "/*", "//", "#", "*", "///", "--"):
                 if cleaned.startswith(prefix):
@@ -559,11 +567,10 @@ def extract_comments_from_body(root_node: Any, language: str) -> list[dict[str, 
                     "kind": kind,
                 }
             )
-            return  # do not recurse into comment children
-        for child in getattr(node, "children", []):
-            _walk(child)
-
-    _walk(root_node)
+            continue
+        children = getattr(node, "children", None) or []
+        if children:
+            stack.extend(reversed(children))
     return results
 
 
@@ -727,7 +734,9 @@ def _collect_local_var_types(
         return {}
     types: dict[str, tuple[str, int]] = {}
 
-    def _walk(n: Any) -> None:
+    pending = [func_node]
+    while pending:
+        n = pending.pop()
         if getattr(n, "type", None) == "assignment":
             left = n.child_by_field_name("left")
             right = n.child_by_field_name("right")
@@ -748,10 +757,8 @@ def _collect_local_var_types(
                 elif right.type in _BUILTIN_LITERAL_NODE_TYPES:
                     # Builtin literal: ``var = {}`` / ``var = []`` / comprehension
                     types[var] = (_BUILTIN_LITERAL_NODE_TYPES[right.type], line)
-        for c in n.children:
-            _walk(c)
-
-    _walk(func_node)
+        for child in reversed(getattr(n, "children", ())):
+            pending.append(child)
     return types
 
 
@@ -767,12 +774,17 @@ def _bound_names(func_node: Any, source: str) -> set[str]:
     }
 
     def _identifiers(n: Any) -> None:
-        if n.type == "identifier":
-            names.add(_node_text(n, source))
-        for c in n.children:
-            _identifiers(c)
+        pending = [n]
+        while pending:
+            current = pending.pop()
+            if current.type == "identifier":
+                names.add(_node_text(current, source))
+            for child in reversed(current.children):
+                pending.append(child)
 
-    def _walk(n: Any) -> None:
+    pending = [func_node]
+    while pending:
+        n = pending.pop()
         field = target_fields.get(n.type)
         if field is not None:
             for target in filter(None, [n.child_by_field_name(field)]):
@@ -781,10 +793,8 @@ def _bound_names(func_node: Any, source: str) -> set[str]:
             _identifiers(n)
         elif n.type in ("lambda_parameters", "parameters"):
             _identifiers(n)
-        for c in n.children:
-            _walk(c)
-
-    _walk(func_node)
+        for child in reversed(n.children):
+            pending.append(child)
     return names
 
 
@@ -815,8 +825,9 @@ def _infer_return_class(func_node: Any, source: str) -> str | None:
     local = _collect_local_var_types(func_node, source, "python")
     result: str | None = None
 
-    def _walk(n: Any) -> None:
-        nonlocal result
+    pending = [func_node]
+    while pending:
+        n = pending.pop()
         if getattr(n, "type", None) == "return_statement":
             for c in n.children:
                 if c.type == "call":
@@ -829,10 +840,8 @@ def _infer_return_class(func_node: Any, source: str) -> str | None:
                     v = _node_text(c, source)
                     if v in local:
                         result = local[v][0]
-        for ch in n.children:
-            _walk(ch)
-
-    _walk(func_node)
+        for child in reversed(getattr(n, "children", ())):
+            pending.append(child)
     return result
 
 
@@ -851,7 +860,9 @@ def _collect_fixture_types(
         return {}
     types: dict[str, str] = {}
 
-    def _walk(n: Any) -> None:
+    pending = [module_node]
+    while pending:
+        n = pending.pop()
         # P2 (Codex): only treat ACTUAL pytest fixtures as fixtures — a
         # decorated_definition whose decorator mentions 'fixture'. A plain
         # ``def client(): return HttpClient()`` is NOT a fixture, so a normal
@@ -869,10 +880,8 @@ def _collect_fixture_types(
                 rcls = _infer_return_class(inner, source)
                 if fname and rcls:
                     types[fname] = rcls
-        for c in n.children:
-            _walk(c)
-
-    _walk(module_node)
+        for child in reversed(getattr(n, "children", ())):
+            pending.append(child)
     return types
 
 
@@ -889,6 +898,52 @@ def _extract_recursive(
     receiver_cutoff: dict[str, int] | None = None,
     go_signatures: dict[str, list[str]] | None = None,
     go_factory: dict[str, list[_GoFactoryBinding]] | None = None,
+) -> None:
+    # 同一份深树（生成的 lexer）在按节点递归时也会溢出。显式栈保持
+    # 先序、从左到右，函数体使用当时算出的局部类型。
+    stack: list[tuple[Any, ...]] = [
+        (node, enclosing_class, local_types, hint_scope, receiver_cutoff, go_factory)
+    ]
+    while stack:
+        (
+            node,
+            enclosing_class,
+            local_types,
+            hint_scope,
+            receiver_cutoff,
+            go_factory,
+        ) = stack.pop()
+        _extract_one(
+            node,
+            source,
+            language,
+            definitions,
+            calls,
+            enclosing_class,
+            local_types,
+            fixture_types,
+            hint_scope,
+            receiver_cutoff,
+            go_signatures,
+            go_factory,
+            stack,
+        )
+
+
+def _extract_one(
+    node: Any,
+    source: str,
+    language: str,
+    definitions: list[dict[str, Any]],
+    calls: list[dict[str, Any]],
+    enclosing_class: str | None,
+    local_types: dict[str, tuple[str, int]] | None,
+    fixture_types: dict[str, str] | None,
+    hint_scope: _HintScope | None,
+    receiver_cutoff: dict[str, int] | None,
+    go_signatures: dict[str, list[str]] | None,
+    go_factory: dict[str, list[_GoFactoryBinding]] | None,
+    stack: list[Any],
 ) -> None:
     if not hasattr(node, "type"):
         return
@@ -953,20 +1008,16 @@ def _extract_recursive(
             func_hints = (
                 hint_scope.for_function(node) if hint_scope is not None else None
             )
-            for child in node.children:
-                _extract_recursive(
-                    child,
-                    source,
-                    language,
-                    definitions,
-                    calls,
-                    parent_class,
-                    func_types,
-                    fixture_types,
-                    func_hints,
-                    cutoff,
-                    go_signatures,
-                    body_factory,
+            for child in reversed(node.children):
+                stack.append(
+                    (
+                        child,
+                        parent_class,
+                        func_types,
+                        func_hints,
+                        cutoff,
+                        body_factory,
+                    )
                 )
             return
 
@@ -1038,20 +1089,16 @@ def _extract_recursive(
             call_info["branch"] = extract_branch_context(node, language)
             calls.append(call_info)
 
-    for child in node.children:
-        _extract_recursive(
-            child,
-            source,
-            language,
-            definitions,
-            calls,
-            enclosing_class,
-            local_types,
-            fixture_types,
-            hint_scope,
-            receiver_cutoff,
-            go_signatures,
-            go_factory,
+    for child in reversed(node.children):
+        stack.append(
+            (
+                child,
+                enclosing_class,
+                local_types,
+                hint_scope,
+                receiver_cutoff,
+                go_factory,
+            )
         )
 
 
@@ -1083,25 +1130,50 @@ def _creation_type_node(node: Any) -> Any | None:
 
 
 def _simple_type_name(node: Any, source: str) -> str | None:
-    """类型节点的最后一个简单名，跳过类型参数。"""
+    """类型节点的最后一个简单名，跳过类型参数。显式栈，后出现的名字覆盖前面的。"""
     if node is None:
         return None
-    if node.type in ("identifier", "type_identifier", "name"):
-        return _node_text(node, source)
-    inner = node.child_by_field_name("type") or node.child_by_field_name("name")
-    if inner is not None and inner.type != "type_arguments":
-        found = _simple_type_name(inner, source)
-        if found:
-            return found
-    found = None
-    for child in node.children:
-        # Java 是 type_arguments，C# 是 type_argument_list。参数里的名字不是被构造的类。
-        if child.type in ("type_arguments", "type_argument_list"):
+    answers: list[str | None] = []
+    pending: list[tuple[str, Any]] = [("eval", node)]
+    while pending:
+        kind, payload = pending.pop()
+        if kind == "eval":
+            current = payload
+            if current is None:
+                answers.append(None)
+                continue
+            if current.type in ("identifier", "type_identifier", "name"):
+                answers.append(_node_text(current, source))
+                continue
+            inner = current.child_by_field_name("type") or current.child_by_field_name(
+                "name"
+            )
+            has_inner = inner is not None and inner.type != "type_arguments"
+            children = [
+                child
+                for child in current.children
+                if child.type not in ("type_arguments", "type_argument_list")
+            ]
+            pending.append(("finish", (has_inner, len(children))))
+            for child in reversed(children):
+                pending.append(("eval", child))
+            if has_inner:
+                pending.append(("eval", inner))
             continue
-        name = _simple_type_name(child, source)
-        if name:
-            found = name
-    return found
+        has_inner, count = payload
+        child_names = answers[-count:] if count else []
+        if count:
+            del answers[-count:]
+        inner_name = answers.pop() if has_inner else None
+        if inner_name:
+            answers.append(inner_name)
+            continue
+        found = None
+        for name in child_names:
+            if name:
+                found = name
+        answers.append(found)
+    return answers[-1]
 
 
 def _argument_count(node: Any) -> int:
@@ -1110,9 +1182,7 @@ def _argument_count(node: Any) -> int:
     if args is None:
         return 0
     return sum(
-        1
-        for child in args.children
-        if child.type not in {",", "(", ")", "comment"}
+        1 for child in args.children if child.type not in {",", "(", ")", "comment"}
     )
 
 
@@ -1122,26 +1192,48 @@ def _constructed_type_text(node: Any, source: str) -> str | None:
 
 
 def _type_path(node: Any, source: str) -> str | None:
+    """类型路径。泛型名和可空类型用字段名，其余按子节点从左到右用点号拼。"""
     if node is None:
         return None
-    if node.type in ("identifier", "type_identifier", "name"):
-        text = _node_text(node, source).strip()
-        return text or None
-    named = node.child_by_field_name("name")
-    if named is not None and named.type != "type_argument_list":
-        found = _type_path(named, source)
-        if found and node.type in ("generic_name", "nullable_type"):
-            return found
-    parts: list[str] = []
-    for child in getattr(node, "children", []) or []:
-        if child.type in ("type_argument_list", "type_arguments", ".", "::"):
+    answers: list[str | None] = []
+    pending: list[tuple[str, Any]] = [("eval", node)]
+    while pending:
+        kind, payload = pending.pop()
+        if kind == "eval":
+            current = payload
+            if current is None:
+                answers.append(None)
+                continue
+            if current.type in ("identifier", "type_identifier", "name"):
+                text = _node_text(current, source).strip()
+                answers.append(text or None)
+                continue
+            named = current.child_by_field_name("name")
+            has_named = named is not None and named.type != "type_argument_list"
+            early = current.type in ("generic_name", "nullable_type")
+            children = [
+                child
+                for child in (getattr(current, "children", []) or [])
+                if child.type not in ("type_argument_list", "type_arguments", ".", "::")
+            ]
+            pending.append(("finish", (has_named, early, len(children))))
+            if not (has_named and early):
+                for child in reversed(children):
+                    pending.append(("eval", child))
+            if has_named:
+                pending.append(("eval", named))
             continue
-        found = _type_path(child, source)
-        if found:
-            parts.append(found)
-    if not parts:
-        return None
-    return ".".join(parts)
+        has_named, early, count = payload
+        child_parts = answers[-count:] if count else []
+        if count:
+            del answers[-count:]
+        named_found = answers.pop() if has_named else None
+        if named_found and early:
+            answers.append(named_found)
+            continue
+        parts = [part for part in child_parts if part]
+        answers.append(".".join(parts) if parts else None)
+    return answers[-1]
 
 
 def _call_info_creation(node: Any, source: str) -> dict[str, Any] | None:
@@ -1251,9 +1343,11 @@ def _go_file_result_types(root: Any) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     ambiguous: set[str] = set()
 
-    def visit(node: Any) -> None:
+    pending = [root]
+    while pending:
+        node = pending.pop()
         if not hasattr(node, "type"):
-            return
+            continue
         if node.type in ("function_declaration", "method_declaration"):
             name_node = node.child_by_field_name("name")
             name = _node_text_value(name_node) if name_node is not None else ""
@@ -1263,10 +1357,8 @@ def _go_file_result_types(root: Any) -> dict[str, list[str]]:
                     ambiguous.add(name)
                 else:
                     found[name] = types
-        for child in getattr(node, "children", []) or []:
-            visit(child)
-
-    visit(root)
+        for child in reversed(getattr(node, "children", []) or []):
+            pending.append(child)
     for name in ambiguous:
         found.pop(name, None)
     return found
@@ -1298,24 +1390,25 @@ def _go_result_type_names(func_node: Any) -> list[str]:
 
 
 def _go_type_text(node: Any) -> str | None:
-    if node.type == "parameter_declaration":
-        for child in node.children:
-            if child.type == "identifier":
-                continue
-            found = _go_type_text(child)
-            if found:
-                return found
-        return None
-    if node.type in (
-        "pointer_type",
-        "type_identifier",
-        "qualified_type",
-        "generic_type",
-        "slice_type",
-        "map_type",
-        "array_type",
-    ):
-        return _normalize_go_receiver_type_for_graph(_node_text_value(node))
+    """Go 形参里第一个类型文本。显式栈，名字节点直接跳过。"""
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        if current.type == "parameter_declaration":
+            for child in reversed(current.children):
+                if child.type != "identifier":
+                    pending.append(child)
+            continue
+        if current.type in (
+            "pointer_type",
+            "type_identifier",
+            "qualified_type",
+            "generic_type",
+            "slice_type",
+            "map_type",
+            "array_type",
+        ):
+            return _normalize_go_receiver_type_for_graph(_node_text_value(current))
     return None
 
 
@@ -1353,34 +1446,38 @@ def _go_name_shadows(func_node: Any) -> dict[str, list[tuple[int, int]]]:
         if name and name != "_":
             found.setdefault(name, []).append((start, end))
 
-    def visit(node: Any) -> None:
-        if node.type in ("function_declaration", "method_declaration", "func_literal"):
-            return
-        if node.type in (
-            "short_var_declaration",
-            "assignment_statement",
-            "range_clause",
-        ):
-            left = node.child_by_field_name("left")
-            targets = (
-                left.children
-                if left is not None and left.type == "expression_list"
-                else ([left] if left is not None else [])
-            )
-            end = _go_scope_end(node)
-            for target in targets:
-                if target is not None and target.type == "identifier":
-                    add(_node_text_value(target), int(node.end_byte), end)
-        elif node.type == "var_spec":
-            end = _go_scope_end(node)
-            for child in node.children:
-                if child.type == "identifier":
-                    add(_node_text_value(child), int(node.end_byte), end)
-        for child in getattr(node, "children", []) or []:
-            visit(child)
-
     if body is not None:
-        visit(body)
+        pending = [body]
+        while pending:
+            node = pending.pop()
+            if node.type in (
+                "function_declaration",
+                "method_declaration",
+                "func_literal",
+            ):
+                continue
+            if node.type in (
+                "short_var_declaration",
+                "assignment_statement",
+                "range_clause",
+            ):
+                left = node.child_by_field_name("left")
+                targets = (
+                    left.children
+                    if left is not None and left.type == "expression_list"
+                    else ([left] if left is not None else [])
+                )
+                end = _go_scope_end(node)
+                for target in targets:
+                    if target is not None and target.type == "identifier":
+                        add(_node_text_value(target), int(node.end_byte), end)
+            elif node.type == "var_spec":
+                end = _go_scope_end(node)
+                for child in node.children:
+                    if child.type == "identifier":
+                        add(_node_text_value(child), int(node.end_byte), end)
+            for child in reversed(getattr(node, "children", []) or []):
+                pending.append(child)
     return found
 
 
@@ -1406,15 +1503,15 @@ def _go_factory_bindings(
     found: dict[str, list[_GoFactoryBinding]] = {}
     shadows = _go_name_shadows(func_node)
 
-    def visit(node: Any) -> None:
+    pending = [body]
+    while pending:
+        node = pending.pop()
         if node.type in ("function_declaration", "method_declaration", "func_literal"):
-            return
+            continue
         if node.type in ("short_var_declaration", "assignment_statement"):
             _go_record_factory_binding(node, signatures, found, shadows)
-        for child in getattr(node, "children", []) or []:
-            visit(child)
-
-    visit(body)
+        for child in reversed(getattr(node, "children", []) or []):
+            pending.append(child)
     return found
 
 
@@ -1523,9 +1620,7 @@ def _go_record_factory_binding(
         return
     func = call.child_by_field_name("function")
     callee = _node_text_value(func) if func is not None else ""
-    if any(
-        start <= call.start_byte <= end for start, end in shadows.get(callee, ())
-    ):
+    if any(start <= call.start_byte <= end for start, end in shadows.get(callee, ())):
         return
     types = signatures.get(callee) or []
     targets = left.children if left.type == "expression_list" else [left]
@@ -1580,7 +1675,11 @@ def _go_receiver_rebind_line(method_node: Any, source: str, name: str) -> int | 
     found: int | None = None
 
     def _binds(node: Any) -> bool:
-        if node.type in {"short_var_declaration", "assignment_statement", "range_clause"}:
+        if node.type in {
+            "short_var_declaration",
+            "assignment_statement",
+            "range_clause",
+        }:
             left = node.child_by_field_name("left")
             targets = (
                 left.children
@@ -1600,16 +1699,15 @@ def _go_receiver_rebind_line(method_node: Any, source: str, name: str) -> int | 
             )
         return False
 
-    def _walk(node: Any) -> None:
-        nonlocal found
+    pending = [body]
+    while pending:
+        node = pending.pop()
         if _binds(node):
             line = node.start_point[0] + 1
             if found is None or line < found:
                 found = line
-        for child in getattr(node, "children", []) or []:
-            _walk(child)
-
-    _walk(body)
+        for child in reversed(getattr(node, "children", []) or []):
+            pending.append(child)
     return found
 
 

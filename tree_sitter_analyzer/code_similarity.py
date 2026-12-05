@@ -130,15 +130,16 @@ def _ast_fingerprint(node: Any, source: str, max_depth: int = 15) -> str:
     """
     parts: list[str] = []
 
-    def _walk(n: Any, depth: int) -> None:
-        if depth > max_depth or not hasattr(n, "type"):
-            return
-        child_count = len(getattr(n, "children", []))
-        parts.append(f"{n.type}:{child_count}")
-        for child in getattr(n, "children", []):
-            _walk(child, depth + 1)
+    stack: list[tuple[Any, int]] = [(node, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > max_depth or not hasattr(current, "type"):
+            continue
+        children = getattr(current, "children", [])
+        parts.append(f"{current.type}:{len(children)}")
+        for child in reversed(children):
+            stack.append((child, depth + 1))
 
-    _walk(node, 0)
     raw = "|".join(parts)
     return hashlib.sha256(raw.encode()).hexdigest()[:32]
 
@@ -278,27 +279,29 @@ def _extract_from_tree(
     min_lines: int,
     results: list[tuple[str, str, int, int, str, str]],
 ) -> None:
-    """Walk AST and extract function bodies."""
-    if not hasattr(node, "type"):
-        return
-
-    if node.type in _FUNC_DEF_TYPES:
-        name_node = node.child_by_field_name("name")
-        name = (
-            source[name_node.start_byte : name_node.end_byte]
-            if name_node
-            else "<anonymous>"
-        )
-        start_line = node.start_point[0] + 1
-        end_line = node.end_point[0] + 1
-        line_count = end_line - start_line + 1
-
-        if line_count >= min_lines:
-            body = source[node.start_byte : node.end_byte]
-            results.append((file_path, name, start_line, end_line, language, body))
-
-    for child in getattr(node, "children", []):
-        _extract_from_tree(child, source, file_path, language, min_lines, results)
+    """先序收集函数体。用显式栈，不随嵌套深度占用调用栈。"""
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if not hasattr(current, "type"):
+            continue
+        if current.type in _FUNC_DEF_TYPES:
+            name_node = current.child_by_field_name("name")
+            name = (
+                source[name_node.start_byte : name_node.end_byte]
+                if name_node
+                else "<anonymous>"
+            )
+            start_line = current.start_point[0] + 1
+            end_line = current.end_point[0] + 1
+            line_count = end_line - start_line + 1
+            if line_count >= min_lines:
+                body = source[current.start_byte : current.end_byte]
+                results.append(
+                    (file_path, name, start_line, end_line, language, body)
+                )
+        for child in reversed(getattr(current, "children", [])):
+            stack.append(child)
 
 
 def _body_snippet(body: str, max_len: int = 200) -> str:

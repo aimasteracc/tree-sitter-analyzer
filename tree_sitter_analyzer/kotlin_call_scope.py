@@ -194,9 +194,9 @@ def _on_this(callee: Any) -> bool:
 
 
 def _callee_name(node: Any, source: str) -> str | None:
-    if node.type == "call_expression" and node.named_children:
+    while node.type == "call_expression" and node.named_children:
         # ``with(x) { ... }``: the lambda follows the inner call ``with(x)``.
-        return _callee_name(node.named_children[0], source)
+        node = node.named_children[0]
     if node.type == "navigation_expression" and node.named_children:
         node = node.named_children[-1]
     if node.type != "identifier":
