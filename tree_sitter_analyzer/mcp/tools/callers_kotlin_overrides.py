@@ -281,13 +281,23 @@ def _direct_supertypes(node: Any) -> list[Any] | None:
 
 
 def _segments(parsed: _Parsed, user_type: Any) -> list[str]:
-    """``a.b.C<T>`` -> ``["a", "b", "C"]`` (type arguments dropped)."""
+    """``a.b.C<T>`` -> ``["a", "b", "C"]``。类型参数丢掉，限定名用显式栈从左往右收。"""
     found: list[str] = []
-    for child in user_type.children:
-        if child.type in {"identifier", "simple_identifier", "type_identifier"}:
+    frames: list[tuple[Any, int]] = [(user_type, 0)]
+    names = {"identifier", "simple_identifier", "type_identifier"}
+    nested = {"user_type", "simple_user_type"}
+    while frames:
+        current, index = frames[-1]
+        children = current.children
+        if index >= len(children):
+            frames.pop()
+            continue
+        frames[-1] = (current, index + 1)
+        child = children[index]
+        if child.type in names:
             found.append(parsed.text(child))
-        elif child.type in {"user_type", "simple_user_type"}:
-            found.extend(_segments(parsed, child))
+        elif child.type in nested:
+            frames.append((child, 0))
     return found
 
 

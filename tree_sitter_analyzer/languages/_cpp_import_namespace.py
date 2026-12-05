@@ -118,13 +118,15 @@ def _find_namespaces(
     get_node_text: Callable[..., str],
     packages: list[Any],
 ) -> None:
-    if node.type == "namespace_definition":
-        info = _extract_namespace_info(node, get_node_text)
-        if info:
-            packages.append(info)
-
-    for child in node.children:
-        _find_namespaces(child, get_node_text, packages)
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        if current.type == "namespace_definition":
+            info = _extract_namespace_info(current, get_node_text)
+            if info:
+                packages.append(info)
+        for child in reversed(current.children):
+            pending.append(child)
 
 
 def _extract_namespace_info(

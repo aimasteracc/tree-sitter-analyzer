@@ -25,6 +25,7 @@ except ImportError:
 
 from ..models import Class, Function, Import, Variable
 from ..plugins.base import ElementExtractor, LanguagePlugin
+from ..tree_walk import count_nodes
 from ..utils import log_error
 from ..utils.tree_sitter_compat import get_node_text_safe
 from .php_helpers import (
@@ -135,16 +136,22 @@ class PHPElementExtractor(ElementExtractor):
             if name_node:
                 self.current_namespace = self._get_node_text_optimized(name_node)
                 return
-
-        # Recursively search for namespace
-        for child in node.children:
+        frames = [(node, 0)]
+        while frames:
+            current, index = frames[-1]
+            children = current.children
+            if index >= len(children):
+                frames.pop()
+                continue
+            frames[-1] = (current, index + 1)
+            child = children[index]
             if child.type == "namespace_definition":
                 name_node = child.child_by_field_name("name")
                 if name_node:
                     self.current_namespace = self._get_node_text_optimized(name_node)
                     return
             elif child.child_count > 0:
-                self._extract_namespace(child)
+                frames.append((child, 0))
 
     def _extract_modifiers(self, node: tree_sitter.Node) -> list[str]:
         """Extract modifiers from a declaration node."""
@@ -531,11 +538,7 @@ class PHPPlugin(LanguagePlugin):
         Returns:
             Total node count
         """
-        count = 1
-        if node.children:
-            for child in node.children:
-                count += self._count_nodes(child)
-        return count
+        return count_nodes(node)
 
     async def _load_file_safe(self, file_path: str) -> str:
         """

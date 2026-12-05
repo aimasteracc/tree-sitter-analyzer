@@ -24,17 +24,19 @@ def format_markup_elements(elements: list[MarkupElement]) -> list[str]:
 
 
 def format_element_tree(element: MarkupElement, depth: int) -> list[str]:
-    """Format element tree hierarchy."""
-    indent = "  " * depth
-    tag_name = element.tag_name or "unknown"
-    attrs_info = _key_attribute_summary(element.attributes or {})
-    lines = [
-        f"{indent}- `{tag_name}`{attrs_info} [{element.start_line}-{element.end_line}]"
-    ]
-
-    for child in element.children:
-        lines.extend(format_element_tree(child, depth + 1))
-
+    """按先序格式化元素树，用显式栈。"""
+    lines: list[str] = []
+    pending: list[tuple[MarkupElement, int]] = [(element, depth)]
+    while pending:
+        current, level = pending.pop()
+        indent = "  " * level
+        tag_name = current.tag_name or "unknown"
+        attrs_info = _key_attribute_summary(current.attributes or {})
+        lines.append(
+            f"{indent}- `{tag_name}`{attrs_info} [{current.start_line}-{current.end_line}]"
+        )
+        for child in reversed(current.children):
+            pending.append((child, level + 1))
     return lines
 
 

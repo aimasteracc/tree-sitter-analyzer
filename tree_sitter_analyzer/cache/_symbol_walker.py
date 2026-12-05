@@ -95,12 +95,18 @@ def _python_module_scope_statements(module: ast.Module) -> list[ast.stmt]:
     scope_nodes = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
     def visit_children(node: ast.AST) -> None:
-        for child in ast.iter_child_nodes(node):
+        frames: list[tuple[ast.AST, Any]] = [(node, iter(ast.iter_child_nodes(node)))]
+        while frames:
+            _current, children = frames[-1]
+            child = next(children, None)
+            if child is None:
+                frames.pop()
+                continue
             if isinstance(child, ast.stmt):
                 statements.append(child)
                 if isinstance(child, scope_nodes):
                     continue
-            visit_children(child)
+            frames.append((child, iter(ast.iter_child_nodes(child))))
 
     for statement in module.body:
         statements.append(statement)
@@ -305,26 +311,30 @@ def _python_projection_is_complete(
 
     guarded = model.names | model.evaluators | model.roots
 
-    def visit(node: ast.AST) -> bool:
+    pending: list[ast.AST] = [module]
+    while pending:
+        node = pending.pop()
         if isinstance(node, ast.ImportFrom) and node.module in _PYTHON_LOADER_MODULES:
             if any(alias.name == "*" for alias in node.names):
                 return False
         if isinstance(node, ast.alias):
             if id(node) in established:
-                return True
-            return (node.asname or node.name.split(".", 1)[0]) not in guarded
+                continue
+            if (node.asname or node.name.split(".", 1)[0]) in guarded:
+                return False
+            continue
         if _python_retains_loader_result(node, model.names):
             return False
         if isinstance(node, (ast.Name, ast.Attribute)):
             if not _python_reference_is_safe(node, model):
                 return False
             if _python_reference_name(node) is not None:
-                return True
+                continue
         if any(name in guarded for name in _python_static_bound_names(node)):
             return False
-        return all(visit(child) for child in ast.iter_child_nodes(node))
-
-    return visit(module)
+        for child in reversed(list(ast.iter_child_nodes(node))):
+            pending.append(child)
+    return True
 
 
 def _python_dynamic_loader_analysis(source: str) -> tuple[frozenset[str], bool]:
@@ -358,12 +368,14 @@ def _python_dynamic_loader_names(source: str) -> frozenset[str]:
 
 
 def _python_reference_name(node: ast.expr) -> str | None:
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        owner = _python_reference_name(node.value)
-        return f"{owner}.{node.attr}" if owner else None
-    return None
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    parts.append(node.id)
+    return ".".join(reversed(parts))
 
 
 _JSTS_MODULE_LOADER_ROOTS = frozenset({"module", "require"})
@@ -439,38 +451,45 @@ def _jsts_file_scoped_declaration(node: Any) -> bool:
 
 
 def _jsts_pattern_binds_name(node: Any, source: str, target: str) -> bool:
-    """Return whether one binding pattern introduces *target*."""
+    """绑定模式里是否引入了 *target*。从左到右用显式栈，找到就停。"""
 
-    if node.type in {
-        "identifier",
-        "shorthand_property_identifier_pattern",
-        "type_identifier",
-    }:
-        return _node_text(node, source) == target
-    if node.type == "import_specifier":
-        local_name = node.child_by_field_name("alias") or node.child_by_field_name(
-            "name"
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        if current.type in {
+            "identifier",
+            "shorthand_property_identifier_pattern",
+            "type_identifier",
+        }:
+            if _node_text(current, source) == target:
+                return True
+            continue
+        if current.type == "import_specifier":
+            local_name = current.child_by_field_name(
+                "alias"
+            ) or current.child_by_field_name("name")
+            if local_name is not None:
+                pending.append(local_name)
+            continue
+        field = (
+            "value"
+            if current.type == "pair_pattern"
+            else "left"
+            if current.type == "assignment_pattern"
+            else "pattern"
+            if current.type
+            in {"optional_parameter", "required_parameter", "rest_parameter"}
+            else None
         )
-        return local_name is not None and _jsts_pattern_binds_name(
-            local_name, source, target
-        )
-    field = (
-        "value"
-        if node.type == "pair_pattern"
-        else "left"
-        if node.type == "assignment_pattern"
-        else "pattern"
-        if node.type in {"optional_parameter", "required_parameter", "rest_parameter"}
-        else None
-    )
-    if field is not None:
-        pattern = node.child_by_field_name(field)
-        return pattern is not None and _jsts_pattern_binds_name(pattern, source, target)
-    return any(
-        _jsts_pattern_binds_name(child, source, target)
-        for child in node.children
-        if getattr(child, "is_named", True)
-    )
+        if field is not None:
+            pattern = current.child_by_field_name(field)
+            if pattern is not None:
+                pending.append(pattern)
+            continue
+        for child in reversed(current.children):
+            if getattr(child, "is_named", True):
+                pending.append(child)
+    return False
 
 
 def _jsts_static_accessor_name(node: Any, source: str) -> str | None:
@@ -497,21 +516,23 @@ def _jsts_static_name(node: Any, source: str) -> str | None:
 def _jsts_reference_path(node: Any, source: str) -> list[str | None] | None:
     """Return the dotted path of a reference, with None for dynamic segments."""
 
-    node = _jsts_unwrap_parenthesized(node)
-    if node is None:
-        return None
-    if node.type in _JSTS_NAME_NODES:
-        return [_node_text(node, source).strip()]
-    if node.type not in _JSTS_MEMBER_NODES:
-        return None
-    owner = node.child_by_field_name("object")
-    accessor = node.child_by_field_name("property") or node.child_by_field_name("index")
-    if owner is None or accessor is None:
-        return None
-    base = _jsts_reference_path(owner, source)
-    if base is None:
-        return None
-    return [*base, _jsts_static_accessor_name(accessor, source)]
+    accessors: list[str | None] = []
+    while True:
+        node = _jsts_unwrap_parenthesized(node)
+        if node is None:
+            return None
+        if node.type in _JSTS_NAME_NODES:
+            return [_node_text(node, source).strip(), *reversed(accessors)]
+        if node.type not in _JSTS_MEMBER_NODES:
+            return None
+        owner = node.child_by_field_name("object")
+        accessor = node.child_by_field_name("property") or node.child_by_field_name(
+            "index"
+        )
+        if owner is None or accessor is None:
+            return None
+        accessors.append(_jsts_static_accessor_name(accessor, source))
+        node = owner
 
 
 def _jsts_dotted(path: list[str | None]) -> str:
@@ -651,16 +672,22 @@ class _SymbolWalker:
             )
 
     def walk(self, node: Any, depth: int = 0, enclosed: bool = False) -> None:
-        if depth == 0:
-            self._discover_jsts_module_loaders(node)
-        if depth > _WALK_MAX_DEPTH:
-            if self.truncated_flag is not None:
-                self.truncated_flag[0] = True
-            return
-        self._collect_node(node, depth, enclosed)
-        child_enclosed = enclosed or node.type in self.rules.get("scope_body", ())
-        for child in node.children:
-            self.walk(child, depth + 1, child_enclosed)
+        """先序收集符号。深度上限仍是 ``_WALK_MAX_DEPTH``，但用显式栈。"""
+        pending: list[tuple[Any, int, bool]] = [(node, depth, enclosed)]
+        while pending:
+            current, current_depth, current_enclosed = pending.pop()
+            if current_depth == 0:
+                self._discover_jsts_module_loaders(current)
+            if current_depth > _WALK_MAX_DEPTH:
+                if self.truncated_flag is not None:
+                    self.truncated_flag[0] = True
+                continue
+            self._collect_node(current, current_depth, current_enclosed)
+            child_enclosed = current_enclosed or current.type in self.rules.get(
+                "scope_body", ()
+            )
+            for child in reversed(current.children):
+                pending.append((child, current_depth + 1, child_enclosed))
 
     def _discover_jsts_module_loaders(self, root: Any) -> None:
         """Collect direct JS/TS loader aliases before projecting any calls."""

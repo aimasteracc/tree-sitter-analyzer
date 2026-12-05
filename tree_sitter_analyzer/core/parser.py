@@ -17,6 +17,7 @@ from tree_sitter import Tree
 
 from ..encoding_utils import EncodingManager
 from ..language_loader import get_loader, grammar_install_hint, is_grammar_installed
+from ..tree_walk import walk_preorder
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -46,11 +47,9 @@ def _collect_error_nodes(node: Any, errors: list[dict[str, Any]]) -> None:
     8 to 4. The previous version inlined dict construction, a ternary for
     ``text`` decode, and the recursive walk all inside ``get_parse_errors``.
     """
-    if hasattr(node, "type") and node.type == "ERROR":
-        errors.append(_error_node_payload(node))
-    if hasattr(node, "children"):
-        for child in node.children:
-            _collect_error_nodes(child, errors)
+    for current in walk_preorder(node):
+        if hasattr(current, "type") and current.type == "ERROR":
+            errors.append(_error_node_payload(current))
 
 
 def _error_node_payload(node: Any) -> dict[str, Any]:

@@ -34,7 +34,7 @@ def _sanitize_parameter_value(parameter_value: Any) -> Any:
 
 def _sanitize_error_context(context: dict[str, Any]) -> dict[str, Any]:
     """Sanitize sensitive information from error context."""
-    return {k: _sanitize_context_value(k, v) for k, v in context.items()}
+    return _sanitize_context_dict(context)
 
 
 def _sanitize_param_value(key: str, value: Any) -> Any:
@@ -54,9 +54,44 @@ def _sanitize_context_value(key: str, value: Any) -> Any:
     if isinstance(value, list | tuple) and len(value) > 10:
         return list(value[:10]) + ["...[TRUNCATED]"]
     if isinstance(value, dict) and len(value) > 20:
-        truncated = _sanitize_error_context(dict(list(value.items())[:20]))
+        truncated = _sanitize_context_dict(dict(list(value.items())[:20]))
         return {**truncated, "__truncated__": True}
     return value
+
+
+def _sanitize_context_dict(context: dict[str, Any]) -> dict[str, Any]:
+    """宽字典链用显式栈。超过 20 项只保留前 20 项并标 __truncated__。"""
+    root: dict[str, Any] = {}
+    stack: list[tuple[Any, ...]] = [("dict", list(context.items()), 0, root)]
+    while stack:
+        frame = stack[-1]
+        if frame[0] == "mark":
+            stack.pop()
+            frame[1]["__truncated__"] = True
+            continue
+        _items, index, result = frame[1], frame[2], frame[3]
+        if index >= len(_items):
+            stack.pop()
+            continue
+        key, value = _items[index]
+        stack[-1] = ("dict", _items, index + 1, result)
+        if _is_sensitive_key(key):
+            result[key] = "***REDACTED***"
+            continue
+        if isinstance(value, str) and len(value) > 500:
+            result[key] = value[:500] + "...[TRUNCATED]"
+            continue
+        if isinstance(value, list | tuple) and len(value) > 10:
+            result[key] = list(value[:10]) + ["...[TRUNCATED]"]
+            continue
+        if isinstance(value, dict) and len(value) > 20:
+            child: dict[str, Any] = {}
+            result[key] = child
+            stack.append(("mark", child))
+            stack.append(("dict", list(value.items())[:20], 0, child))
+            continue
+        result[key] = value
+    return root
 
 
 def _is_sensitive_key(key: str) -> bool:

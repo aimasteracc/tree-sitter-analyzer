@@ -309,24 +309,48 @@ def _c3_ancestor_names(
         ]
 
     def linearize(name: str, stack: tuple[str, ...]) -> list[str] | None:
-        """完整线性化 ``[name, *ancestors]``；索引外的类是只含自己的叶子。"""
-        if name in linearized:
-            return linearized[name]
-        if not is_known(name):
-            return [name]
-        if name in stack:
-            return None
-        bases = resolved_bases(name)
-        sequences: list[list[str] | None] = [
-            linearize(base, stack + (name,)) for base in bases
-        ]
-        merged: list[str] | None
-        if any(sequence is None for sequence in sequences):
-            merged = None
-        else:
-            merged = _c3_merge([list(s) for s in sequences if s is not None] + [bases])
-        linearized[name] = None if merged is None else [name] + merged
-        return linearized[name]
+        """完整线性化 ``[name, *ancestors]``。索外类是叶子，环用显式栈判。"""
+        frames: list[list[Any]] = []
+
+        def start(current: str, chain: tuple[str, ...]) -> list[str] | None | object:
+            if current in linearized:
+                return linearized[current]
+            if not is_known(current):
+                return [current]
+            if current in chain:
+                return None
+            frames.append(
+                [current, chain, resolved_bases(current), 0, []]
+            )
+            return _PENDING
+
+        _PENDING = object()
+        started = start(name, stack)
+        if started is not _PENDING:
+            return started  # type: ignore[return-value]
+        while frames:
+            current, chain, bases, index, sequences = frames[-1]
+            if index >= len(bases):
+                frames.pop()
+                if any(sequence is None for sequence in sequences):
+                    merged = None
+                else:
+                    merged = _c3_merge(
+                        [list(sequence) for sequence in sequences if sequence is not None]
+                        + [bases]
+                    )
+                linearized[current] = None if merged is None else [current] + merged
+                if not frames:
+                    return linearized[current]
+                frames[-1][4].append(linearized[current])
+                frames[-1][3] += 1
+                continue
+            child = start(bases[index], chain + (current,))
+            if child is _PENDING:
+                continue
+            sequences.append(child)
+            frames[-1][3] += 1
+        return linearized.get(name)
 
     order = linearize(class_name, ())
     return None if order is None else order[1:]

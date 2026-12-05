@@ -497,28 +497,34 @@ class ImportGraph:
         in_stack: set[str] = set()
         path: list[str] = []
 
-        def _dfs(node: str) -> None:
+        frames: list[tuple[str, int]] = []
+
+        def _enter(node: str) -> None:
             if len(cycles) >= 20:
                 return
             visited.add(node)
             in_stack.add(node)
             path.append(node)
-
-            for edge in self._forward.get(node, []):
-                target = edge.target_file
-                if target in in_stack:
-                    idx = path.index(target)
-                    cycle = path[idx:] + [target]
-                    cycles.append(list(cycle))
-                elif target not in visited:
-                    _dfs(target)
-
-            path.pop()
-            in_stack.discard(node)
+            frames.append((node, 0))
 
         for node in sorted(self._project_files):
             if node not in visited:
-                _dfs(node)
+                _enter(node)
+            while frames:
+                current, index = frames[-1]
+                edges = self._forward.get(current, [])
+                if index >= len(edges):
+                    frames.pop()
+                    path.pop()
+                    in_stack.discard(current)
+                    continue
+                frames[-1] = (current, index + 1)
+                target = edges[index].target_file
+                if target in in_stack:
+                    idx = path.index(target)
+                    cycles.append(path[idx:] + [target])
+                elif target not in visited:
+                    _enter(target)
 
         return cycles
 

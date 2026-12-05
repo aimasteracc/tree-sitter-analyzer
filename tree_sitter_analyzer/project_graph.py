@@ -745,24 +745,31 @@ class DependencyGraph:
         visited: set[str] = set()
         recursion_stack: list[str] = []
 
-        def dfs(node: str) -> None:
+        frames: list[tuple[str, tuple[str, ...], int]] = []
+
+        def _enter(node: str) -> None:
             visited.add(node)
             recursion_stack.append(node)
-
-            for neighbor in self._deps.get(node, set()):
-                if neighbor not in visited:
-                    dfs(neighbor)
-                elif neighbor in recursion_stack:
-                    # Found a cycle
-                    cycle_start = recursion_stack.index(neighbor)
-                    cycle = recursion_stack[cycle_start:] + [neighbor]
-                    cycles.append(cycle)
-
-            recursion_stack.pop()
+            neighbors = tuple(self._deps.get(node, ()))
+            frames.append((node, neighbors, 0))
 
         for node in self._nodes:
             if node not in visited:
-                dfs(node)
+                _enter(node)
+            while frames:
+                current, neighbors, index = frames[-1]
+                if index >= len(neighbors):
+                    frames.pop()
+                    recursion_stack.pop()
+                    continue
+                frames[-1] = (current, neighbors, index + 1)
+                neighbor = neighbors[index]
+                if neighbor not in visited:
+                    _enter(neighbor)
+                elif neighbor in recursion_stack:
+                    cycle_start = recursion_stack.index(neighbor)
+                    cycle = recursion_stack[cycle_start:] + [neighbor]
+                    cycles.append(cycle)
 
         return cycles
 

@@ -951,15 +951,22 @@ class ScalaElementExtractor(ElementExtractor):
         (mirror of kotlin r37dt).
         """
         parameters: list[str] = []
-        for child in param_node.children:
+        frames = [(param_node, 0)]
+        while frames:
+            current, index = frames[-1]
+            children = current.children
+            if index >= len(children):
+                frames.pop()
+                continue
+            frames[-1] = (current, index + 1)
+            child = children[index]
             if child.type in ("parameter", "class_parameter"):
                 param_name, param_type = self._scala_parameter_pair(child)
                 if param_name:
                     type_str = param_type or "Any"
                     parameters.append(f"{param_name}: {type_str}")
             elif child.type == "parameters" or "parameter" in child.type:
-                # Recursively extract nested parameters
-                parameters.extend(self._extract_parameters(child))
+                frames.append((child, 0))
         return parameters
 
     def _scala_parameter_pair(

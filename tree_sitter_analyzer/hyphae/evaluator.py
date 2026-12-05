@@ -83,6 +83,8 @@ class Evaluator:
         self._max = max_results
         self._was_truncated = False
         self._total_count = 0
+        # 选择器求值进行中时，嵌套伪类读这里，不再回头调用求值函数。
+        self._sel_memo: dict[int, list[dict[str, Any]]] | None = None
 
     # -- public --------------------------------------------------------------
     def eval(self, selector_list: SelectorList) -> list[dict[str, Any]]:
@@ -96,6 +98,10 @@ class Evaluator:
         # mid-loop instance mutation would be clobbered by the nested call
         # (Codex P2 on #489 — reentrancy). The outer frame's final assignment
         # always wins because it happens after every nested eval returns.
+        return self._consume(selector_list, self._eval_selector)
+
+    def _consume(self, selector_list: SelectorList, symbols: Any) -> list[dict[str, Any]]:
+        """按上限收集选择器结果。``symbols`` 负责一个选择器的匹配列表。"""
         seen: set[tuple[Any, Any, Any]] = set()
         out: list[dict[str, Any]] = []
         total_count = 0
@@ -103,7 +109,7 @@ class Evaluator:
         sel_with_cap = None
 
         for sel in selector_list.selectors:
-            for sym in self._eval_selector(sel):
+            for sym in symbols(sel):
                 k = _key(sym)
                 if k in seen:
                     continue
@@ -120,7 +126,7 @@ class Evaluator:
         # If we hit the cap, count the rest to get the true total.
         if hit_cap and sel_with_cap is not None:
             # Count remaining from current selector
-            for sym in self._eval_selector(sel_with_cap):
+            for sym in symbols(sel_with_cap):
                 k = _key(sym)
                 if k not in seen:
                     seen.add(k)
@@ -128,7 +134,7 @@ class Evaluator:
             # Count remaining selectors
             sel_idx = selector_list.selectors.index(sel_with_cap)
             for rem_sel in selector_list.selectors[sel_idx + 1 :]:
-                for sym in self._eval_selector(rem_sel):
+                for sym in symbols(rem_sel):
                     k = _key(sym)
                     if k not in seen:
                         seen.add(k)
@@ -150,17 +156,108 @@ class Evaluator:
 
     # -- dispatch ------------------------------------------------------------
     def _eval_selector(self, sel: Any) -> list[dict[str, Any]]:
-        if isinstance(sel, Combined):
-            return self._eval_combined(sel)
-        return self._eval_simple(sel)
+        """用显式栈求值。组合器和伪类参数先入栈，结果记在 memo 里。"""
+        memo = self._sel_memo
+        if memo is not None and id(sel) in memo:
+            return memo[id(sel)]
+        created = memo is None
+        if memo is None:
+            memo = {}
+            self._sel_memo = memo
+        try:
+            self._fill_selector(memo, sel)
+            return memo[id(sel)]
+        finally:
+            if created:
+                self._sel_memo = None
+
+    def _fill_selector(self, memo: dict[int, list[dict[str, Any]]], root: Any) -> None:
+        stack: list[tuple[Any, ...]] = [("sel", root)]
+        while stack:
+            frame = stack.pop()
+            tag = frame[0]
+            if tag == "sel":
+                sel = frame[1]
+                if id(sel) in memo:
+                    continue
+                if isinstance(sel, Combined):
+                    stack.append(("combine", sel))
+                    stack.append(("sel", sel.right))
+                    stack.append(("sel", sel.left))
+                    continue
+                cands = self._eval_base(sel.base)
+                for attr in sel.attributes:
+                    cands = self._apply_attribute(cands, attr.name, attr.value)
+                stack.append(("pseudos", sel, cands, 0))
+                continue
+            if tag == "combine":
+                sel = frame[1]
+                memo[id(sel)] = self._combine(sel, memo[id(sel.left)], memo[id(sel.right)])
+                continue
+            if tag == "pseudos":
+                sel, cands, index = frame[1], frame[2], frame[3]
+                if index >= len(sel.pseudo_classes):
+                    memo[id(sel)] = cands
+                    continue
+                pc = sel.pseudo_classes[index]
+                nested = self._selectors_to_precompute(pc)
+                if nested:
+                    stack.append(("apply", sel, cands, index))
+                    for child in reversed(nested):
+                        stack.append(("sel", child))
+                    continue
+                stack.append(
+                    ("pseudos", sel, self._apply_pseudo(cands, pc), index + 1)
+                )
+                continue
+            sel, cands, index = frame[1], frame[2], frame[3]
+            pc = sel.pseudo_classes[index]
+            stack.append(("pseudos", sel, self._apply_pseudo(cands, pc), index + 1))
+
+    def _selectors_to_precompute(self, pc: PseudoClass) -> list[Any]:
+        """这个伪类会去求值的选择器。先算完，伪类本身就不再递归。"""
+        if pc.name == "not":
+            if isinstance(pc.arg, SelectorList):
+                return list(pc.arg.selectors)
+            return []
+        if not isinstance(pc.arg, SelectorList):
+            return []
+        if pc.name == "reaches" or self._edge_uses_depth(pc):
+            return [
+                sel
+                for sel in pc.arg.selectors
+                if not (
+                    isinstance(sel, SimpleSelector)
+                    and sel.base[0] == "name"
+                    and not sel.attributes
+                    and not sel.pseudo_classes
+                )
+            ]
+        if pc.name in _EDGE_PSEUDOS or pc.name == "has" or pc.name == "imports":
+            return [
+                sel
+                for sel in pc.arg.selectors
+                if not (isinstance(sel, SimpleSelector) and sel.base[0] == "name")
+            ]
+        return []
+
+    def _edge_uses_depth(self, pc: PseudoClass) -> bool:
+        if pc.name not in _EDGE_PSEUDOS:
+            return False
+        if pc.depth_min is not None:
+            return True
+        return pc.name in ("calls", "callees", "called-by") and callable(
+            getattr(self._cache, "get_conn", None)
+        )
+
+    def _memo_symbols(self, sel: Any) -> list[dict[str, Any]]:
+        memo = self._sel_memo
+        if memo is None or id(sel) not in memo:
+            raise HyphaeSyntaxError("nested selector was not evaluated")
+        return memo[id(sel)]
 
     def _eval_simple(self, simple: SimpleSelector) -> list[dict[str, Any]]:
-        cands = self._eval_base(simple.base)
-        for attr in simple.attributes:
-            cands = self._apply_attribute(cands, attr.name, attr.value)
-        for pc in simple.pseudo_classes:
-            cands = self._apply_pseudo(cands, pc)
-        return cands
+        return self._eval_selector(simple)
 
     # -- base ----------------------------------------------------------------
     def _eval_base(self, base: tuple[str, str]) -> list[dict[str, Any]]:
@@ -418,7 +515,7 @@ SELECT id, hop FROM reachable
         if name == "not":
             if not isinstance(pc.arg, SelectorList):
                 raise HyphaeSyntaxError(":not requires a selector argument")
-            excluded = {_key(s) for s in self.eval(pc.arg)}
+            excluded = {_key(s) for s in self._consume(pc.arg, self._memo_symbols)}
             return [c for c in cands if _key(c) not in excluded]
         if name == "in":
             if not isinstance(pc.arg, str):
@@ -477,7 +574,7 @@ SELECT id, hop FROM reachable
                         )
                     )
                 else:
-                    targets = self._eval_selector(selector)
+                    targets = self._memo_symbols(selector)
                     if len(targets) > 512:
                         raise HyphaeSyntaxError("BFS_RESOURCE_LIMIT: seed count")
                     for target in targets:
@@ -704,13 +801,19 @@ SELECT id, hop FROM reachable
             if isinstance(sel, SimpleSelector) and sel.base[0] == "name":
                 names.add(sel.base[1])
             else:
-                names.update(s.get("name") for s in self._eval_selector(sel))
+                names.update(s.get("name") for s in self._memo_symbols(sel))
         return {n for n in names if n}
 
     # -- combinators ---------------------------------------------------------
     def _eval_combined(self, combined: Combined) -> list[dict[str, Any]]:
-        left = self._eval_selector(combined.left)
-        right = self._eval_selector(combined.right)
+        return self._eval_selector(combined)
+
+    def _combine(
+        self,
+        combined: Combined,
+        left: list[dict[str, Any]],
+        right: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
         left_names = {sym.get("name") for sym in left}
         # Child / descendant: keep right symbols whose containing class is a
         # left symbol. TSA exposes containment via the ``class`` field.

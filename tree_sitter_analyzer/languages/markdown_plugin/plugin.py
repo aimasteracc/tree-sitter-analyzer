@@ -20,6 +20,7 @@ except ImportError:
 
 from ...models import AnalysisResult, CodeElement
 from ...plugins.base import ElementExtractor, LanguagePlugin
+from ...tree_walk import count_nodes
 from ...utils import log_error
 from .extractor import MarkdownElementExtractor
 
@@ -397,12 +398,6 @@ class MarkdownPlugin(LanguagePlugin):
 def _count_markdown_nodes(node: tree_sitter.Node) -> int:
     """Return the total number of AST nodes under ``node`` (inclusive).
 
-    r37da (dogfood): lifted from a closure inside ``analyze_file`` so the
-    method itself stays a thin phase dispatcher. Recursion is iterative-
-    friendly (each call counts the node plus its subtree), matching the
-    original semantics.
+    用显式栈数节点，嵌套多深也不占用调用栈。
     """
-    count = 1
-    for child in node.children:
-        count += _count_markdown_nodes(child)
-    return count
+    return count_nodes(node)

@@ -158,29 +158,26 @@ def _collect_stats_walk(
     r37bh: extracted from ``_collect_node_stats`` closure so the parent
     function reads as a linear setup-walk-cleanup pipeline.
     """
-    if not node.is_named:
-        for child in node.children:
-            _collect_stats_walk(child, parent_type, stats_map, lang_obj)
-        return
-
-    ns = stats_map[node.type]
-    if ns.node_type == "":
-        ns.node_type = node.type
-
-    ns.samples += 1
-    named_children = [c for c in node.children if c.is_named]
-    ns.total_children += len(named_children)
-
-    if parent_type:
-        ns.parent_types[parent_type] = ns.parent_types.get(parent_type, 0) + 1
-
-    for child in named_children:
-        ns.child_types[child.type] = ns.child_types.get(child.type, 0) + 1
-
-    _record_field_usage(node, ns, lang_obj)
-
-    for child in node.children:
-        _collect_stats_walk(child, node.type, stats_map, lang_obj)
+    pending: list[tuple[Any, str | None]] = [(node, parent_type)]
+    while pending:
+        current, parent = pending.pop()
+        if not current.is_named:
+            for child in reversed(current.children):
+                pending.append((child, parent))
+            continue
+        ns = stats_map[current.type]
+        if ns.node_type == "":
+            ns.node_type = current.type
+        ns.samples += 1
+        named_children = [child for child in current.children if child.is_named]
+        ns.total_children += len(named_children)
+        if parent:
+            ns.parent_types[parent] = ns.parent_types.get(parent, 0) + 1
+        for child in named_children:
+            ns.child_types[child.type] = ns.child_types.get(child.type, 0) + 1
+        _record_field_usage(current, ns, lang_obj)
+        for child in reversed(current.children):
+            pending.append((child, current.type))
 
 
 def _record_field_usage(node: Any, ns: NodeStats, lang_obj: Any) -> None:
@@ -515,8 +512,6 @@ class AutoDiscoveryEngine:
             路径字符串列表，格式 "parent > child"，按出现频率降序
         """
         try:
-            import tree_sitter
-
             from ..language_loader import loader
 
             parser = loader.create_parser_safely(language)
@@ -526,22 +521,16 @@ class AutoDiscoveryEngine:
             tree = parser.parse(corpus_code.encode("utf-8"))
             path_counts: Counter[str] = Counter()
 
-            def traverse(
-                node: tree_sitter.Node,
-                parent_path: tuple[str, ...],
-            ) -> None:
+            pending: list[tuple[Any, tuple[str, ...]]] = [(tree.root_node, ())]
+            while pending:
+                node, parent_path = pending.pop()
                 if len(parent_path) > max_depth:
-                    return
-
+                    continue
                 if node.is_named and parent_path:
-                    path_str = parent_path[-1] + " > " + node.type
-                    path_counts[path_str] += 1
-
+                    path_counts[parent_path[-1] + " > " + node.type] += 1
                 new_path = parent_path + (node.type,) if node.is_named else parent_path
-                for child in node.children:
-                    traverse(child, new_path)
-
-            traverse(tree.root_node, ())
+                for child in reversed(node.children):
+                    pending.append((child, new_path))
             return [p for p, _ in path_counts.most_common()]
 
         except Exception as e:

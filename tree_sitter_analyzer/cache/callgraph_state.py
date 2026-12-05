@@ -57,6 +57,33 @@ def mark_call_graph_built(conn: sqlite3.Connection) -> None:
 #: 整份全量索引因此不发布并被反复重建。
 _WRITER_CHECK_DEADLINE_SECONDS = 120.0
 
+#: #1993：悬空解析核验的 SQL。旧写法逐行遍历 ``edges``，对每条调用边做一次相关子查询，
+#: 成本随“调用边数”增长：本仓库 23 万条边尚可在期限内完成；3 万文件的 elasticsearch
+#: （约 290 万条调用边）每次核验 22-27 秒，读者 5 秒期限必然超时，已建成、已认证的
+#: 调用图因此被报告成“未建成”。新写法先取 DISTINCT 解析目标，再做反连接：探测次数从
+#: “边数”降到“不同目标数”，并由 :data:`~tree_sitter_analyzer.cache.schema.LARGE_REPO_INDEXES`
+#: 中的两个部分覆盖索引供数（3 万文件的 elasticsearch：0.04-0.07 秒）。
+#:
+#: ``+kind`` 让 ``kind`` 条件不可走索引：无统计信息时规划器把 ``kind = 'calls'`` 估成约
+#: 10 行，总会改选低选择性的 ``idx_edges_kind``，覆盖索引因此落选（同 cache/write.py）。
+#: 部分索引的 WHERE 是**单个**查询项，规划器只在单个 WHERE 项能蕴含整个索引 WHERE 时才
+#: 选用它；``kind`` 作为索引尾列存放，残余过滤才能不回表。没有这两个索引的旧库（已发布
+#: 的 generation、它的只读快照）退回全表扫描，耗时与旧写法相当（24-35 秒），不影响正确性。
+#: imports 等其他边种的解析文件不在核验范围内，语义与旧写法逐项一致。
+_DANGLING_RESOLVED_FILE_SQL = (
+    "SELECT 1 FROM (SELECT DISTINCT callee_resolved_file AS file_path FROM edges "
+    "WHERE +kind = 'calls' AND callee_resolved_file <> '') AS d "
+    "WHERE NOT EXISTS (SELECT 1 FROM ast_index AS i "
+    "WHERE i.file_path = d.file_path) LIMIT 1"
+)
+_DANGLING_SYMBOL_ROW_SQL = (
+    "SELECT 1 FROM (SELECT DISTINCT callee_symbol_id AS id, "
+    "callee_resolved_file AS file_path FROM edges "
+    "WHERE +kind = 'calls' AND callee_symbol_id IS NOT NULL) AS d "
+    "WHERE NOT EXISTS (SELECT 1 FROM ast_symbol_rows AS s "
+    "WHERE s.id = d.id AND s.file_path = d.file_path) LIMIT 1"
+)
+
 
 def writer_marker_is_current(conn: sqlite3.Connection) -> bool:
     """写入方读取标记是否当前：使用写入方期限，避免负载下的超时被当作“未建成”。
@@ -234,12 +261,7 @@ def call_graph_edges_are_consistent(
         if "edges" not in tables:
             return True
         if "ast_index" in tables:
-            missing_file = conn.execute(
-                "SELECT 1 FROM edges AS e WHERE e.kind = 'calls' "
-                "AND e.callee_resolved_file <> '' AND NOT EXISTS ("
-                "SELECT 1 FROM ast_index AS i "
-                "WHERE i.file_path = e.callee_resolved_file) LIMIT 1"
-            ).fetchone()
+            missing_file = conn.execute(_DANGLING_RESOLVED_FILE_SQL).fetchone()
         else:
             missing_file = conn.execute(
                 "SELECT 1 FROM edges WHERE kind = 'calls' "
@@ -248,13 +270,7 @@ def call_graph_edges_are_consistent(
         if missing_file is not None:
             return False
         if "ast_symbol_rows" in tables:
-            missing_symbol = conn.execute(
-                "SELECT 1 FROM edges AS e WHERE e.kind = 'calls' "
-                "AND e.callee_symbol_id IS NOT NULL AND NOT EXISTS ("
-                "SELECT 1 FROM ast_symbol_rows AS s "
-                "WHERE s.id = e.callee_symbol_id "
-                "AND s.file_path = e.callee_resolved_file) LIMIT 1"
-            ).fetchone()
+            missing_symbol = conn.execute(_DANGLING_SYMBOL_ROW_SQL).fetchone()
         else:
             missing_symbol = conn.execute(
                 "SELECT 1 FROM edges WHERE kind = 'calls' "
