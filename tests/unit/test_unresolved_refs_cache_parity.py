@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from tests.unit._ast_cache_helpers import legacy_cache
+from tests.unit._node_id_helpers import logical_node_id
 from tree_sitter_analyzer.cache import unresolved
 
 
@@ -202,14 +203,13 @@ def test_resolved_extends_replaces_generic_placeholder(tmp_path: Path) -> None:
         assert placeholder == 0, (
             f"expected no generic class placeholder after resolution, got {placeholder}"
         )
-        from tree_sitter_analyzer.graph.path_ids import decode_node_id
-
+        # 节点 id 里的路径以 ``#id`` 存储：按换回路径后的目标计数。
         resolved = sum(
             1
             for (target,) in conn.execute(
                 "SELECT target_node_id FROM edges WHERE kind = 'extends'"
             )
-            if "/base.py:" in decode_node_id(conn, str(target))
+            if logical_node_id(conn, target).rsplit(":", 2)[0].endswith("/base.py")
         )
         assert resolved == 12, (
             f"expected all 12 widgets resolved to base.py symbols, got {resolved}"

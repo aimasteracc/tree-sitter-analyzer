@@ -399,18 +399,16 @@ class EdgeStore:
         # 新行的节点 id 是 ``#id``，手工插入或旧库仍是完整路径。两种都查。
         stored = encode_node_id(self._conn, node_id, create=False)
         wanted = (node_id,) if stored == node_id else (stored, node_id)
-        rows: list[sqlite3.Row] = []
-        seen: set[int] = set()
+        # 两种形式的查询各返回自己的行；按 id 建字典去重，先见到的留在前面。
+        rows_by_id: dict[int, sqlite3.Row] = {}
         for one in wanted:
             if kind_value is not None:
                 sql, params = _edge_query_with_kind(direction, one, kind_value)
             else:
                 sql, params = _edge_query_without_kind(direction, one)
             for row in self._conn.execute(sql, params):
-                if int(row["id"]) not in seen:
-                    seen.add(int(row["id"]))
-                    rows.append(row)
-        edges = [_edge_from_row(row, self._conn) for row in rows]
+                rows_by_id.setdefault(int(row["id"]), row)
+        edges = [_edge_from_row(row, self._conn) for row in rows_by_id.values()]
         edges.sort(
             key=lambda edge: (
                 edge.normalized_kind(),

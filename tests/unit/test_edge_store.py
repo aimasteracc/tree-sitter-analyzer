@@ -18,9 +18,11 @@ from tree_sitter_analyzer.graph.edge_store import (
     Edge,
     EdgeKind,
     EdgeStore,
+    backfill_edge_name_columns,
     parse_node_id,
     symbol_node,
 )
+from tree_sitter_analyzer.graph.path_ids import intern_path
 
 
 def test_edge_kind_covers_unified_relationship_surface() -> None:
@@ -935,3 +937,48 @@ def test_upsert_stores_empty_object_for_a_default_call(tmp_path: Path) -> None:
         assert callers[0]["caller_name"] == "caller"
     finally:
         store.close()
+
+
+def test_backfill_edge_name_columns_decodes_path_tokens() -> None:
+    """旧库的行三列名字为空：从节点 id 回填。#2071 起节点 id 里的路径是 ``#id``，
+    回填前要换回路径，否则 ``file_path`` 会被写成 ``#1``。"""
+    conn = sqlite3.connect(":memory:")
+    try:
+        EdgeStore(conn)
+        token = intern_path(conn, "pkg/a.py")
+        conn.execute(
+            "INSERT INTO edges (source_node_id, target_node_id, kind, "
+            "caller_name, callee_name, file_path) VALUES (?, ?, 'calls', '', '', '')",
+            (f"{token}:helper:3", f"{token}:run:4"),
+        )
+        backfill_edge_name_columns(conn)
+        row = conn.execute(
+            "SELECT caller_name, callee_name, file_path FROM edges"
+        ).fetchone()
+        assert tuple(row) == ("helper", "run", "pkg/a.py")
+        # 幂等：三列已满的行不再触碰。
+        conn.execute("UPDATE edges SET caller_name = 'kept'")
+        backfill_edge_name_columns(conn)
+        assert conn.execute("SELECT caller_name FROM edges").fetchone()[0] == "kept"
+    finally:
+        conn.close()
+
+
+def test_qualified_callees_skip_the_same_bare_name_in_another_class() -> None:
+    """按限定名取被调方时，另一个类里同名方法的行不能混进来。"""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        store = EdgeStore(conn)
+        conn.executemany(
+            "INSERT INTO edges (source_node_id, target_node_id, kind, line, "
+            "caller_name, callee_name) VALUES (?, ?, 'calls', ?, 'spin', ?)",
+            [
+                ("a.py:Widget.spin:3", "a.py:Widget.turn:4", 3, "turn"),
+                ("b.py:Other.spin:5", "b.py:Other.step:6", 5, "step"),
+            ],
+        )
+        callees = store.query_callees("Widget.spin")
+        assert [edge["callee_name"] for edge in callees] == ["Widget.turn"]
+    finally:
+        conn.close()

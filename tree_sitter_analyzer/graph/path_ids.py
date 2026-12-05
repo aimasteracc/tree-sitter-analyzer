@@ -26,7 +26,6 @@ def _file_key(conn: sqlite3.Connection) -> str | None:
     try:
         row = conn.execute("PRAGMA database_list").fetchone()
     except sqlite3.OperationalError as exc:
-        # #1873：中断不是“没有库文件”。吞掉之后调用方会把答案当成完整。
         raise_if_interrupted(exc)
         return None
     name = str(row[2] or "") if row is not None else ""

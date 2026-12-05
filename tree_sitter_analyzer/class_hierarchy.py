@@ -160,6 +160,7 @@ class ClassHierarchy:
     def _build_edges_from_edge_store(self) -> bool:
         try:
             from .graph.edge_store import EdgeKind, EdgeStore, parse_node_id
+            from .graph.path_ids import decode_node_id
 
             store = EdgeStore(self._cache.get_conn(), ensure_schema=False)
             rows = store.conn.execute(
@@ -180,7 +181,8 @@ class ClassHierarchy:
         from .graph.path_ids import decode_node_id
 
         for row in rows:
-            # 边上存的是 ``#fid``。先换回路径，否则子类的文件对不上符号表。
+            # 节点 id 里的路径以 ``#id`` 存储；先换回路径，``source_ref.file_path``
+            # 才能和 ``ast_index.file_path`` 对上（同#659 的同名类消歧依赖它）。
             source_ref = parse_node_id(
                 decode_node_id(store.conn, row["source_node_id"])
             )

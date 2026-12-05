@@ -1,35 +1,123 @@
 # AI Lessons
 
-## 2026-12 — 路径号压缩之后，读路径和冷装入捷径仍按完整路径工作
+## 2026-12 — 重写让旧的未覆盖行变成了“新增的未覆盖行”
 
 ### Context
 
-#2071 在 `53842969` 上把边的节点 id 收成 `#fid`（`path_ids`）。全量索引展开之后内容一致，四类测试仍红：
-
-1. 认证调用者回答在 `path_ids._file_key` / `path_ids.path_for_token` 被中断后仍是 `completeness=complete`（#1873）。这两个函数把 `OperationalError` 当成“没有这张表”。
-2. 增量刷新与全新重建的转储不相等。`add_delete` 的差异是同一条 `contains` 边的文件号不同（刷新侧 `#1:Engine:1`，重建侧 `#2:Engine:1`），不是多出来的逻辑边。`path_ids` 被排除出转储，节点 id 字符串却按原样比较。
-3. `resolve_only` 已经写下 `'#1:AliasPlugin:3' → '#2:LanguagePlugin:1'`，按原始 `symbol_node` 去查得到 `None`。类层次把 `#fid` 当成文件路径，`AliasPlugin` 的父类在符号表里是别名 `LP`，对不上 `LanguagePlugin`。
-4. 没有已解析调用边的增量索引被当成空表冷装入：跳过改动登记，回填变成 `full:CHANGED_FILE_NOT_RECORDED`，而不是 `scoped`。20 与 80 个文件的单文件增量响应因此不再是钉住的 1351 字节。
+#2071 的失败测试全部转绿之后，`scripts/check_patch_coverage.py --base origin/develop` 仍报
+56 行：`graph/path_ids.py` 的边角分支（不是中断的读库错误、空值与已是 token 的输入、并发登记
+撞上唯一约束、写入被中断），流式回填的错误分支（上下文建不起来、单行解析失败、整批更新失败），
+冷索引分批回填的中途失败，以及两处从来没有任何测试的代码：`backfill_edge_name_columns`
+（旧库三列为空的行从节点 id 回填）和按限定名取被调方时跳过另一个类的同名方法。闸门按整份
+PR 的 diff 算，重写过的行都是“新增”，哪怕它在 develop 上本来就没人测。另有两处防御分支只可能
+走一边（`get_edges` 按 id 去重、冷提交前的 ``if conn.in_transaction``）。
 
 ### Lessons learned
 
-1. 新的 SQL 读只要捕获 `OperationalError`，第一件事是 `raise_if_interrupted`。中断和“表不存在”是同一种异常类。
-2. `#fid` 是代理键。等价比较先按本库的 `path_ids` 换回路径，再比边。文件号随插入顺序变化，不表示内容变了。
-3. 跳过入边查询不等于跳过改动登记。登记是回填范围的输入，查询才是可以省掉的空操作。
-4. “还没有带解析的调用边”不是“边表是空的”。已有边时必须删除被改文件的旧行，也不能为此卸掉二级索引。
-5. 回填写回 `callee_resolved_file` 时必须带上被调用方名字。同一行的另一个调用只靠行号会对上，解析结果会涂到它身上（#2076）。
+1. 提交前用**全量套件**的覆盖率跑补丁闸门。只拿聚焦测试的覆盖数据去跑，会把自己没改的行也
+   报出来；闸门按已提交的 diff 映射行号，工作区里没提交的改动还会让行号错位。
+2. 闸门报“分支部分覆盖”时先问这一边是否可达。不可达的防御分支删掉，或改成不需要分支的
+   写法，不要为它造畸形输入。
+3. 重写一段代码就等于替它原来的未覆盖行背书：顺手把错误分支补上测试，否则它们从
+   “历史欠账”变成“本次新增”。
 
 ### Required guardrail
 
-`tree_sitter_analyzer/graph/path_ids.py` 在每处 `OperationalError` 上先调用 `raise_if_interrupted`。
-`tests/integration/test_callers_read_interrupt_1873.py` 逐条中断认证读取。
-`tests/unit/_index_canonical_dump.py` 用本库 `path_ids` 展开 `#id` 与 `file:#id` 后再比较。
-`tests/unit/test_refresh_equivalence_1671.py` 与 `tests/unit/test_sync_index_route_parity_1697.py` 锁定刷新等于重建。
-`tree_sitter_analyzer/class_hierarchy.py` 在 `parse_node_id` 之前解码节点 id。
-`tree_sitter_analyzer/cache/write.py` 的 `edge_table_has_rows` 区分空表与“尚无已解析调用边”；`incoming=False` 时仍调用 `record_file_write`。
-`tree_sitter_analyzer/cache/index_project_runner.py` 只在空表上跳过删除。
-`tests/unit/mcp/test_output_cost_invariants.py` 锁定单文件增量回填是 `scoped`，响应 1351 字节且与文件总数无关。
-`tree_sitter_analyzer/cache/query.py` 的回写条件包含 `callee_name`。`tests/unit/test_cross_file_backfill.py` 的 `test_backfill_does_not_smear_another_callee_on_the_same_line` 锁定同一行的另一个调用不被写到。
+`scripts/check_patch_coverage.py`（``--base origin/develop``，配合全量套件的 ``--cov``）。
+`tests/unit/test_path_ids.py`、`tests/unit/test_backfill_failure_paths.py`，以及
+`tests/unit/test_edge_store.py` 的 `test_backfill_edge_name_columns_decodes_path_tokens` 与
+`test_qualified_callees_skip_the_same_bare_name_in_another_class`。
+
+## 2026-12 — 为冷启动跳过一段工作，把增量运行需要的登记一起跳过了
+
+### Context
+
+`cache/write.py` 的 ``_reset_incoming_edge_resolutions`` 在库里还没有带解析的边时整段提前返回，
+想省掉冷启动里会退化成全表扫描的范围扫描。被跳过的代码块里有一句
+``record_file_write``：把改动文件登记给回填范围。库里有 80 个没有调用边的文件时改动其中一个，
+登记数是 0、改动数是 1，``decide`` 报 ``CHANGED_FILE_NOT_RECORDED``，回填从 ``scoped`` 退回
+``full``——每个增量修改都要付一次全量回填。函数文档本来就写着“改动文件仍照常登记”。
+
+### Lessons learned
+
+1. 提前返回的优化要逐项核对被跳过代码块里的副作用：登记、记录、通知可能服务于另一条路径。
+   “冷启动用不上”不等于“没人用”。
+2. 退回全量在功能上看不出错，只会变慢。锁住 ``mode`` 字符串的测试是这类回退唯一的声音，
+   不能因为它“只是性能”而放松。
+
+### Required guardrail
+
+`tests/unit/mcp/test_output_cost_invariants.py` 的
+`test_index_one_file_incremental_size_independent_of_file_count` 钉住 ``backfill == "scoped"``；
+`tests/unit/test_backfill_scope_units_1696.py` 与 `tests/unit/test_scoped_backfill_stable_failures_1735.py`
+覆盖范围回填的决定与退回原因。
+
+## 2026-12 — 新增一种代理键，却没有把它加进等价门的规范化转储
+
+### Context
+
+#2071 把节点 id 里的路径换成 ``path_ids`` 表里的整数（``#12:helper:3``）。刷新等价门
+（`test_refresh_equivalence_1671` 等三个文件）随即在 10 个用例上失败，报的是
+``edges`` 多出一行，样本是 ``('#2:Engine:1', '#2:run:2', 'contains', …)``。转储模块的文档
+写着“``path_ids`` 不参与比较，节点 id 里的 ``#id`` 能换回路径”，于是只把登记表排除；
+但 ``edges`` 仍按原始的 ``#id`` 比较。增量刷新与全新重建给路径分配整数的顺序不同
+（新增、删除、重命名文件的场景才会不同），同一份逻辑内容就被判成不等价。把 ``#id`` 按同一
+份库的登记表换回路径再比较后，44 个用例全部通过；并没有陈旧的边。
+
+同一类遗漏还有一处读者：`class_hierarchy.py` 直接解析原始的 ``source_node_id``，
+拿到的文件是 ``#4`` 而不是路径，同名类消歧（#659）于是把经别名继承的 ``AliasPlugin``
+从 ``LanguagePlugin`` 的子类里丢了。第三处是 `knowledge_graph/builder.py`：边的端点原样使用，
+一个 9 个源文件的项目里图谱多出 9 个 ``#id`` 占位节点（``#3:PythonPlugin:3``、标签是 ``#1`` 的
+``file:#1``），按节点 id 取关联边的 ``IN (…)`` 查询一条也查不到；现有测试只断言节点存在，
+没有断言边的两端连到哪些节点。
+
+### Lessons learned
+
+1. 等价门比较的是逻辑内容。存储里每新增一种代理键（自增 id、路径整数、哈希指针），
+   规范化转储都要把它映射成自然键再比较；只排除登记表不够，引用它的列也要换。
+2. 引入一种盘上编码时，列出所有直接读这两列的读者（``grep source_node_id``），逐个确认
+   它们拿到的是逻辑值；只改写路径和等价门不够。
+3. 代理键的分配顺序只在改变文件集合的场景下才分叉。只有 ``noop`` / ``edit`` 通过、
+   ``add_delete`` / ``rename`` / 删除失败时，先怀疑比较口径，再怀疑写路径。
+4. “刷新后留下陈旧的边”是在看到转储样本后下的结论，没有展开 ``#id`` 去核对。
+   在别处（PR 评论）写下根因之前，先做一个能证实它的最小实验。
+
+### Required guardrail
+
+`tests/unit/_index_canonical_dump.py` 的 `_expand_node_id`：转储 ``edges`` 之前把
+``#id`` 换回路径，没登记的 id 原样保留。`tests/unit/test_refresh_equivalence_1671.py`、
+`tests/unit/test_refresh_equivalence_removals_1673.py` 与
+`tests/unit/test_refresh_equivalence_edit_kinds_1737.py` 的等价用例覆盖新增、删除、重命名。
+`tests/unit/test_unresolved_refs.py` 的 `test_class_hierarchy_cli_reads_resolved_cross_file_edge`
+与 `tests/unit/test_codegraph_class_hierarchy_tool.py` 锁定经别名继承的子类仍被列出。
+`tests/unit/test_knowledge_graph.py` 的 `test_builder_edges_join_index_nodes_instead_of_placeholders`
+锁定边的端点连到 ``ast_index`` 登记的节点上，图谱里没有 ``#id`` 节点。
+
+## 2026-12 — 新的读路径把期限中断吞成“没登记”，答案仍是 complete
+
+### Context
+
+#1873 之后，`nav callers` 的认证答案里每条语句都会被测试逐个中断
+（`test_callers_read_interrupt_1873`）。#2071 把节点 id 里的路径换成 ``#id``，
+`graph/path_ids.py` 的 `path_for_token` / `token_for` / `_file_key` 用
+``except sqlite3.OperationalError: return None`` 兜底。数过一次认证答案：共 43 条语句，
+第 20–27 条是 `edge_store._edge_from_row` 逐行翻译节点 id 时发出的（每行一条
+`PRAGMA database_list` 加一条 `SELECT path_ids`）。中断其中任何一条，翻译都返回“没登记”，
+``#id`` 被当成路径继续用，答案仍然是 ``complete``。
+
+### Lessons learned
+
+1. ``except sqlite3.OperationalError`` 会把期限中断（``interrupted``）一起吞掉。只捕获自己要处理的
+   错误（例如“没有这张表”），其余原样抛出。
+2. 新增一条读路径，就新增一条可能被中断的语句。读路径的兜底返回值必须是“这次没读到”，
+   而不是“没有这一行”。
+3. 逐行翻译节点 id 让语句数随结果行数增长（每行两条）。能在一条语句里读完的数据不要逐行读。
+
+### Required guardrail
+
+`tests/integration/test_callers_read_interrupt_1873.py` 的
+`test_any_interrupted_read_leaves_the_answer_unproven`：逐条中断认证答案里的每条语句。
+`tests/unit/test_path_ids_interrupt.py`：`path_ids` 被中断时抛出，没有这张表时才算没登记。
 
 ## 2026-12 — 5.44 GiB 是整表调用边，不是那 500 个文件的 JSON
 

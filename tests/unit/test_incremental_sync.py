@@ -11,6 +11,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.unit._ast_cache_helpers import engine_cache
+from tests.unit._node_id_helpers import logical_node_id
 from tree_sitter_analyzer.ast_cache import ASTCache
 from tree_sitter_analyzer.incremental_sync import IncrementalSync
 from tree_sitter_analyzer.index_source_snapshot import make_source_scope_descriptor
@@ -2095,11 +2096,9 @@ def test_modified_base_rebuilds_resolved_hierarchy_edge(tmp_path):
 
     try:
         IncrementalSync(cache).sync()
-        from tree_sitter_analyzer.graph.path_ids import decode_node_id
-
         conn = cache.get_conn()
         targets = [
-            decode_node_id(conn, str(row["target_node_id"]))
+            logical_node_id(conn, row["target_node_id"])
             for row in conn.execute(
                 "SELECT target_node_id FROM edges "
                 "WHERE kind = 'extends' AND file_path = 'child.py' "
