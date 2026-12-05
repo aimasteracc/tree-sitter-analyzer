@@ -468,10 +468,11 @@ def test_full_index_progress_on_stderr_json_on_stdout(tmp_path, capsys):
     assert json.loads(out)["success"] is True
     assert "full-index:" not in out
     assert [line.split(", elapsed ", 1)[0] for line in progress] == [
-        # 每个阶段先报告规模（#1993），再在最后一个文件报告一次。
+        # 每个阶段先报告规模（#1993），再在最后一个文件报告一次。分批提交后
+        # 写入进度在提取之前就建立（#2071），所以它的开头行排在最前。
+        "full-index: write 0/2 files",
         "full-index: extract 0/2 files",
         "full-index: extract 2/2 files",
-        "full-index: write 0/2 files",
         "full-index: write 2/2 files",
     ]
 
@@ -549,3 +550,30 @@ def test_index_progress_estimates_the_rest_of_the_phase_from_the_second_mark(
         "full-index: write 1000/1000 files, elapsed 3.6s",
     ]
     assert progress.writes == 4
+
+
+def test_full_index_write_progress_spans_every_commit_batch(
+    tmp_path, capsys, monkeypatch
+):
+    # Issue #1993 / #2071：分批提交后 write 进度仍是整轮一条线，不能每批各报一次 0/N。
+    from tree_sitter_analyzer.cache import helpers
+
+    for index in range(7):
+        (tmp_path / f"m{index}.py").write_text(
+            f"def f{index}():\n    return {index}\n", encoding="utf-8"
+        )
+    monkeypatch.setattr(helpers, "_COMMIT_BATCH_SIZE", 2)
+    args = _args(project_root=str(tmp_path), full_index_max_files=20)
+    monkeypatch.setenv("TSA_INDEX_WORKERS", "0")
+
+    code = run_full_index(args, lambda _message: None)
+
+    out, err = capsys.readouterr()
+    write = [
+        line.split(", elapsed ", 1)[0]
+        for line in err.splitlines()
+        if line.startswith("full-index: write")
+    ]
+    assert code == 0
+    assert json.loads(out)["success"] is True
+    assert write == ["full-index: write 0/7 files", "full-index: write 7/7 files"]

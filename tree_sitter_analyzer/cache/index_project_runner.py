@@ -393,7 +393,7 @@ def run_index_project(
             else None
         )
         from . import write as _write
-        from .helpers import _COMMIT_BATCH_SIZE
+        from .helpers import _COMMIT_BATCH_SIZE, IndexProgress
 
         # #1993：提交循环只写入未解析的边。循环开始时库里一条带解析的边都没有，
         # 逐文件的入边查询就不可能命中任何行；整轮跳过查询（改动文件照常登记），
@@ -409,8 +409,12 @@ def run_index_project(
             skip_incoming_reset=cold_commit,
         )
         pending: list[dict[str, Any]] = []
+        # 写入进度按整轮计：分批提交共用同一个进度，每批带上此前已提交的文件数。
+        write_progress = IndexProgress.if_enabled("write", len(candidates))
+        written = 0
 
         def _flush_pending(*, final: bool) -> None:
+            nonlocal written
             while len(pending) >= _COMMIT_BATCH_SIZE or (final and pending):
                 count = min(len(pending), _COMMIT_BATCH_SIZE)
                 batch = pending[:count]
@@ -424,7 +428,10 @@ def run_index_project(
                     activation_enabled,
                     result_guard=result_guard,
                     batch_guard=batch_guard,
+                    progress=write_progress,
+                    done_before=written,
                 )
+                written += count
                 if count < _COMMIT_BATCH_SIZE:
                     break
 
@@ -467,6 +474,9 @@ def run_index_project(
                 if progress is not None:
                     progress.update(done)
         _flush_pending(final=True)
+        if write_progress is not None:
+            # 有候选没有产出结果时最后一行也要出现，数字是实际写入数。
+            write_progress.finish(written)
         if snapshot_entries is not None:
             if all(
                 entry.frozen_path is not None for entry in snapshot_entries.values()

@@ -188,17 +188,30 @@ class IndexProgress:
         left = elapsed / mark * (self.files_total - mark)
         return f", about {left:.0f}s left in this phase at this rate"
 
-    def update(self, files_done: int) -> bool:
+    def finish(self, files_done: int) -> bool:
+        """收尾：不论是否跨过步长，都报告最终完成数；已报过同一数时不重复。"""
+        return self.update(files_done, final=True)
+
+    def update(self, files_done: int, *, final: bool = False) -> bool:
         """在步长边界或最后一文件写一行。返回是否写了。"""
-        mark = progress_mark(files_done, self.files_total, self.stride, self.last_mark)
-        if mark is None:
-            return False
+        mark: int
+        if final:
+            if files_done <= self.last_mark:
+                return False
+            mark = files_done
+        else:
+            on_stride = progress_mark(
+                files_done, self.files_total, self.stride, self.last_mark
+            )
+            if on_stride is None:
+                return False
+            mark = on_stride
         self.last_mark = mark
         elapsed = time.monotonic() - self.started
         self.stream.write(
             f"full-index: {self.phase} {mark}/{self.files_total} files, "
             f"elapsed {elapsed:.1f}s"
-            f"{self._left_in_phase(mark, elapsed)}\n"
+            f"{'' if final else self._left_in_phase(mark, elapsed)}\n"
         )
         self.stream.flush()
         self.writes += 1
@@ -221,16 +234,18 @@ class IndexCommitSession:
         activation_enabled: bool,
         *,
         files_total: int,
-        batch_size: int = _COMMIT_BATCH_SIZE,
+        batch_size: int | None = None,
         result_guard: Any | None = None,
         batch_guard: Any | None = None,
+        progress: IndexProgress | None = None,
+        done_before: int = 0,
     ) -> None:
         self.conn = conn
         self.stats = stats
         self.insert_fn = insert_fn
         self.indexed_at = indexed_at
         self.activation_enabled = activation_enabled
-        self.batch_size = batch_size
+        self.batch_size = batch_size or _COMMIT_BATCH_SIZE
         self.result_guard = result_guard
         self.batch_guard = batch_guard
         self.pending = 0
@@ -238,7 +253,14 @@ class IndexCommitSession:
         self.done = 0
         self._open = False
         # 写入阶段是单核长尾；按步长报告，不改变提交批次。
-        self.progress = IndexProgress.if_enabled("write", files_total)
+        # 分批提交时由调用方传入同一个进度和此前已提交的文件数：整轮一条 0/N 的线，
+        # 而不是每批各报一次（#2071）。
+        self.done_before = done_before
+        self.progress = (
+            progress
+            if progress is not None
+            else IndexProgress.if_enabled("write", files_total)
+        )
 
     def add(self, results: Any) -> None:
         """写入一块结果。失败只回滚当前未提交的批。"""
@@ -257,7 +279,7 @@ class IndexCommitSession:
                     self.pending += 1
                     self.pending_results.append(result)
                 if self.progress is not None:
-                    self.progress.update(self.done)
+                    self.progress.update(self.done_before + self.done)
                 if self.pending >= self.batch_size:
                     self._flush_full_batch()
         except Exception:
@@ -306,9 +328,11 @@ def _commit_index_results(
     insert_fn: Any,
     indexed_at: str,
     activation_enabled: bool,
-    batch_size: int = _COMMIT_BATCH_SIZE,
+    batch_size: int | None = None,
     result_guard: Any | None = None,
     batch_guard: Any | None = None,
+    progress: IndexProgress | None = None,
+    done_before: int = 0,
 ) -> None:
     """按有界事务提交 worker 结果。
 
@@ -324,6 +348,8 @@ def _commit_index_results(
         batch_size=batch_size,
         result_guard=result_guard,
         batch_guard=batch_guard,
+        progress=progress,
+        done_before=done_before,
     )
     session.add(results)
     session.finish()
