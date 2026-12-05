@@ -1,5 +1,33 @@
 # AI Lessons
 
+## 2026-12 — 新增一种代理键，却没有把它加进等价门的规范化转储
+
+### Context
+
+#2071 把节点 id 里的路径换成 ``path_ids`` 表里的整数（``#12:helper:3``）。刷新等价门
+（`test_refresh_equivalence_1671` 等三个文件）随即在 10 个用例上失败，报的是
+``edges`` 多出一行，样本是 ``('#2:Engine:1', '#2:run:2', 'contains', …)``。转储模块的文档
+写着“``path_ids`` 不参与比较，节点 id 里的 ``#id`` 能换回路径”，于是只把登记表排除；
+但 ``edges`` 仍按原始的 ``#id`` 比较。增量刷新与全新重建给路径分配整数的顺序不同
+（新增、删除、重命名文件的场景才会不同），同一份逻辑内容就被判成不等价。把 ``#id`` 按同一
+份库的登记表换回路径再比较后，44 个用例全部通过；并没有陈旧的边。
+
+### Lessons learned
+
+1. 等价门比较的是逻辑内容。存储里每新增一种代理键（自增 id、路径整数、哈希指针），
+   规范化转储都要把它映射成自然键再比较；只排除登记表不够，引用它的列也要换。
+2. 代理键的分配顺序只在改变文件集合的场景下才分叉。只有 ``noop`` / ``edit`` 通过、
+   ``add_delete`` / ``rename`` / 删除失败时，先怀疑比较口径，再怀疑写路径。
+3. “刷新后留下陈旧的边”是在看到转储样本后下的结论，没有展开 ``#id`` 去核对。
+   在别处（PR 评论）写下根因之前，先做一个能证实它的最小实验。
+
+### Required guardrail
+
+`tests/unit/_index_canonical_dump.py` 的 `_expand_node_id`：转储 ``edges`` 之前把
+``#id`` 换回路径，没登记的 id 原样保留。`tests/unit/test_refresh_equivalence_1671.py`、
+`tests/unit/test_refresh_equivalence_removals_1673.py` 与
+`tests/unit/test_refresh_equivalence_edit_kinds_1737.py` 的等价用例覆盖新增、删除、重命名。
+
 ## 2026-12 — 新的读路径把期限中断吞成“没登记”，答案仍是 complete
 
 ### Context
