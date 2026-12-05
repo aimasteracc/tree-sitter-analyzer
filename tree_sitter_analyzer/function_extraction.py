@@ -574,8 +574,55 @@ def extract_comments_from_body(root_node: Any, language: str) -> list[dict[str, 
     return results
 
 
+#: (最近的分支节点信息, 其上方的分支层数)；``None`` 表示上面没有分支节点。
+_BranchState = tuple[dict[str, Any] | None, int]
+
+
+def _branch_state_for(
+    parent_state: _BranchState, node: Any, language: str
+) -> _BranchState:
+    """从父节点的分支状态推出 ``node`` 自己的，与 :func:`extract_branch_context` 等价。
+
+    原先每个调用点都从父节点一路走到根：嵌套深时是“调用点数 × 深度”。600 层嵌套调用的
+    生成文件（#2075 的 EsqlBaseLexer 这种形状）要 73 万次 ``getattr``，本机 3.3 秒，
+    CI 的 macOS runner 上越过单测预算。自顶向下携带状态后每个节点只算一次。
+    """
+    branch_types = _BRANCH_NODE_TYPES.get(language, {})
+    node_type = getattr(node, "type", "")
+    if not branch_types or node_type not in branch_types:
+        return parent_state
+    nearest, above = parent_state
+    condition_node = (
+        node.child_by_field_name("condition")
+        if hasattr(node, "child_by_field_name")
+        else None
+    )
+    condition_text: str | None = None
+    if condition_node is not None:
+        condition_text = _node_text_value(condition_node)[:80]
+    return (
+        {
+            "kind": branch_types[node_type][0],
+            "condition_text": condition_text,
+            "nesting_depth": 0,
+        },
+        0 if nearest is None else 1 + above,
+    )
+
+
+def _branch_context(state: _BranchState) -> dict[str, Any]:
+    """调用点的分支上下文：它所在位置之上最近的分支，以及再往上还有几层分支。"""
+    nearest, above = state
+    if nearest is None:
+        return {"kind": "unconditional", "nesting_depth": 0, "condition_text": None}
+    return {**nearest, "nesting_depth": above}
+
+
 def extract_branch_context(call_node: Any, language: str) -> dict[str, Any]:
     """Walk up from ``call_node`` to find the nearest enclosing branch node.
+
+    保留作对照实现：构图走的是自顶向下的 :func:`_branch_state_for`，
+    :func:`test_function_extraction` 用本函数逐个调用点核对两者一致。
 
     Returns a dict suitable for embedding in edge metadata:
     ``{"kind": str, "condition_text": str|None, "nesting_depth": int}``.
@@ -901,8 +948,17 @@ def _extract_recursive(
 ) -> None:
     # 同一份深树（生成的 lexer）在按节点递归时也会溢出。显式栈保持
     # 先序、从左到右，函数体使用当时算出的局部类型。
+    branch_state = _branch_state_for((None, 0), node, language)
     stack: list[tuple[Any, ...]] = [
-        (node, enclosing_class, local_types, hint_scope, receiver_cutoff, go_factory)
+        (
+            node,
+            enclosing_class,
+            local_types,
+            hint_scope,
+            receiver_cutoff,
+            go_factory,
+            branch_state,
+        )
     ]
     while stack:
         (
@@ -912,6 +968,7 @@ def _extract_recursive(
             hint_scope,
             receiver_cutoff,
             go_factory,
+            branch_state,
         ) = stack.pop()
         _extract_one(
             node,
@@ -926,6 +983,7 @@ def _extract_recursive(
             receiver_cutoff,
             go_signatures,
             go_factory,
+            branch_state,
             stack,
         )
 
@@ -943,6 +1001,7 @@ def _extract_one(
     receiver_cutoff: dict[str, int] | None,
     go_signatures: dict[str, list[str]] | None,
     go_factory: dict[str, list[_GoFactoryBinding]] | None,
+    branch_state: _BranchState,
     stack: list[Any],
 ) -> None:
     if not hasattr(node, "type"):
@@ -1017,6 +1076,7 @@ def _extract_one(
                         func_hints,
                         cutoff,
                         body_factory,
+                        _branch_state_for(branch_state, child, language),
                     )
                 )
             return
@@ -1086,7 +1146,7 @@ def _extract_one(
                 if hint is not None:
                     call_info["receiver_hint"] = hint
             # Embed branch context in the call dict so edge metadata can carry it.
-            call_info["branch"] = extract_branch_context(node, language)
+            call_info["branch"] = _branch_context(branch_state)
             calls.append(call_info)
 
     for child in reversed(node.children):
@@ -1098,6 +1158,7 @@ def _extract_one(
                 hint_scope,
                 receiver_cutoff,
                 go_factory,
+                _branch_state_for(branch_state, child, language),
             )
         )
 

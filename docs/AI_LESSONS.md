@@ -1,5 +1,33 @@
 # AI Lessons
 
+## 2026-12 — 递归改成显式栈之后，向上找的那一段仍在逐点重走
+
+### Context
+
+#2077 让按节点递归的遍历不再在深语法树上溢出，但每个调用点的分支上下文
+（`extract_branch_context`）仍然从父节点一路走到根。600 层嵌套调用的生成文件
+（#2075 的 EsqlBaseLexer 这种形状，1.8 KB）要 73.7 万次 ``getattr``：本机 3.3 秒，
+GitHub 的 macOS runner 上 8.7–16.6 秒，越过单测 8 秒预算。develop 的 head 与 #2071 的 PR 运行
+各红了一次（后者自动重试仍超时）。本机的 3.3 秒离预算很远，所以在本地一直看不出来。
+状态改为随遍历自顶向下推出后，同一个测试 0.08 秒。
+
+### Lessons learned
+
+1. 把递归改成显式栈时，凡是“从某个节点向上或向外找东西”的辅助函数也要一起看：它对每个
+   节点都是 O(深度)，在它为之而改的深树上恰恰最贵。能自顶向下携带的状态（最近的分支、
+   所在的类、局部类型）随遍历推导，每个节点只算一次。
+2. 本机远低于预算的测试在 CI 上可能越线：单测预算 8 秒，GitHub 的 macOS runner 慢 3–5 倍。
+   本机超过 2 秒的单元测试就是一个信号，先量再决定。
+3. 等价性靠对照实现逐点核对：保留旧算法，遍历时对每个调用点断言新旧结果相同。只靠几条
+   手写的期望不够——这次手写的期望错了两处，对照实现一次就指了出来。
+
+### Required guardrail
+
+`tests/unit/test_branch_context_state.py`：多种语言逐调用点核对新旧一致，并禁止构图再调用
+逐点向上的 `extract_branch_context`。
+`tests/unit/test_nested_function_call_edges.py` 的
+`test_deeply_nested_generated_java_extracts_every_call` 必须留在单测预算内。
+
 ## 2026-12 — 一个通过的测试把 output.txt 写进了仓库根目录
 
 ### Context
