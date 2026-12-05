@@ -17,7 +17,7 @@ import json
 import sqlite3
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 from . import snapshot_tables
 from .read_interrupt import raise_if_interrupted
@@ -34,6 +34,16 @@ _ALIAS_EDGES_SQL = (
 )
 
 
+def _alias_edge_rows(conn: sqlite3.Connection, local_name: str) -> list[sqlite3.Row]:
+    """按本地名取 CALLS 行。段可用时读段，否则走原来的索引查询。"""
+    from .call_segment import rows_for_callee
+
+    segment_rows = rows_for_callee(conn, [local_name])
+    if segment_rows is not None:
+        return cast(list[sqlite3.Row], segment_rows)
+    return list(conn.execute(_ALIAS_EDGES_SQL, (local_name,)))
+
+
 def alias_call_rows(conn: sqlite3.Connection, callee_name: str) -> list[sqlite3.Row]:
     """调用 ``callee_name`` 时用的是改名导入的本地名、且已解析到它的 CALLS 边。"""
     if not callee_name or "." in callee_name:
@@ -47,7 +57,7 @@ def alias_call_rows(conn: sqlite3.Connection, callee_name: str) -> list[sqlite3.
         return []
     rows: list[sqlite3.Row] = []
     for local_name in local_names:
-        for row in conn.execute(_ALIAS_EDGES_SQL, (local_name,)):
+        for row in _alias_edge_rows(conn, local_name):
             alias = _row_alias(row)
             if alias is not None and alias.get("name") == callee_name:
                 rows.append(row)

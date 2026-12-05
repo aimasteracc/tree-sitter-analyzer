@@ -377,6 +377,12 @@ class EdgeStore:
     def has_edges(self, kind: EdgeKind | str | None = None) -> bool:
         """Return true when the store contains at least one edge."""
         kind_value = _kind_value(kind)
+        if kind_value == EdgeKind.CALLS.value:
+            from .call_segment import segment_has_calls
+
+            found = segment_has_calls(self._conn)
+            if found is not None:
+                return found
         if kind_value is None:
             row = self._conn.execute("SELECT 1 FROM edges LIMIT 1").fetchone()
         else:
@@ -898,6 +904,12 @@ def _callers_by_name(conn: sqlite3.Connection, callee_name: str) -> list[sqlite3
     match in Python. Either way the SQL stays on ``idx_edges_callee_name``.
     """
     bare = callee_name.split(".")[-1] if "." in callee_name else callee_name
+    from .call_segment import rows_for_callee
+
+    names = [callee_name] if callee_name == bare else [callee_name, bare]
+    segment_rows = rows_for_callee(conn, names)
+    if segment_rows is not None:
+        return cast(list[sqlite3.Row], segment_rows)
     if callee_name == bare:
         return conn.execute(
             "SELECT * FROM edges WHERE kind = ? AND callee_name = ? "
@@ -915,6 +927,12 @@ def _callees_by_name(
     conn: sqlite3.Connection, caller_name: str, bare: str
 ) -> list[sqlite3.Row]:
     """CALLS rows whose caller matches ``caller_name``/``bare`` (index-backed)."""
+    from .call_segment import rows_for_caller
+
+    names = [caller_name] if caller_name == bare else [caller_name, bare]
+    segment_rows = rows_for_caller(conn, names)
+    if segment_rows is not None:
+        return cast(list[sqlite3.Row], segment_rows)
     if caller_name == bare:
         return conn.execute(
             "SELECT * FROM edges WHERE kind = ? AND caller_name = ? "

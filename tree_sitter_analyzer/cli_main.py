@@ -197,6 +197,8 @@ def main() -> None:
     _exit_if_bare_version_request(sys.argv[1:])
     parser = create_argument_parser()
     args = parser.parse_args(_normalize_agent_command_aliases(sys.argv[1:]))
+    if getattr(args, "call_segment", False):
+        os.environ["TSA_CALL_SEGMENT"] = "1"
     _apply_format_alias(args)
     _validate_mode_flag_wiring(args, parser)
     _reject_misplaced_agent_summary_only(args, parser)

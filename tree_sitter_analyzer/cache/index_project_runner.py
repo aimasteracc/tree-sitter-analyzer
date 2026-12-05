@@ -670,6 +670,9 @@ def run_index_project(
             stats["db_maintenance"] = (
                 _ast_cache_mod._reclaim_storage_after_full_rebuild(conn, cache.db_path)
             )
+        from ..graph.call_segment import on_index_finished
+
+        on_index_finished(cache, stats, force=force)
         stamped = certify_manifest and _update_authoritative_manifest(
             cache, candidate_snapshot, stats, source_scope
         )
