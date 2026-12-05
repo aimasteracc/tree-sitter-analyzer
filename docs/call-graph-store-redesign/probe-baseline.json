@@ -1,0 +1,21 @@
+{
+  "machine": "4 Intel Xeon vCPU, MemTotal 16387328 kB, swap 0",
+  "corpus": "elastic/elasticsearch 12601b3ce75eb0533b61f739c003a8cbd6ac2991",
+  "develop_column_commit": "23b8b314d963b2b9dd1d0dbbcacfd369f0ef7c33",
+  "round2_bench_commit": "9bfb9d95907ed6498f3d97e144afdda209826846",
+  "round2_mypy_followup_not_rebenched": "07a98e783d2d760721190838084b87b6a0dcfe82",
+  "probe_tree_commit": "2af72a68223c7927e13a0c6e17e97bc99cb6c591",
+  "probe_code": "uncommitted on that tree; archived as probe-segment.patch from stash@{0} on perf/compact-call-segment-e359. The patch imports tree_sitter_analyzer.graph.call_segment and does not contain graph/call_segment.py. That file is not in the stash. The patch is not self-contained. Do not apply it and do not reconstruct the missing module.",
+  "sqlite_remeasure_generation": "35d9290d770a4966b0f5e306aa7c84f1",
+  "round2_generation_read_only": "9e62a0f8320d40eeb10086877f79f443",
+  "segment_generation": "removed when the sqlite remeasure deleted .ast-cache; post-collapse segment cardinality was not logged",
+  "first_probe_raw_log": "not retained; design doc section 6 first column is the only record",
+  "call_count_gap": {
+    "segment_cross_file_total_before_unique_collapse": 3016229,
+    "sqlite_remeasure_calls": 2916044,
+    "difference": 100185,
+    "lexer_calls_in_round2_db": 49,
+    "remainder": 100136,
+    "remainder_status": "unverified: post-dedupe segment row count was not logged, so these 100136 rows are not shown to be UNIQUE duplicates"
+  }
+}

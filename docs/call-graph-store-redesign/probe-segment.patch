@@ -1,0 +1,580 @@
+diff --git a/docs/AI_LESSONS.md b/docs/AI_LESSONS.md
+index f83ae1aa..69c328b7 100644
+--- a/docs/AI_LESSONS.md
++++ b/docs/AI_LESSONS.md
+@@ -1,5 +1,31 @@
+ # AI Lessons
+ 
++## 2026-12 — 把调用边按调用点聚合只少 1.65 倍
++
++### Context
++
++Elasticsearch `12601b3c` 的冷建索引（本机 4 核 / 16 GiB，轮次 2 的库
++`9e62a0f8320d40eeb10086877f79f443`，只读）里，`kind='calls'` 有 2,916,093 行。
++按 `(caller_name, callee_name, file_path)` 去重是 1,768,229 行，比值 1.649；
++再算上 `caller_line` 是 1,816,705 行，比值 1.605。同一份库的 dbstat：全库
++5489.6 MiB，边表加 `idx_edges*` 加 `sqlite_autoindex_edges_1` 占 3990.9 MiB，
++其余 1498.8 MiB。把 2,916,093 条调用收成整数 id 之后，词表 180,458 条、
++6.7 MiB，双向 delta+varint CSR 大约 51 MiB。字节在完整字符串和 B 树索引上，
++不在“一个调用点一行”的行数上。
++
++### Lessons learned
++
++1. “一行变少”不等于“磁盘变小一个数量级”。先数 distinct 键，再看 dbstat 的页，
++   两步都做完才能决定要不要换存储。
++2. 调用点行数 / 去重边数只有 1.65 时，聚合边（方案 B）留不住 `< 2 GiB` 的磁盘目标。
++   要砍的是字符串和索引，不是重复的调用点。
++3. 词表加 CSR 的体积要用真实的边算出来再写进设计，不能从行数外推。
++
++### Required guardrail
++
++`docs/compact-call-segment.md` 记下这次 distinct 比值、dbstat 和 CSR 体积。
++后续如果再提议“按调用点聚合就能把索引缩小一个数量级”，先对照这份测量。
++
+ ## 2026-12 — 记分卡把一次回答的字节摊到了别的查询上
+ 
+ ### Context
+diff --git a/tests/contracts/test_agent_docs_contract.py b/tests/contracts/test_agent_docs_contract.py
+index bbc56e5e..5badc74f 100644
+--- a/tests/contracts/test_agent_docs_contract.py
++++ b/tests/contracts/test_agent_docs_contract.py
+@@ -268,7 +268,7 @@ def test_cli_codemap_flag_count_matches_the_real_parser() -> None:
+ _LESSONS_PATH = PROJECT_ROOT / "docs" / "AI_LESSONS.md"
+ 
+ #: 合并资源生命周期、认证读取、索引遍历、信任路线图、约束容量与验证选择教训，只读连接不等于只读文件教训，以及导航图须绑定索引身份教训后实测为 23 条；#1631 版本保留上限教训后为 25 条；新增教训时必须同步更新。
+-_LESSON_ENTRY_COUNT = 52
++_LESSON_ENTRY_COUNT = 53
+ 
+ _LESSON_SECTIONS = ("### Context", "### Lessons learned", "### Required guardrail")
+ _LESSON_TITLE = re.compile(r"^## \d{4}-\d{2} — \S")
+diff --git a/tree_sitter_analyzer/_ast_cache_graph_mixin.py b/tree_sitter_analyzer/_ast_cache_graph_mixin.py
+index 7bbb3f49..037b42c7 100644
+--- a/tree_sitter_analyzer/_ast_cache_graph_mixin.py
++++ b/tree_sitter_analyzer/_ast_cache_graph_mixin.py
+@@ -55,6 +55,11 @@ def _edge_store_traversal(
+     max_depth: int,
+ ) -> list[dict[str, Any]] | None:
+     try:
++        from .graph.call_segment import readers_for
++
++        reader = readers_for(conn)
++        if reader is not None and reader.call_count:
++            return reader.traverse(direction, symbol_name, file_path, max_depth)
+         from .graph.edge_store import EdgeKind, EdgeStore
+ 
+         store = EdgeStore(conn, ensure_schema=False)
+@@ -175,8 +180,12 @@ class ASTCacheGraphMixin(ASTCacheSurface):
+     def has_call_edges(self) -> bool:
+         """Return whether unified EdgeStore has CALLS rows."""
+         try:
++            from .graph.call_segment import readers_for
+             from .graph.edge_store import EdgeKind, EdgeStore
+ 
++            reader = readers_for(self._get_conn())
++            if reader is not None and reader.call_count:
++                return True
+             return EdgeStore(self._get_conn(), ensure_schema=False).has_edges(
+                 EdgeKind.CALLS
+             )
+diff --git a/tree_sitter_analyzer/cache/extraction.py b/tree_sitter_analyzer/cache/extraction.py
+index 68e8c280..21bd6e95 100644
+--- a/tree_sitter_analyzer/cache/extraction.py
++++ b/tree_sitter_analyzer/cache/extraction.py
+@@ -14,6 +14,7 @@ import json
+ import os
+ import re
+ import sqlite3
++import sys
+ import time
+ from typing import Any
+ 
+@@ -105,6 +106,9 @@ def _has_fts5(conn: sqlite3.Connection) -> bool:
+ def _init_worker_parser() -> None:
+     """Initialize the process-local parser used by index workers."""
+     global _worker_parser
++    # 生成的 Java lexer 嵌套超过默认递归上限。段实验要把它编进索引才能认证。
++    if os.environ.get("TSA_CALL_SEGMENT") == "1":
++        sys.setrecursionlimit(10000)
+     _worker_parser = Parser()
+ 
+ 
+diff --git a/tree_sitter_analyzer/cache/helpers.py b/tree_sitter_analyzer/cache/helpers.py
+index 6d7a8aef..e5c1354c 100644
+--- a/tree_sitter_analyzer/cache/helpers.py
++++ b/tree_sitter_analyzer/cache/helpers.py
+@@ -107,6 +107,15 @@ def _make_error_entry(rel_path: str, reason: str) -> dict[str, Any]:
+ # a single transaction pushed RSS high enough to trigger OOM/swap and the apparent
+ # "stall". Committing every _COMMIT_BATCH_SIZE files caps the dirty-page set.
+ _COMMIT_BATCH_SIZE = 500
++# 段实验把解析 JSON 限制在更小的一批里，避免父进程堆回到数 GiB。
++_SEGMENT_COMMIT_BATCH_SIZE = 32
++_HEAVY_RESULT_KEYS = (
++    "symbols_json",
++    "structure_json",
++    "call_edges_json",
++    "imports_json",
++    "symbol_rows",
++)
+ 
+ # #1993：完整索引的缓存仍写在项目内的 .ast-cache/。这里只控制 stderr 进度。
+ _INDEX_PROGRESS: ContextVar[bool] = ContextVar("tsa_full_index_progress", default=False)
+@@ -205,6 +214,59 @@ class IndexProgress:
+         return True
+ 
+ 
++class IndexResultSink:
++    """工作进程每交回一个文件就写入并丢掉大载荷。"""
++
++    def __init__(
++        self,
++        conn: Any,
++        stats: dict[str, Any],
++        insert_fn: Any,
++        indexed_at: str,
++        activation_enabled: bool,
++        result_guard: Any | None,
++        batch_guard: Any | None,
++        batch_size: int = _SEGMENT_COMMIT_BATCH_SIZE,
++    ) -> None:
++        self.conn = conn
++        self.stats = stats
++        self.insert_fn = insert_fn
++        self.indexed_at = indexed_at
++        self.activation_enabled = activation_enabled
++        self.result_guard = result_guard
++        self.batch_guard = batch_guard
++        self.batch_size = batch_size
++        self.pending: list[dict[str, Any]] = []
++        self.conn.execute("BEGIN")
++
++    def __call__(self, result: dict[str, Any]) -> None:
++        if self.result_guard is not None and not self.result_guard(result):
++            return
++        _process_one_index_result(
++            result,
++            self.stats,
++            self.insert_fn,
++            self.indexed_at,
++            self.activation_enabled,
++        )
++        for key in _HEAVY_RESULT_KEYS:
++            result.pop(key, None)
++        self.pending.append(result)
++        if len(self.pending) >= self.batch_size:
++            self.flush(reopen=True)
++
++    def flush(self, *, reopen: bool) -> None:
++        if self.batch_guard is not None and self.pending:
++            self.batch_guard(self.pending)
++        self.conn.commit()
++        self.pending.clear()
++        if reopen:
++            self.conn.execute("BEGIN")
++
++    def close(self) -> None:
++        self.flush(reopen=False)
++
++
+ def _commit_index_results(
+     conn: Any,
+     results: list[dict[str, Any]],
+diff --git a/tree_sitter_analyzer/cache/index_project_runner.py b/tree_sitter_analyzer/cache/index_project_runner.py
+index 82076f0b..a6b44006 100644
+--- a/tree_sitter_analyzer/cache/index_project_runner.py
++++ b/tree_sitter_analyzer/cache/index_project_runner.py
+@@ -212,6 +212,7 @@ def run_index_project(
+ 
+     rebuild_signaled = False
+     root_lease_fd: int | None = None
++    segment_writer = None
+     try:
+         if (
+             candidate_snapshot is not None
+@@ -360,38 +361,6 @@ def run_index_project(
+         # expire later frozen inputs before their reads begin.
+         frozen_read_deadline = None
+         workers = cache._resolve_worker_count(workers, candidates)
+-        if workers and workers >= 2 and len(candidates) >= 2:
+-            results = index_parallel(
+-                cache,
+-                candidates,
+-                workers,
+-                candidate_fingerprints,
+-                candidate_frozen_paths,
+-                candidate_frozen_identities,
+-                frozen_read_deadline,
+-            )
+-        else:
+-            from .extraction import _worker_index_file
+-            from .helpers import IndexProgress
+-
+-            progress = IndexProgress.if_enabled("extract", len(candidates))
+-            results = []
+-            for done, (path, language) in enumerate(candidates, start=1):
+-                results.append(
+-                    _worker_index_file(
+-                        (
+-                            path,
+-                            cache.project_root,
+-                            language,
+-                            candidate_fingerprints.get(path),
+-                            candidate_frozen_paths.get(path),
+-                            candidate_frozen_identities.get(path),
+-                            frozen_read_deadline,
+-                        )
+-                    )
+-                )
+-                if progress is not None:
+-                    progress.update(done)
+         indexed_at = datetime.now(timezone.utc).isoformat()
+         from .. import ast_cache as _ast_cache_mod
+ 
+@@ -430,23 +399,81 @@ def run_index_project(
+         # 逐文件的入边查询就不可能命中任何行；整轮跳过查询（改动文件照常登记），
+         # 省掉随边数二次增长的重置。
+         cold_commit = not force and not _write.any_resolved_call_edges(conn)
+-        _ast_cache_mod._commit_index_results(
++        insert_fn = partial(
++            insert_index_row,
++            cache,
+             conn,
+-            results,
+-            stats,
+-            partial(
+-                insert_index_row,
++            extractor_version=_AST_CACHE_EXTRACTOR_VERSION,
++            invalidate_affected_resolutions=not force,
++            skip_incoming_reset=cold_commit,
++        )
++        from ..graph.call_segment import SegmentWriter, enabled, segment_dir
++
++        if enabled():
++            directory = segment_dir(conn)
++            if directory is not None:
++                segment_writer = SegmentWriter.start(directory)
++        sink = None
++        if segment_writer is not None:
++            from .helpers import IndexResultSink
++
++            sink = IndexResultSink(
++                conn,
++                stats,
++                insert_fn,
++                indexed_at,
++                activation_enabled,
++                result_guard,
++                batch_guard,
++            )
++        if workers and workers >= 2 and len(candidates) >= 2:
++            results = index_parallel(
+                 cache,
++                candidates,
++                workers,
++                candidate_fingerprints,
++                candidate_frozen_paths,
++                candidate_frozen_identities,
++                frozen_read_deadline,
++                on_result=sink,
++            )
++        else:
++            from .extraction import _worker_index_file
++            from .helpers import IndexProgress
++
++            progress = IndexProgress.if_enabled("extract", len(candidates))
++            results = []
++            for done, (path, language) in enumerate(candidates, start=1):
++                item = _worker_index_file(
++                    (
++                        path,
++                        cache.project_root,
++                        language,
++                        candidate_fingerprints.get(path),
++                        candidate_frozen_paths.get(path),
++                        candidate_frozen_identities.get(path),
++                        frozen_read_deadline,
++                    )
++                )
++                if sink is None:
++                    results.append(item)
++                else:
++                    sink(item)
++                if progress is not None:
++                    progress.update(done)
++        if sink is None:
++            _ast_cache_mod._commit_index_results(
+                 conn,
+-                extractor_version=_AST_CACHE_EXTRACTOR_VERSION,
+-                invalidate_affected_resolutions=not force,
+-                skip_incoming_reset=cold_commit,
+-            ),
+-            indexed_at,
+-            activation_enabled,
+-            result_guard=result_guard,
+-            batch_guard=batch_guard,
+-        )
++                results,
++                stats,
++                insert_fn,
++                indexed_at,
++                activation_enabled,
++                result_guard=result_guard,
++                batch_guard=batch_guard,
++            )
++        else:
++            sink.close()
+         if snapshot_entries is not None:
+             if all(
+                 entry.frozen_path is not None for entry in snapshot_entries.values()
+@@ -622,6 +649,11 @@ def run_index_project(
+         )
+         return stats
+     finally:
++        if segment_writer is not None:
++            try:
++                segment_writer.finish()
++            finally:
++                segment_writer.deactivate()
+         try:
+             if root_lease_fd is not None:
+                 try:
+diff --git a/tree_sitter_analyzer/cache/indexer_io.py b/tree_sitter_analyzer/cache/indexer_io.py
+index 95f9e405..fab613e8 100644
+--- a/tree_sitter_analyzer/cache/indexer_io.py
++++ b/tree_sitter_analyzer/cache/indexer_io.py
+@@ -544,6 +544,7 @@ def index_parallel(
+     frozen_paths: Mapping[str, str] | None = None,
+     frozen_identities: Mapping[str, tuple[int, int, int]] | None = None,
+     frozen_deadline: float | None = None,
++    on_result: Any = None,
+ ) -> list[dict[str, Any]]:
+     """Dispatch parse+extract to a spawn process pool (safe on macOS/Linux)."""
+     from multiprocessing import get_context
+@@ -582,4 +583,5 @@ def index_parallel(
+         args_iter,
+         chunksize=8,
+         on_completed=_on_completed if progress is not None else None,
++        on_result=on_result,
+     )
+diff --git a/tree_sitter_analyzer/cache/query.py b/tree_sitter_analyzer/cache/query.py
+index aee6c3aa..8d835a0d 100644
+--- a/tree_sitter_analyzer/cache/query.py
++++ b/tree_sitter_analyzer/cache/query.py
+@@ -413,6 +413,11 @@ def get_cross_file_stats(conn: sqlite3.Connection) -> dict[str, Any]:
+ 
+ def backfill_cross_file_edges(cache: Any, conn: sqlite3.Connection) -> dict[str, Any]:
+     """Resolve cross-file call edges and persist callee_resolved_file."""
++    from ..graph.call_segment import current_writer
++
++    writer = current_writer()
++    if writer is not None:
++        return _backfill_segment(cache, writer)
+     from ..cross_file_resolver import CrossFileResolver
+     from .backfill_scope import current
+ 
+@@ -465,6 +470,35 @@ def backfill_cross_file_edges(cache: Any, conn: sqlite3.Connection) -> dict[str,
+     }
+ 
+ 
++def _backfill_segment(cache: Any, writer: Any) -> dict[str, Any]:
++    """按批解析段里的调用边，不把整表变成 ResolvedEdge。"""
++    from ..cross_file_resolver import CrossFileResolver
++
++    resolver = CrossFileResolver(cache)
++    total = resolved = unchanged = errors = 0
++    try:
++        for batch in writer.call_batches(8192):
++            total += len(batch)
++            produced = resolver.resolve_call_edges(edges=batch)
++            if len(produced) != len(batch):
++                errors += abs(len(batch) - len(produced))
++            for src, edge in zip(batch, produced, strict=False):
++                if edge.callee_resolved_file:
++                    writer.set_resolved(src["_seg_index"], edge.callee_resolved_file)
++                    resolved += 1
++                else:
++                    unchanged += 1
++    except Exception:
++        errors += 1
++        raise
++    return {
++        "total": total,
++        "resolved": resolved,
++        "unchanged": unchanged,
++        "errors": errors,
++    }
++
++
+ def _scoped_call_edges(conn: Any, scope: Any) -> list[dict[str, Any]] | None:
+     """范围覆盖的调用边（调用方文件或被调名命中）；读失败时返回 None（改为全量读取）。"""
+     from .graph_input_rows import read_call_edge_rows_matching
+diff --git a/tree_sitter_analyzer/cache/synapse.py b/tree_sitter_analyzer/cache/synapse.py
+index 3e212dd7..b7b346e0 100644
+--- a/tree_sitter_analyzer/cache/synapse.py
++++ b/tree_sitter_analyzer/cache/synapse.py
+@@ -150,7 +150,9 @@ def _load_go_facts(ctx: Any) -> None:
+                     and values
+                     and all(isinstance(item, str) for item in values)
+                 ):
+-                    results.setdefault(file_path, {}).setdefault(name, []).append(values)
++                    results.setdefault(file_path, {}).setdefault(name, []).append(
++                        values
++                    )
+     ctx._go_packages = packages
+     ctx._go_result_index = results
+     ctx._go_facts_loaded = True
+@@ -192,7 +194,9 @@ def _go_package_result(
+     return None
+ 
+ 
+-def _go_package_method(ctx: Any, caller_file: str, receiver_type: str, method: str) -> Any:
++def _go_package_method(
++    ctx: Any, caller_file: str, receiver_type: str, method: str
++) -> Any:
+     """同包里，这个类型上唯一的同名方法。"""
+     from ..synapse_resolver import ResolvedCallee
+ 
+@@ -230,7 +234,9 @@ def _resolve_go_typed_receiver(row: Any, ctx: Any) -> Any:
+             receiver_type = _go_package_result(ctx, row["caller_file"], factory, index)
+     if not isinstance(receiver_type, str) or not receiver_type:
+         return None
+-    return _go_package_method(ctx, row["caller_file"], receiver_type, row["callee_name"])
++    return _go_package_method(
++        ctx, row["caller_file"], receiver_type, row["callee_name"]
++    )
+ 
+ 
+ def _resolve_module_attribute(row: Any, ctx: Any) -> Any:
+@@ -288,6 +294,54 @@ def _row_value(row: Any, key: str) -> Any:
+         return None
+ 
+ 
++def _synapse_segment(
++    cache: Any,
++    conn: sqlite3.Connection,
++    writer: Any,
++    build_resolver_context: Any,
++    resolve_callee: Any,
++) -> dict[str, int]:
++    """未解析的段记录按批交给 Synapse，不 ``fetchall`` 整表。"""
++    empty_stats = {"total": 0, "resolved": 0, "unchanged": 0, "errors": 0}
++    try:
++        ctx = build_resolver_context(cache)
++    except Exception as exc:
++        logger.debug("build_resolver_context failed in segment backfill: %s", exc)
++        return empty_stats
++    total = resolved = unchanged = errors = 0
++    for batch in writer.unresolved_batches(1024):
++        for row in batch:
++            total += 1
++            try:
++                result = _resolve_indexed_callee(conn, row, ctx, resolve_callee)
++            except Exception as exc:
++                logger.debug("resolve_callee failed in segment backfill: %s", exc)
++                errors += 1
++                continue
++            resolved_file = str(getattr(result, "resolved_file", "") or "")
++            if (
++                getattr(result, "resolution", "unknown") == "unknown"
++                and not resolved_file
++            ):
++                unchanged += 1
++                continue
++            if resolved_file:
++                writer.set_resolved(row["_seg_index"], resolved_file)
++            writer.set_annotation(
++                row["_seg_index"],
++                str(getattr(result, "resolution", "") or "unknown"),
++                getattr(result, "binding", None),
++                getattr(result, "alias", None),
++            )
++            resolved += 1
++    return {
++        "total": total,
++        "resolved": resolved,
++        "unchanged": unchanged,
++        "errors": errors,
++    }
++
++
+ def _update_params(resolved: Any, row: Any) -> tuple[Any, ...]:
+     """UPDATE 参数：带绑定的解析同时把 ``receiver_binding`` 写入 metadata。
+ 
+@@ -385,6 +439,13 @@ def run_synapse_backfill(cache: Any, conn: sqlite3.Connection) -> dict[str, int]
+         return None
+     if not is_enabled():
+         return empty_stats
++    from ..graph.call_segment import current_writer
++
++    writer = current_writer()
++    if writer is not None:
++        return _synapse_segment(
++            cache, conn, writer, build_resolver_context, resolve_callee
++        )
+     try:
+         # Re-scan only edges that are still genuinely unresolved. ``external``
+         # and ``stdlib`` are *terminal* resolutions (target lives outside the
+diff --git a/tree_sitter_analyzer/cache/worker_pool.py b/tree_sitter_analyzer/cache/worker_pool.py
+index 31778059..09d9e479 100644
+--- a/tree_sitter_analyzer/cache/worker_pool.py
++++ b/tree_sitter_analyzer/cache/worker_pool.py
+@@ -228,6 +228,7 @@ def run_pool(
+     first_result_seconds: float | None = None,
+     result_seconds: float | None = None,
+     on_completed: Callable[[int, int], None] | None = None,
++    on_result: Callable[[Any], None] | None = None,
+ ) -> list[Any]:
+     """``Pool.imap_unordered`` with isolated standard handles and liveness bounds.
+ 
+@@ -239,6 +240,7 @@ def run_pool(
+     later = default_next if result_seconds is None else result_seconds
+     items = list(args)
+     results: list[Any] = []
++    done = 0
+     with isolated_std_handles():
+         # Workers are created in the constructor (processes=workers), inside the
+         # isolated-handle window; the window closes before any task runs.
+@@ -250,16 +252,22 @@ def run_pool(
+         chunks = [(func, items[i : i + size]) for i in range(0, len(items), size)]
+         iterator = pool.imap_unordered(_run_chunk, chunks, chunksize=1)
+         for _ in range(len(chunks)):
+-            bound = first if not results else later
++            bound = first if done == 0 else later
+             try:
+-                results.extend(iterator.next(timeout=bound))
++                chunk = iterator.next(timeout=bound)
++                if on_result is None:
++                    results.extend(chunk)
++                else:
++                    for item in chunk:
++                        on_result(item)
++                done += len(chunk)
+                 if on_completed is not None:
+-                    on_completed(len(results), len(items))
++                    on_completed(done, len(items))
+             except PoolTimeout:
+                 pool.terminate()
+                 raise WorkerPoolStalled(
+                     f"{WorkerPoolStalled.code}: no extraction result within "
+-                    f"{bound:.0f} s ({len(results)}/{len(items)} files done, "
++                    f"{bound:.0f} s ({done}/{len(items)} files done, "
+                     f"{workers} workers); set {ENV_VAR} or TSA_INDEX_WORKERS=0 "
+                     "to index sequentially"
+                 ) from None
+diff --git a/tree_sitter_analyzer/graph/edge_store.py b/tree_sitter_analyzer/graph/edge_store.py
+index c3c9a7bb..eabb1517 100644
+--- a/tree_sitter_analyzer/graph/edge_store.py
++++ b/tree_sitter_analyzer/graph/edge_store.py
+@@ -308,6 +308,13 @@ class EdgeStore:
+     def upsert_edges(self, edges: list[Edge]) -> None:
+         if not edges:
+             return
++        from .call_segment import current_writer
++
++        writer = current_writer()
++        if writer is not None:
++            # 实验路径：CALLS 进 CSR 段，不写 edges 表。
++            writer.add_edges(edges)
++            return
+         params = []
+         for edge in edges:
+             real_columns = _edge_real_columns(edge)

@@ -1,0 +1,172 @@
+{
+  "success": true,
+  "verdict": "WARN",
+  "summary_line": "codegraph_full_index: completed with warn",
+  "agent_summary": {
+    "verdict": "WARN",
+    "summary_line": "codegraph_full_index: completed with warn",
+    "next_step": null
+  },
+  "mode": "full",
+  "elapsed_seconds": 548.708,
+  "phases": {
+    "ast_cache": {
+      "status": "error",
+      "abort_remaining_phases": false,
+      "elapsed_seconds": 491.017,
+      "files_indexed": 29907,
+      "files_cached": 0,
+      "errors": 1,
+      "backfill_errors": 0,
+      "processed": 29908,
+      "changed_during_run": 0,
+      "changed_during_run_files": [],
+      "changed_during_run_details": [],
+      "mode_used": "full",
+      "activation_enabled": false,
+      "truncated_by_max_files": false,
+      "maintenance": {
+        "action": "skipped",
+        "freed_pages": 0
+      },
+      "cross_file_backfill": {
+        "total": 2916044,
+        "resolved": 8413,
+        "unchanged": 2907631,
+        "errors": 0
+      },
+      "synapse_backfill": {
+        "total": 2916044,
+        "resolved": 1339523,
+        "unchanged": 1576521,
+        "errors": 0
+      },
+      "unresolved_refs_backfill": {
+        "total": 1,
+        "resolved": 0,
+        "unchanged": 1,
+        "errors": 0
+      },
+      "error_details": [
+        {
+          "file": "x-pack/plugin/esql/src/main/java/org/elasticsearch/xpack/esql/parser/EsqlBaseLexer.java",
+          "status": "error",
+          "reason": "RecursionError while extracting",
+          "failure_kind": "stable",
+          "content_hash": "7710b443327ba30802120c845ff222e9f9d663bf8852a2b0e6eb739813e7e430"
+        }
+      ],
+      "error_details_total": 1,
+      "error_details_listed": 1,
+      "error_details_cap": 20,
+      "error_details_truncated": false,
+      "unattributed_errors": 0
+    },
+    "incremental_sync": {
+      "status": "error",
+      "elapsed_seconds": 32.864,
+      "scanned": 29908,
+      "new_files": 1,
+      "updated_files": 0,
+      "deleted_files": 0,
+      "unchanged_files": 29907,
+      "errors": 1,
+      "backfill_errors": 0,
+      "completeness": "incomplete",
+      "manifest_certification_failed": false,
+      "processed": 29908,
+      "changed_during_run": 0,
+      "changed_during_run_files": [],
+      "changed_during_run_details": [],
+      "truncated_by_max_files": false,
+      "error_details": [
+        {
+          "file": "x-pack/plugin/esql/src/main/java/org/elasticsearch/xpack/esql/parser/EsqlBaseLexer.java",
+          "considered": "indexed",
+          "action": "indexed",
+          "status": "error",
+          "reason": "RecursionError while extracting",
+          "failure_kind": "stable",
+          "content_hash": "7710b443327ba30802120c845ff222e9f9d663bf8852a2b0e6eb739813e7e430"
+        }
+      ],
+      "error_details_total": 1,
+      "error_details_listed": 1,
+      "error_details_cap": 20,
+      "error_details_truncated": false,
+      "unattributed_errors": 0
+    },
+    "fts5": {
+      "status": "ok",
+      "fts5_available": true,
+      "fts_indexed_symbols": 1007585
+    },
+    "synapse_resolution": {
+      "status": "error",
+      "elapsed_seconds": 0.0,
+      "resolved_edges": 1339523,
+      "backfill_errors": 0,
+      "note": "resolved during ast_cache phase (single-pass backfill)"
+    },
+    "call_edges": {
+      "status": "ok",
+      "has_call_edges": true,
+      "total_files": 29907,
+      "total_symbols": 1007585
+    }
+  },
+  "candidate_snapshot": {
+    "discovered": 42658,
+    "selected": 29908,
+    "excluded": 0,
+    "skipped": 12750,
+    "errors": 0,
+    "limited_by_max_files": 0,
+    "truncated_by_max_files": false,
+    "discovery_reconciled": true,
+    "discovery_complete": true,
+    "truncated_by_discovery_error": false,
+    "max_files": 40000,
+    "processed": 29908,
+    "changed_during_run": 0,
+    "changed_during_run_files": [],
+    "changed_during_run_details": [],
+    "changed_during_run_details_total": 0,
+    "changed_during_run_details_truncated": false,
+    "selection_reconciled": true,
+    "phase_totals_reconciled": true
+  },
+  "manifest_certification_failed": false,
+  "certification_errors": 0,
+  "scope_complete": false,
+  "total_files": 29907,
+  "total_symbols": 1007585,
+  "by_language": {
+    "java": 29832,
+    "cpp": 28,
+    "bash": 24,
+    "rust": 13,
+    "c": 6,
+    "javascript": 2,
+    "python": 2
+  },
+  "fts5_available": true,
+  "fts_indexed_symbols": 1007585,
+  "stable_failures_only": true,
+  "certification_deadline_only": false,
+  "published": true,
+  "completeness": "incomplete",
+  "skipped_files": [
+    {
+      "file": "x-pack/plugin/esql/src/main/java/org/elasticsearch/xpack/esql/parser/EsqlBaseLexer.java",
+      "reason": "RecursionError while extracting"
+    }
+  ],
+  "skipped_files_total": 1,
+  "skipped_files_truncated": false,
+  "completeness_reason": "UNINDEXED_SOURCE_FILES",
+  "completeness_reasons": [
+    "UNINDEXED_SOURCE_FILES"
+  ],
+  "generation_id": "35d9290d770a4966b0f5e306aa7c84f1"
+}

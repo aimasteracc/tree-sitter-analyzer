@@ -1,0 +1,25 @@
+{
+  "label": "sqlite-samecode",
+  "exit": 0,
+  "wall_seconds": 550.575,
+  "parent_peak_rss_kib": 6729720,
+  "ast_cache_bytes": 10881056979,
+  "success": true,
+  "verdict": "WARN",
+  "elapsed_seconds": 548.708,
+  "ast_cache_seconds": 491.017,
+  "indexed": null,
+  "errors": 1,
+  "published": true,
+  "manifest_certified": false,
+  "certification_deadline_only": false,
+  "stable_failures_only": true,
+  "truncated": false,
+  "stat_keys": [
+    "certification_deadline_only",
+    "certification_errors",
+    "manifest_certification_failed",
+    "published",
+    "total_files"
+  ]
+}
