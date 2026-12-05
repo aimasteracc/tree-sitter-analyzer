@@ -1,5 +1,30 @@
 # AI Lessons
 
+## 2026-12 — 测试里按循环做完整回收，成本随 worker 的堆增长
+
+### Context
+
+`tests/integration/formatters/performance_tests_helpers.py` 的 `PerformanceProfiler.start_profiling`
+每轮测量前都做一次完整的 ``gc.collect()``，一次性能测试要跑十轮。本机单独跑每次 3 毫秒；
+堆里有 600 万个被跟踪的对象时，十次要 1282 毫秒。CI 的 macOS runner 上，长跑到六成时的
+worker 堆更大、机器内存吃紧（同一分片里另有 3 个测试墙钟 8–11 秒而 CPU 几乎为 0），
+这个用例越过 30 秒超时，连带必需的 Quality Gate 失败：develop 的 head 与 #2071 各一次。
+只回收年轻代（``gc.collect(1)``）后同样的堆下是 0.5 毫秒，结果不变。
+
+### Lessons learned
+
+1. 完整回收要把整个堆摸一遍。放在循环里的回收，成本不随这个测试的工作量走，而随
+   worker 当时的堆走——本机的新进程里量不出来。
+2. “测量前清理”只需要清掉上一轮留下的循环垃圾，它们都在年轻代里。
+3. 同一分片里成批出现“墙钟长、CPU 短”的测试，是 runner 在停顿而不是代码变慢；
+   这时任何按堆大小付成本的测试都会被拖过线。
+
+### Required guardrail
+
+`tests/integration/formatters/performance_tests_helpers.py` 的 `start_profiling` 只回收年轻代
+（回收函数的参数为 1）；`tests/integration/formatters/test_format_validation_extra.py` 的
+`test_performance_testing_framework` 必须留在 30 秒的超时之内。
+
 ## 2026-12 — 递归改成显式栈之后，向上找的那一段仍在逐点重走
 
 ### Context
