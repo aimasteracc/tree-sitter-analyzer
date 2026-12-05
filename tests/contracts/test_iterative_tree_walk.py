@@ -206,3 +206,21 @@ async def test_plugin_analyzes_5000_deep_nesting(
     assert result.language == language
     if expected_name:
         assert expected_name in {element.name for element in result.elements}
+
+
+def test_unreachable_5000_nested_if_stays_under_recursion_limit(tmp_path: Path) -> None:
+    # #2075：if、try 和块互相调用，自调用守卫看不到。5000 层 if 不能撞上递归上限。
+    # Python 语法大约 63 层缩进就解析失败，所以用 Java 的 if (true) { ... }。
+    from tree_sitter_analyzer.unreachable_code import analyze_file_unreachable
+
+    assert sys.getrecursionlimit() == 1000
+    body = "return;"
+    for _ in range(_DEPTH):
+        body = f"if (true) {{ {body} }}"
+    source = f"class T {{ void m() {{ {body} }} }}\n"
+    path = tmp_path / "DeepIf.java"
+    path.write_text(source, encoding="utf-8")
+    result = analyze_file_unreachable(str(path), language="java")
+    assert result.errors == 0
+    assert result.functions_analyzed == 1
+    assert result.unreachable_blocks == []

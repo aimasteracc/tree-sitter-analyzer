@@ -1,5 +1,29 @@
 # AI Lessons
 
+## 2026-12 — 自调用守卫看不见互相递归
+
+### Context
+
+`tests/contracts/test_iterative_tree_walk.py` 的自调用检查通过之后，
+`unreachable_code.py` 里 `_analyze_block_unreachable`、`_analyze_if_statement`、
+`_analyze_try_statement` 仍然组成环。没有一个函数调用自己的名字。
+`develop` 上分析 5000 层 Java `if (true) { ... }` 抛 `RecursionError`。
+显式栈之后同一文件 `errors=0`、`functions_analyzed=1`、`unreachable_blocks=[]`，
+耗时 0.07 秒。Python 语法在大约 63 层缩进就解析失败，所以样本是 Java。
+
+### Lessons learned
+
+1. 函数 A 调用函数 B、B 再调用 A，深度一样跟输入走。只查「调用自己的名字」会放行。
+2. 深嵌套回归要用这份语法真能解析的形状。Python 的 if 缩进大约 63 层就不再是合法树。
+3. 返回值没人用，不代表这条路径可以留着。调用方忽略返回值时，栈只要保留最外层的结果。
+
+### Required guardrail
+
+`tests/contracts/test_iterative_tree_walk.py` 的
+test_unreachable_5000_nested_if_stays_under_recursion_limit 在默认递归上限下
+分析 5000 层 Java if。`tree_sitter_analyzer/unreachable_code.py` 的
+`_drive_unreachable` 用显式栈走块、if 和 try。
+
 ## 2026-12 — 深语法树不能靠提高递归上限
 
 ### Context

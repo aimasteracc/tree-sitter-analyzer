@@ -235,48 +235,18 @@ def _analyze_block_unreachable(
     file_path: str,
     results: list[UnreachableBlock],
 ) -> bool:
-    """Walk a block's children; detect unreachable statements after terminals.
-
-    Returns True if the block itself always terminates (ends with return/raise).
-    """
+    """用显式栈走块内语句。块以 return/raise 结束时返回 True。"""
     children = list(getattr(block_node, "children", []))
     if not children:
         return False
-
-    found_terminal = False
-    terminal_idx = -1
-
-    for i, child in enumerate(children):
-        if found_terminal:
-            _report_unreachable_after_terminal(
-                child, children[terminal_idx], func_name, file_path, results
-            )
-            continue
-
-        if _is_terminal_statement(child, source, language):
-            found_terminal = True
-            terminal_idx = i
-            _analyze_child_nodes(child, source, language, func_name, file_path, results)
-            continue
-
-        if language in _LOOP_BREAK_TYPES and child.type in _LOOP_BREAK_TYPES[language]:
-            found_terminal = True
-            terminal_idx = i
-            continue
-
-        if_type = _IF_TYPES.get(language)
-        if if_type and child.type == if_type:
-            _analyze_if_statement(
-                child, source, language, func_name, file_path, results
-            )
-
-        try_type = _TRY_TYPES.get(language)
-        if try_type and child.type == try_type:
-            _analyze_try_statement(
-                child, source, language, func_name, file_path, results
-            )
-
-    return found_terminal
+    return _drive_unreachable(
+        [("block", children, 0, False, -1, True)],
+        source,
+        language,
+        func_name,
+        file_path,
+        results,
+    )
 
 
 def _report_unreachable_after_terminal(
@@ -325,6 +295,162 @@ def _report_unreachable_after_terminal(
     )
 
 
+def _drive_unreachable(
+    stack: list[tuple[Any, ...]],
+    source: str,
+    language: str,
+    func_name: str,
+    file_path: str,
+    results: list[UnreachableBlock],
+) -> bool:
+    """块、if、try 互相下降，深度跟源码嵌套走。最外层块的终止标记是返回值。"""
+    outer_result = False
+    while stack:
+        frame = stack.pop()
+        kind = frame[0]
+        if kind == "block":
+            if _step_block(
+                stack, frame, source, language, func_name, file_path, results
+            ):
+                outer_result = True
+            continue
+        if kind == "kids":
+            _step_kids(stack, frame, language)
+            continue
+        if kind == "if":
+            _step_if(stack, frame[1], source, language, func_name, file_path, results)
+            continue
+        if kind in {"alt", "try", "handler"}:
+            _step_indexed(stack, frame, language, kind)
+    return outer_result
+
+
+def _step_block(
+    stack: list[tuple[Any, ...]],
+    frame: tuple[Any, ...],
+    source: str,
+    language: str,
+    func_name: str,
+    file_path: str,
+    results: list[UnreachableBlock],
+) -> bool:
+    """处理块的一个子节点。最外层块走完且以终止语句结束时返回 True。"""
+    children, index, found, terminal_idx, outer = frame[1:]
+    if index >= len(children):
+        return bool(outer and found)
+    child = children[index]
+    if found:
+        _report_unreachable_after_terminal(
+            child, children[terminal_idx], func_name, file_path, results
+        )
+        stack.append(("block", children, index + 1, True, terminal_idx, outer))
+        return False
+    if _is_terminal_statement(child, source, language):
+        stack.append(("block", children, index + 1, True, index, outer))
+        stack.append(("kids", child))
+        return False
+    if language in _LOOP_BREAK_TYPES and child.type in _LOOP_BREAK_TYPES[language]:
+        stack.append(("block", children, index + 1, True, index, outer))
+        return False
+    follow: list[tuple[Any, ...]] = []
+    if_type = _IF_TYPES.get(language)
+    if if_type and child.type == if_type:
+        follow.append(("if", child))
+    try_type = _TRY_TYPES.get(language)
+    if try_type and child.type == try_type:
+        follow.append(("try", list(getattr(child, "children", [])), 0))
+    stack.append(("block", children, index + 1, False, terminal_idx, outer))
+    stack.extend(reversed(follow))
+    return False
+
+
+def _step_kids(
+    stack: list[tuple[Any, ...]], frame: tuple[Any, ...], language: str
+) -> None:
+    """先序找块。命中块就整块分析，不再拆开这个块。"""
+    node = frame[1]
+    pending = (
+        frame[2] if len(frame) > 2 else list(reversed(getattr(node, "children", [])))
+    )
+    if not pending:
+        return
+    child = pending.pop()
+    stack.append(("kids", node, pending))
+    block_type = _BLOCK_TYPES.get(language)
+    if block_type and child.type == block_type:
+        stack.append(
+            ("block", list(getattr(child, "children", [])), 0, False, -1, False)
+        )
+        return
+    for grandchild in reversed(getattr(child, "children", [])):
+        pending.append(grandchild)
+
+
+def _step_if(
+    stack: list[tuple[Any, ...]],
+    node: Any,
+    source: str,
+    language: str,
+    func_name: str,
+    file_path: str,
+    results: list[UnreachableBlock],
+) -> None:
+    """先标常量条件，再走 then，然后走 else。"""
+    condition = _get_if_condition(node, language)
+    block_type = _BLOCK_TYPES.get(language, "block")
+    consequence, alternative = _get_consequence_and_alternative(node, block_type)
+    if condition is not None:
+        _check_constant_condition(
+            condition,
+            consequence,
+            alternative,
+            block_type,
+            source,
+            func_name,
+            file_path,
+            results,
+        )
+    if alternative is not None:
+        stack.append(("alt", list(getattr(alternative, "children", [])), 0))
+    if consequence is not None:
+        stack.append(
+            ("block", list(getattr(consequence, "children", [])), 0, False, -1, False)
+        )
+
+
+def _step_indexed(
+    stack: list[tuple[Any, ...]],
+    frame: tuple[Any, ...],
+    language: str,
+    kind: str,
+) -> None:
+    """else、try、handler 按子节点从左到右，命中块或内层 if 再入栈。"""
+    children, index = frame[1], frame[2]
+    if index >= len(children):
+        return
+    child = children[index]
+    stack.append((kind, children, index + 1))
+    block_type = _BLOCK_TYPES.get(language, "block")
+    if child.type == block_type:
+        stack.append(
+            ("block", list(getattr(child, "children", [])), 0, False, -1, False)
+        )
+        return
+    if kind == "alt":
+        if_type = _IF_TYPES.get(language, "")
+        if if_type and child.type == if_type:
+            stack.append(("if", child))
+        return
+    if kind == "try" and child.type in (
+        "except_clause",
+        "catch_clause",
+        "handler_clause",
+        "finally_clause",
+        "finally_block",
+    ):
+        stack.append(("handler", list(getattr(child, "children", [])), 0))
+
+
 def _analyze_child_nodes(
     node: Any,
     source: str,
@@ -333,17 +459,10 @@ def _analyze_child_nodes(
     file_path: str,
     results: list[UnreachableBlock],
 ) -> None:
-    block_type = _BLOCK_TYPES.get(language)
-    pending = list(reversed(getattr(node, "children", [])))
-    while pending:
-        child = pending.pop()
-        if block_type and child.type == block_type:
-            _analyze_block_unreachable(
-                child, source, language, func_name, file_path, results
-            )
-            continue
-        for grandchild in reversed(getattr(child, "children", [])):
-            pending.append(grandchild)
+    """用显式栈找子树里的块。"""
+    _drive_unreachable(
+        [("kids", node)], source, language, func_name, file_path, results
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -411,30 +530,10 @@ def _analyze_if_statement(
     file_path: str,
     results: list[UnreachableBlock],
 ) -> None:
-    condition = _get_if_condition(node, language)
-    block_type = _BLOCK_TYPES.get(language, "block")
-    consequence, alternative = _get_consequence_and_alternative(node, block_type)
-
-    if condition is not None:
-        _check_constant_condition(
-            condition,
-            consequence,
-            alternative,
-            block_type,
-            source,
-            func_name,
-            file_path,
-            results,
-        )
-
-    if consequence is not None:
-        _analyze_block_unreachable(
-            consequence, source, language, func_name, file_path, results
-        )
-    if alternative is not None:
-        _analyze_alternative_clause(
-            alternative, source, language, func_name, file_path, results
-        )
+    """用显式栈分析 if。常量条件先标，再走 then 和 else。"""
+    _drive_unreachable(
+        [("if", node)], source, language, func_name, file_path, results
+    )
 
 
 def _check_constant_condition(
@@ -486,18 +585,15 @@ def _analyze_alternative_clause(
     file_path: str,
     results: list[UnreachableBlock],
 ) -> None:
-    """Recursively analyze the else or elif clause of an if statement."""
-    block_type_name = _BLOCK_TYPES.get(language, "block")
-    if_type = _IF_TYPES.get(language, "")
-    for child in getattr(alternative, "children", []):
-        if child.type == block_type_name:
-            _analyze_block_unreachable(
-                child, source, language, func_name, file_path, results
-            )
-        elif child.type == if_type:
-            _analyze_if_statement(
-                child, source, language, func_name, file_path, results
-            )
+    """用显式栈分析 else 或 elif。"""
+    _drive_unreachable(
+        [("alt", list(getattr(alternative, "children", [])), 0)],
+        source,
+        language,
+        func_name,
+        file_path,
+        results,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -513,20 +609,15 @@ def _analyze_try_statement(
     file_path: str,
     results: list[UnreachableBlock],
 ) -> None:
-    block_type = _BLOCK_TYPES.get(language, "block")
-    for child in getattr(node, "children", []):
-        if child.type == block_type:
-            _analyze_block_unreachable(
-                child, source, language, func_name, file_path, results
-            )
-        elif child.type in ("except_clause", "catch_clause", "handler_clause"):
-            _analyze_handler_block(
-                child, block_type, source, language, func_name, file_path, results
-            )
-        elif child.type in ("finally_clause", "finally_block"):
-            _analyze_handler_block(
-                child, block_type, source, language, func_name, file_path, results
-            )
+    """用显式栈分析 try 的块和 handler。"""
+    _drive_unreachable(
+        [("try", list(getattr(node, "children", [])), 0)],
+        source,
+        language,
+        func_name,
+        file_path,
+        results,
+    )
 
 
 def _analyze_handler_block(
@@ -538,7 +629,7 @@ def _analyze_handler_block(
     file_path: str,
     results: list[UnreachableBlock],
 ) -> None:
-    """Analyze all block children within an except/finally handler."""
+    """分析 except 或 finally 里类型匹配的块。块本身走显式栈。"""
     for sub in getattr(handler, "children", []):
         if sub.type == block_type:
             _analyze_block_unreachable(
