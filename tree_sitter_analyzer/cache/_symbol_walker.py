@@ -30,6 +30,7 @@ from ._symbol_syntax import (
     _find_parent_class,
     _node_text,
     _scala_symbol_from_node,
+    cpp_enclosing_namespace,
     java_superclass,
     jsts_class_expression_name,
     kotlin_superclass,
@@ -910,6 +911,11 @@ class _SymbolWalker:
         if parent_class:
             symbol["kind"] = "method"
             symbol["class"] = parent_class
+        if self.language in ("cpp", "c"):
+            # #2076：命名空间单独存放。写进 class 会让自由函数被裸名解析丢掉。
+            namespace = cpp_enclosing_namespace(node, self.source)
+            if namespace:
+                symbol["namespace"] = namespace
         self.symbols.append(symbol)
 
     def _add_python_docstring(self, symbol: dict[str, Any], node: Any) -> None:

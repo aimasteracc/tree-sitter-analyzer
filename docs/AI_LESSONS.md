@@ -164,6 +164,66 @@ test_plugin_analyzes_5000_deep_nesting 覆盖 JSON 和 YAML 的 5000 层样本�
 `tree_sitter_analyzer/languages/yaml_helpers.py` 的 `index_yaml_ancestors`
 在一次向下遍历里记下层数、document 序号和 mapping pair。
 
+## 2026-12 — 节点 id 不能从右边按冒号拆
+
+### Context
+
+符号节点是 ``路径:名字:行``。`parse_node_id` 用 `rsplit(":", 2)` 时，名字里的
+`::`（Rust 路径、C++ 限定名）会把路径和名字都拆错。develop `2af72a68` 上
+`src/main.rs:Foo::bar:10` 读成路径 `src/main.rs:Foo:`、名字 `bar`。边表的
+`callee_name` 由这次解析写入。BurntSushi/ripgrep `16.0.0`
+（`669cb4c755db20b26c3af3d923c042ae224c7496`）17869 条调用：修复前
+`callee_resolved_file` 空 13841、非空 4028，节点 id 含 `::` 的 2358 条里
+`callee_name` 含冒号的是 0。修复后空 14078、非空 3791，`callee_name` 含
+`::` 的是 2358。这 2358 条里 170 条原先靠截断后的裸名对上了文件，修复后变空；
+0 条从空变成有文件。另有 67 条裸名调用不再命中被截成同名的定义。fmt `12.2.1`
+（`208219daff58f2a7438f6931cc2ddc358acf33ef`）17968 条调用：修复前空 12917、
+非空 5051，id 含 `::` 的 3590 条、`callee_name` 含冒号的 0 条。修复后空
+14805、非空 3163，`callee_name` 含冒号 3594 条（其中 `::` 3590）。限定名里
+979 条失去原先的解析文件，0 条新增；另有 909 条裸名调用不再命中被截成同名的
+定义。两次旧解析全量索引的空行数相同、逐行解析文件无差异，所以上面的差额来自
+名字拆分，不是索引抖动。空行变多，是因为截断的裸名不再冒充定义。
+接着按限定名对定义（类型、命名空间、Rust 模块、`use` 别名、被 include
+且路径含该命名空间的头文件）。同一行的回填带上 `callee_name`，不再把一个文件
+涂到同行的另一个调用上。2026-12-05 再索引：ripgrep 空 14635、非空 3234
+（其中 `::` 非空 970）；fmt 空 14480、非空 3488（其中 `::` 非空 965）。
+非空没有回到 4028 / 5051：差出来的是截断裸名和同行涂写，不是漏掉的正确定义。
+两个仓库各抽 50 条非空行（种子 2076），解析文件的源码里都有这个被调名。
+再导出是另一类空行。`grep::printer::default_color_specs` 经
+`pub extern crate grep_printer as printer` 和
+`pub use crate::color::default_color_specs` 定义在 `color.rs`。限定名停在
+再导出模块上时，解析文件是空的。2026-12-05 顺着公开再导出追到定义文件之后，
+同一台 Linux 云主机、同一份语料缓存：ripgrep 110 个文件、17879 条调用，空
+14626、非空 3253，`::` 非空 987。其中 17 条调用（12 个名字）原先为空，现在落到
+定义文件，包括 `default_color_specs` → `crates/printer/src/color.rs`。种子
+2076 的 50 条非空行仍全部在解析文件里有这个名字。fmt `12.2.1` 这次索引 82 个
+文件、19821 条调用：空 15968、非空 3853，`::` 非空 1098，精度同样 50/50。
+fmt 没有这类 Rust 再导出，找回条数是 0。这次调用总数和先前记录的 17968 不同，
+所以非空 3853 不能直接减 3488 当成找回。
+
+### Lessons learned
+
+1. 分隔符出现在名字里时，从右边数固定个数的冒号没有唯一拆法。
+2. 写入时转义名字和路径里的 `:`（Windows 盘符除外），读取时从左按路径和行号拆，并仍能读旧的未转义 id。
+3. 同一套拆分要走所有手写的 `rsplit(":", 2)`，不能只改 `parse_node_id`。
+4. 限定名对不上项目里的类型、命名空间或模块时留空。退回“全项目唯一的同名函数”会把 `grep::cli::resolve_binary` 接到另一个 crate。`std::` 保持为空。
+5. 模块上的 `pub use` 和 `pub extern crate` 不是定义。限定名要追到写出函数的文件。`grep::cli::resolve_binary` 经再导出落到 `decompress.rs`，这是定义，不是另一个 crate 的同名函数。
+
+### Required guardrail
+
+`tree_sitter_analyzer/graph/edge_store.py` 的 `symbol_node` 与 `split_node_id`。
+`tree_sitter_analyzer/qualified_callee.py` 的 `resolve_qualified_file`。
+`tests/unit/test_edge_store.py` 锁定 `Foo::bar`、非 ASCII、名字中的 `:`、
+路径中的 `:`、转义后的继承查询，以及调用边列上的完整 `callee_name`。
+`tests/unit/test_qualified_callee.py` 锁定类型、命名空间、`crate::`、
+`use` 别名、有歧义的同名、`std::`，以及另一个 crate 里的同名函数不得接上。
+`tree_sitter_analyzer/qualified_reexport.py` 的 `reexported_rust_file`
+把 printer 的 default_color_specs 追到定义所在的 color 模块文件。
+`tests/unit/test_qualified_callee.py` 的
+`test_reexport_chain_resolves_to_the_defining_file` 锁定这条链。
+`tree_sitter_analyzer/cache/node_taxonomy.py` 把 `extern_crate_declaration`
+收进 Rust 导入。
+
 ## 2026-12 — 记分卡把一次回答的字节摊到了别的查询上
 
 ### Context

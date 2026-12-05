@@ -344,3 +344,43 @@ class TestDataclassSerialization:
         assert d["caller_name"] == "main"
         assert d["callee_resolved_file"] == "handlers.py"
         assert d["confidence"] == 0.9
+
+
+def test_cpp_namespace_is_stored_apart_from_the_class(tmp_path) -> None:
+    # #2076：命名空间不能写进 class，否则自由函数会被裸名解析丢掉。
+    import json
+
+    root = tmp_path / "nsproj"
+    root.mkdir()
+    (root / "format.cpp").write_text("namespace fmt { void format() {} }\n")
+    cache = ASTCache(str(root))
+    try:
+        cache.index_project(max_files=10)
+        row = cache._get_conn().execute("SELECT symbols_json FROM ast_index").fetchone()
+        symbols = json.loads(row["symbols_json"])["symbols"]
+        function = next(item for item in symbols if item["name"] == "format")
+        assert function.get("namespace") == "fmt"
+        assert function.get("class") is None
+    finally:
+        cache.close()
+
+
+def test_indexed_rust_crate_path_resolves_to_the_module_file(tmp_path) -> None:
+    # #2076：索引后的 ``crate::inner::value()`` 对到定义它的文件。
+    root = tmp_path / "crateproj"
+    source = root / "src"
+    source.mkdir(parents=True)
+    (root / "Cargo.toml").write_text('[package]\nname = "demo"\n')
+    (source / "lib.rs").write_text("pub fn top() { crate::inner::value(); }\n")
+    (source / "inner.rs").write_text("pub fn value() {}\n")
+    cache = ASTCache(str(root))
+    try:
+        cache.index_project(max_files=10)
+        edges = CrossFileResolver(cache).resolve_call_edges()
+        matched = [edge for edge in edges if edge.callee_name == "crate::inner::value"]
+        assert len(matched) == 1
+        assert (
+            matched[0].callee_resolved_file.replace("\\", "/").endswith("src/inner.rs")
+        )
+    finally:
+        cache.close()
