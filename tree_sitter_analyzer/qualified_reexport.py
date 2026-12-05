@@ -103,7 +103,7 @@ def reexported_rust_file(
 
     if not reexports or "::" not in path:
         return None
-    landed = _follow(path, caller_file, modules, reexports, set(), 0)
+    landed = _land(path, caller_file, modules, reexports)
     if landed is None:
         return None
     module, name = landed
@@ -125,29 +125,47 @@ def reexported_rust_file(
     return None
 
 
-def _follow(
+def _land(
     path: str,
     caller_file: str,
     modules: dict[str, RustModule],
     reexports: ReexportMap,
-    seen: set[str],
-    depth: int,
 ) -> tuple[RustModule, str] | None:
+    """沿再导出走到定义模块。跳数有上限，用循环而不是函数互相调用。"""
     from .qualified_callee import RustModule
 
-    if depth > _MAX_HOPS or path in seen:
-        return None
-    seen.add(path)
-    segments = [part for part in path.split("::") if part]
-    if len(segments) < 2:
-        return None
-    located = _anchor(segments, caller_file, modules)
-    if located is None:
-        return None
-    crate, parts, rest = located
-    return _walk(
-        crate, parts, rest, caller_file, modules, reexports, seen, depth, RustModule
-    )
+    seen: set[str] = set()
+    current = path
+    for _hop in range(_MAX_HOPS + 1):
+        if current in seen:
+            return None
+        seen.add(current)
+        segments = [part for part in current.split("::") if part]
+        if len(segments) < 2:
+            return None
+        located = _anchor(segments, caller_file, modules)
+        if located is None:
+            return None
+        crate, parts, rest = located
+        redirected: str | None = None
+        while rest:
+            if len(rest) == 1:
+                name = rest[0]
+                target = reexports.get((crate, parts, name))
+                if not target:
+                    return RustModule(crate, parts), name
+                redirected = target
+                break
+            target = reexports.get((crate, parts, rest[0]))
+            if target:
+                redirected = f"{target}::{'::'.join(rest[1:])}"
+                break
+            parts = parts + (rest[0],)
+            rest = rest[1:]
+        if redirected is None:
+            return None
+        current = redirected
+    return None
 
 
 def _anchor(
@@ -172,39 +190,3 @@ def _anchor(
     if any(item.crate == head for item in modules.values()):
         return head, (), segments[1:]
     return None
-
-
-def _walk(
-    crate: str,
-    parts: tuple[str, ...],
-    rest: list[str],
-    caller_file: str,
-    modules: dict[str, RustModule],
-    reexports: ReexportMap,
-    seen: set[str],
-    depth: int,
-    module_type: type[RustModule],
-) -> tuple[RustModule, str] | None:
-    if not rest:
-        return None
-    if len(rest) == 1:
-        name = rest[0]
-        target = reexports.get((crate, parts, name))
-        if not target:
-            return module_type(crate, parts), name
-        return _follow(target, caller_file, modules, reexports, seen, depth + 1)
-    target = reexports.get((crate, parts, rest[0]))
-    if target:
-        nxt = f"{target}::{'::'.join(rest[1:])}"
-        return _follow(nxt, caller_file, modules, reexports, seen, depth + 1)
-    return _walk(
-        crate,
-        parts + (rest[0],),
-        rest[1:],
-        caller_file,
-        modules,
-        reexports,
-        seen,
-        depth,
-        module_type,
-    )
