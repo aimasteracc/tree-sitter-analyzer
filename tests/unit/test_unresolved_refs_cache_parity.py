@@ -202,10 +202,15 @@ def test_resolved_extends_replaces_generic_placeholder(tmp_path: Path) -> None:
         assert placeholder == 0, (
             f"expected no generic class placeholder after resolution, got {placeholder}"
         )
-        resolved = conn.execute(
-            "SELECT COUNT(*) FROM edges WHERE kind = 'extends' "
-            "AND target_node_id LIKE '%/base.py:%'"
-        ).fetchone()[0]
+        from tree_sitter_analyzer.graph.path_ids import decode_node_id
+
+        resolved = sum(
+            1
+            for (target,) in conn.execute(
+                "SELECT target_node_id FROM edges WHERE kind = 'extends'"
+            )
+            if "/base.py:" in decode_node_id(conn, str(target))
+        )
         assert resolved == 12, (
             f"expected all 12 widgets resolved to base.py symbols, got {resolved}"
         )

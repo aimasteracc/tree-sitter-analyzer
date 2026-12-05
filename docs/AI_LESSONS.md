@@ -1,5 +1,36 @@
 # AI Lessons
 
+## 2026-12 — 路径号压缩之后，读路径和冷装入捷径仍按完整路径工作
+
+### Context
+
+#2071 在 `53842969` 上把边的节点 id 收成 `#fid`（`path_ids`）。全量索引展开之后内容一致，四类测试仍红：
+
+1. 认证调用者回答在 `path_ids._file_key` / `path_ids.path_for_token` 被中断后仍是 `completeness=complete`（#1873）。这两个函数把 `OperationalError` 当成“没有这张表”。
+2. 增量刷新与全新重建的转储不相等。`add_delete` 的差异是同一条 `contains` 边的文件号不同（刷新侧 `#1:Engine:1`，重建侧 `#2:Engine:1`），不是多出来的逻辑边。`path_ids` 被排除出转储，节点 id 字符串却按原样比较。
+3. `resolve_only` 已经写下 `'#1:AliasPlugin:3' → '#2:LanguagePlugin:1'`，按原始 `symbol_node` 去查得到 `None`。类层次把 `#fid` 当成文件路径，`AliasPlugin` 的父类在符号表里是别名 `LP`，对不上 `LanguagePlugin`。
+4. 没有已解析调用边的增量索引被当成空表冷装入：跳过改动登记，回填变成 `full:CHANGED_FILE_NOT_RECORDED`，而不是 `scoped`。20 与 80 个文件的单文件增量响应因此不再是钉住的 1351 字节。
+
+### Lessons learned
+
+1. 新的 SQL 读只要捕获 `OperationalError`，第一件事是 `raise_if_interrupted`。中断和“表不存在”是同一种异常类。
+2. `#fid` 是代理键。等价比较先按本库的 `path_ids` 换回路径，再比边。文件号随插入顺序变化，不表示内容变了。
+3. 跳过入边查询不等于跳过改动登记。登记是回填范围的输入，查询才是可以省掉的空操作。
+4. “还没有带解析的调用边”不是“边表是空的”。已有边时必须删除被改文件的旧行，也不能为此卸掉二级索引。
+5. 回填写回 `callee_resolved_file` 时必须带上被调用方名字。同一行的另一个调用只靠行号会对上，解析结果会涂到它身上（#2076）。
+
+### Required guardrail
+
+`tree_sitter_analyzer/graph/path_ids.py` 在每处 `OperationalError` 上先调用 `raise_if_interrupted`。
+`tests/integration/test_callers_read_interrupt_1873.py` 逐条中断认证读取。
+`tests/unit/_index_canonical_dump.py` 用本库 `path_ids` 展开 `#id` 与 `file:#id` 后再比较。
+`tests/unit/test_refresh_equivalence_1671.py` 与 `tests/unit/test_sync_index_route_parity_1697.py` 锁定刷新等于重建。
+`tree_sitter_analyzer/class_hierarchy.py` 在 `parse_node_id` 之前解码节点 id。
+`tree_sitter_analyzer/cache/write.py` 的 `edge_table_has_rows` 区分空表与“尚无已解析调用边”；`incoming=False` 时仍调用 `record_file_write`。
+`tree_sitter_analyzer/cache/index_project_runner.py` 只在空表上跳过删除。
+`tests/unit/mcp/test_output_cost_invariants.py` 锁定单文件增量回填是 `scoped`，响应 1351 字节且与文件总数无关。
+`tree_sitter_analyzer/cache/query.py` 的回写条件包含 `callee_name`。`tests/unit/test_cross_file_backfill.py` 的 `test_backfill_does_not_smear_another_callee_on_the_same_line` 锁定同一行的另一个调用不被写到。
+
 ## 2026-12 — 5.44 GiB 是整表调用边，不是那 500 个文件的 JSON
 
 ### Context

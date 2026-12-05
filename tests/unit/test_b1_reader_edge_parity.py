@@ -491,16 +491,23 @@ class TestB13PythonResolutionOnEdges:
             assert call_row["callee_resolved_file"] == "pkg/helper.py"
 
             # 2) Cross-file EXTENDS resolved into a real edge (was unresolved_refs).
-            extends_row = conn.execute(
-                "SELECT 1 FROM edges WHERE kind = ? "
-                "AND source_node_id = ? AND target_node_id = ?",
+            # 节点 id 存在 ``#fid`` 里，比较前换回路径。
+            from tree_sitter_analyzer.graph.path_ids import decode_node_id
+
+            extends_pairs = {
                 (
-                    EdgeKind.EXTENDS.value,
-                    symbol_node("pkg/python_plugin.py", "PythonPlugin", 3),
-                    symbol_node("pkg/base.py", "LanguagePlugin", 1),
-                ),
-            ).fetchone()
-            assert extends_row is not None
+                    decode_node_id(conn, str(row[0])),
+                    decode_node_id(conn, str(row[1])),
+                )
+                for row in conn.execute(
+                    "SELECT source_node_id, target_node_id FROM edges WHERE kind = ?",
+                    (EdgeKind.EXTENDS.value,),
+                )
+            }
+            assert (
+                symbol_node("pkg/python_plugin.py", "PythonPlugin", 3),
+                symbol_node("pkg/base.py", "LanguagePlugin", 1),
+            ) in extends_pairs
 
             # 3) Public reader API reflects the resolution (no ast_call_edges).
             callees = cache.query_callees("build", "pkg/service.py")

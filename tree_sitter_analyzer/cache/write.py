@@ -125,6 +125,13 @@ def _already_reset(row: Any, stored: Any, encoded: str) -> bool:
     )
 
 
+def edge_table_has_rows(conn: sqlite3.Connection) -> bool:
+    """``edges`` 里是否已有行。空表才是冷装入，增量刷新不能跳过逐文件删除。"""
+    if not _table_exists(conn, "edges"):
+        return False
+    return conn.execute("SELECT 1 FROM edges LIMIT 1").fetchone() is not None
+
+
 def any_resolved_call_edges(conn: sqlite3.Connection) -> bool:
     """是否存在带解析结果的调用边（#1993）。
 
@@ -158,12 +165,13 @@ def _reset_incoming_edge_resolutions(
     改动文件仍照常登记给回填范围。
     """
     # 冷启动这一代还没有带解析的边，也没有指向本文件的旧继承边。此时二级索引
-    # 被卸下，范围扫描会变成全表扫描，所以整段跳过（#1993）。
+    # 被卸下，范围扫描会变成全表扫描，所以查询整段跳过（#1993）。
+    # 改动文件仍要登记：否则回填范围看到的写入数少于本轮改动文件数，
+    # 把一次增量刷新退回全量。
     if not incoming:
+        record_file_write(conn, rel_path, [], [])
         return
-    rows = conn.execute(
-        INCOMING_RESOLUTION_ROWS_SQL, (rel_path, rel_path)
-    ).fetchall()
+    rows = conn.execute(INCOMING_RESOLUTION_ROWS_SQL, (rel_path, rel_path)).fetchall()
     from ..graph.path_ids import token_for
 
     prefixes = [f"{rel_path}:"]

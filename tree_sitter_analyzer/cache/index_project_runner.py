@@ -402,8 +402,11 @@ def run_index_project(
         # #1993：提交循环只写入未解析的边。循环开始时库里一条带解析的边都没有，
         # 逐文件的入边查询就不可能命中任何行；整轮跳过查询（改动文件照常登记），
         # 省掉随边数二次增长的重置。
+        # 卸索引并跳过删除只属于空表装入。已有边（哪怕都还没解析）时跳过删除
+        # 会把旧行留在增量刷新里。
         # 解析结果按批写入并立刻丢掉，父进程最多留住一批 JSON。
-        cold_commit = not force and not _write.any_resolved_call_edges(conn)
+        cold_commit = not force and not _write.edge_table_has_rows(conn)
+        skip_incoming = cold_commit or not _write.any_resolved_call_edges(conn)
         if cold_commit:
             # 这一代从空表装入，逐文件删除命中零行；卸下二级索引，装完再一次性建。
             # 没有未提交事务时 commit 是空操作。
@@ -416,7 +419,7 @@ def run_index_project(
             conn,
             extractor_version=_AST_CACHE_EXTRACTOR_VERSION,
             invalidate_affected_resolutions=not force,
-            skip_incoming_reset=cold_commit,
+            skip_incoming_reset=skip_incoming,
             skip_edge_deletes=cold_commit,
         )
         pending: list[dict[str, Any]] = []

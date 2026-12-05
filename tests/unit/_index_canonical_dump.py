@@ -16,8 +16,8 @@
 
 版本 / 写入身份
   * ``ast_writer_state``（缓存 UUID 与写入修订号，RFC-0032）
-  * ``path_ids``（路径到整数的登记表。节点 id 里的 ``#id`` 能换回
-    ``edges.file_path`` 上的路径；删除文件后留下的空号不影响查询答案）
+  * ``path_ids``（路径到整数的登记表。转储时把节点 id 里的 ``#id`` /
+    ``file:#id`` 按本库的登记换回路径再比较；删除文件后留下的空号不影响查询答案）
   * ``ast_certification_leaves``（RFC-0039 认证树的叶：由含时间戳的行派生）
   * ``ast_certification_state``（RFC-0039 校验计划：增量盖章次数与时间）
   * ``sqlite_sequence``（AUTOINCREMENT 计数器）
@@ -133,7 +133,43 @@ def _effective(
     return (*(values[c] for c in columns), *row[len(columns) :])
 
 
+def _path_tokens(conn: sqlite3.Connection) -> dict[str, str]:
+    """本库 ``#id`` → 路径。不用进程缓存：比较的是文件里的登记，不是上一次写入。"""
+    try:
+        rows = conn.execute("SELECT id, path FROM path_ids").fetchall()
+    except sqlite3.OperationalError:
+        return {}
+    return {f"#{int(row[0])}": str(row[1]) for row in rows}
+
+
+def _expand_node_id(value: Any, paths: dict[str, str]) -> Any:
+    """把 ``#id`` / ``file:#id`` 换回路径。其余值原样返回。"""
+    if (
+        not paths
+        or not isinstance(value, str)
+        or (not value.startswith("#") and not value.startswith("file:#"))
+    ):
+        return value
+    if value.startswith("file:#"):
+        real = paths.get(value[5:])
+        return value if real is None else f"file:{real}"
+    head, sep, tail = value[1:].partition(":")
+    if not head.isdigit():
+        return value
+    real = paths.get(f"#{head}")
+    if real is None:
+        return value
+    return f"{real}:{tail}" if sep else real
+
+
+def _expand_row(row: tuple[Any, ...], paths: dict[str, str]) -> tuple[Any, ...]:
+    if not paths:
+        return row
+    return tuple(_expand_node_id(value, paths) for value in row)
+
+
 def _dump(conn: sqlite3.Connection) -> dict[str, list[tuple[Any, ...]]]:
+    paths = _path_tokens(conn)
     tables = [
         str(row[0])
         for row in conn.execute(
@@ -150,7 +186,7 @@ def _dump(conn: sqlite3.Connection) -> dict[str, list[tuple[Any, ...]]]:
     edge_keys: dict[int, tuple[Any, ...]] = {}
     if "edges" in tables:
         edge_keys = {
-            int(row[0]): tuple(row[1:])
+            int(row[0]): _expand_row(tuple(row[1:]), paths)
             for row in conn.execute(
                 "SELECT id, source_node_id, target_node_id, kind, line FROM edges"
             )
@@ -178,7 +214,7 @@ def _dump(conn: sqlite3.Connection) -> dict[str, list[tuple[Any, ...]]]:
                 values["metadata"] = _canonical_metadata(values["metadata"], symbols)
             if table == "ast_build_state" and values.get("building") == 0:
                 continue  # “未在构建”与无行同义（见模块文档）
-            rows.append(tuple(values[c] for c in keep))
+            rows.append(_expand_row(tuple(values[c] for c in keep), paths))
         if table == "ast_symbol_projection_state" and "projection_digest" in keep:
             rows = _projection_rows(conn, keep, rows)
         if table == "ast_index":

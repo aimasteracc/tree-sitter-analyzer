@@ -177,8 +177,13 @@ class ClassHierarchy:
         # can confirm a same-named child belongs to THIS specific base, not
         # just to some base (Codex P2 on #659: Worker(Base) vs Worker(Other)).
         confirmed_child_files: dict[str, set[tuple[str, str]]] = defaultdict(set)
+        from .graph.path_ids import decode_node_id
+
         for row in rows:
-            source_ref = parse_node_id(row["source_node_id"])
+            # 边上存的是 ``#fid``。先换回路径，否则子类的文件对不上符号表。
+            source_ref = parse_node_id(
+                decode_node_id(store.conn, row["source_node_id"])
+            )
             child = source_ref.name
             parent = str(row["metadata"] or "")
             try:
@@ -187,7 +192,9 @@ class ClassHierarchy:
             except (TypeError, json.JSONDecodeError):
                 parent = ""
             if not parent:
-                parent = parse_node_id(row["target_node_id"]).name
+                parent = parse_node_id(
+                    decode_node_id(store.conn, row["target_node_id"])
+                ).name
             if not child or not parent:
                 continue
             parent_map[child].append(parent)

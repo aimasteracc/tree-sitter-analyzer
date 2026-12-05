@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from .read_interrupt import raise_if_interrupted
+
 PATH_IDS_DDL = (
     "CREATE TABLE IF NOT EXISTS path_ids ("
     "id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE)"
@@ -23,7 +25,9 @@ def _file_key(conn: sqlite3.Connection) -> str | None:
     """磁盘库按文件名缓存。内存库不缓存：连接不能挂属性，id 关闭后会被复用。"""
     try:
         row = conn.execute("PRAGMA database_list").fetchone()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        # #1873：中断不是“没有库文件”。吞掉之后调用方会把答案当成完整。
+        raise_if_interrupted(exc)
         return None
     name = str(row[2] or "") if row is not None else ""
     return name or None
@@ -50,7 +54,8 @@ def intern_path(conn: sqlite3.Connection, path: str) -> str:
             return f"#{fid}"
     try:
         row = conn.execute("SELECT id FROM path_ids WHERE path = ?", (path,)).fetchone()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        raise_if_interrupted(exc)
         conn.execute(PATH_IDS_DDL)
         row = None
     if row is None:
@@ -83,7 +88,8 @@ def token_for(conn: sqlite3.Connection, path: str) -> str | None:
             return f"#{fid}"
     try:
         row = conn.execute("SELECT id FROM path_ids WHERE path = ?", (path,)).fetchone()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        raise_if_interrupted(exc)
         return None
     if row is None:
         return None
@@ -104,7 +110,8 @@ def path_for_token(conn: sqlite3.Connection, token: str) -> str | None:
             return found
     try:
         row = conn.execute("SELECT path FROM path_ids WHERE id = ?", (fid,)).fetchone()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        raise_if_interrupted(exc)
         return None
     if row is None:
         return None

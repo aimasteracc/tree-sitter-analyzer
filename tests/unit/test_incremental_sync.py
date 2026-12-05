@@ -2095,15 +2095,16 @@ def test_modified_base_rebuilds_resolved_hierarchy_edge(tmp_path):
 
     try:
         IncrementalSync(cache).sync()
+        from tree_sitter_analyzer.graph.path_ids import decode_node_id
+
+        conn = cache.get_conn()
         targets = [
-            row["target_node_id"]
-            for row in cache.get_conn()
-            .execute(
+            decode_node_id(conn, str(row["target_node_id"]))
+            for row in conn.execute(
                 "SELECT target_node_id FROM edges "
                 "WHERE kind = 'extends' AND file_path = 'child.py' "
                 "ORDER BY target_node_id"
-            )
-            .fetchall()
+            ).fetchall()
         ]
     finally:
         cache.close()
