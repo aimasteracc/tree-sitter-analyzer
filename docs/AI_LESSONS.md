@@ -25,6 +25,179 @@ worker 堆更大、机器内存吃紧（同一分片里另有 3 个测试墙钟 
 （回收函数的参数为 1）；`tests/integration/formatters/test_format_validation_extra.py` 的
 `test_performance_testing_framework` 必须留在 30 秒的超时之内。
 
+## 2026-12 — 重写让旧的未覆盖行变成了“新增的未覆盖行”
+
+### Context
+
+#2071 的失败测试全部转绿之后，`scripts/check_patch_coverage.py --base origin/develop` 仍报
+56 行：`graph/path_ids.py` 的边角分支（不是中断的读库错误、空值与已是 token 的输入、并发登记
+撞上唯一约束、写入被中断），流式回填的错误分支（上下文建不起来、单行解析失败、整批更新失败），
+冷索引分批回填的中途失败，以及两处从来没有任何测试的代码：`backfill_edge_name_columns`
+（旧库三列为空的行从节点 id 回填）和按限定名取被调方时跳过另一个类的同名方法。闸门按整份
+PR 的 diff 算，重写过的行都是“新增”，哪怕它在 develop 上本来就没人测。另有两处防御分支只可能
+走一边（`get_edges` 按 id 去重、冷提交前的 ``if conn.in_transaction``）。
+
+### Lessons learned
+
+1. 提交前用**全量套件**的覆盖率跑补丁闸门。只拿聚焦测试的覆盖数据去跑，会把自己没改的行也
+   报出来；闸门按已提交的 diff 映射行号，工作区里没提交的改动还会让行号错位。
+2. 闸门报“分支部分覆盖”时先问这一边是否可达。不可达的防御分支删掉，或改成不需要分支的
+   写法，不要为它造畸形输入。
+3. 重写一段代码就等于替它原来的未覆盖行背书：顺手把错误分支补上测试，否则它们从
+   “历史欠账”变成“本次新增”。
+
+### Required guardrail
+
+`scripts/check_patch_coverage.py`（``--base origin/develop``，配合全量套件的 ``--cov``）。
+`tests/unit/test_path_ids.py`、`tests/unit/test_backfill_failure_paths.py`，以及
+`tests/unit/test_edge_store.py` 的 `test_backfill_edge_name_columns_decodes_path_tokens` 与
+`test_qualified_callees_skip_the_same_bare_name_in_another_class`。
+
+## 2026-12 — 为冷启动跳过一段工作，把增量运行需要的登记一起跳过了
+
+### Context
+
+`cache/write.py` 的 ``_reset_incoming_edge_resolutions`` 在库里还没有带解析的边时整段提前返回，
+想省掉冷启动里会退化成全表扫描的范围扫描。被跳过的代码块里有一句
+``record_file_write``：把改动文件登记给回填范围。库里有 80 个没有调用边的文件时改动其中一个，
+登记数是 0、改动数是 1，``decide`` 报 ``CHANGED_FILE_NOT_RECORDED``，回填从 ``scoped`` 退回
+``full``——每个增量修改都要付一次全量回填。函数文档本来就写着“改动文件仍照常登记”。
+
+### Lessons learned
+
+1. 提前返回的优化要逐项核对被跳过代码块里的副作用：登记、记录、通知可能服务于另一条路径。
+   “冷启动用不上”不等于“没人用”。
+2. 退回全量在功能上看不出错，只会变慢。锁住 ``mode`` 字符串的测试是这类回退唯一的声音，
+   不能因为它“只是性能”而放松。
+
+### Required guardrail
+
+`tests/unit/mcp/test_output_cost_invariants.py` 的
+`test_index_one_file_incremental_size_independent_of_file_count` 钉住 ``backfill == "scoped"``；
+`tests/unit/test_backfill_scope_units_1696.py` 与 `tests/unit/test_scoped_backfill_stable_failures_1735.py`
+覆盖范围回填的决定与退回原因。
+
+## 2026-12 — 新增一种代理键，却没有把它加进等价门的规范化转储
+
+### Context
+
+#2071 把节点 id 里的路径换成 ``path_ids`` 表里的整数（``#12:helper:3``）。刷新等价门
+（`test_refresh_equivalence_1671` 等三个文件）随即在 10 个用例上失败，报的是
+``edges`` 多出一行，样本是 ``('#2:Engine:1', '#2:run:2', 'contains', …)``。转储模块的文档
+写着“``path_ids`` 不参与比较，节点 id 里的 ``#id`` 能换回路径”，于是只把登记表排除；
+但 ``edges`` 仍按原始的 ``#id`` 比较。增量刷新与全新重建给路径分配整数的顺序不同
+（新增、删除、重命名文件的场景才会不同），同一份逻辑内容就被判成不等价。把 ``#id`` 按同一
+份库的登记表换回路径再比较后，44 个用例全部通过；并没有陈旧的边。
+
+同一类遗漏还有一处读者：`class_hierarchy.py` 直接解析原始的 ``source_node_id``，
+拿到的文件是 ``#4`` 而不是路径，同名类消歧（#659）于是把经别名继承的 ``AliasPlugin``
+从 ``LanguagePlugin`` 的子类里丢了。第三处是 `knowledge_graph/builder.py`：边的端点原样使用，
+一个 9 个源文件的项目里图谱多出 9 个 ``#id`` 占位节点（``#3:PythonPlugin:3``、标签是 ``#1`` 的
+``file:#1``），按节点 id 取关联边的 ``IN (…)`` 查询一条也查不到；现有测试只断言节点存在，
+没有断言边的两端连到哪些节点。
+
+### Lessons learned
+
+1. 等价门比较的是逻辑内容。存储里每新增一种代理键（自增 id、路径整数、哈希指针），
+   规范化转储都要把它映射成自然键再比较；只排除登记表不够，引用它的列也要换。
+2. 引入一种盘上编码时，列出所有直接读这两列的读者（``grep source_node_id``），逐个确认
+   它们拿到的是逻辑值；只改写路径和等价门不够。
+3. 代理键的分配顺序只在改变文件集合的场景下才分叉。只有 ``noop`` / ``edit`` 通过、
+   ``add_delete`` / ``rename`` / 删除失败时，先怀疑比较口径，再怀疑写路径。
+4. “刷新后留下陈旧的边”是在看到转储样本后下的结论，没有展开 ``#id`` 去核对。
+   在别处（PR 评论）写下根因之前，先做一个能证实它的最小实验。
+
+### Required guardrail
+
+`tests/unit/_index_canonical_dump.py` 的 `_expand_node_id`：转储 ``edges`` 之前把
+``#id`` 换回路径，没登记的 id 原样保留。`tests/unit/test_refresh_equivalence_1671.py`、
+`tests/unit/test_refresh_equivalence_removals_1673.py` 与
+`tests/unit/test_refresh_equivalence_edit_kinds_1737.py` 的等价用例覆盖新增、删除、重命名。
+`tests/unit/test_unresolved_refs.py` 的 `test_class_hierarchy_cli_reads_resolved_cross_file_edge`
+与 `tests/unit/test_codegraph_class_hierarchy_tool.py` 锁定经别名继承的子类仍被列出。
+`tests/unit/test_knowledge_graph.py` 的 `test_builder_edges_join_index_nodes_instead_of_placeholders`
+锁定边的端点连到 ``ast_index`` 登记的节点上，图谱里没有 ``#id`` 节点。
+
+## 2026-12 — 新的读路径把期限中断吞成“没登记”，答案仍是 complete
+
+### Context
+
+#1873 之后，`nav callers` 的认证答案里每条语句都会被测试逐个中断
+（`test_callers_read_interrupt_1873`）。#2071 把节点 id 里的路径换成 ``#id``，
+`graph/path_ids.py` 的 `path_for_token` / `token_for` / `_file_key` 用
+``except sqlite3.OperationalError: return None`` 兜底。数过一次认证答案：共 43 条语句，
+第 20–27 条是 `edge_store._edge_from_row` 逐行翻译节点 id 时发出的（每行一条
+`PRAGMA database_list` 加一条 `SELECT path_ids`）。中断其中任何一条，翻译都返回“没登记”，
+``#id`` 被当成路径继续用，答案仍然是 ``complete``。
+
+### Lessons learned
+
+1. ``except sqlite3.OperationalError`` 会把期限中断（``interrupted``）一起吞掉。只捕获自己要处理的
+   错误（例如“没有这张表”），其余原样抛出。
+2. 新增一条读路径，就新增一条可能被中断的语句。读路径的兜底返回值必须是“这次没读到”，
+   而不是“没有这一行”。
+3. 逐行翻译节点 id 让语句数随结果行数增长（每行两条）。能在一条语句里读完的数据不要逐行读。
+
+### Required guardrail
+
+`tests/integration/test_callers_read_interrupt_1873.py` 的
+`test_any_interrupted_read_leaves_the_answer_unproven`：逐条中断认证答案里的每条语句。
+`tests/unit/test_path_ids_interrupt.py`：`path_ids` 被中断时抛出，没有这张表时才算没登记。
+
+## 2026-12 — 5.44 GiB 是整表调用边，不是那 500 个文件的 JSON
+
+### Context
+
+冷建 elastic/elasticsearch（29,907 个已索引文件）时，父进程 `VmHWM` 是 5.44 GiB。
+流式提交已经把解析 JSON 限制在一批里，所以这不是“3 万份 JSON 同时活着”。
+同一台 4 核虚拟机上，2,500 个真实 Java 副本（含 `EsqlBaseLexer.java`）在回填阶段
+匿名 RSS 到 1,628,148 KiB。当时 `gc` 里有 149,980 个 `ResolvedEdge`，
+旁边还有整表调用边字典。全量路径是 `get_call_edges()` 把约 291 万条调用边
+一次做成元组、字典和 `ResolvedEdge`，Synapse 再 `fetchall` 未解析边。
+按 8192 条一批之后，同一份 2,500 文件的峰值降到 610,376 KiB。
+全量语料的峰值从 5.44 GiB 降到 2.66 GiB（VmHWM 2,786,752 KiB）。
+tracemalloc 的快照本身会把 RSS 撑过产品堆，这次的对象名单来自 `gc`，不是 tracemalloc。
+
+### Lessons learned
+
+1. 父进程峰值要和阶段对齐。写库阶段的一批 JSON 解释不了回填阶段才出现的那一块。
+2. `fetchall` 再转字典再转对象，是三份同时活着的边。批的大小决定峰值，文件总数不决定。
+3. 不要用 tracemalloc 的快照去读 `VmHWM`。跟踪结构会成为峰值本身。
+
+### Required guardrail
+
+`docs/full-index-cold-cost.md` 记下 2,500 文件的前后峰值和全量的 2.66 GiB。
+`tree_sitter_analyzer/cache/graph_input_rows.py` 的 `iter_call_edge_dict_batches` 按批产出调用边。
+`tree_sitter_analyzer/cache/query.py` 的 `backfill_cross_file_edges` 全量路径走这个迭代器。
+`tree_sitter_analyzer/cache/synapse.py` 的 `run_synapse_backfill` 用 `fetchmany`，不再 `fetchall` 未解析边。
+
+## 2026-12 — 低选择性索引不是那 4.3 GB
+
+### Context
+
+#1993 的冷建里，`edges` 的七个索引合计 4.3 GB，和表本身 4.4 GB 几乎一样大。
+容易当成“删掉没人用的 kind 索引”。本机对 20 万条合成边做 `dbstat`
+（路径长度接近真实工程）：完整布局 265.9 MiB，其中 `idx_edges_kind` 只有 2.71 MiB；
+唯一索引加 source/target/file 三条路径索引合计 119.1 MiB。
+去掉重复 JSON 和 kind 索引之后，合计仍有 209.7 MiB，路径索引一行没少。
+把文件路径收成整数文件号之后，同一批边降到 108.6 MiB。
+
+### Lessons learned
+
+1. 选择性低是规划器会选错索引的问题，字节数要按 `dbstat` 的每个索引单独看。kind 索引两边都小。
+2. 路径文本键和唯一约束的自动索引才是边索引的体积。删索引之前先确认删除语句是不是靠它避免全表扫描。
+3. 探针上的倍数不能乘到另一台机器的 10 GB 上。比例只在测过的那份库里成立。
+4. 从 JSON 里拿 `callee_name` 的读者，在压缩后的新行上会拿到空。列上仍有名字；
+   要在读入内存时补回，不能为了图的标签把字段写回数据库。
+
+### Required guardrail
+
+`docs/full-index-cold-cost.md` 记录探针的分项字节和因此没有删掉的路径索引。
+`tree_sitter_analyzer/graph/edge_metadata.py` 的 `compact_metadata` 只去掉列上已有的默认值。
+`tests/unit/test_edge_store.py` 锁定新库不建 `idx_edges_kind`，并且默认调用边的 JSON 是 `{}`、列上仍有名字。
+`tree_sitter_analyzer/knowledge_graph/builder.py` 构图时从 `callee_name` 列补回时序图用的名字。
+`tests/unit/test_knowledge_graph.py` 锁定压缩后的调用边在时序图里仍标出被调用方。
+
 ## 2026-12 — 递归改成显式栈之后，向上找的那一段仍在逐点重走
 
 ### Context

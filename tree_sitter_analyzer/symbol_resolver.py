@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .codegraph_query_backend import CodeGraphQueryBackend
+from .graph.edge_metadata import SQL_CALLEE_FULL, SQL_CALLER_LINE, SQL_LANGUAGE
 
 logger = logging.getLogger(__name__)
 
@@ -401,12 +402,12 @@ class SymbolResolver:
         }
         try:
             rows = conn.execute(
-                """SELECT callee_name,
-                          json_extract(metadata, '$.callee_full') AS callee_full,
+                f"""SELECT callee_name,
+                          {SQL_CALLEE_FULL} AS callee_full,
                           caller_name, file_path AS caller_file,
-                          json_extract(metadata, '$.caller_line') AS caller_line,
+                          {SQL_CALLER_LINE} AS caller_line,
                           file_path,
-                          json_extract(metadata, '$.language') AS language
+                          {SQL_LANGUAGE} AS language
                    FROM edges
                    WHERE kind = 'calls' AND callee_name = ?""",
                 (short_name,),

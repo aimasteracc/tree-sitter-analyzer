@@ -33,6 +33,11 @@ from .call_path_hops import (  # noqa: F401 -- re-exported
     _graph_fwd_state,
     _resolution,
 )
+from .graph.edge_metadata import (
+    SQL_CALLER_LINE,
+    SQL_RESOLVED_FILE,
+    SQL_RESOLVED_FILE_EQUALS,
+)
 from .utils import setup_logger
 
 logger = setup_logger(__name__)
@@ -97,28 +102,25 @@ def _cap_name_only(
 # ---------------------------------------------------------------------------
 # Unified edge-table SELECTs (B1.2)
 #
-# CALLS rows now live in the single ``edges`` table.  Real columns carry
-# caller_name/callee_name/file_path; the remaining scalars (caller_line,
-# callee_resolved_file) are read from the metadata JSON blob.  ``file_path`` is
-# the caller's file (== legacy ``ast_call_edges.caller_file``), and ``line`` is
-# the call-site line (== legacy ``callee_line``).  Aliases preserve the exact
-# dict keys the BFS code downstream expects, so behaviour is unchanged.
+# CALLS 行在统一的 ``edges`` 表。名字和文件在列上；行号与解析文件优先读列，
+# 列为空时才回退旧 JSON（#1993 压缩后新行不再把这些默认值写进 JSON）。
+# ``file_path`` 是调用方文件，``line`` 是调用点行号。别名保持下游 BFS 原来的键。
 # ---------------------------------------------------------------------------
 
 _FORWARD_EDGE_SELECT = (
     "SELECT caller_name, file_path AS caller_file, callee_name, "
     "line AS callee_line, "
-    "json_extract(metadata, '$.callee_resolved_file') AS callee_resolved_file, "
+    f"{SQL_RESOLVED_FILE} AS callee_resolved_file, "
     "file_path "
     "FROM edges "
 )
 
 _BACKWARD_EDGE_SELECT = (
     "SELECT caller_name, file_path AS caller_file, "
-    "json_extract(metadata, '$.caller_line') AS caller_line, "
+    f"{SQL_CALLER_LINE} AS caller_line, "
     "line AS call_site_line, "
     "callee_name, "
-    "json_extract(metadata, '$.callee_resolved_file') AS callee_resolved_file, "
+    f"{SQL_RESOLVED_FILE} AS callee_resolved_file, "
     "file_path "
     "FROM edges "
 )
@@ -784,8 +786,8 @@ class CallPathFinder:
             if callee_file:
                 rows = conn.execute(
                     _BACKWARD_EDGE_SELECT + "WHERE kind = 'calls' AND callee_name = ? "
-                    "AND json_extract(metadata, '$.callee_resolved_file') = ?",
-                    (callee_name, callee_file),
+                    f"AND {SQL_RESOLVED_FILE_EQUALS}",
+                    (callee_name, callee_file, callee_file),
                 ).fetchall()
                 if not rows:
                     rows = conn.execute(

@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..graph.path_ids import decode_node_id
+
 logger = logging.getLogger(__name__)
 
 #: 导入依赖的最大传递跳数（与再导出追踪一致）。
@@ -633,6 +635,8 @@ def _java_typed_dependents(conn: sqlite3.Connection, class_names: set[str]) -> s
         "WHERE kind IN ('extends', 'implements') "
         f"UNION SELECT source, target FROM temp.{_EXTENDS}"  # nosec B608
     ):
+        source = decode_node_id(conn, str(source))
+        target = decode_node_id(conn, str(target))
         child = _node(source)
         if child is None or not child[0].endswith(".java"):
             continue
@@ -756,6 +760,8 @@ def _subclass_files(
         "WHERE kind IN ('extends', 'implements') "
         f"UNION SELECT source, target FROM temp.{_EXTENDS}"  # nosec B608
     ):
+        source = decode_node_id(conn, str(source))
+        target = decode_node_id(conn, str(target))
         child = _node(source)
         if child is None:
             continue

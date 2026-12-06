@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import sqlite3
+import sys
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from typing import Any
@@ -161,19 +162,20 @@ def read_state(
             ]
         except sqlite3.Error:
             ordered = []
-    try:
-        symbol_rows = conn.execute(_SYMBOL_SQL + _SYMBOL_ORDER).fetchall()
-    except sqlite3.Error:
-        symbol_rows = []
-    try:
-        import_rows = conn.execute(_IMPORT_SQL + " ORDER BY id").fetchall()
-    except sqlite3.Error:
-        import_rows = []
     file_symbols: dict[str, list[tuple[str, str, int]]] = {}
     global_name_table: dict[str, list[tuple[str, int]]] = {}
     line_idx: dict[tuple[str, str, int], int] = {}
     line_keys: dict[str, list[tuple[str, str, int]]] = {}
+    # 先消化符号游标再读导入，避免两条语句同时把全表留在内存里。
+    try:
+        symbol_rows: Iterable[Any] = conn.execute(_SYMBOL_SQL + _SYMBOL_ORDER)
+    except sqlite3.Error:
+        symbol_rows = []
     _add_symbols(symbol_rows, file_symbols, global_name_table, line_idx, line_keys)
+    try:
+        import_rows: Iterable[Any] = conn.execute(_IMPORT_SQL + " ORDER BY id")
+    except sqlite3.Error:
+        import_rows = []
     imports_by_file: dict[str, list[ImportEntry]] = {}
     import_first_id: dict[str, int] = {}
     for row in import_rows:
@@ -211,6 +213,10 @@ def _add_symbols(
     line_keys: dict[str, list[tuple[str, str, int]]],
 ) -> None:
     for sid, name, kind, file_path, line in rows:
+        if isinstance(file_path, str):
+            file_path = sys.intern(file_path)
+        if isinstance(kind, str):
+            kind = sys.intern(kind)
         file_symbols.setdefault(file_path, []).append((name, kind, sid))
         global_name_table.setdefault(name, []).append((file_path, sid))
         key = (file_path, name, line)

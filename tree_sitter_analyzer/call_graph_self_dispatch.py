@@ -20,6 +20,8 @@ import json
 from collections import defaultdict, deque
 from typing import TYPE_CHECKING, Any
 
+from .graph.path_ids import decode_node_id
+
 if TYPE_CHECKING:
     from .call_graph import FunctionRef
 
@@ -78,11 +80,14 @@ class SubclassIndex:
         if self._children is None:
             children: dict[str, set[str]] = defaultdict(set)
             try:
-                rows = self._cache.get_conn().execute(
+                conn = self._cache.get_conn()
+                rows = conn.execute(
                     "SELECT source_node_id, target_node_id FROM edges "
                     "WHERE kind IN ('extends', 'implements')"
                 )
                 for source, target in rows:
+                    source = decode_node_id(conn, str(source))
+                    target = decode_node_id(conn, str(target))
                     child, parent = _class_name(source), _class_name(target)
                     if not parent and _is_java_node(source):
                         # #1743：Java 的 extends / implements 目标以 ``class:Name``

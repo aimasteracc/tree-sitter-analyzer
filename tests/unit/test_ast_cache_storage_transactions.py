@@ -149,6 +149,30 @@ def test_missing_file_invalidation_preserves_complete_graph_marker(tmp_path):
     assert (removed, graph_built) == (False, True)
 
 
+def test_reindex_after_resolution_does_not_drop_secondary_indexes(tmp_path):
+    # 库里已经有解析过的调用边时，再索引不能走冷建的卸索引路径。
+    path = tmp_path / "app.py"
+    path.write_text("def caller():\n    return caller()\n", encoding="utf-8")
+    cache = ASTCache(str(tmp_path))
+    try:
+        cache.index_project(workers=0)
+        path.write_text(
+            "def caller():\n    return caller()\n\n",
+            encoding="utf-8",
+        )
+        stats = cache.index_project(workers=0)
+        names = {
+            row[0]
+            for row in cache.get_conn().execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index'"
+            )
+        }
+    finally:
+        cache.close()
+    assert stats["errors"] == 0
+    assert "idx_edges_callee_name" in names
+
+
 def test_file_invalidation_tolerates_ladybug_cleanup_failure(tmp_path):
     path = tmp_path / "app.py"
     path.write_text("value = 1\n", encoding="utf-8")

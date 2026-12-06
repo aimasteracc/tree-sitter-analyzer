@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from tests.unit._ast_cache_helpers import engine_cache, write_legacy_index
+from tests.unit._node_id_helpers import logical_node_id, stored_node_id
 from tree_sitter_analyzer import ast_cache as ast_cache_module
 from tree_sitter_analyzer.ast_cache import ASTCache
 from tree_sitter_analyzer.cache import unresolved
@@ -98,9 +99,9 @@ def test_index_project_resolves_cross_file_extends_and_calls(tmp_path: Path) -> 
             stats["unresolved_refs_backfill"]["resolved"] >= 2
         )  # ratchet: nondeterministic
 
-        conn = cache.get_conn()
         # The cross-file EXTENDS references resolved into real edges pointing at
         # the resolved base class (provenance unresolved_refs).
+        conn = cache.get_conn()
         alias_edge = conn.execute(
             """SELECT target_node_id, metadata
                FROM edges
@@ -109,8 +110,10 @@ def test_index_project_resolves_cross_file_extends_and_calls(tmp_path: Path) -> 
                  AND kind = ?
                  AND provenance = 'unresolved_refs'""",
             (
-                symbol_node("pkg/alias_plugin.py", "AliasPlugin", 3),
-                symbol_node("pkg/base.py", "LanguagePlugin", 1),
+                stored_node_id(
+                    conn, symbol_node("pkg/alias_plugin.py", "AliasPlugin", 3)
+                ),
+                stored_node_id(conn, symbol_node("pkg/base.py", "LanguagePlugin", 1)),
                 EdgeKind.EXTENDS.value,
             ),
         ).fetchone()
@@ -124,14 +127,17 @@ def test_index_project_resolves_cross_file_extends_and_calls(tmp_path: Path) -> 
                WHERE source_node_id = ? AND target_node_id = ?
                  AND kind = ? AND provenance = 'unresolved_refs'""",
             (
-                symbol_node("pkg/python_plugin.py", "PythonPlugin", 3),
-                symbol_node("pkg/base.py", "LanguagePlugin", 1),
+                stored_node_id(
+                    conn, symbol_node("pkg/python_plugin.py", "PythonPlugin", 3)
+                ),
+                stored_node_id(conn, symbol_node("pkg/base.py", "LanguagePlugin", 1)),
                 EdgeKind.EXTENDS.value,
             ),
         ).fetchone()
         assert python_plugin_edge is not None
 
         # The cross-file CALLS reference resolved in place on the edge's columns.
+        conn = cache.get_conn()
         call_row = conn.execute(
             "SELECT callee_resolution, callee_resolved_file FROM edges "
             "WHERE kind = 'calls' AND caller_name = 'build' AND callee_name = 'helper'"
@@ -193,16 +199,20 @@ def test_resolve_only_does_not_reparse(
         assert calls == []
 
         # 第二阶段必须产生真实目标边，不能仅把 pending 列表清空。
-        resolved = (
-            cache.get_conn()
-            .execute(
-                "SELECT target_node_id FROM edges WHERE kind = 'extends' "
-                "AND provenance = 'unresolved_refs' AND source_node_id = ?",
-                (symbol_node("pkg/alias_plugin.py", "AliasPlugin", 3),),
-            )
-            .fetchone()
+        conn = cache.get_conn()
+        resolved = conn.execute(
+            "SELECT target_node_id FROM edges WHERE kind = 'extends' "
+            "AND provenance = 'unresolved_refs' AND source_node_id = ?",
+            (
+                stored_node_id(
+                    conn, symbol_node("pkg/alias_plugin.py", "AliasPlugin", 3)
+                ),
+            ),
+        ).fetchone()
+        assert resolved is not None
+        assert (logical_node_id(conn, resolved[0]),) == (
+            symbol_node("pkg/base.py", "LanguagePlugin", 1),
         )
-        assert tuple(resolved) == (symbol_node("pkg/base.py", "LanguagePlugin", 1),)
         assert _pending_extends(cache) == set()
     finally:
         cache.close()
@@ -269,16 +279,20 @@ def test_autoindex_resolves_pending_refs_when_cache_is_already_warm(
     try:
         assert parse_calls == []
         assert warmed.get_stats()["total_files"] == 9
-        resolved = (
-            warmed.get_conn()
-            .execute(
-                "SELECT target_node_id FROM edges WHERE kind = 'extends' "
-                "AND provenance = 'unresolved_refs' AND source_node_id = ?",
-                (symbol_node("pkg/python_plugin.py", "PythonPlugin", 3),),
-            )
-            .fetchone()
+        warmed_conn = warmed.get_conn()
+        resolved = warmed_conn.execute(
+            "SELECT target_node_id FROM edges WHERE kind = 'extends' "
+            "AND provenance = 'unresolved_refs' AND source_node_id = ?",
+            (
+                stored_node_id(
+                    warmed_conn, symbol_node("pkg/python_plugin.py", "PythonPlugin", 3)
+                ),
+            ),
+        ).fetchone()
+        assert resolved is not None
+        assert (logical_node_id(warmed_conn, resolved[0]),) == (
+            symbol_node("pkg/base.py", "LanguagePlugin", 1),
         )
-        assert tuple(resolved) == (symbol_node("pkg/base.py", "LanguagePlugin", 1),)
         assert _pending_extends(warmed) == {("pkg/missing.py", "MissingBase")}
     finally:
         if warmed is not None:
