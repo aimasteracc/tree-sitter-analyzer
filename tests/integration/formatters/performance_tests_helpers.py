@@ -75,7 +75,10 @@ class PerformanceProfiler:
 
     def start_profiling(self):
         """Start performance profiling"""
-        gc.collect()  # Clean up before measurement
+        # 只回收年轻代。完整回收要把整个堆摸一遍：一次性能测试要跑十轮，
+        # 测试 worker 的堆越大越慢，CI 的 macOS runner 内存吃紧时整个用例越过
+        # 30 秒超时（#2086）。上一轮留下的循环垃圾都在年轻代里。
+        gc.collect(1)
 
         self.baseline_memory = self.process.memory_info().rss / 1024 / 1024  # MB
         self.start_time = time.perf_counter()
