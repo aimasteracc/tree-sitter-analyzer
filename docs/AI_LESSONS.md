@@ -1,5 +1,66 @@
 # AI Lessons
 
+## 2026-12 — “到下一条语句为止”的计时把文件系统的工作算到了 SQL 头上
+
+### Context
+
+#1993 上记过一张“空操作增量同步剩余 46–58 秒”的分解表，用 ``set_trace_callback`` 量出
+“``UPDATE ast_index SET certified_at`` 7.9 秒”“``BEGIN IMMEDIATE`` 之后约 10 秒”，并把它们列为
+同步流程的固定成本。那个口径是错的：追踪回调只在语句**开始**时触发，一条语句的“耗时”其实是
+到下一条语句开始为止的全部时间，包括其间 Python 与文件系统做的一切。
+
+在连接子类上按语句精确计时（``execute`` 内的时间 + 游标被消费的时间）并配上 cProfile 之后，
+同一流程的真实情况是：58 秒的空操作同步里 **SQL 语句的真实耗时不到 0.1 秒**，约三分之二
+（带剖析器 100 秒里的 66.6 秒）在 ``_capture_candidate_fingerprint → safe_workspace_path``：
+同一批 29,907 个文件被校验了 5 遍，每个文件都从根目录逐级重新打开整条祖先链，
+共 191 万次 ``posix.open``、30 万次 ``posix.read``。改一个文件的增量运行里是 7 遍，55 秒。
+
+同一轮测量还找到一处真正在 SQL 之外白烧时间的循环：``backfill_scope._edge_counts`` 把
+290 万条调用边逐行取回 Python 只为数个数，24–27 秒；改成 SQL 计数后 0.45–0.77 秒。
+
+### Lessons learned
+
+1. ``set_trace_callback`` 只能告诉你语句**何时开始**。要量 SQL 的耗时，在连接子类上包住
+   ``execute`` 与游标的取数，或者直接看 cProfile 里 ``sqlite3`` 内建方法的自身耗时。
+2. “这一步慢”先分成“数据库慢”与“数据库之外慢”，再决定改 SQL 还是改代码。这次两者都慢过，
+   但完全是不同的地方：认证是取回 1,470 万行后在 Python 里逐行定型，范围计数是逐行判断。
+3. 同一份工作在一次运行里按“文件 × 遍数 × 深度”重复时，先数遍数。``safe_workspace_path``
+   每个文件都重走整条祖先链，这个成本在 Windows 上早已用固定目录句柄解决（#1783），POSIX 上
+   还留着“openat 代价很低”的假设。
+
+### Required guardrail
+
+`tests/unit/test_backfill_edge_counts.py`：SQL 计数与逐行定义逐项相同，临时表用完即删。
+`tests/unit/test_backfill_scope_units_1696.py` 与
+`tests/unit/test_scoped_backfill_stable_failures_1735.py` 覆盖范围回填的决定与退回原因。
+
+## 2026-12 — 用平方的旧实现做对照，等价性测试自己成了热点
+
+### Context
+
+#2085 把调用点分支上下文从“每个调用点向上走到根”改成自顶向下推导，并保留旧实现
+``extract_branch_context`` 作对照。新增的 ``test_deeply_nested_calls_get_the_same_branch_context``
+对 600 层嵌套调用里的**每一个**调用点都调用了一遍旧实现：600 × 1200 步，正是刚修掉的平方热点。
+本机 3.3 秒看不出问题；CI 的 macOS runner 上 17.7 秒，自动重试 8.6 秒（CPU 8.3 秒），
+越过单测 8 秒预算，#2071 的必需检查因此变红。
+
+改成全部调用点与字面期望比较、对照实现只核对最外层与最内层两处后，同一个测试 0.02 秒；
+另加一个 80 层的用例，在便宜的深度上对每个调用点都与对照实现核对。
+
+### Lessons learned
+
+1. 对照实现有多贵，测试就有多贵。用 O(n²) 的旧实现做等价性对照时，只在几个有代表性的点上调用它，
+   或者把“逐点对照”放在便宜的规模上。
+2. “本机 3.3 秒”在 CI 的 macOS runner 上是 8–18 秒。本机超过 2 秒的单元测试就该当成会越线的信号
+   （同上一条教训），新增测试要看 ``--durations``。
+3. 修掉一个热点之后，检查为它写的测试有没有把热点原样复制进来。
+
+### Required guardrail
+
+`tests/unit/test_branch_context_state.py` 的
+`test_deeply_nested_calls_get_the_same_branch_context`（600 层，对照实现只调用两次）与
+`test_shallow_nesting_is_checked_against_the_reference_for_every_call`（80 层，逐点对照）。
+
 ## 2026-12 — 测试里按循环做完整回收，成本随 worker 的堆增长
 
 ### Context
