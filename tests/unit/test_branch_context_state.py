@@ -8,6 +8,8 @@ CI 的 macOS runner 上越过单测预算。现在状态随遍历自顶向下推
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from tree_sitter_analyzer import function_extraction as fe
@@ -132,29 +134,61 @@ def test_walk_tree_reports_branch_context_without_walking_up(
     }
 
 
-def test_deeply_nested_calls_get_the_same_branch_context() -> None:
-    """600 层嵌套调用：每个调用点的分支上下文都与对照实现相同。"""
-    depth = 600
+def _nested_java(depth: int) -> str:
     expr = "x"
     for _ in range(depth):
         expr = f"a({expr})"
-    source = f"class T {{\n  void m(int n) {{\n    if (n > 0) {{\n      {expr};\n    }}\n  }}\n}}\n"
-    tree = _parse(source, "java")
-    _, calls = fe.walk_tree(tree.root_node, source, "java")
-    assert len(calls) == depth
+    return f"class T {{\n  void m(int n) {{\n    if (n > 0) {{\n      {expr};\n    }}\n  }}\n}}\n"
+
+
+def _calls_with_state(tree: Any) -> list[tuple[Any, fe._BranchState]]:
+    """自顶向下走一遍，返回每个调用点及其分支状态。"""
     root = tree.root_node
     stack = [(root, fe._branch_state_for((None, 0), root, "java"))]
-    checked = 0
+    found: list[tuple[Any, fe._BranchState]] = []
     while stack:
         node, state = stack.pop()
         if node.type == "method_invocation":
-            assert fe._branch_context(state) == fe.extract_branch_context(node, "java")
-            assert fe._branch_context(state) == {
-                "kind": "if_true",
-                "condition_text": "(n > 0)",
-                "nesting_depth": 0,
-            }
-            checked += 1
+            found.append((node, state))
         for child in node.children:
             stack.append((child, fe._branch_state_for(state, child, "java")))
-    assert checked == depth
+    return found
+
+
+_EXPECTED_IF = {
+    "kind": "if_true",
+    "condition_text": "(n > 0)",
+    "nesting_depth": 0,
+}
+
+
+def test_deeply_nested_calls_get_the_same_branch_context() -> None:
+    """600 层嵌套调用：每个调用点都得到同一个分支上下文。
+
+    对照实现 ``extract_branch_context`` 是 O(深度)。对全部 600 个调用点都调用它，测试自己
+    就成了 #2085 修掉的平方热点：CI 的 macOS runner 上 17.7 秒，重试仍 8.6 秒，越过单测预算。
+    所以全部调用点与字面期望比较，对照实现只核对最外层与最内层两处。
+    """
+    depth = 600
+    tree = _parse(_nested_java(depth), "java")
+    _, calls = fe.walk_tree(tree.root_node, _nested_java(depth), "java")
+    assert len(calls) == depth
+    assert {tuple(sorted(call["branch"].items())) for call in calls} == {
+        tuple(sorted(_EXPECTED_IF.items()))
+    }
+    invocations = _calls_with_state(tree)
+    assert len(invocations) == depth
+    for node, state in (invocations[0], invocations[-1]):
+        assert fe._branch_context(state) == fe.extract_branch_context(node, "java")
+        assert fe._branch_context(state) == _EXPECTED_IF
+
+
+def test_shallow_nesting_is_checked_against_the_reference_for_every_call() -> None:
+    """80 层嵌套：每个调用点都与对照实现相同（对照实现在这个深度上很便宜）。"""
+    depth = 80
+    source = _nested_java(depth)
+    invocations = _calls_with_state(_parse(source, "java"))
+    assert len(invocations) == depth
+    for node, state in invocations:
+        assert fe._branch_context(state) == fe.extract_branch_context(node, "java")
+        assert fe._branch_context(state) == _EXPECTED_IF

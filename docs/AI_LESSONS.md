@@ -34,6 +34,33 @@
 `tests/unit/test_backfill_scope_units_1696.py` 与
 `tests/unit/test_scoped_backfill_stable_failures_1735.py` 覆盖范围回填的决定与退回原因。
 
+## 2026-12 — 用平方的旧实现做对照，等价性测试自己成了热点
+
+### Context
+
+#2085 把调用点分支上下文从“每个调用点向上走到根”改成自顶向下推导，并保留旧实现
+``extract_branch_context`` 作对照。新增的 ``test_deeply_nested_calls_get_the_same_branch_context``
+对 600 层嵌套调用里的**每一个**调用点都调用了一遍旧实现：600 × 1200 步，正是刚修掉的平方热点。
+本机 3.3 秒看不出问题；CI 的 macOS runner 上 17.7 秒，自动重试 8.6 秒（CPU 8.3 秒），
+越过单测 8 秒预算，#2071 的必需检查因此变红。
+
+改成全部调用点与字面期望比较、对照实现只核对最外层与最内层两处后，同一个测试 0.02 秒；
+另加一个 80 层的用例，在便宜的深度上对每个调用点都与对照实现核对。
+
+### Lessons learned
+
+1. 对照实现有多贵，测试就有多贵。用 O(n²) 的旧实现做等价性对照时，只在几个有代表性的点上调用它，
+   或者把“逐点对照”放在便宜的规模上。
+2. “本机 3.3 秒”在 CI 的 macOS runner 上是 8–18 秒。本机超过 2 秒的单元测试就该当成会越线的信号
+   （同上一条教训），新增测试要看 ``--durations``。
+3. 修掉一个热点之后，检查为它写的测试有没有把热点原样复制进来。
+
+### Required guardrail
+
+`tests/unit/test_branch_context_state.py` 的
+`test_deeply_nested_calls_get_the_same_branch_context`（600 层，对照实现只调用两次）与
+`test_shallow_nesting_is_checked_against_the_reference_for_every_call`（80 层，逐点对照）。
+
 ## 2026-12 — 测试里按循环做完整回收，成本随 worker 的堆增长
 
 ### Context
