@@ -150,11 +150,12 @@ def _versions(db) -> list[int]:
 
 
 def _downgrade_to_v17(db) -> None:
-    """模拟 v17 自定义库：schema 18 只增加 ``ast_writer_state``。"""
+    """模拟 v17 自定义库：18 起只增加控制表和路径 id，读者仍接受 17。"""
     connection = sqlite3.connect(db)
     try:
         connection.execute("DROP TABLE ast_writer_state")
-        connection.execute("DELETE FROM ast_schema_version WHERE version = 18")
+        connection.execute("DROP TABLE IF EXISTS path_ids")
+        connection.execute("DELETE FROM ast_schema_version WHERE version >= 18")
         connection.commit()
     finally:
         connection.close()
@@ -201,9 +202,12 @@ def test_v17_custom_database_is_migrated_without_touching_index_rows(project):
     added = set(after) - set(before)
     assert set(before) <= set(after)
     assert all(
-        "ast_writer_state" in line or "ast_schema_version" in line for line in added
+        "ast_writer_state" in line
+        or "ast_schema_version" in line
+        or "path_ids" in line
+        for line in added
     )
-    assert 18 in _versions(db)
+    assert (18 in _versions(db), 19 in _versions(db)) == (True, True)
 
 
 def test_readers_accept_v17_and_v18_indexes(project):
@@ -222,12 +226,12 @@ def test_readers_accept_v17_and_v18_indexes(project):
             connection.close()
 
 
-def test_future_schema_19_is_rejected_without_mutating_custom_database(project):
+def test_future_schema_20_is_rejected_without_mutating_custom_database(project):
     root, db = project
     _sync_path(root, db)
     connection = sqlite3.connect(db)
     with connection:
-        connection.execute("INSERT INTO ast_schema_version VALUES (19, 0, 'future')")
+        connection.execute("INSERT INTO ast_schema_version VALUES (20, 0, 'future')")
     connection.close()
     before = _dump(db)
     with pytest.raises(ValueError, match="INCOMPATIBLE_SCHEMA"):

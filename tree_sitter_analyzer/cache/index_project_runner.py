@@ -360,38 +360,6 @@ def run_index_project(
         # expire later frozen inputs before their reads begin.
         frozen_read_deadline = None
         workers = cache._resolve_worker_count(workers, candidates)
-        if workers and workers >= 2 and len(candidates) >= 2:
-            results = index_parallel(
-                cache,
-                candidates,
-                workers,
-                candidate_fingerprints,
-                candidate_frozen_paths,
-                candidate_frozen_identities,
-                frozen_read_deadline,
-            )
-        else:
-            from .extraction import _worker_index_file
-            from .helpers import IndexProgress
-
-            progress = IndexProgress.if_enabled("extract", len(candidates))
-            results = []
-            for done, (path, language) in enumerate(candidates, start=1):
-                results.append(
-                    _worker_index_file(
-                        (
-                            path,
-                            cache.project_root,
-                            language,
-                            candidate_fingerprints.get(path),
-                            candidate_frozen_paths.get(path),
-                            candidate_frozen_identities.get(path),
-                            frozen_read_deadline,
-                        )
-                    )
-                )
-                if progress is not None:
-                    progress.update(done)
         indexed_at = datetime.now(timezone.utc).isoformat()
         from .. import ast_cache as _ast_cache_mod
 
@@ -424,29 +392,136 @@ def run_index_project(
             if snapshot_entries is not None
             else None
         )
+        from ..graph.edge_store import (
+            drop_secondary_edge_indexes,
+            ensure_secondary_edge_indexes,
+        )
         from . import write as _write
+        from .helpers import _COMMIT_BATCH_BYTES, _COMMIT_BATCH_SIZE, IndexProgress
 
         # #1993：提交循环只写入未解析的边。循环开始时库里一条带解析的边都没有，
         # 逐文件的入边查询就不可能命中任何行；整轮跳过查询（改动文件照常登记），
         # 省掉随边数二次增长的重置。
-        cold_commit = not force and not _write.any_resolved_call_edges(conn)
-        _ast_cache_mod._commit_index_results(
+        # 卸索引并跳过删除只属于空表装入。已有边（哪怕都还没解析）时跳过删除
+        # 会把旧行留在增量刷新里。
+        # 解析结果按批写入并立刻丢掉，父进程最多留住一批 JSON。
+        cold_commit = not force and not _write.edge_table_has_rows(conn)
+        skip_incoming = cold_commit or not _write.any_resolved_call_edges(conn)
+        if cold_commit:
+            # 这一代从空表装入，逐文件删除命中零行；卸下二级索引，装完再一次性建。
+            # 没有未提交事务时 commit 是空操作。
+            conn.commit()
+            drop_secondary_edge_indexes(conn)
+            conn.commit()
+        insert = partial(
+            insert_index_row,
+            cache,
             conn,
-            results,
-            stats,
-            partial(
-                insert_index_row,
-                cache,
-                conn,
-                extractor_version=_AST_CACHE_EXTRACTOR_VERSION,
-                invalidate_affected_resolutions=not force,
-                skip_incoming_reset=cold_commit,
-            ),
-            indexed_at,
-            activation_enabled,
-            result_guard=result_guard,
-            batch_guard=batch_guard,
+            extractor_version=_AST_CACHE_EXTRACTOR_VERSION,
+            invalidate_affected_resolutions=not force,
+            skip_incoming_reset=skip_incoming,
+            skip_edge_deletes=cold_commit,
         )
+        pending: list[dict[str, Any]] = []
+        # 写入进度按整轮计：分批提交共用同一个进度，每批带上此前已提交的文件数。
+        write_progress = IndexProgress.if_enabled("write", len(candidates))
+        written = 0
+
+        def _row_bytes(row: dict[str, Any]) -> int:
+            return (
+                len(row.get("symbols_json") or "")
+                + len(row.get("call_edges_json") or "")
+                + len(row.get("structure_json") or "")
+                + len(row.get("imports_json") or "")
+            )
+
+        def _take_count(*, final: bool) -> int:
+            if not pending:
+                return 0
+            total = 0
+            for row in pending:
+                total += _row_bytes(row)
+            over = len(pending) >= _COMMIT_BATCH_SIZE or total >= _COMMIT_BATCH_BYTES
+            if not final and not over:
+                return 0
+            used = 0
+            count = 0
+            for row in pending:
+                used += _row_bytes(row)
+                count += 1
+                if count >= _COMMIT_BATCH_SIZE or used >= _COMMIT_BATCH_BYTES:
+                    break
+            return count
+
+        def _flush_pending(*, final: bool) -> None:
+            nonlocal written
+            while True:
+                count = _take_count(final=final)
+                if count <= 0:
+                    break
+                batch = pending[:count]
+                del pending[:count]
+                _ast_cache_mod._commit_index_results(
+                    conn,
+                    batch,
+                    stats,
+                    insert,
+                    indexed_at,
+                    activation_enabled,
+                    result_guard=result_guard,
+                    batch_guard=batch_guard,
+                    progress=write_progress,
+                    done_before=written,
+                )
+                written += count
+
+        def _accept(chunk: list[dict[str, Any]]) -> None:
+            pending.extend(chunk)
+            _flush_pending(final=False)
+
+        if workers and workers >= 2 and len(candidates) >= 2:
+            index_parallel(
+                cache,
+                candidates,
+                workers,
+                candidate_fingerprints,
+                candidate_frozen_paths,
+                candidate_frozen_identities,
+                frozen_read_deadline,
+                on_chunk=_accept,
+            )
+        else:
+            from .extraction import _worker_index_file
+            from .helpers import IndexProgress
+
+            progress = IndexProgress.if_enabled("extract", len(candidates))
+            for done, (path, language) in enumerate(candidates, start=1):
+                _accept(
+                    [
+                        _worker_index_file(
+                            (
+                                path,
+                                cache.project_root,
+                                language,
+                                candidate_fingerprints.get(path),
+                                candidate_frozen_paths.get(path),
+                                candidate_frozen_identities.get(path),
+                                frozen_read_deadline,
+                            )
+                        )
+                    ]
+                )
+                if progress is not None:
+                    progress.update(done)
+        _flush_pending(final=True)
+        if cold_commit:
+            # 没有打开的事务时 commit 是空操作。
+            conn.commit()
+            ensure_secondary_edge_indexes(conn)
+            conn.commit()
+        if write_progress is not None:
+            # 有候选没有产出结果时最后一行也要出现，数字是实际写入数。
+            write_progress.finish(written)
         if snapshot_entries is not None:
             if all(
                 entry.frozen_path is not None for entry in snapshot_entries.values()

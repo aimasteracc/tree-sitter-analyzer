@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .codegraph_query_backend import CodeGraphQueryBackend
+from .graph.edge_metadata import SQL_CALLEE_FULL, SQL_CALLER_LINE, SQL_LANGUAGE
 
 logger = logging.getLogger(__name__)
 
@@ -206,13 +207,13 @@ class XRefEngine:
     ) -> list[dict[str, Any]]:
         callers_sql = (
             "SELECT caller_name, file_path AS caller_file, "
-            "json_extract(metadata, '$.caller_line') AS caller_line, "
+            f"{SQL_CALLER_LINE} AS caller_line, "
             "callee_name, "
-            "json_extract(metadata, '$.callee_full') AS callee_full "
+            f"{SQL_CALLEE_FULL} AS callee_full "
             "FROM edges "
             "WHERE kind = 'calls' "
             "AND (callee_name = ? "
-            "OR json_extract(metadata, '$.callee_full') LIKE ?) "
+            f"OR {SQL_CALLEE_FULL} LIKE ?) "
             "ORDER BY caller_file, caller_line LIMIT 50"
         )
         if file_path:
@@ -245,9 +246,9 @@ class XRefEngine:
     ) -> list[dict[str, Any]]:
         callee_cols = (
             "SELECT callee_name, "
-            "json_extract(metadata, '$.callee_full') AS callee_full, "
+            f"{SQL_CALLEE_FULL} AS callee_full, "
             "line AS callee_line, file_path, "
-            "json_extract(metadata, '$.language') AS language "
+            f"{SQL_LANGUAGE} AS language "
             "FROM edges "
         )
         if file_path:
@@ -434,7 +435,7 @@ class XRefEngine:
         # ``?``-only placeholders between named prefix/suffix — B608 convention.
         _fc_prefix = (
             "SELECT DISTINCT caller_name, file_path AS caller_file, "
-            "json_extract(metadata, '$.caller_line') AS caller_line, callee_name "
+            f"{SQL_CALLER_LINE} AS caller_line, callee_name "
             "FROM edges WHERE kind = 'calls' AND callee_name IN ("
         )
         # callee_resolved_file gate (Codex P2): resolved-to-this-file rows ONLY,
@@ -466,7 +467,7 @@ class XRefEngine:
     ) -> list[dict[str, Any]]:
         rows = conn.execute(
             "SELECT DISTINCT callee_name, "
-            "json_extract(metadata, '$.callee_full') AS callee_full, "
+            f"{SQL_CALLEE_FULL} AS callee_full, "
             "line AS callee_line "
             "FROM edges "
             "WHERE kind = 'calls' AND file_path = ? "

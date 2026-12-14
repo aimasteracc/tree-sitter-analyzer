@@ -18,9 +18,11 @@ from tree_sitter_analyzer.graph.edge_store import (
     Edge,
     EdgeKind,
     EdgeStore,
+    backfill_edge_name_columns,
     parse_node_id,
     symbol_node,
 )
+from tree_sitter_analyzer.graph.path_ids import intern_path
 
 
 def test_edge_kind_covers_unified_relationship_surface() -> None:
@@ -387,9 +389,9 @@ def test_replace_edges_for_file_deletes_use_indexes_not_full_scan(
             for sql, params in capture.calls
             if sql.strip().upper().startswith("DELETE")
         ]
-        # Three index-driven deletes replace the one OR-scan; the fourth removes
-        # placeholder-sourced edges by target range (#1673), also index-driven.
-        assert len(delete_calls) == 4
+        # 文件列 1 条，源节点 2 条（完整路径与 #id），源前缀 2 条，空 file_path
+        # 的目标前缀 2 条。每条单独走索引（#990 / #1673 / #1993）。
+        assert len(delete_calls) == 7
 
         scan_steps = []
         for sql, params in delete_calls:
@@ -846,5 +848,137 @@ def test_write_graph_edges_logs_operational_error(
             [],
         )
         assert written is False
+    finally:
+        conn.close()
+
+
+def test_compact_metadata_drops_column_copies_and_the_unconditional_branch() -> None:
+    # #1993：列上已有的字段和无条件分支不再进 JSON；条件分支留下。
+    from tree_sitter_analyzer.graph.edge_metadata import compact_metadata
+
+    encoded = compact_metadata(
+        {
+            "language": "java",
+            "caller_name": "run",
+            "caller_line": 4,
+            "callee_name": "work",
+            "callee_full": "work",
+            "callee_resolution": "unknown",
+            "callee_resolved_file": "",
+            "branch": {
+                "condition_text": None,
+                "kind": "unconditional",
+                "nesting_depth": 0,
+            },
+            "argument_count": 0,
+        }
+    )
+    assert encoded == '{"argument_count": 0}'
+    assert (
+        compact_metadata(
+            {
+                "branch": {
+                    "condition_text": "flag",
+                    "kind": "if_true",
+                    "nesting_depth": 1,
+                }
+            }
+        )
+        == '{"branch": {"condition_text": "flag", "kind": "if_true", "nesting_depth": 1}}'
+    )
+
+
+def test_upsert_stores_empty_object_for_a_default_call(tmp_path: Path) -> None:
+    store = EdgeStore(str(tmp_path / "edges.db"))
+    try:
+        store.upsert_edges(
+            [
+                Edge(
+                    "pkg/a.py:caller:2",
+                    "pkg/a.py:target:4",
+                    EdgeKind.CALLS,
+                    3,
+                    metadata={
+                        "language": "python",
+                        "caller_name": "caller",
+                        "caller_line": 2,
+                        "callee_name": "target",
+                        "callee_full": "target",
+                        "callee_resolution": "unknown",
+                        "callee_resolved_file": "",
+                        "branch": {
+                            "condition_text": None,
+                            "kind": "unconditional",
+                            "nesting_depth": 0,
+                        },
+                    },
+                )
+            ]
+        )
+        row = store.conn.execute(
+            "SELECT metadata, caller_name, callee_name, language, caller_line "
+            "FROM edges"
+        ).fetchone()
+        assert tuple(row) == ("{}", "caller", "target", "python", 2)
+        names = {
+            item[0]
+            for item in store.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='index'"
+            )
+        }
+        assert "idx_edges_kind" not in names
+        assert "idx_edges_source_kind" not in names
+        assert "idx_edges_callee_name" in names
+        stored = store.conn.execute("SELECT source_node_id FROM edges").fetchone()[0]
+        assert stored == "#1:caller:2"
+        callers = store.query_callers("target", "pkg/a.py")
+        assert len(callers) == 1
+        assert callers[0]["caller_file"] == "pkg/a.py"
+        assert callers[0]["caller_name"] == "caller"
+    finally:
+        store.close()
+
+
+def test_backfill_edge_name_columns_decodes_path_tokens() -> None:
+    """旧库的行三列名字为空：从节点 id 回填。#2071 起节点 id 里的路径是 ``#id``，
+    回填前要换回路径，否则 ``file_path`` 会被写成 ``#1``。"""
+    conn = sqlite3.connect(":memory:")
+    try:
+        EdgeStore(conn)
+        token = intern_path(conn, "pkg/a.py")
+        conn.execute(
+            "INSERT INTO edges (source_node_id, target_node_id, kind, "
+            "caller_name, callee_name, file_path) VALUES (?, ?, 'calls', '', '', '')",
+            (f"{token}:helper:3", f"{token}:run:4"),
+        )
+        backfill_edge_name_columns(conn)
+        row = conn.execute(
+            "SELECT caller_name, callee_name, file_path FROM edges"
+        ).fetchone()
+        assert tuple(row) == ("helper", "run", "pkg/a.py")
+        # 幂等：三列已满的行不再触碰。
+        conn.execute("UPDATE edges SET caller_name = 'kept'")
+        backfill_edge_name_columns(conn)
+        assert conn.execute("SELECT caller_name FROM edges").fetchone()[0] == "kept"
+    finally:
+        conn.close()
+
+
+def test_qualified_callees_skip_the_same_bare_name_in_another_class() -> None:
+    """按限定名取被调方时，另一个类里同名方法的行不能混进来。"""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    try:
+        store = EdgeStore(conn)
+        conn.executemany(
+            "INSERT INTO edges (source_node_id, target_node_id, kind, line, "
+            "caller_name, callee_name) VALUES (?, ?, 'calls', ?, 'spin', ?)",
+            [
+                ("a.py:Widget.spin:3", "a.py:Widget.turn:4", 3, "turn"),
+                ("b.py:Other.spin:5", "b.py:Other.step:6", 5, "step"),
+            ],
+        )
+        callees = store.query_callees("Widget.spin")
+        assert [edge["callee_name"] for edge in callees] == ["Widget.turn"]
     finally:
         conn.close()

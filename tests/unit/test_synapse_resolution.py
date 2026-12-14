@@ -969,3 +969,18 @@ def test_commented_import_preserves_bindings_and_source_location(statement, bind
         )
         for module, local, alias in bindings
     ]
+
+
+def test_go_facts_stay_empty_when_the_index_has_no_go_file(tmp_path):
+    # Go 事实在没有 Go 文件时仍要记成空表，不能停在未赋值。
+    from types import SimpleNamespace
+
+    from tree_sitter_analyzer.cache.synapse import _load_go_facts
+
+    cache = ASTCache(str(tmp_path))
+    try:
+        ctx = SimpleNamespace(cache=cache, file_languages={})
+        _load_go_facts(ctx)
+    finally:
+        cache.close()
+    assert (ctx._go_packages, ctx._go_result_index) == ({}, {})
