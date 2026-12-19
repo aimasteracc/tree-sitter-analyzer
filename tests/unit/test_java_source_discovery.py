@@ -29,7 +29,7 @@ OUTPUTS = {
     "buildSrc/build/Generated.java",
     "src/main/javascript/org/build/Bundled.java",
     "src/main/java/org/.hidden/Hidden.java",
-    "othersrc/test/java/org/vendor/Dependency.java",
+    "othersrc/test/java/org/target/Dependency.java",
 }
 
 

@@ -29,6 +29,7 @@ from .core.parser import Parser, ParseResult
 from .import_extractors import (
     walk_imports,
 )
+from .source_directories import prune_child, prune_directory
 from .symbol_extractors import extract_top_level_defs_from_file
 
 
@@ -385,7 +386,11 @@ def iter_graph_source_files(
     files: list[Path] = []
     for root, dirs, names in os.walk(project_root):
         dirs[:] = [
-            name for name in dirs if name not in excluded and not name.startswith(".")
+            name
+            for name in dirs
+            if not prune_child(
+                str(project_root), os.path.join(root, name), name, excluded
+            )
         ]
         for name in names:
             if name.startswith("."):
@@ -476,7 +481,9 @@ class DependencyGraph:
                 dirs[:] = sorted(
                     name
                     for name in dirs
-                    if name not in EXCLUDE_DIRS and not name.startswith(".")
+                    if not prune_child(
+                        project_root, os.path.join(directory, name), name, EXCLUDE_DIRS
+                    )
                 )
                 for name in sorted(names):
                     if (
@@ -521,7 +528,14 @@ class DependencyGraph:
         except ValueError:
             rel_parts = path.parts
         return any(
-            part in self._EXCLUDE_DIRS or part.startswith(".") for part in rel_parts
+            part.startswith(".")
+            or (
+                part in self._EXCLUDE_DIRS
+                and prune_directory(
+                    part, "/".join(rel_parts[: i + 1]), self._EXCLUDE_DIRS
+                )
+            )
+            for i, part in enumerate(rel_parts)
         )
 
     def _iter_source_files(self, supported_exts: set[str]) -> list[Path]:

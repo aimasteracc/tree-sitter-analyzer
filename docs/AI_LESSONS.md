@@ -471,11 +471,17 @@ content 动作后来删了，同一类缺陷留在 `health action=overview`：
 `context_test.go`。`make real-world-corpus` 的 `gin-callers-next` 仍是
 `verdict=REVIEW`、`caller_count=0`（#2029）。同文件的测试碰不到这条边。
 
+2026-12-20 用 Spring Framework 的 Git 清单核对索引，9,303 个 Java 文件缺 60 个。
+它们都位于合法的 Java 包中，32 个在 `target`、20 个在 `build`、8 个在 `vendor`。
+写入和认证都剪掉相同的目录，因此仅看认证状态发现不了漏检。
+
 ### Lessons learned
 
 1. 调用边的修复要用触发它的文件布局做回归，不能把定义和调用并进一个测试文件。
 2. 接收者类型已经写在边上时，解析不能只查调用方自己的文件。Go 的方法定义通常在另一个文件。
 3. 语料门禁报的失败是产品行为。同文件测试变绿不等于这条语料检查会过。
+4. 用独立清单验证实际覆盖范围。在标准 Java 源码树里按路径区分包和构建目录，
+   保持文本检索、索引枚举、认证、依赖图和轮询的包名处理一致。
 
 ### Required guardrail
 
@@ -483,6 +489,8 @@ content 动作后来删了，同一类缺陷留在 `health action=overview`：
 用三个文件索引 `CreateTestContext` 的返回值，并断言 `Next` 解析到定义它的文件。
 跨文件的工厂名写在 `tree_sitter_analyzer/cache/call_edges.py`，
 解析在 `tree_sitter_analyzer/cache/synapse.py`。
+
+`tests/unit/test_java_source_discovery.py` 固定多模块布局和产物排除边界。
 
 ## 2026-11 — construction 排除不能吞掉构造函数自己的调用者
 
