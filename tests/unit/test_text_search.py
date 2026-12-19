@@ -441,8 +441,7 @@ def test_no_hit_guidance_names_the_skipped_files(tmp_path) -> None:
     )
 
 
-@pytest.mark.skipif(os.name != "posix", reason="仅 POSIX 采用本地直接读取")
-def test_fast_reads_avoid_per_file_worker_dispatch(tmp_path, monkeypatch):
+def test_fast_reads_follow_platform_dispatch_policy(tmp_path, monkeypatch):
     import threading
 
     from tree_sitter_analyzer import text_search
@@ -460,7 +459,7 @@ def test_fast_reads_avoid_per_file_worker_dispatch(tmp_path, monkeypatch):
         (tmp_path / f"{n:02}.txt").write_bytes(b"needle\n")
     monkeypatch.setattr(text_search, "_read_admitted", record)
     report = search_text(_request(tmp_path))
-    assert callers.count(owner) == 3
+    assert callers.count(owner) == (3 if os.name == "posix" else 0)
     assert report.files_scanned == report.total_count == count
     assert [h.file for h in report.hits] == [f"{n:02}.txt" for n in range(count)]
 
