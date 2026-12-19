@@ -77,8 +77,8 @@ class CertifiedSnapshotCache:
         return self._fts5_available
 
     def close(self) -> None:
-        """连接由 owner 管理；此适配器没有独立关闭权。"""
-        self._owner.require_active()
+        """只借用快照连接，延迟清理时所有者可能已关闭或过期。"""
+        return None
 
     def graph_input_identity(self) -> tuple[str, ...] | None:
         """#1774：本适配器所读不可变私有副本的身份；身份不全时为 None。

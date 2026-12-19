@@ -913,6 +913,11 @@ Issue #1402 的一次完整 macOS 验证全部通过，但 `gw1` 在测试边界
 测试结果为绿色，只能证明垃圾回收在低文件描述符用例运行前恰好发生，不能证明
 连接所有权正确。
 
+2026-12-20 自测。在 TSA 仓库上运行一次有索引的 MCP 会话，连续查符号和调用者各三次。
+6 次请求都返回成功，标准错误却有两条来自 `CachedCallGraph.__del__` 的异常。
+认证缓存的连接归快照所有，适配器清理时仍要求快照存活，分别触发了
+`INDEX_SNAPSHOT_DEADLINE` 和 `INDEX_SNAPSHOT_CLOSED`。
+
 ### Lessons learned
 
 1. 持有 SQLite、文件或线程句柄的对象必须提供幂等的显式关闭接口；垃圾回收不是生命周期协议。
@@ -920,11 +925,17 @@ Issue #1402 的一次完整 macOS 验证全部通过，但 `gw1` 在测试边界
 3. 长生命周期工具在项目根切换时必须先释放旧项目资源；一次性采集器要在成功和异常路径都关闭请求拥有的对象。
 4. 全套测试通过不能抵消资源高水位证据；应同时验证旧句柄已经不可用，而不只验证返回值。
 
+5. 借用连接的适配器在关闭时不访问所有者。无论所有者仍有效、已过期或已关闭，
+   重复清理都应安全，实际读操作仍须检查生命周期。
+
 ### Required guardrail
 
 `tests/unit/test_route_detector_cache.py` 验证当前线程和工作线程的连接都会被关闭，
 并验证项目根切换立即释放旧缓存；`tests/unit/test_codegraph_metrics_tool.py` 验证
 一次性路由指标采集在成功和异常路径都调用关闭接口。
+
+`tests/unit/test_index_snapshot.py` 的 `test_borrowed_graph_cache_cleanup` 在过期和已关闭
+两种状态下重复释放调用图，再验证缓存拒绝读取。真实 MCP 复测还要检查标准错误。
 
 ## 2026-09 — A gate must observe every route around the invariant
 
