@@ -181,7 +181,9 @@ class TextSearchTool(BaseMCPTool):
             resolved_scope.relative_to(project_root)
         except ValueError:
             return self._error_response(error_query, "SOURCE_ROOT_OUTSIDE_PROJECT")
+        limit = arguments.get("limit", DEFAULT_TEXT_SEARCH_LIMIT)
         request = TextSearchRequest(
+            hit_limit=limit,
             project_root=str(project_root),
             root=PurePosixPath(raw_root).as_posix(),
             query=arguments["query"],
@@ -195,8 +197,7 @@ class TextSearchTool(BaseMCPTool):
         except TextSearchError as exc:
             return self._error_response(arguments["query"], exc.code, exc.details)
 
-        limit = arguments.get("limit", DEFAULT_TEXT_SEARCH_LIMIT)
-        displayed = report.hits[:limit]
+        displayed = report.hits
         verdict = "INFO" if report.hits else "NOT_FOUND"
         truncated = report.total_count > len(displayed)
         next_step = _next_step(report, truncated=truncated, displayed=len(displayed))
