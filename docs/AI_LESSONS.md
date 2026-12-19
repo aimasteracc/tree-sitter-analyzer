@@ -689,6 +689,9 @@ NO1-006B 回执把采集时的 uv 记成 `uv 0.12.3`。
 修法：从答案里**已经存在**的 `source_evidence.source_generation` 取值，不碰文件系统；
 读不到就 `null`（诚实：agent 仍可依赖 `files`）。
 
+2026-12-20 自测中间件检测。独立 CLI 在 TSA 仓库上查 Flask 摘要耗时 15.2 秒，
+即使没有命中也解析了所有 Python 文件。长期存活的检测器又会一直返回首次扫描的列表。
+
 ### Lessons learned
 
 1. **行为测试证明功能存在，不变量测试证明它没在别处收税。** 只写前者，就会像这次一样：
@@ -700,6 +703,8 @@ NO1-006B 回执把采集时的 uv 记成 `uv 0.12.3`。
    `files` 只是答案的输入，其他任何文件里新增一处调用都会让答案失效。世代为 `null`
    时答案就**不能**免问复用（`reusable_without_reask: false`）。省掉一次探测可以，
    但不能把省下的证据当成还在。
+4. 中间件检测先排除不可能命中的源码，再对同一份文本做语法分析。避免复用跨请求的
+   全仓结果列表。框架过滤应覆盖明细、摘要和 URL 查询。
 
 ### Required guardrail
 
@@ -709,6 +714,9 @@ NO1-006B 回执把采集时的 uv 记成 `uv 0.12.3`。
 并由既有的 `tests/integration/test_resident_handle.py::test_warm_requests_probe_nothing`
 与 `tests/integration/test_resident_snapshot_memo.py::test_requests_racing_a_republish_never_mix_snapshots`
 守住「热路径零探测」这条预算。
+
+`tests/unit/test_middleware_detector.py` 固定解析次数、跨请求源码变更和混合框架过滤。
+
 ## 2026-11 — 门禁看不见自己要看的输入
 
 ### Context
