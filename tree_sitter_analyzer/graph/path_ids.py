@@ -100,16 +100,21 @@ def encode_node_id(conn: sqlite3.Connection, node_id: str, *, create: bool) -> s
         head, sep, _tail = node_id[1:].partition(":")
         if sep and head.isdigit():
             return node_id
+    from .edge_store import _encode_node_name, _encode_node_path
+
     path, name, line = _split(node_id)
+    # 无行号的旧式单冒号尾段有歧义，保留原值。新名字已转义，旧限定名使用双冒号。
+    if line is None and ":" in name:
+        raw_name = node_id.removeprefix(_encode_node_path(path) + ":")
+        if ":" in raw_name.replace("::", ""):
+            return node_id
     if not path or _is_token(path):
         return node_id
     token = intern_path(conn, path) if create else token_for(conn, path)
     if not token:
         return node_id
     # split_node_id 会把 %3A 还原。写回时重新转义，才能和 symbol_node 的 id 相同。
-    from .edge_store import _encode_node_name
-
-    encoded = _encode_node_name(name) if name else ""
+    encoded = _encode_node_name(name)
     if line is None:
         return f"{token}:{encoded}" if encoded else token
     return f"{token}:{encoded}:{line}"
