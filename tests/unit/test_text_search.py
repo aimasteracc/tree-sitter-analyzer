@@ -503,3 +503,28 @@ def test_high_latency_platform_keeps_overlapping_reads():
             schedule.submit(pool, lambda _: threading.get_ident(), "a").result()
             != owner
         )
+
+
+def test_transient_slow_reads_only_dispatch_a_bounded_window(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tree_sitter_analyzer import _text_search_reads as reads
+
+    owner = threading.get_ident()
+    clock = [0.0]
+    monkeypatch.setattr(reads, "perf_counter", lambda: clock[0])
+    schedule = reads.ReadSchedule(0, local=True)
+
+    def read(path):
+        if path == "slow":
+            clock[0] += 0.005
+        return threading.get_ident()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        for _ in range(2):
+            for _ in range(3):
+                assert schedule.submit(pool, read, "slow").result() == owner
+            for _ in range(256):
+                assert schedule.submit(pool, read, "fast").result() != owner
+            assert schedule.submit(pool, read, "fast").result() == owner
