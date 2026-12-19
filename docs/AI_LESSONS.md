@@ -1,5 +1,33 @@
 # AI Lessons
 
+## 2026-12 — 文本检索只展示一行，未展示的命中却耗尽了响应预算
+
+### Context
+
+#2092 在 Linux、Python 3.12.16 上用 5 个无索引的文本文件复现。每个文件有 8192 行，
+每行由 `needle`、1017 个 ASCII 字符 x 和一个 LF 组成，共 40 MiB。
+在 `35089591` 上运行 `--text-search needle --text-search-limit 1 --format json`，
+子进程先将全部 40960 条命中编码成 JSON，超过 32 MiB 响应预算，返回
+`SOURCE_RESPONSE_BUDGET_EXCEEDED`。父进程根本没有机会截取第一行。
+修复后 CLI 和 MCP 都返回第一行全文，匹配行数为 40960，匹配文件数为 5，扫描完成。
+
+### Lessons learned
+
+1. 展示上限要在子进程序列化前生效。只在父进程切片，无法限制跨进程传输量。
+2. 按文件、行、列保留全局排序的前 K 条。发现顺序可能与排序不同，收够 K 行就停止
+   会漏掉排在前面的文件，也会跳过后续预算检查和目录复核。
+3. 对每个命中行计数，对每个匹配文件计数一次。只有完整扫描成功后才返回计数。
+   若展示行本身超出响应预算，仍要整次报错，不能裁剪行或返回部分成功。
+
+### Required guardrail
+
+`tests/unit/test_text_search_budget.py` 中的 `test_hidden_lines_do_not_exhaust_worker_response`
+和 `test_visible_line_still_exhausts_response_budget` 分别检查隐藏行和展示行的预算；
+`test_limit_selects_sorted_prefix_even_for_late_files` 与 `test_worker_prefix_keeps_global_counts`
+固定乱序输入下的排序和跨进程完整计数。
+`tests/unit/mcp/tools/test_text_search_tool.py` 中的
+`test_display_limit_reaches_worker_before_serialization` 检查父进程实际收到的行数。
+
 ## 2026-12 — “到下一条语句为止”的计时把文件系统的工作算到了 SQL 头上
 
 ### Context
