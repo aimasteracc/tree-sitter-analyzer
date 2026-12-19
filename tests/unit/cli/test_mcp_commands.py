@@ -1510,3 +1510,48 @@ def test_verify_plan_cli_forwards_descriptor_and_output_format(output_format):
         "request": "descriptor",
         "output_format": output_format,
     }
+
+
+def test_dispatch_imports_only_selected_tools_in_fresh_process():
+    """2026-12-20：帮助命令的导入测试覆盖不到构造命令表的成本。"""
+    import subprocess
+    import sys
+
+    code = """
+import sys
+from tree_sitter_analyzer.cli.commands import mcp_commands as commands
+def loaded():
+    return sorted(name for name in ("text_search_tool", "symbol_search_tool",
+                                    "uml_tool", "_call_tree_tool")
+                  if "tree_sitter_analyzer.mcp.tools." + name in sys.modules)
+print(loaded())
+commands._get_tool_class("TextSearchTool")
+print(loaded())
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert result.stdout.splitlines() == ["[]", "['text_search_tool']"]
+
+
+def test_every_allowed_mcp_tool_resolves_to_its_public_binding():
+    """2026-12-20：白名单中的 ConstraintCheckTool 原本没有对应绑定。"""
+    for name in sorted(mcp_commands._TOOL_CLASS_NAMES):
+        tool = mcp_commands._get_tool_class(name)
+        assert tool.__name__ == name
+        assert getattr(mcp_commands, name) is tool
+
+
+def test_dispatch_rejects_non_tool_module_attributes():
+    with pytest.raises(KeyError, match="Unknown MCP tool"):
+        mcp_commands._get_tool_class("MCP_COMMAND_SPECS")
+    with pytest.raises(AttributeError):
+        _ = mcp_commands.NotARegisteredTool
+
+
+def test_dispatch_respects_replaced_tool_binding(monkeypatch):
+    class Replacement:
+        pass
+
+    monkeypatch.setattr(mcp_commands, "TextSearchTool", Replacement)
+    assert mcp_commands._get_tool_class("TextSearchTool") is Replacement

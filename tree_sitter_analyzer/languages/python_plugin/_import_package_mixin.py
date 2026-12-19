@@ -6,6 +6,7 @@ import os
 from typing import Any
 
 from ...models import Import, Package, Variable
+from ...tree_walk import walk_preorder
 from ...utils import log_debug, log_warning
 from ...utils.tree_sitter_compat import get_node_text_safe
 from ..shared.traversal import node_range
@@ -53,14 +54,13 @@ class PythonImportPackageMixin:
         self, node: Any, source_code: str, imports: list[Import]
     ) -> None:
         """Recursively walk AST to extract import nodes."""
-        if node.type in ("import_statement", "import_from_statement"):
+        for current in walk_preorder(node):
+            if current.type not in ("import_statement", "import_from_statement"):
+                continue
             try:
-                self._parse_import_node(node, source_code, imports)
+                self._parse_import_node(current, source_code, imports)
             except Exception as exc:
                 log_warning(f"Failed to extract import manually: {exc}")
-
-        for child in node.children:
-            self._walk_import_nodes(child, source_code, imports)
 
     def _parse_import_node(
         self, node: Any, source_code: str, imports: list[Import]

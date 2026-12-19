@@ -19,6 +19,7 @@ from ..models import Class as ModelClass
 from ..models import Function as ModelFunction
 from ..models import Import as ModelImport
 from ..models import Variable as ModelVariable
+from ..tree_walk import walk_preorder
 from ..utils import log_debug, log_error, log_warning
 
 __all__ = [
@@ -170,96 +171,81 @@ class DefaultExtractor(ElementExtractor):
     def _traverse_for_functions(
         self, node: "tree_sitter.Node", functions: list[ModelFunction], lines: list[str]
     ) -> None:
-        """Traverse tree to find function-like nodes.
-
-        r37dl (dogfood): flattened nesting 6 → 4 by using
-        ``_safe_node_line_range`` for the start/end line ternary.
-        """
-        if hasattr(node, "type") and "function" in node.type.lower():
-            try:
-                start_line, end_line = _safe_node_line_range(node)
-                func = ModelFunction(
-                    name=self._extract_node_name(node) or "unknown",
-                    start_line=start_line,
-                    end_line=end_line,
-                    raw_text="",
-                    language="unknown",
-                )
-                functions.append(func)
-            except Exception as e:
-                log_debug(f"Failed to extract function: {e}")
-
-        if hasattr(node, "children"):
-            for child in node.children:
-                self._traverse_for_functions(child, functions, lines)
+        """按先序找函数节点。显式栈，嵌套多深都不递归。"""
+        for current in walk_preorder(node):
+            if hasattr(current, "type") and "function" in current.type.lower():
+                try:
+                    start_line, end_line = _safe_node_line_range(current)
+                    func = ModelFunction(
+                        name=self._extract_node_name(current) or "unknown",
+                        start_line=start_line,
+                        end_line=end_line,
+                        raw_text="",
+                        language="unknown",
+                    )
+                    functions.append(func)
+                except Exception as e:
+                    log_debug(f"Failed to extract function: {e}")
 
     def _traverse_for_classes(
         self, node: "tree_sitter.Node", classes: list[ModelClass], lines: list[str]
     ) -> None:
-        """Traverse tree to find class-like nodes."""
-        if hasattr(node, "type") and "class" in node.type.lower():
-            try:
-                start_line, end_line = _safe_node_line_range(node)
-                cls = ModelClass(
-                    name=self._extract_node_name(node) or "unknown",
-                    start_line=start_line,
-                    end_line=end_line,
-                    raw_text="",
-                    language="unknown",
-                )
-                classes.append(cls)
-            except Exception as e:
-                log_debug(f"Failed to extract class: {e}")
-
-        if hasattr(node, "children"):
-            for child in node.children:
-                self._traverse_for_classes(child, classes, lines)
+        """按先序找类节点。显式栈，嵌套多深都不递归。"""
+        for current in walk_preorder(node):
+            if hasattr(current, "type") and "class" in current.type.lower():
+                try:
+                    start_line, end_line = _safe_node_line_range(current)
+                    cls = ModelClass(
+                        name=self._extract_node_name(current) or "unknown",
+                        start_line=start_line,
+                        end_line=end_line,
+                        raw_text="",
+                        language="unknown",
+                    )
+                    classes.append(cls)
+                except Exception as e:
+                    log_debug(f"Failed to extract class: {e}")
 
     def _traverse_for_variables(
         self, node: "tree_sitter.Node", variables: list[ModelVariable], lines: list[str]
     ) -> None:
-        """Traverse tree to find variable declarations"""
-        if hasattr(node, "type") and (
-            "variable" in node.type.lower() or "declaration" in node.type.lower()
-        ):
-            try:
-                start_line, end_line = _safe_node_line_range(node)
-                var = ModelVariable(
-                    name=self._extract_node_name(node) or "unknown",
-                    start_line=start_line,
-                    end_line=end_line,
-                    raw_text="",
-                    language="unknown",
-                )
-                variables.append(var)
-            except Exception as e:
-                log_debug(f"Failed to extract variable: {e}")
-
-        if hasattr(node, "children"):
-            for child in node.children:
-                self._traverse_for_variables(child, variables, lines)
+        """按先序找变量声明。显式栈，嵌套多深都不递归。"""
+        for current in walk_preorder(node):
+            if hasattr(current, "type") and (
+                "variable" in current.type.lower()
+                or "declaration" in current.type.lower()
+            ):
+                try:
+                    start_line, end_line = _safe_node_line_range(current)
+                    var = ModelVariable(
+                        name=self._extract_node_name(current) or "unknown",
+                        start_line=start_line,
+                        end_line=end_line,
+                        raw_text="",
+                        language="unknown",
+                    )
+                    variables.append(var)
+                except Exception as e:
+                    log_debug(f"Failed to extract variable: {e}")
 
     def _traverse_for_imports(
         self, node: "tree_sitter.Node", imports: list[ModelImport], lines: list[str]
     ) -> None:
-        """Traverse tree to find import statements"""
-        if hasattr(node, "type") and "import" in node.type.lower():
-            try:
-                start_line, end_line = _safe_node_line_range(node)
-                imp = ModelImport(
-                    name=self._extract_node_name(node) or "unknown",
-                    start_line=start_line,
-                    end_line=end_line,
-                    raw_text="",
-                    language="unknown",
-                )
-                imports.append(imp)
-            except Exception as e:
-                log_debug(f"Failed to extract import: {e}")
-
-        if hasattr(node, "children"):
-            for child in node.children:
-                self._traverse_for_imports(child, imports, lines)
+        """按先序找 import。显式栈，嵌套多深都不递归。"""
+        for current in walk_preorder(node):
+            if hasattr(current, "type") and "import" in current.type.lower():
+                try:
+                    start_line, end_line = _safe_node_line_range(current)
+                    imp = ModelImport(
+                        name=self._extract_node_name(current) or "unknown",
+                        start_line=start_line,
+                        end_line=end_line,
+                        raw_text="",
+                        language="unknown",
+                    )
+                    imports.append(imp)
+                except Exception as e:
+                    log_debug(f"Failed to extract import: {e}")
 
     def _extract_node_name(self, node: "tree_sitter.Node") -> str | None:
         """Extract name from a tree-sitter node.

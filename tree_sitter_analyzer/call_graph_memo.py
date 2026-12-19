@@ -120,25 +120,72 @@ def stable_form(value: Any) -> Any:
     类型，摘要因此也走 marshal 快路径。无法表示的值原样返回（摘要随之退回
     pickle，最多造成未命中）。
     """
-    if isinstance(value, set | frozenset):
-        items = [stable_form(item) for item in value]
-        try:
-            return ("set", sorted(items, key=_order_key))
-        except ValueError:
-            return value
-    if isinstance(value, dict):
-        return ("dict", [(stable_form(k), stable_form(v)) for k, v in value.items()])
-    if isinstance(value, list | tuple):
-        return (type(value).__name__, [stable_form(item) for item in value])
-    if dataclasses.is_dataclass(value) and not isinstance(value, type):
-        return (
-            type(value).__qualname__,
-            [
-                (field.name, stable_form(getattr(value, field.name)))
-                for field in dataclasses.fields(value)
-            ],
-        )
-    return value
+    results: list[Any] = []
+    pending: list[tuple[Any, tuple[Any, ...] | None]] = [(value, None)]
+    while pending:
+        current, state = pending.pop()
+        if state is None:
+            if isinstance(current, set | frozenset):
+                items = list(current)
+                pending.append((current, ("set", len(items))))
+                for item in reversed(items):
+                    pending.append((item, None))
+                continue
+            if isinstance(current, dict):
+                pairs = list(current.items())
+                pending.append((current, ("dict", len(pairs))))
+                for key, item in reversed(pairs):
+                    pending.append((item, None))
+                    pending.append((key, None))
+                continue
+            if isinstance(current, list | tuple):
+                pending.append((current, ("seq", len(current), type(current).__name__)))
+                for item in reversed(current):
+                    pending.append((item, None))
+                continue
+            if dataclasses.is_dataclass(current) and not isinstance(current, type):
+                fields = list(dataclasses.fields(current))
+                pending.append(
+                    (
+                        current,
+                        (
+                            "dc",
+                            len(fields),
+                            type(current).__qualname__,
+                            tuple(field.name for field in fields),
+                        ),
+                    )
+                )
+                for field in reversed(fields):
+                    pending.append((getattr(current, field.name), None))
+                continue
+            results.append(current)
+            continue
+        kind = state[0]
+        count = int(state[1])
+        if kind == "dict":
+            width = count * 2
+            flat = results[-width:] if width else []
+            if width:
+                del results[-width:]
+            results.append(
+                ("dict", [(flat[i], flat[i + 1]) for i in range(0, width, 2)])
+            )
+            continue
+        built = results[-count:] if count else []
+        if count:
+            del results[-count:]
+        if kind == "set":
+            try:
+                results.append(("set", sorted(built, key=_order_key)))
+            except ValueError:
+                results.append(current)
+            continue
+        if kind == "seq":
+            results.append((state[2], built))
+            continue
+        results.append((state[2], list(zip(state[3], built, strict=True))))
+    return results[-1]
 
 
 def _order_key(item: Any) -> bytes:

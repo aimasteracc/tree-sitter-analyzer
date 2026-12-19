@@ -149,15 +149,19 @@ def _parse_attribute_text(attr_text: str) -> tuple[str, str]:
 def _extract_tag_name_from_children(
     node: Any, get_node_text: Callable[..., str]
 ) -> str:
-    for child in _iter_typed_children(node):
+    frames = [(node, 0)]
+    while frames:
+        current, index = frames[-1]
+        children = list(_iter_typed_children(current))
+        if index >= len(children):
+            frames.pop()
+            continue
+        frames[-1] = (current, index + 1)
+        child = children[index]
         if child.type == "tag_name":
             return get_node_text(child).strip()
-
         if child.type in ("start_tag", "self_closing_tag"):
-            tag_name = _extract_tag_name_from_children(child, get_node_text)
-            if tag_name:
-                return tag_name
-
+            frames.append((child, 0))
     return ""
 
 

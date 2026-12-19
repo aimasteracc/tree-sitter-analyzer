@@ -130,14 +130,19 @@ def _unconditional_definitions(
 ) -> list[tuple[tuple[str, ...], _Definition]]:
     """Definitions that run whenever the module body runs, with their class chain."""
     found: list[tuple[tuple[str, ...], _Definition]] = []
-    for statement in body:
+    frames: list[tuple[list[ast.stmt], tuple[str, ...], int]] = [(body, chain, 0)]
+    while frames:
+        statements, current_chain, index = frames[-1]
+        if index >= len(statements):
+            frames.pop()
+            continue
+        frames[-1] = (statements, current_chain, index + 1)
+        statement = statements[index]
         if not isinstance(statement, _DEFINITION_TYPES):
             continue
-        found.append((chain, statement))
+        found.append((current_chain, statement))
         if isinstance(statement, ast.ClassDef):
-            found.extend(
-                _unconditional_definitions(statement.body, (*chain, statement.name))
-            )
+            frames.append((statement.body, (*current_chain, statement.name), 0))
     return found
 
 

@@ -174,21 +174,54 @@ def _python_package_symbol_providers(
     def provider_files(
         module_file: str, exported_symbol: str, stack: frozenset[tuple[str, str]]
     ) -> set[str]:
-        key = (module_file, exported_symbol)
-        if key in stack:
-            return set()
-        next_stack = stack | {key}
-        providers = (
-            {module_file}
-            if _file_defines_any(conn, module_file, [exported_symbol])
-            else set()
-        )
-        for import_text in projections.get(module_file, []):
-            for source, source_symbol in _reexport_sources(
-                import_text, module_file, exported_symbol, inventory
-            ):
-                providers.update(provider_files(source, source_symbol, next_stack))
-        return providers
+        frames: list[
+            tuple[set[str], list[tuple[str, str]], int, frozenset[tuple[str, str]]]
+        ] = []
+
+        def start(
+            current_file: str,
+            symbol: str,
+            chain: frozenset[tuple[str, str]],
+        ) -> set[str] | None:
+            key = (current_file, symbol)
+            if key in chain:
+                return set()
+            next_chain = chain | {key}
+            providers = (
+                {current_file}
+                if _file_defines_any(conn, current_file, [symbol])
+                else set()
+            )
+            work: list[tuple[str, str]] = []
+            for import_text in projections.get(current_file, []):
+                work.extend(
+                    _reexport_sources(import_text, current_file, symbol, inventory)
+                )
+            if not work:
+                return providers
+            frames.append((providers, work, 0, next_chain))
+            return None
+
+        done = start(module_file, exported_symbol, stack)
+        if done is not None:
+            return done
+        while frames:
+            providers, work, index, next_chain = frames[-1]
+            if index >= len(work):
+                frames.pop()
+                if not frames:
+                    return providers
+                parent, parent_work, parent_index, parent_chain = frames[-1]
+                parent.update(providers)
+                frames[-1] = (parent, parent_work, parent_index + 1, parent_chain)
+                continue
+            source, source_symbol = work[index]
+            child = start(source, source_symbol, next_chain)
+            if child is None:
+                continue
+            providers.update(child)
+            frames[-1] = (providers, work, index + 1, next_chain)
+        return set()
 
     return {
         symbol: provider_files(package_file, symbol, frozenset()) for symbol in symbols

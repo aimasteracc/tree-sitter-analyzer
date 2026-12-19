@@ -79,14 +79,15 @@ class _TransitionScanner(Generic[TransitionT]):
         return None
 
     def _target_below(self, node: Any) -> str | None:
-        """Find the first return or assignment target in source order."""
-        direct = self._direct_target(node)
-        if direct is not None:
-            return direct
-        for child in node.children:
-            target = self._target_below(child)
-            if target is not None:
-                return target
+        """按源码顺序找第一个 return 或赋值目标。显式栈，不随嵌套加深。"""
+        stack = [node]
+        while stack:
+            current = stack.pop()
+            direct = self._direct_target(current)
+            if direct is not None:
+                return direct
+            for child in reversed(current.children):
+                stack.append(child)
         return None
 
     def _case_source(self, case_clause: Any) -> str | None:

@@ -10,6 +10,7 @@ from tree_sitter_analyzer.ast_cache import ASTCache
 from tree_sitter_analyzer.cache.callgraph_state import (
     CALL_GRAPH_PIPELINE_VERSION,
     call_graph_built,
+    call_graph_edges_are_consistent,
     mark_call_graph_built_strict,
 )
 from tree_sitter_analyzer.incremental_sync import IncrementalSync, SyncResult
@@ -365,3 +366,160 @@ def test_call_graph_probe_can_reuse_an_outer_progress_handler() -> None:
         )
     finally:
         connection.connection.close()
+
+
+def _canonical_tables(conn: sqlite3.Connection) -> None:
+    conn.execute("CREATE TABLE ast_index (file_path TEXT PRIMARY KEY)")
+    conn.execute(
+        "CREATE TABLE ast_symbol_rows "
+        "(id INTEGER PRIMARY KEY, name TEXT, kind TEXT, file_path TEXT, line INTEGER)"
+    )
+
+
+def _prepared_cache() -> sqlite3.Connection:
+    """与生产库打开后同形的内存库：edges 表 + 规范表 + 大库索引。"""
+    from tree_sitter_analyzer.cache.schema import apply_large_repo_indexes
+    from tree_sitter_analyzer.graph.edge_store import EdgeStore
+
+    conn = sqlite3.connect(":memory:")
+    EdgeStore(conn)
+    _canonical_tables(conn)
+    apply_large_repo_indexes(conn)
+    return conn
+
+
+def _plan(sql: str, conn: sqlite3.Connection) -> str:
+    return " | ".join(row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + sql))
+
+
+def test_consistency_checks_read_covering_indexes_only() -> None:
+    """#1993：一致性检查在大库上每次要 22-27 秒，且随查询计划变化（删掉 idx_edges_kind
+    后慢 3.6 倍）。两条检查都只读覆盖索引，不再逐行探测 edges 表，也不受低选择性的
+    idx_edges_kind 干扰。"""
+    from tree_sitter_analyzer.cache import callgraph_state
+
+    conn = _prepared_cache()
+
+    file_plan = _plan(callgraph_state._DANGLING_RESOLVED_FILE_SQL, conn)
+    symbol_plan = _plan(callgraph_state._DANGLING_SYMBOL_ROW_SQL, conn)
+
+    assert "USING COVERING INDEX idx_edges_resolved_target" in file_plan
+    assert "USING COVERING INDEX idx_edges_callee_symbol" in symbol_plan
+    for plan in (file_plan, symbol_plan):
+        assert "TEMP B-TREE" not in plan
+        assert "idx_edges_kind" not in plan
+
+
+def test_import_edge_with_a_missing_file_is_not_a_dangling_call() -> None:
+    """#1993：只有调用边受检；imports 边解析到未索引的文件不算悬空，否则会拒绝发布。"""
+    conn = _prepared_cache()
+    conn.execute("INSERT INTO ast_index(file_path) VALUES ('present.py')")
+    conn.executemany(
+        "INSERT INTO edges (source_node_id, target_node_id, kind, "
+        "callee_resolved_file) VALUES (?, ?, ?, ?)",
+        [
+            ("a.py:a:1", "function:target", "calls", "present.py"),
+            ("a.py:a:2", "module:pkg", "imports", "not_indexed/__init__.py"),
+        ],
+    )
+
+    assert call_graph_edges_are_consistent(conn) is True
+
+
+def test_call_edge_with_a_symbol_id_but_no_file_is_dangling() -> None:
+    """#1993：符号 id 非空而解析文件为空的调用边仍是悬空解析。"""
+    conn = _prepared_cache()
+    conn.execute("INSERT INTO ast_symbol_rows (id, file_path) VALUES (7, 'present.py')")
+    conn.execute(
+        "INSERT INTO edges (source_node_id, target_node_id, kind, "
+        "callee_resolved_file, callee_symbol_id) "
+        "VALUES ('caller', 'target', 'calls', '', 7)"
+    )
+
+    assert call_graph_edges_are_consistent(conn) is False
+
+
+def test_many_callers_sharing_targets_find_one_dangling_edge() -> None:
+    """#1993：新写法先对解析目标去重再反连接；重复目标里混入一条悬空边仍必须被发现，
+    补齐规范行后必须恢复一致。"""
+    conn = _prepared_cache()
+    conn.executemany(
+        "INSERT INTO ast_index(file_path) VALUES (?)", [("a.py",), ("b.py",)]
+    )
+    conn.executemany(
+        "INSERT INTO ast_symbol_rows (id, name, file_path) VALUES (?, ?, ?)",
+        [(1, "one", "a.py"), (2, "two", "b.py")],
+    )
+    resolved = [
+        (f"src.py:caller{i}:1", "one" if i % 2 else "two", i % 2 + 1)
+        for i in range(200)
+    ]
+    conn.executemany(
+        "INSERT INTO edges (source_node_id, target_node_id, kind, "
+        "callee_resolved_file, callee_symbol_id) "
+        "VALUES (?, 'function', 'calls', "
+        "(SELECT file_path FROM ast_symbol_rows WHERE id = ?), ?)",
+        [(source, symbol_id, symbol_id) for source, _name, symbol_id in resolved],
+    )
+    assert call_graph_edges_are_consistent(conn) is True
+
+    # 目标文件未索引：a.py 的调用边全部指向一个不存在的文件。
+    conn.execute("DELETE FROM ast_index WHERE file_path = 'a.py'")
+    assert call_graph_edges_are_consistent(conn) is False
+    conn.execute("INSERT INTO ast_index(file_path) VALUES ('a.py')")
+
+    # 文件仍在、规范行被删：只剩符号行缺失这一种悬空。
+    conn.execute("DELETE FROM ast_symbol_rows WHERE id = 1")
+    assert call_graph_edges_are_consistent(conn) is False
+    conn.execute(
+        "INSERT INTO ast_symbol_rows (id, name, file_path) VALUES (1, 'one', 'a.py')"
+    )
+
+    assert call_graph_edges_are_consistent(conn) is True
+
+
+def test_existing_cache_gets_the_covering_indexes_on_open() -> None:
+    """#1993：已建成的旧缓存没有这两个索引。打开库时幂等补建，已有的边立即被收录，
+    且不改动任何版本记录（不触发重建）。"""
+    from tree_sitter_analyzer.cache import callgraph_state
+    from tree_sitter_analyzer.cache.schema import apply_large_repo_indexes
+    from tree_sitter_analyzer.graph.edge_store import EdgeStore
+
+    conn = sqlite3.connect(":memory:")
+    EdgeStore(conn)
+    _canonical_tables(conn)
+    conn.execute("CREATE TABLE ast_schema_version (version INTEGER PRIMARY KEY)")
+    conn.execute("INSERT INTO ast_schema_version VALUES (18)")
+    conn.execute("INSERT INTO ast_index(file_path) VALUES ('present.py')")
+    conn.execute(
+        "INSERT INTO edges (source_node_id, target_node_id, kind, callee_resolved_file) "
+        "VALUES ('caller', 'target', 'calls', 'present.py')"
+    )
+
+    def edge_index_names() -> set[str]:
+        return {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type = 'index' AND tbl_name = 'edges'"
+            )
+        }
+
+    before = edge_index_names()
+    assert "idx_edges_resolved_target" not in before
+    assert "idx_edges_callee_symbol" not in before
+
+    apply_large_repo_indexes(conn)
+    after = edge_index_names()
+    assert after - before == {
+        "idx_edges_resolved_target",
+        "idx_edges_callee_symbol",
+    }
+    apply_large_repo_indexes(conn)
+    assert edge_index_names() == after
+
+    assert conn.execute("SELECT version FROM ast_schema_version").fetchall() == [(18,)]
+    assert call_graph_edges_are_consistent(conn) is True
+    assert "USING COVERING INDEX idx_edges_resolved_target" in _plan(
+        callgraph_state._DANGLING_RESOLVED_FILE_SQL, conn
+    )

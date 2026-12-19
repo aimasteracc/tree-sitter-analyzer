@@ -10,9 +10,18 @@ from tree_sitter_analyzer import diff_snapshot_registry as snapshots
 def test_idle_short_lifetime_timer_erases_unpinned_bytes(
     tmp_path: Path, monkeypatch
 ) -> None:
-    # PR #1252 review 9397: expiry must not depend on a later registry request.
+    # 空闲时也必须主动释放，不能依赖后续请求触发清理。
     install_fake_snapshot_materializer(monkeypatch, tmp_path)
-    monkeypatch.setattr(snapshots, "HARD_LIFETIME_SECONDS", 0.02)
+    # 让模拟采集只剩 20 ms。真实文件系统和调度延迟不应耗尽采集预算。
+    now = [0.0]
+    oracle = snapshots.oracle_generation
+
+    def near_deadline(*args, **kwargs):
+        now[0] = snapshots.HARD_LIFETIME_SECONDS - 0.02
+        return oracle(*args, **kwargs)
+
+    monkeypatch.setattr(snapshots, "oracle_generation", near_deadline)
+    delays = []
     entered = threading.Event()
     proceed = threading.Event()
     fired = threading.Event()
@@ -24,11 +33,15 @@ def test_idle_short_lifetime_timer_erases_unpinned_bytes(
             callback()
             fired.set()
 
+        delays.append(delay)
         return threading.Timer(delay, expire)
 
-    registry = snapshots.DiffSnapshotRegistry(timer_factory=timer_factory)
+    registry = snapshots.DiffSnapshotRegistry(
+        clock=lambda: now[0], timer_factory=timer_factory
+    )
     result = registry.create(str(tmp_path), "diff", ["x.py"])
-    assert result["success"] is True
+    assert result["success"] is True, result
+    assert len(delays) == 1 and abs(delays[0] - 0.02) < 1e-6
     assert registry._charged_bytes != 0
     assert entered.wait(1.0) is True
 

@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 from ..encoding_utils import extract_text_slice, safe_encode
 from ..models import Class, Function, Import, Package, Variable
 from ..plugins.base import ElementExtractor, LanguagePlugin
+from ..tree_walk import count_nodes, walk_preorder
 from ..utils import log_debug, log_error
 from ._go_common import (
     extract_docstring as _extract_docstring_standalone,
@@ -189,35 +190,30 @@ class GoElementExtractor(ElementExtractor):
         extractors: dict[str, Any],
         results: list[Any],
     ) -> None:
-        """Recursive traversal to find and extract elements"""
-        if node.type in extractors:
-            element = extractors[node.type](node)
-            if element:
-                if isinstance(element, list):
-                    results.extend(element)
-                else:
-                    results.append(element)
+        """按先序提取元素。显式栈，嵌套多深都不递归。"""
+        for current in walk_preorder(node):
+            if current.type in extractors:
+                element = extractors[current.type](current)
+                if element:
+                    if isinstance(element, list):
+                        results.extend(element)
+                    else:
+                        results.append(element)
 
-        # Also detect goroutines, channels, defers
-        if node.type == "go_statement":
-            self._extract_goroutine(node)
-        elif node.type == "send_statement":
-            self._extract_channel_operation(node, "send")
-        elif node.type == "defer_statement":
-            self._extract_defer(node)
-
-        for child in node.children:
-            self._traverse_and_extract(child, extractors, results)
+            if current.type == "go_statement":
+                self._extract_goroutine(current)
+            elif current.type == "send_statement":
+                self._extract_channel_operation(current, "send")
+            elif current.type == "defer_statement":
+                self._extract_defer(current)
 
     def _traverse_for_types(self, node: tree_sitter.Node, results: list[Class]) -> None:
-        """Traverse to find type declarations"""
-        if node.type == "type_declaration":
-            classes = self._extract_type_declaration(node)
-            if classes:
-                results.extend(classes)
-
-        for child in node.children:
-            self._traverse_for_types(child, results)
+        """按先序找类型声明。显式栈，嵌套多深都不递归。"""
+        for current in walk_preorder(node):
+            if current.type == "type_declaration":
+                classes = self._extract_type_declaration(current)
+                if classes:
+                    results.extend(classes)
 
     # Extract elements from AST: _extract_package
     def _extract_package(self, node: tree_sitter.Node) -> Package | None:
@@ -503,14 +499,8 @@ class GoPlugin(LanguagePlugin):
             )
 
     def _count_tree_nodes(self, node: Any) -> int:
-        """Recursively count nodes."""
-        if node is None:
-            return 0
-        count = 1
-        if hasattr(node, "children"):
-            for child in node.children:
-                count += self._count_tree_nodes(child)
-        return count
+        """用显式栈数节点，嵌套多深也不占用调用栈。"""
+        return count_nodes(node)
 
     def get_tree_sitter_language(self) -> Any | None:
         """Get the tree-sitter language for Go."""

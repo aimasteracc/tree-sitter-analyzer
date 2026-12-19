@@ -11,6 +11,7 @@ Public API — all symbols importable from ``tree_sitter_analyzer.import_extract
 from types import MappingProxyType
 from typing import Any
 
+from ..tree_walk import walk_preorder
 from ._cpp import (
     _cpp_import_entry,
     _extract_cpp_imports,
@@ -140,12 +141,8 @@ def walk_imports(
 ) -> None:
     """Walk the AST to collect import statements."""
     canonical_language = IMPORT_LANGUAGE_ALIASES.get(language, language)
-    try:
-        _extract_imports_for_language(node, source, canonical_language, imports)
-    except Exception:  # nosec B110
-        pass
-
-    children = getattr(node, "children", None)
-    if isinstance(children, (list, tuple)):
-        for child in children:
-            walk_imports(child, source, canonical_language, imports)
+    for current in walk_preorder(node):
+        try:
+            _extract_imports_for_language(current, source, canonical_language, imports)
+        except Exception:  # nosec B110
+            pass

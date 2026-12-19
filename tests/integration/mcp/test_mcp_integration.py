@@ -164,27 +164,32 @@ class TestMCPToolsIntegration:
         )
 
     @pytest.mark.asyncio
-    async def test_file_output_manager_tool(self):
-        """Test file output via tools with output_file parameter."""
+    async def test_file_output_manager_tool(self, tmp_path, monkeypatch):
+        """经 ``output_file`` 参数把工具输出存进文件。"""
+        # FileOutputManager 的默认输出目录是当前工作目录；不先切换目录，
+        # output 文件会写进仓库根目录（全量套件每次都会留下一个 output.txt）。
+        monkeypatch.chdir(tmp_path)
         server = TreeSitterAnalyzerMCPServer()
-        temp_dir = tempfile.mkdtemp()
-        test_file = Path(temp_dir) / "test.py"
+        test_file = tmp_path / "test.py"
         test_file.write_text("def hello(): pass")
-        output_file = Path(temp_dir) / "output.json"
 
-        # Use read_partial_tool with output_file parameter
+        # output_file 只是文件名：文件写在输出目录下，扩展名按内容类型补全。
         result = await server.read_partial_tool.execute(
             {
                 "file_path": str(test_file),
                 "start_line": 1,
                 "end_line": 2,
-                "output_file": str(output_file),
+                "output_file": "output",
                 "output_format": "json",
             }
         )
 
         # Check result has success field
         assert "success" in result or "partial_content_result" in result
+        assert result["file_saved"] is True
+        saved = Path(result["output_file_path"])
+        assert saved.parent == tmp_path.resolve()
+        assert saved.read_text(encoding="utf-8").strip()
 
 
 class TestMCPResourcesIntegration:

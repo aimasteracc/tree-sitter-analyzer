@@ -25,6 +25,7 @@ except ImportError:
 
 from ..models import Class, Function, Import, Variable
 from ..plugins.base import ElementExtractor, LanguagePlugin
+from ..tree_walk import count_nodes
 from ..utils import log_error
 from ..utils.tree_sitter_compat import get_node_text_safe
 from .ruby_helpers import (
@@ -546,11 +547,8 @@ class RubyPlugin(LanguagePlugin):
             )
 
     def _count_nodes(self, node: tree_sitter.Node) -> int:
-        """Recursively count AST nodes."""
-        count = 1
-        for child in node.children:
-            count += self._count_nodes(child)
-        return count
+        """用显式栈数节点，嵌套多深也不占用调用栈。"""
+        return count_nodes(node)
 
     async def _load_file_safe(self, file_path: str) -> str:
         """Load file with chardet encoding detection."""

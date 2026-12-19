@@ -69,16 +69,18 @@ def _identifiers(node: Any) -> list[str]:
 
 def classify_value(node: Any | None) -> _Binding:
     """Classify the right-hand side of a binding."""
-    while node is not None and node.type in ("await", "parenthesized_expression"):
-        inner = [c for c in node.children if c.is_named]
-        node = inner[-1] if inner else None
-    if node is None:
-        return None
-    if node.type == "none":
-        return ("none", "None")
-    if node.type == "assignment":  # chained ``a = b = f()``
-        return classify_value(node.child_by_field_name("right"))
-    if node.type != "call":
+    while node is not None:
+        while node is not None and node.type in ("await", "parenthesized_expression"):
+            inner = [c for c in node.children if c.is_named]
+            node = inner[-1] if inner else None
+        if node is None:
+            return None
+        if node.type == "none":
+            return ("none", "None")
+        if node.type != "assignment":
+            break
+        node = node.child_by_field_name("right")
+    if node is None or node.type != "call":
         return None
     function = node.child_by_field_name("function")
     text = _text(function) if function is not None else ""
