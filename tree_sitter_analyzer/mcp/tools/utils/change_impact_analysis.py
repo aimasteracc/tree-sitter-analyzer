@@ -404,7 +404,7 @@ def _add_importer_tests(
     mapping: dict[str, list[str]],
     graph: Any,
 ) -> dict[str, list[str]]:
-    """把直接导入被改文件的可运行测试并入映射（Issue #1557）。
+    """把直接导入和同目录父模块的测试证据并入映射（Issue #1557）。
 
     文件名/stem 家族规则保持原样，导入证据只做并集补充；依赖图节点统一使用 POSIX
     分隔符，因此查询前先归一化，不依赖调用方的分隔符风格。仅文档改动不追加测试；
@@ -415,11 +415,31 @@ def _add_importer_tests(
         if DOCS_ONLY_TEST_HINT in tests:
             merged[changed_file] = tests
             continue
+        source = changed_file.replace("\\", "/")
+        direct = {path.replace("\\", "/") for path in graph.dependents_of(source)}
         importers = {
-            dependent.replace("\\", "/")
-            for dependent in graph.dependents_of(changed_file.replace("\\", "/"))
-            if _is_runnable_test_file(dependent, TEST_DIRS, TEST_SUFFIXES)
+            path
+            for path in direct
+            if _is_runnable_test_file(path, TEST_DIRS, TEST_SUFFIXES)
         }
+        # 同目录的 foo.py 导入 foo_query.py 时，只补直接导入 foo.py 的
+        # test_foo.py。按完整分词查找，避免遍历所有间接依赖。
+        if source.endswith(".py"):
+            helper = Path(source)
+            parts = helper.stem.split("_")
+            for end in range(1, len(parts)):
+                stem = "_".join(parts[:end])
+                parent = helper.with_name(f"{stem}.py").as_posix()
+                if not stem or parent not in direct:
+                    continue
+                for candidate in graph.dependents_of(parent):
+                    test = candidate.replace("\\", "/")
+                    if (
+                        Path(test).name == f"test_{stem}.py"
+                        and _is_runnable_test_file(test, TEST_DIRS, TEST_SUFFIXES)
+                        and test_paths_have_compatible_package_scope(test, source)
+                    ):
+                        importers.add(test)
         merged[changed_file] = sorted(set(tests) | importers)
     return merged
 
