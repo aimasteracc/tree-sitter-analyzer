@@ -1,4 +1,11 @@
-"""#1783: live text search budgets, concurrency and actionable failure payloads."""
+"""#1783：实时文本检索的预算、并发与错误进度。
+
+RFC-0037 展示上限契约（2026-12-20）：
+- 限制为 K 时，子进程只传回按文件、行、列排序的前 K 条完整命中。
+- 所有命中仍计入总行数、匹配文件数及命中预算，即使读取顺序与排序不同。
+- 未展示的行不占响应预算。展示内容本身超限或后续扫描失败时，整次失败。
+- 未指定展示上限的内部调用保留完整结果。
+"""
 
 from __future__ import annotations
 
@@ -558,3 +565,87 @@ def test_tool_budget_explanation_names_the_next_action(name, expected) -> None:
         "no partial results are returned"
     )
     assert expected in next_step
+
+
+def test_hidden_lines_do_not_exhaust_worker_response(tmp_path, monkeypatch, capsys):
+    # 2026-12-20：只展示一行时，未展示的长行曾让整个请求超出响应预算。
+    _write_files(tmp_path, 1, body="needle\nneedle" + "x" * 4096)
+    monkeypatch.setattr(text_search, "_MAX_RESPONSE_BYTES", 1024)
+    payload = dict(_worker_payload(tmp_path), hit_limit=1)
+
+    result = _run_main(monkeypatch, capsys, payload)
+
+    assert result.get("error") is None
+    assert result["hits"] == [
+        {"file": "f00.py", "line": 1, "column": 1, "text": "needle"}
+    ]
+    assert result["total_count"] == 2
+
+
+def test_worker_prefix_keeps_global_counts(tmp_path):
+    _write_files(tmp_path, 3, body="针 needle needle\nneedle\n")
+    report = search_text_bounded(_request(tmp_path, hit_limit=1))
+
+    assert [(h.file, h.line, h.column) for h in report.hits] == [("f00.py", 1, 3)]
+    assert (report.total_count, report.file_count, report.files_scanned) == (6, 3, 3)
+
+
+def test_limit_selects_sorted_prefix_even_for_late_files(tmp_path, monkeypatch):
+    _write_files(tmp_path, 3, body="needle\nneedle\n")
+    monkeypatch.setattr(
+        text_search,
+        "_admitted_paths",
+        lambda *args: iter(["f02.py", "f01.py", "f00.py"]),
+    )
+    report = search_text(_request(tmp_path, hit_limit=3))
+
+    assert [(h.file, h.line) for h in report.hits] == [
+        ("f00.py", 1),
+        ("f00.py", 2),
+        ("f01.py", 1),
+    ]
+
+
+def test_hidden_matches_still_exhaust_match_budget(tmp_path, monkeypatch):
+    _write_files(tmp_path, 2)
+    monkeypatch.setattr(text_search, "_MAX_MATCHES", 1)
+    with pytest.raises(TextSearchError) as caught:
+        search_text(_request(tmp_path, hit_limit=1))
+    assert caught.value.code == "SOURCE_MATCH_BUDGET_EXCEEDED"
+
+
+def test_visible_line_still_exhausts_response_budget(tmp_path, monkeypatch, capsys):
+    _write_files(tmp_path, 1, body="needle" + "x" * 4096)
+    monkeypatch.setattr(text_search, "_MAX_RESPONSE_BYTES", 1024)
+    payload = dict(_worker_payload(tmp_path), hit_limit=1)
+    assert _run_main(monkeypatch, capsys, payload)["error"] == (
+        "SOURCE_RESPONSE_BUDGET_EXCEEDED"
+    )
+
+
+@pytest.mark.parametrize("limit", [0, -1, True, "1"])
+def test_invalid_worker_limit_cannot_bypass_scan(tmp_path, monkeypatch, capsys, limit):
+    payload = dict(_worker_payload(tmp_path), hit_limit=limit)
+    assert _run_main(monkeypatch, capsys, payload)["error"] == (
+        "SOURCE_WORKER_INVALID_REQUEST"
+    )
+
+
+@pytest.mark.parametrize(
+    "updates",
+    [
+        {"total_count": 0},
+        {"total_count": True},
+        {"file_count": 0},
+        {"file_count": 2},
+        {"scan_complete": False},
+        {"hits": []},
+    ],
+)
+def test_inconsistent_worker_counts_fail_closed(tmp_path, monkeypatch, capsys, updates):
+    _write_files(tmp_path, 1)
+    payload = _run_main(monkeypatch, capsys, _worker_payload(tmp_path))
+    payload.update(updates)
+    with pytest.raises(TextSearchError) as caught:
+        text_search._report_from_payload(payload, hit_limit=1)
+    assert caught.value.code == "SOURCE_WORKER_INVALID_RESPONSE"
