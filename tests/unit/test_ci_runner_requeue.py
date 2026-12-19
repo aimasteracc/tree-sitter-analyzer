@@ -194,3 +194,44 @@ def test_gh_api_runs_the_gh_cli(monkeypatch: pytest.MonkeyPatch) -> None:
         ["gh", "api", "--method", "GET", "repos/x"],
         ["gh", "api", "--method", "POST", "repos/x/rerun"],
     ]
+
+
+def test_native_runner_recovery_rebuilds_wheel_and_every_axis() -> None:
+    class NativeGh(FakeGh):
+        def __call__(self, path: str, method: str) -> Any:
+            if path.endswith("/rerun"):
+                self.calls.append((path, method))
+                return None
+            result = super().__call__(path, method)
+            if path.endswith(f"/runs/{RUN_ID}"):
+                result["name"] = "Native Install Qualification"
+            return result
+
+    jobs = [
+        _job(1, "Native macos Python 3.10", "cancelled", ran=False),
+        _job(2, "Aggregate exact native axes", "failure"),
+        _job(3, "Build candidate wheel once", "success"),
+    ]
+    gh = NativeGh(jobs, {1: [NOT_ACQUIRED]}, RUN_ID)
+    assert main(["--repo", REPO, "--run-id", str(RUN_ID)], gh=gh) == 0
+    assert _posted(gh) == [f"repos/{REPO}/actions/runs/{RUN_ID}/rerun"]
+    jobs.append(_job(4, "Native linux Python 3.10", "failure"))
+    gh = NativeGh(jobs, {1: [NOT_ACQUIRED]}, RUN_ID)
+    assert main(["--repo", REPO, "--run-id", str(RUN_ID)], gh=gh) == 0
+    assert not _posted(gh)
+
+
+def test_partial_native_retry_requires_missing_build_and_download_only() -> None:
+    run = _run(name="Native Install Qualification", run_attempt=2)
+    broken = _job(1, "Native windows Python 3.10", "failure")
+    broken["steps"] = [
+        {"name": "Run actions/download-artifact@abc", "conclusion": "failure"}
+    ]
+    assert decide(run, [broken], {}, RUN_ID).requeue
+    assert not decide(_run(run_attempt=2), [broken], {}, RUN_ID).requeue
+    assert not decide(dict(run, run_attempt=1), [broken], {}, RUN_ID).requeue
+    assert not decide(
+        run, [broken, _job(2, "Build candidate wheel once", "success")], {}, RUN_ID
+    ).requeue
+    broken["steps"].append({"name": "Test", "conclusion": "failure"})
+    assert not decide(run, [broken], {}, RUN_ID).requeue
