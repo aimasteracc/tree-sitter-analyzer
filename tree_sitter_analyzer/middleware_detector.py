@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .core.parser import Parser
+from .encoding_utils import read_file_safe
 from .project_graph import _language_from_ext
 from .route_detector.helpers import unquote, walk
 
@@ -222,6 +223,15 @@ def _registered_spring_interceptors(root: Any, file_path: str) -> list[Middlewar
     return found
 
 
+_FLASK_HOOKS = {
+    "before_request": re.compile(r"@\s*[\w.]+\s*\.\s*before_request"),
+    "after_request": re.compile(r"@\s*[\w.]+\s*\.\s*after_request"),
+    "errorhandler": re.compile(r"@\s*[\w.]+\s*\.\s*errorhandler\s*\(\s*(\d+)\s*\)"),
+    "teardown_request": re.compile(r"@\s*[\w.]+\s*\.\s*teardown_request"),
+    "before_first_request": re.compile(r"@\s*[\w.]+\s*\.\s*before_first_request"),
+}
+
+
 class MiddlewareDetector:
     """
     Detect middleware/interceptor declarations across web frameworks.
@@ -236,18 +246,17 @@ class MiddlewareDetector:
     def __init__(self, project_root: str) -> None:
         self.project_root = Path(project_root).resolve()
         self._parser = Parser()
-        self._middlewares: list[MiddlewareInfo] | None = None
 
-    def detect_all(self) -> list[MiddlewareInfo]:
-        if self._middlewares is not None:
-            return self._middlewares
+    def detect_all(self, *, framework: str = "all") -> list[MiddlewareInfo]:
+        """每次查询重新枚举文件，避免长期运行的工具返回旧结果。"""
         middlewares: list[MiddlewareInfo] = []
         for file_path in self._walk_source_files():
             try:
                 middlewares.extend(self.detect_file(str(file_path)))
             except Exception as exc:
                 logger.debug("middleware detection failed for %s: %s", file_path, exc)
-        self._middlewares = middlewares
+        if framework != "all":
+            return [m for m in middlewares if m.framework == framework]
         return middlewares
 
     def detect_file(self, file_path: str) -> list[MiddlewareInfo]:
@@ -262,8 +271,8 @@ class MiddlewareDetector:
             return self._detect_java_middleware(file_path)
         return []
 
-    def summary(self) -> dict[str, Any]:
-        mws = self.detect_all()
+    def summary(self, *, framework: str = "all") -> dict[str, Any]:
+        mws = self.detect_all(framework=framework)
         by_framework: dict[str, int] = {}
         by_type: dict[str, int] = {}
         for m in mws:
@@ -276,10 +285,12 @@ class MiddlewareDetector:
             "file_count": len({m.file_path for m in mws}),
         }
 
-    def lookup_by_url_prefix(self, prefix: str) -> list[MiddlewareInfo]:
+    def lookup_by_url_prefix(
+        self, prefix: str, *, framework: str = "all"
+    ) -> list[MiddlewareInfo]:
         if not prefix.startswith("/"):
             prefix = "/" + prefix
-        mws = self.detect_all()
+        mws = self.detect_all(framework=framework)
         return [m for m in mws if m.url_pattern.startswith(prefix)]
 
     def _walk_source_files(self) -> list[Path]:
@@ -318,38 +329,42 @@ class MiddlewareDetector:
         return result.tree
 
     def _detect_python_middleware(self, file_path: str) -> list[MiddlewareInfo]:
-        tree = self._parse_tree(file_path, "python")
-        if not tree:
+        # 必要条件只负责排除无关文件。语法树仍决定命中，避免把注释当成声明。
+        try:
+            source, _ = read_file_safe(file_path)
+        except OSError:
             return []
-        source = tree.root_node.text.decode()
-        root = tree.root_node
+        flask = "@" in source and any(hook in source for hook in _FLASK_HOOKS)
+        fastapi = "@" in source and "middleware" in source
+        django = (
+            Path(file_path).name in ("settings.py", "settings", "base.py")
+            and "MIDDLEWARE" in source
+        )
+        if not (flask or fastapi or django):
+            return []
+
+        # 解析用于筛选的同一份文本，避免再次打开文件时读到另一个版本。
+        result = self._parser.parse_code(source, "python", filename=file_path)
+        if not result.success or result.tree is None:
+            return []
+        root = result.tree.root_node
         rel = str(Path(file_path).relative_to(self.project_root))
         mws: list[MiddlewareInfo] = []
-        mws.extend(self._scan_flask_hooks(root, rel, source))
-        mws.extend(self._scan_fastapi_middleware(root, rel, source))
-        mws.extend(self._scan_django_settings(root, rel, source))
+        if flask:
+            mws.extend(self._scan_flask_hooks(root, rel))
+        if fastapi:
+            mws.extend(self._scan_fastapi_middleware(root, rel))
+        if django:
+            mws.extend(self._scan_django_settings(root, rel))
         return mws
 
-    def _scan_flask_hooks(
-        self, root: Any, file_path: str, source: str
-    ) -> list[MiddlewareInfo]:
+    def _scan_flask_hooks(self, root: Any, file_path: str) -> list[MiddlewareInfo]:
         results: list[MiddlewareInfo] = []
-        hook_patterns = {
-            "before_request": re.compile(r"@\s*[\w.]+\s*\.\s*before_request"),
-            "after_request": re.compile(r"@\s*[\w.]+\s*\.\s*after_request"),
-            "errorhandler": re.compile(
-                r"@\s*[\w.]+\s*\.\s*errorhandler\s*\(\s*(\d+)\s*\)"
-            ),
-            "teardown_request": re.compile(r"@\s*[\w.]+\s*\.\s*teardown_request"),
-            "before_first_request": re.compile(
-                r"@\s*[\w.]+\s*\.\s*before_first_request"
-            ),
-        }
         for node in walk(root):
             if node.type != "decorator":
                 continue
             text = node.text.decode()
-            for hook_type, pattern in hook_patterns.items():
+            for hook_type, pattern in _FLASK_HOOKS.items():
                 m = pattern.match(text)
                 if not m:
                     continue
@@ -375,7 +390,7 @@ class MiddlewareDetector:
         return results
 
     def _scan_fastapi_middleware(
-        self, root: Any, file_path: str, source: str
+        self, root: Any, file_path: str
     ) -> list[MiddlewareInfo]:
         results: list[MiddlewareInfo] = []
         for node in walk(root):
@@ -404,13 +419,8 @@ class MiddlewareDetector:
             results.append(info)
         return results
 
-    def _scan_django_settings(
-        self, root: Any, file_path: str, source: str
-    ) -> list[MiddlewareInfo]:
+    def _scan_django_settings(self, root: Any, file_path: str) -> list[MiddlewareInfo]:
         results: list[MiddlewareInfo] = []
-        fname = Path(file_path).name
-        if fname not in ("settings.py", "settings", "base.py"):
-            return results
         for node in walk(root):
             if node.type != "assignment":
                 continue

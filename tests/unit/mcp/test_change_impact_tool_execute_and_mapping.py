@@ -2891,3 +2891,77 @@ def test_impact_include_details_validation_and_cli_twin() -> None:
         True,
         False,
     )
+
+
+@pytest.mark.parametrize("include_tests", [True, False])
+def test_docs_summary_skips_graphs_but_keeps_diagnostics(
+    tmp_path, monkeypatch, include_tests
+):
+    """2026-12-20：一行文档曾触发全项目依赖图与调用图的构建。"""
+    paths = ["docs/guide.md", "README.rst"]
+
+    def fail_graph(*args, **kwargs):
+        pytest.fail("纯文档摘要不应构图")
+
+    monkeypatch.setattr(tool_module, "_get_changed_files", lambda *args: paths)
+    monkeypatch.setattr(tool_module, "_get_diff_stat", lambda *args: "")
+    monkeypatch.setattr(change_impact_tool, "_load_dependency_graph", fail_graph)
+    monkeypatch.setattr(change_impact_tool, "compute_call_graph_impact", fail_graph)
+    tool = tool_module.ChangeImpactTool(project_root=str(tmp_path))
+    result = asyncio.run(
+        tool.execute(
+            {
+                "agent_summary_only": True,
+                "include_tests": include_tests,
+                "output_format": "json",
+            }
+        )
+    )
+    assert result["success"] is True
+    assert result["verdict"] == "REVIEW"
+    assert result["dependency_graph"] == {
+        "source": "skipped_docs_only",
+        "index_files": 0,
+        "source_files": 0,
+    }
+    assert result["verification_command"] == "git diff --check"
+    assert result["agent_summary"]["activation_diagnostic"]["reason"] == (
+        "ACTIVATION_INDEX_MISSING"
+    )
+    assert result["agent_summary"]["changed_preview"] == paths
+
+
+@pytest.mark.parametrize(
+    ("paths", "compact", "mode"),
+    [
+        (["docs/guide.md", "src/app.py"], True, "diff"),
+        (["requirements.txt"], True, "diff"),
+        (["README.md"], False, "diff"),
+        (["docs/guide.md"], True, "staged"),
+    ],
+)
+def test_impact_outside_docs_summary_still_builds_graphs(
+    tmp_path, monkeypatch, paths, compact, mode
+):
+    calls = []
+
+    def load(root):
+        calls.append("dependencies")
+
+    def compute(root, changed, **kwargs):
+        calls.append("calls")
+
+    monkeypatch.setattr(change_impact_tool, "_load_dependency_graph", load)
+    monkeypatch.setattr(change_impact_tool, "compute_call_graph_impact", compute)
+    monkeypatch.setattr(change_impact_tool, "_ensure_ast_cache", lambda *args: None)
+    request = change_impact_tool.ChangeImpactRequest(
+        mode=mode,
+        changed_files=paths,
+        diff_stat="",
+        project_root=str(tmp_path),
+        include_tests=True,
+        agent_summary_only=compact,
+    )
+    result = change_impact_tool._build_change_impact_result(request)
+    assert calls == ["dependencies", "calls"]
+    assert result["dependency_graph"]["source"] == "unavailable"

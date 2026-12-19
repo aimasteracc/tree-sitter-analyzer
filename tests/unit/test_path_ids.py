@@ -24,18 +24,6 @@ from tree_sitter_analyzer.graph.path_ids import (
 )
 
 
-class _NoPragmaKey:
-    """``PRAGMA database_list`` 抛出与中断无关的错误：按“没有缓存键”处理，照常读库。"""
-
-    def __init__(self, conn: sqlite3.Connection) -> None:
-        self._conn = conn
-
-    def execute(self, sql: str, *args: Any) -> Any:
-        if sql.startswith("PRAGMA database_list"):
-            raise sqlite3.OperationalError("database is locked")
-        return self._conn.execute(sql, *args)
-
-
 class _BlindOnce:
     """第一条 ``SELECT id`` 看不到行（模拟另一个写入方抢先登记），其余语句照常。"""
 
@@ -55,7 +43,7 @@ def _interrupt_every_statement(conn: sqlite3.Connection) -> None:
 
 
 def test_lookup_errors_other_than_interrupt_read_as_missing(tmp_path: Path) -> None:
-    conn = _NoPragmaKey(sqlite3.connect(tmp_path / "index.db"))
+    conn = sqlite3.connect(tmp_path / "index.db")
     assert intern_path(conn, "pkg/a.py") == "#1"
     assert token_for(conn, "pkg/b.py") is None  # 没登记：不插入
     assert path_for_token(conn, "#9") is None  # 没有这一行
@@ -85,12 +73,10 @@ def test_malformed_node_ids_stay_as_written(tmp_path: Path) -> None:
 
 
 def test_interrupted_writes_and_lookups_raise(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     conn = sqlite3.connect(tmp_path / "index.db")
     intern_path(conn, "pkg/a.py")
-    # 跳过 PRAGMA，让被中断的是真正读库的那条语句。
-    monkeypatch.setattr(path_ids, "_file_key", lambda _conn: None)
     _interrupt_every_statement(conn)
     with pytest.raises(sqlite3.OperationalError, match="interrupted"):
         intern_path(conn, "pkg/new.py")
@@ -103,7 +89,7 @@ def test_interrupted_writes_and_lookups_raise(
 def test_in_memory_databases_do_not_cache_but_still_resolve() -> None:
     conn = sqlite3.connect(":memory:")
     assert intern_path(conn, "pkg/a.py") == "#1"
-    # 没有文件名就没有缓存键：每次都读库，结果不变。
+    # 在同一事务中可见。
     assert token_for(conn, "pkg/a.py") == "#1"
     assert path_for_token(conn, "#1") == "pkg/a.py"
 
@@ -122,3 +108,26 @@ def test_concurrent_registration_is_resolved_by_rereading(tmp_path: Path) -> Non
     conn.commit()
     assert intern_path(_BlindOnce(conn), "pkg/b.py") == "#2"
     assert path_for_token(conn, "#2") == "pkg/b.py"
+
+
+def test_rollback_does_not_publish_or_reuse_paths(tmp_path: Path) -> None:
+    """回滚后整数可以重用，读者不得把旧路径误认为新文件。"""
+    db = tmp_path / "index.db"
+    conn = sqlite3.connect(db)
+    conn.execute(path_ids.PATH_IDS_DDL)
+    conn.commit()
+    reader = sqlite3.connect(db)
+    try:
+        assert intern_path(conn, "aborted.py") == "#1"
+        assert token_for(reader, "aborted.py") is None
+        conn.rollback()
+        assert token_for(conn, "aborted.py") is None
+        assert path_for_token(conn, "#1") is None
+        assert intern_path(conn, "new.py") == "#1"
+        conn.commit()
+        assert intern_path(conn, "new.py") == "#1"
+        assert path_for_token(reader, "#1") == "new.py"
+        assert token_for(reader, "aborted.py") is None
+    finally:
+        reader.close()
+        conn.close()
