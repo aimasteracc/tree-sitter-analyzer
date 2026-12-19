@@ -166,6 +166,62 @@ class TestBackfillCrossFileEdges:
 
         assert after["callee_resolved_file"] == "resolved.py"
 
+    def test_backfill_does_not_smear_another_callee_on_the_same_line(
+        self, multi_file_project, monkeypatch
+    ):
+        # #2076：同一行两个调用不能共用一个 callee_resolved_file。
+        _project, cache = multi_file_project
+        conn = cache._get_conn()
+        row = conn.execute(
+            "SELECT id, source_node_id, target_node_id, kind, line, file_path, "
+            "caller_name, caller_line, callee_name, callee_line "
+            "FROM edges WHERE kind = 'calls' LIMIT 1"
+        ).fetchone()
+        assert row is not None
+        conn.execute(
+            "INSERT INTO edges ("
+            "source_node_id, target_node_id, kind, line, file_path, caller_name, "
+            "caller_line, callee_name, callee_line, callee_resolution"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unknown')",
+            (
+                row["source_node_id"],
+                row["target_node_id"] + "#other",
+                row["kind"],
+                row["line"],
+                row["file_path"],
+                row["caller_name"],
+                row["caller_line"],
+                "other_call",
+                row["callee_line"],
+            ),
+        )
+        conn.execute(
+            "UPDATE edges SET callee_resolution = 'unknown', "
+            "callee_resolved_file = '', callee_symbol_id = NULL WHERE id = ?",
+            (row["id"],),
+        )
+        proposal = ResolvedEdge(
+            caller_name=row["caller_name"],
+            caller_file=row["file_path"],
+            caller_line=row["caller_line"],
+            callee_name=row["callee_name"],
+            callee_file=row["file_path"],
+            callee_line=row["callee_line"],
+            callee_resolved_file="resolved.py",
+            confidence=1.0,
+        )
+        monkeypatch.setattr(
+            "tree_sitter_analyzer.cross_file_resolver.CrossFileResolver.resolve_call_edges",
+            lambda _self: [proposal],
+        )
+
+        cache.backfill_cross_file_edges()
+        other = conn.execute(
+            "SELECT callee_resolved_file FROM edges WHERE callee_name = 'other_call'"
+        ).fetchone()
+
+        assert other["callee_resolved_file"] == ""
+
     def test_cross_file_stats_after_backfill(self, multi_file_project):
         _project, cache = multi_file_project
         cache.backfill_cross_file_edges()
