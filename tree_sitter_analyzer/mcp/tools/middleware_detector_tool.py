@@ -94,10 +94,10 @@ class MiddlewareDetectorTool(BaseMCPTool):
         if mode == "summary":
             result: dict[str, Any] = {
                 "success": True,
-                **detector.summary(),
+                **detector.summary(framework=framework_filter),
             }
         elif mode == "lookup" and url_prefix:
-            mws = detector.lookup_by_url_prefix(url_prefix)
+            mws = detector.lookup_by_url_prefix(url_prefix, framework=framework_filter)
             result = {
                 "success": True,
                 "url_prefix": url_prefix,
@@ -105,9 +105,7 @@ class MiddlewareDetectorTool(BaseMCPTool):
                 "middlewares": [m.to_dict() for m in mws],
             }
         else:
-            mws = detector.detect_all()
-            if framework_filter != "all":
-                mws = [m for m in mws if m.framework == framework_filter]
+            mws = detector.detect_all(framework=framework_filter)
             result = {
                 "success": True,
                 "middleware_count": len(mws),
