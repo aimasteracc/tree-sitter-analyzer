@@ -235,3 +235,23 @@ def test_partial_native_retry_requires_missing_build_and_download_only() -> None
     ).requeue
     broken["steps"].append({"name": "Test", "conclusion": "failure"})
     assert not decide(run, [broken], {}, RUN_ID).requeue
+
+
+def test_native_outdated_download_must_match_missing_axis() -> None:
+    run = _run(name="Native Install Qualification", run_attempt=1)
+    notes = {1: [NOT_ACQUIRED]}
+    lost = _job(1, "Native macos Python 3.10", "cancelled", ran=False)
+    downstream = _job(
+        2, "Qualify real outdated uv on native axes / Outdated uv macos", "failure"
+    )
+    downstream["steps"] = [
+        {"name": "Run actions/download-artifact@abc", "conclusion": "success"},
+        {"name": "Run actions/download-artifact@abc", "conclusion": "success"},
+        {"name": "Run actions/download-artifact@abc", "conclusion": "failure"},
+    ]
+    assert decide(run, [downstream, lost], notes, RUN_ID).requeue
+    assert not decide(run, [downstream], notes, RUN_ID).requeue
+    wrong = dict(lost, name="Native linux Python 3.10")
+    assert not decide(run, [wrong, downstream], notes, RUN_ID).requeue
+    downstream["steps"].pop(0)
+    assert not decide(run, [lost, downstream], notes, RUN_ID).requeue

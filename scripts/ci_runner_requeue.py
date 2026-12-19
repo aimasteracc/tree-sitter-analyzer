@@ -100,18 +100,21 @@ def decide(
         and not any(j.get("name") == "Build candidate wheel once" for j in jobs)
     )
     missing_build = False
-    stranded: list[str] = []
+    stranded = [
+        str(job.get("name", "?"))
+        for job in jobs
+        if is_stranded(job, annotations.get(int(job.get("id", 0)), ()))
+    ]
     real: list[str] = []
     for job in jobs:
         if job.get("conclusion") not in _BAD:
             continue
         name = str(job.get("name", "?"))
         if is_stranded(job, annotations.get(int(job.get("id", 0)), ())):
-            stranded.append(name)
             continue
         if native and name in _NATIVE_AGGREGATES and job.get("conclusion") == "failure":
             continue
-        if partial and job.get("conclusion") == "failure":
+        if native and job.get("conclusion") == "failure":
             failed = [
                 str(step.get("name", ""))
                 for step in job.get("steps") or []
@@ -120,8 +123,25 @@ def decide(
             if failed and all(
                 s.startswith("Run actions/download-artifact@") for s in failed
             ):
-                missing_build = True
-                continue
+                if partial:
+                    missing_build = True
+                    continue
+                # 旧版 uv 依次下载构建、汇总、同平台证据。只有最后一项由平台失联引起。
+                prefix = "Qualify real outdated uv on native axes / Outdated uv "
+                axis = name.removeprefix(prefix)
+                downloads = [
+                    step.get("conclusion")
+                    for step in job["steps"]
+                    if str(step.get("name", "")).startswith(
+                        "Run actions/download-artifact@"
+                    )
+                ]
+                if (
+                    name.startswith(prefix)
+                    and f"Native {axis} Python 3.10" in stranded
+                    and downloads == ["success", "success", "failure"]
+                ):
+                    continue
         if native or name != GATE_JOB:
             real.append(f"{name} ({job.get('conclusion')})")
     if real:
