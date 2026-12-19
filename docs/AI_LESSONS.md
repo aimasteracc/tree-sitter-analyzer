@@ -449,11 +449,16 @@ content 动作后来删了，同一类缺陷留在 `health action=overview`：
 又能被数到。同一张名片的 `next_step` 写 `get_code_outline`，这是 #440 清掉的旧工具名，
 门面上的动作是 `structure action=outline`。
 
+2026-12-20 自测中间件检测。独立 CLI 在 TSA 仓库上查 Flask 摘要耗时 15.2 秒，
+即使没有命中也解析了所有 Python 文件。长期存活的检测器又会一直返回首次扫描的列表。
+
 ### Lessons learned
 
 1. 深度上限如果会漏掉某一种布局，计数就不能再叫「整个项目」。要么把默认深度放到能覆盖 `src/main/java/<包>`，要么给截断结果标 `scan_scope=depth_limited`。
 2. 入口不能只认 `main.py` 这类文件名。Java 的入口是 `public static void main`，框架标记看根目录 `pom.xml` / `build.gradle` 里的 `spring-boot`、`spring`、`junit` 即可。
 3. 名片的 `next_step` 只能写门面动作。旧工具名修过一次还会从文案里长回来。
+4. 中间件检测先排除不可能命中的源码，再对同一份文本做语法分析。避免复用跨请求的
+   全仓结果列表。框架过滤应覆盖明细、摘要和 URL 查询。
 
 ### Required guardrail
 
@@ -461,6 +466,9 @@ content 动作后来删了，同一类缺陷留在 `health action=overview`：
 深度判断在 `tree_sitter_analyzer/mcp/tools/project_overview_tool.py` 的 `_DEFAULT_MAX_DEPTH`。
 `tests/unit/mcp/test_get_project_summary_tool.py` 的 `test_java_main_is_card_entry_point`、`test_pom_spring_boot_is_detected`、`test_gradle_detects_spring_and_junit` 与 `test_critical_node_next_step_names_structure_outline` 钉住入口、框架和 `next_step`。
 入口与框架识别在 `tree_sitter_analyzer/mcp/utils/project_index/_filesystem.py`，下一步文案在 `tree_sitter_analyzer/mcp/tools/get_project_summary_tool.py`。
+
+`tests/unit/test_middleware_detector.py` 固定解析次数、跨请求源码变更和混合框架过滤。
+
 ## 2026-11 — 同文件能解析，不代表语料里的调用边已经接上
 
 ### Context
@@ -689,9 +697,6 @@ NO1-006B 回执把采集时的 uv 记成 `uv 0.12.3`。
 修法：从答案里**已经存在**的 `source_evidence.source_generation` 取值，不碰文件系统；
 读不到就 `null`（诚实：agent 仍可依赖 `files`）。
 
-2026-12-20 自测中间件检测。独立 CLI 在 TSA 仓库上查 Flask 摘要耗时 15.2 秒，
-即使没有命中也解析了所有 Python 文件。长期存活的检测器又会一直返回首次扫描的列表。
-
 ### Lessons learned
 
 1. **行为测试证明功能存在，不变量测试证明它没在别处收税。** 只写前者，就会像这次一样：
@@ -703,8 +708,6 @@ NO1-006B 回执把采集时的 uv 记成 `uv 0.12.3`。
    `files` 只是答案的输入，其他任何文件里新增一处调用都会让答案失效。世代为 `null`
    时答案就**不能**免问复用（`reusable_without_reask: false`）。省掉一次探测可以，
    但不能把省下的证据当成还在。
-4. 中间件检测先排除不可能命中的源码，再对同一份文本做语法分析。避免复用跨请求的
-   全仓结果列表。框架过滤应覆盖明细、摘要和 URL 查询。
 
 ### Required guardrail
 
@@ -714,9 +717,6 @@ NO1-006B 回执把采集时的 uv 记成 `uv 0.12.3`。
 并由既有的 `tests/integration/test_resident_handle.py::test_warm_requests_probe_nothing`
 与 `tests/integration/test_resident_snapshot_memo.py::test_requests_racing_a_republish_never_mix_snapshots`
 守住「热路径零探测」这条预算。
-
-`tests/unit/test_middleware_detector.py` 固定解析次数、跨请求源码变更和混合框架过滤。
-
 ## 2026-11 — 门禁看不见自己要看的输入
 
 ### Context
