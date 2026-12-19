@@ -353,10 +353,8 @@ Lua 已获索引准入，并具备 call dispatch 与 resolver slot，但 import 
 
 * **输出格式**：JSON。可显式指定 `output_format: "json"`。
 * **项目根目录**：`TREE_SITTER_PROJECT_ROOT`（env，MCP）或 `--project-root`（CLI）。
-* **缓存位置**：`<project>/.ast-cache/`。可安全删除 — 会自动重建。
+* **缓存位置**：`<project>/.ast-cache/`。可安全删除 — 会自动重建。 大型仓库请参阅 [Java 搜索、索引核对和 MCP 内存使用指南](docs/large-project-workflow.md)。
 * **可选**：`TREE_SITTER_OUTPUT_PATH` 用于大输出写入目标。
-
-大型仓库请参阅 [Java 搜索、索引核对和 MCP 内存使用指南](docs/large-project-workflow.md)。
 
 ---
 
