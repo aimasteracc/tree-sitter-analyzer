@@ -11,6 +11,7 @@ from typing import Any
 
 from tree_sitter_analyzer.cache.generation_routing import resolve_index_path
 
+from ....constants import GRAPH_SOURCE_EXTS
 from ....project_graph import BlastRadius, DependencyGraph
 from .call_graph_impact import compute_call_graph_impact
 from .change_impact_cached_graph import load_cached_dependency_graph
@@ -873,12 +874,46 @@ def _build_change_impact_result(request: ChangeImpactRequest) -> dict[str, Any]:
     if _is_test_only_change_set(request.changed_files):
         return _build_test_only_change_impact_result(request)
 
-    graph = _load_dependency_graph(request.project_root)
-    affected, file_impacts = _build_file_impacts(request.changed_files, graph)
-    risk = _assess_risk(request.changed_files, affected, graph) if graph else "unknown"
-    test_mapping, all_tests = _build_test_plan(
-        request.changed_files, graph, request.include_tests
+    # 仅实时工作区的纯文档摘要可跳过构图。完整报告、混合改动及快照读取
+    # 仍走原路径；后面的热度、文档漂移与约束检查必须照常执行。
+    docs_summary = (
+        request.mode == "diff"
+        and request.agent_summary_only
+        and not request.read_only
+        and bool(request.changed_files)
+        and all(
+            _is_docs_only_change(path)
+            and Path(path).suffix.lower() not in GRAPH_SOURCE_EXTS
+            for path in request.changed_files
+        )
     )
+    if docs_summary:
+        affected: set[str] = set()
+        file_impacts: list[dict[str, Any]] = [
+            {"file": path} for path in request.changed_files
+        ]
+        risk = "low"
+        test_mapping = (
+            _find_test_files(request.changed_files, set())
+            if request.include_tests
+            else {}
+        )
+        all_tests: list[str] = []
+        provenance: dict[str, Any] = {
+            "source": "skipped_docs_only",
+            "index_files": 0,
+            "source_files": 0,
+        }
+    else:
+        graph = _load_dependency_graph(request.project_root)
+        affected, file_impacts = _build_file_impacts(request.changed_files, graph)
+        risk = (
+            _assess_risk(request.changed_files, affected, graph) if graph else "unknown"
+        )
+        test_mapping, all_tests = _build_test_plan(
+            request.changed_files, graph, request.include_tests
+        )
+        provenance = dependency_graph_provenance(graph)
     default_test_command = detect_default_test_command(request.project_root)
     verification = _build_verification_plan(
         request.changed_files,
@@ -895,7 +930,12 @@ def _build_change_impact_result(request: ChangeImpactRequest) -> dict[str, Any]:
     visible_tests = all_tests[:TESTS_TO_RUN_DISPLAY_LIMIT]
 
     call_graph_data: dict[str, Any] | None = None
-    if request.project_root and request.changed_files and not request.read_only:
+    if (
+        not docs_summary
+        and request.project_root
+        and request.changed_files
+        and not request.read_only
+    ):
         cg_result = compute_call_graph_impact(
             request.project_root,
             request.changed_files,
@@ -933,7 +973,7 @@ def _build_change_impact_result(request: ChangeImpactRequest) -> dict[str, Any]:
         )
     )
     # Issue #1591：如实说明导入图证据来自索引、源码重建还是不可用。
-    result["dependency_graph"] = dependency_graph_provenance(graph)
+    result["dependency_graph"] = provenance
 
     if call_graph_data is not None:
         result["call_graph_impact"] = call_graph_data

@@ -1183,6 +1183,10 @@ real but incomplete: it described a cold run and was presented as the steady
 cost. The same issue's older 202,470 ms figure carried no cache state either,
 and was probably the same shape of measurement.
 
+2026-12-20 自测。在 TSA 自身的 Linux 工作树中只改一行 Markdown，CLI 请求默认变更摘要。
+无索引的剖析显示它为一条 `git diff --check` 建议扫描了 2988 个源码文件；
+建好索引后同一请求仍处理 228866 条调用边。这两项是不同缓存状态下的工作量，不是耗时。
+
 ### Lessons learned
 
 1. **State the cache state with any latency claim.** Cold and warm differ by an
@@ -1194,11 +1198,17 @@ and was probably the same shape of measurement.
    same issue, and the title changed to the part that is still true, because a
    stale issue title keeps misinforming readers who never open the comments.
 
+4. 在选择计算策略前先区分摘要与完整报告、纯文档与混合改动。限定为纯文档的工作区
+   摘要可跳过两张图，必须明示跳过，仍保留热度、约束、范围与决策日志检查。
+
 ### Required guardrail
 
 The Measurement And Claim Rules in `AGENTS.md` require the cache/index state,
 the machine, and the corpus with every published figure, and require cold and
 warm numbers to be reported as a pair.
+
+`tests/unit/mcp/test_change_impact_tool_execute_and_mapping.py` 直接检查纯文档摘要不加载
+依赖图或调用图。混合改动、运行时文本配置和完整报告仍须执行原路径。
 
 ## 2026-09 — A per-item guard does not guard a collection
 
