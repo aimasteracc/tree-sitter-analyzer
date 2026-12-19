@@ -88,6 +88,9 @@ def _process_one_index_result(
         return
     insert_fn(r, indexed_at, include_activation=activation_enabled)
     stats["indexed"] += 1
+    stats["extracted_call_sites"] = int(stats.get("extracted_call_sites") or 0) + int(
+        r.get("call_edge_count") or 0
+    )
     stats["files"].append(
         {
             "file": r["rel_path"],

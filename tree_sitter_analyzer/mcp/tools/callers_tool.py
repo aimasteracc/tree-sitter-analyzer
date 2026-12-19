@@ -429,6 +429,14 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                     ),
                     "default": False,
                 },
+                "call_segment": {
+                    "type": "boolean",
+                    "description": (
+                        "阶段 1a：为 true 时从 CALLS 段回答，并带 served_from。"
+                        "默认 false，回答 JSON 与今天相同。"
+                    ),
+                    "default": False,
+                },
                 "include_bodies": {
                     "type": "boolean",
                     "description": (
@@ -466,6 +474,8 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         """
         for arguments in requests:
             self.validate_arguments(arguments)
+            if arguments.get("call_segment"):
+                os.environ["TSA_CALL_SEGMENT"] = "1"
         # RFC-0042 P2a：本请求的探针（重建标记、活动索引探测、认证超时记录、
         # 成本档位）经一次核验的常驻句柄读取；没有句柄时照常逐个探测。
         with resident_handle.request(self.project_root):
@@ -1316,6 +1326,9 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         if certificate is not None:
             result["absence"] = certificate
         result["expires_when"] = expires_when(result)
+        from ...graph.call_segment import stamp_response
+
+        stamp_response(result)
         # dogfood §12.1: same content -> same etag (cross-turn cache key).
         result["answer_etag"] = answer_etag(result)
         # §12.1 If-None-Match / §12.2 delta: a minimal payload only when it is

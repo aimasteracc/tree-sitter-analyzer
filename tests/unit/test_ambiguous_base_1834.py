@@ -217,3 +217,4 @@ def test_mro_node_rejects_a_class_prefix_with_double_colon() -> None:
     from tree_sitter_analyzer.class_mro import _node
 
     assert _node("class:fmt::format") is None
+    assert _node("not-a-node") is None

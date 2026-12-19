@@ -1,5 +1,6 @@
 """Tests for codegraph_callers and codegraph_callees dedicated MCP tools."""
 
+import os
 from pathlib import Path
 
 import pytest
@@ -771,3 +772,14 @@ class TestAgentSummaryCallees:
                 f"verdict mismatch for {fn!r}: "
                 f"top={result.get('verdict')!r} summary={agent_summary.get('verdict')!r}"
             )
+
+
+@pytest.mark.asyncio
+async def test_callers_call_segment_sets_the_env(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("TSA_CALL_SEGMENT", raising=False)
+    (tmp_path / "app.py").write_text("def hello():\n    return 1\n", encoding="utf-8")
+    result = await CodeGraphCallersTool(str(tmp_path)).execute(
+        {"function_name": "hello", "call_segment": True}
+    )
+    assert os.environ["TSA_CALL_SEGMENT"] == "1"
+    assert result["success"] is True

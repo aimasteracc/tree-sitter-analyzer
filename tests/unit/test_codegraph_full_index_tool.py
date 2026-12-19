@@ -1861,3 +1861,13 @@ def test_an_unrecognised_warning_still_gets_a_next_step() -> None:
 
     assert step is not None
     assert "SOME_FUTURE_CODE" in step
+
+
+async def test_call_segment_argument_sets_the_env(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("TSA_CALL_SEGMENT", raising=False)
+    (tmp_path / "app.py").write_text("def hello():\n    return 1\n", encoding="utf-8")
+    result = await CodeGraphFullIndexTool(str(tmp_path)).execute(
+        {"mode": "full", "output_format": "json", "call_segment": True}
+    )
+    assert os.environ["TSA_CALL_SEGMENT"] == "1"
+    assert result["success"] is True

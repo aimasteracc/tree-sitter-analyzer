@@ -63,6 +63,14 @@ def _add_mcp_index_management_options(parser: argparse.ArgumentParser) -> None:
         ),
     )
     parser.add_argument(
+        "--call-segment",
+        action="store_true",
+        help=(
+            "阶段 1a：冷建时把 CALLS 再写一份段，查询走段。"
+            "默认关闭。关闭时回答 JSON 与今天相同。"
+        ),
+    )
+    parser.add_argument(
         "--full-index-include-activation",
         action="store_true",
         help=(

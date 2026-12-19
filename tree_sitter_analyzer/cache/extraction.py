@@ -259,6 +259,7 @@ def _worker_payload(
         "mtime_ns": fingerprint.mtime_ns,
         "file_size": fingerprint.file_size,
         "symbols_count": len(symbols.get("symbols", [])),
+        "call_edge_count": len(call_edges),
         "symbols_json": json.dumps(symbols, ensure_ascii=False),
         "imports_json": json.dumps(imports, ensure_ascii=False),
         "structure_json": json.dumps(structure, ensure_ascii=False),

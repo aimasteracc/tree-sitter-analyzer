@@ -342,6 +342,14 @@ class CodeGraphFullIndexTool(BaseMCPTool):
                     "description": "Run cross-file callee resolution after indexing (default: true)",
                     "default": True,
                 },
+                "call_segment": {
+                    "type": "boolean",
+                    "description": (
+                        "阶段 1a：本次索引把 CALLS 再写一份段，随后的查询走段。"
+                        "默认 false。关闭时回答 JSON 与今天相同。"
+                    ),
+                    "default": False,
+                },
                 "include_activation": {
                     "type": "boolean",
                     "description": (
@@ -405,6 +413,8 @@ class CodeGraphFullIndexTool(BaseMCPTool):
         return True
 
     async def execute(self, arguments: dict[str, Any]) -> dict[str, Any]:
+        if arguments.get("call_segment"):
+            os.environ["TSA_CALL_SEGMENT"] = "1"
         from ...cache.generation_indexing import run_full_index
         from ...cache.helpers import report_index_progress
 
@@ -905,6 +915,11 @@ class CodeGraphFullIndexTool(BaseMCPTool):
                 "maintenance": maintenance_report,
                 # Surface the backfill counts produced by _post_index_backfill so
                 # the synapse_resolution phase can report without re-running (A1).
+                **(
+                    {"phase_vmhwm_kib": result["phase_vmhwm_kib"]}
+                    if "phase_vmhwm_kib" in result
+                    else {}
+                ),
                 "cross_file_backfill": result.get("cross_file_backfill"),
                 "synapse_backfill": result.get("synapse_backfill"),
                 "unresolved_refs_backfill": result.get("unresolved_refs_backfill"),

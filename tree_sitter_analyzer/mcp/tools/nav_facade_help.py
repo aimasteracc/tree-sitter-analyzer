@@ -29,6 +29,7 @@ CALLERS_POINT_KEYS = (
     "order",
     "if_none_match",
     "previous_entries",
+    "call_segment",
 )
 # callers/callees scope=graph 路由转发给 call_graph inner 的参数。
 GRAPH_RELATION_KEYS = ("function_name", "file_path", "depth", "output_format")

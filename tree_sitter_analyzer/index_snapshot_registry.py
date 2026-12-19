@@ -13,6 +13,29 @@ from typing import Any, Literal, cast
 
 from .index_snapshot_registry_capabilities import acquire_io_lock, newest_reusable
 
+# 内存快照连接不能挂自定义属性。用连接身份记住它复制自哪份 generation 库，
+# 查询才能在那份库旁边找到 CALLS 段。连接关闭时必须先忘掉，避免 id 被复用。
+_SEGMENT_SOURCE: dict[int, str] = {}
+
+
+def segment_source_database(conn: sqlite3.Connection) -> str | None:
+    """这只连接复制自哪份库。没有记录时返回 None。"""
+    return _SEGMENT_SOURCE.get(id(conn))
+
+
+def _remember_segment_source(conn: sqlite3.Connection, db_path: str | None) -> None:
+    if db_path:
+        _SEGMENT_SOURCE[id(conn)] = db_path
+
+
+def _forget_segment_source(conn: sqlite3.Connection) -> None:
+    _SEGMENT_SOURCE.pop(id(conn), None)
+
+
+def _close_connection(conn: sqlite3.Connection) -> None:
+    _forget_segment_source(conn)
+    conn.close()
+
 
 def ensure_capacity(
     entries: dict[str, Any],
@@ -33,7 +56,7 @@ def ensure_capacity(
             raise RuntimeError("INDEX_SNAPSHOT_CAPACITY")
         key, entry = min(candidates, key=lambda item: item[1].expires_at)
         entries.pop(key)
-        entry.connection.close()
+        _close_connection(entry.connection)
 
 
 def reuse_snapshot(
@@ -63,13 +86,13 @@ def reuse_snapshot(
         if existing.physical_storage_identity == snapshot.physical_storage_identity:
             entry.expires_at = expires_at
             entry.capture_deadline = capture_deadline
-            connection.close()
+            _close_connection(connection)
             return existing
         # A VACUUM or other physical-only rewrite must not refresh a capability
         # whose published metrics are stale. Retire it as soon as it is unpinned.
         if entry.readers == 0:
             entries.pop(key)
-            entry.connection.close()
+            _close_connection(entry.connection)
         else:
             entry.expires_at = float("-inf")
     return None
@@ -220,6 +243,7 @@ class IndexSnapshotRegistry:
                 snapshot.source_scope,
                 snapshot.database_path,
             )
+            _remember_segment_source(connection, published.database_path)
             self._entries[snapshot_id] = _WalEntry(
                 published,
                 connection,
@@ -313,7 +337,7 @@ class IndexSnapshotRegistry:
             entries = tuple(self._entries.values())
             self._entries.clear()
         for entry in entries:
-            entry.connection.close()
+            _close_connection(entry.connection)
 
     def _purge(self, now: float) -> None:
         for key in [
@@ -321,4 +345,4 @@ class IndexSnapshotRegistry:
             for key, entry in self._entries.items()
             if entry.expires_at <= now and entry.readers == 0
         ]:
-            self._entries.pop(key).connection.close()
+            _close_connection(self._entries.pop(key).connection)

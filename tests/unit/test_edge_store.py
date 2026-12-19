@@ -24,7 +24,11 @@ from tree_sitter_analyzer.graph.edge_store import (
     parse_node_id,
     symbol_node,
 )
-from tree_sitter_analyzer.graph.path_ids import intern_path
+from tree_sitter_analyzer.graph.path_ids import (
+    decode_node_id,
+    encode_node_id,
+    intern_path,
+)
 
 
 def test_edge_kind_covers_unified_relationship_surface() -> None:
@@ -1152,3 +1156,54 @@ def test_unresolved_site_expands_stored_source_token(tmp_path: Path) -> None:
         ]
     finally:
         store.close()
+
+
+def test_parse_node_id_keeps_a_generated_directory_with_a_colon() -> None:
+    # #2079：POSIX 路径里的冒号必须转义，不能被从左拆进名字。
+    parsed = parse_node_id(symbol_node("src/generated:old/client.py", "run", 12))
+    assert (parsed.file_path, parsed.name, parsed.line) == (
+        "src/generated:old/client.py",
+        "run",
+        12,
+    )
+
+
+def test_encoded_colon_path_round_trips_through_path_ids() -> None:
+    conn = sqlite3.connect(":memory:")
+    raw = symbol_node("src/generated:old/client.py", "Foo::bar", 12)
+    stored = encode_node_id(conn, raw, create=True)
+    restored = parse_node_id(decode_node_id(conn, stored))
+    assert (restored.file_path, restored.name, restored.line) == (
+        "src/generated:old/client.py",
+        "Foo::bar",
+        12,
+    )
+    conn.close()
+
+
+def test_parse_node_id_keeps_a_legacy_windows_drive() -> None:
+    # 旧 id 没有转义盘符。从左拆时盘符必须留在路径里。
+    parsed = parse_node_id("C:/src/main.rs:Foo::bar:8")
+    assert (parsed.file_path, parsed.name, parsed.line) == (
+        "C:/src/main.rs",
+        "Foo::bar",
+        8,
+    )
+
+
+def test_file_token_number_follows_insert_order_and_decodes_to_the_same_path() -> None:
+    # 两次冷建的 path_ids 按插入顺序编号。file:#N 不能当作跨库的行身份。
+    alone = sqlite3.connect(":memory:")
+    later = sqlite3.connect(":memory:")
+    try:
+        first = encode_node_id(alone, "file:b.py", create=True)
+        encode_node_id(later, "file:a.py", create=True)
+        second = encode_node_id(later, "file:b.py", create=True)
+        assert first == "file:#1"
+        assert second == "file:#2"
+        assert first != second
+        assert decode_node_id(alone, first) == "file:b.py"
+        assert decode_node_id(later, second) == "file:b.py"
+    finally:
+        alone.close()
+        later.close()
