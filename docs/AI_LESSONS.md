@@ -1544,6 +1544,10 @@ focused patch-coverage gate 必须覆盖这些边界。真实全量索引 dogfoo
 `-m 'not network and not benchmark'`。目标文件带 `benchmark` marker，命令因此成功启动
 pytest 但选中零项，给 agent 一个看似可执行、实际永远无法验证改动的建议。
 
+2026-12-20 自测。单独修改 `index_snapshot_query.py` 后，无索引的 TSA 推荐了 5 个测试模块，
+却漏掉能直接复现关闭异常的 `tests/unit/test_index_snapshot.py`。检查实际导入边发现，
+该测试导入 `index_snapshot.py`，后者在 `query_cache()` 中导入同目录的查询实现。
+
 ### Lessons learned
 
 1. **测试路径和 marker 是同一个选择表达式。** 单独验证路径存在不够；最终组合后的选择器
@@ -1555,11 +1559,17 @@ pytest 但选中零项，给 agent 一个看似可执行、实际永远无法验
 4. **路径表示法属于契约。** POSIX、Windows 分隔符和 pytest nodeid 后缀必须得到同一修正，
    普通 benchmark 目录仍应保持默认排除。
 
+3. 拆分实现后，测试可能只导入公开模块。对同目录且具有明确名称前缀的 Python 模块，
+   要求两条真实导入边和精确匹配的测试文件名，仅追加这一层证据。保留自动发现提示。
+
 ### Required guardrail
 
 `tests/unit/mcp/test_verification_command.py` 固定 benchmark claim 的 POSIX、Windows 和 nodeid
 路径会删除且只删除 `not benchmark`，并固定普通 benchmark 路径仍受默认 marker 排除；
 生成命令的测试必须断言最终 marker 与目标可达性，不能只比较字符串片段。
+
+`tests/unit/test_change_impact_index_graph.py` 固定两跳导入、同目录、
+精确文件名和原有自动发现提示，避免用宽泛的后缀规则纳入所有查询测试。
 
 ## 2026-10 — 只读连接不等于只读文件
 
