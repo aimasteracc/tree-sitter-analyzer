@@ -138,3 +138,37 @@ def test_cold_cross_file_backfill_reraises_a_failure_after_a_batch(
     )
     with pytest.raises(sqlite3.OperationalError, match="disk I/O error"):
         query.backfill_cross_file_edges(pending[0], pending[1])
+
+
+def test_streamed_backfill_reuses_context_across_batches(pending, monkeypatch):
+    """#1993：同一轮遇到第二批边时，复用原来的解析上下文。"""
+    from unittest.mock import Mock
+
+    from tree_sitter_analyzer import synapse_resolver
+
+    cache, conn = pending
+    conn.execute(
+        "UPDATE edges SET callee_resolution = 'unknown', callee_resolved_file = '' "
+        "WHERE kind = 'calls'"
+    )
+    columns = [
+        row[1] for row in conn.execute("PRAGMA table_info(edges)") if row[1] != "id"
+    ]
+    fields = ", ".join(columns)
+    projection = ", ".join("line + 1" if col == "line" else col for col in columns)
+    conn.execute(
+        f"INSERT INTO edges ({fields}) SELECT {projection} FROM edges WHERE kind = 'calls'"
+    )
+
+    class SmallBatches(_Proxy):
+        def execute(self, sql, *args):
+            cursor = self._conn.execute(sql, *args)
+            if "file_path AS caller_file" in sql:
+                return SimpleNamespace(fetchmany=lambda size: cursor.fetchmany(1))
+            return cursor
+
+    build = Mock(wraps=synapse_resolver.build_resolver_context)
+    monkeypatch.setattr(synapse_resolver, "build_resolver_context", build)
+    stats = synapse.run_synapse_backfill(cache, SmallBatches(conn))
+    assert stats == {"total": 2, "resolved": 2, "unchanged": 0, "errors": 0}
+    build.assert_called_once_with(cache)

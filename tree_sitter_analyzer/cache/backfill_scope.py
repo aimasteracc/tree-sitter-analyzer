@@ -969,10 +969,16 @@ def _edge_counts(conn: sqlite3.Connection, scope: BackfillScope) -> tuple[int, i
 
 
 def _node(node_id: Any) -> tuple[str, str] | None:
-    parts = str(node_id).rsplit(":", 2)
-    if len(parts) != 3 or not parts[0] or not parts[1] or parts[0] == "class":
+    """``path:Name:line``。名字里的 ``::`` 保留（#2076）；占位与缺行号的 id 不算。"""
+    from ..graph.edge_store import split_node_id
+
+    text = str(node_id)
+    if text.startswith(("file:", "module:", "class:")):
         return None
-    return parts[0], parts[1]
+    file_path, name, line = split_node_id(text)
+    if line is None or not file_path or not name:
+        return None
+    return file_path, name
 
 
 @contextmanager

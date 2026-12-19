@@ -224,14 +224,25 @@ _PLACEHOLDER_PARENT_SUFFIXES = (
 )
 
 
+def _symbol_file(node_id: Any) -> str:
+    """符号节点的路径。``file:`` / ``module:`` / ``class:`` 仍按旧的右拆，避免把前缀当成路径。"""
+    text = str(node_id)
+    if text.startswith(("file:", "module:", "class:")):
+        return text.rsplit(":", 2)[0]
+    from .graph.edge_store import split_node_id
+
+    file_path, _name, _line = split_node_id(text)
+    return file_path
+
+
 def _is_java_node(node_id: Any) -> bool:
     """Java（#1743）、JS/TS（#1765）与 Kotlin（#1916）：第二遍解析不处理它们的 ``extends`` 占位。"""
-    return str(node_id).rsplit(":", 2)[0].endswith(_PLACEHOLDER_PARENT_SUFFIXES)
+    return _symbol_file(node_id).endswith(_PLACEHOLDER_PARENT_SUFFIXES)
 
 
 def _is_python_node(node_id: Any) -> bool:
     """#1834：Python 类节点（其 ``class:`` 占位是第二遍解析未能定下的基类）。"""
-    return str(node_id).rsplit(":", 2)[0].endswith((".py", ".pyi"))
+    return _symbol_file(node_id).endswith((".py", ".pyi"))
 
 
 def _python_placeholder_class(node_id: Any) -> str:
@@ -254,6 +265,16 @@ def _placeholder_class(node_id: Any) -> str:
 
 
 def _class_name(node_id: Any) -> str:
-    """``path:Class:line`` 形式节点 id 中的类名；无法解析时为空串。"""
-    parts = str(node_id).rsplit(":", 2)
-    return parts[1] if len(parts) == 3 and parts[0] and parts[1] else ""
+    """``path:Class:line`` 形式节点 id 中的类名；无法解析时为空串。
+
+    类名里的 ``::`` 保留（#2076）。
+    """
+    from .graph.edge_store import split_node_id
+
+    text = str(node_id)
+    if text.startswith(("file:", "module:", "class:")):
+        return ""
+    file_path, name, line = split_node_id(text)
+    if line is None or not file_path or not name:
+        return ""
+    return name

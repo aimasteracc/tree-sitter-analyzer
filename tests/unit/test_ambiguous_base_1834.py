@@ -199,3 +199,21 @@ def test_an_ambiguous_base_named_like_a_stdlib_class_is_not_external() -> None:
         parents={child: ["Protocol", near], near: []}, methods={near: {"m": 1}}
     )
     assert plain.nearest(child, "m") == (near, True)
+
+
+def test_mro_node_keeps_a_cpp_qualified_name() -> None:
+    # #2076：``fmt::format`` 不能被拆成名字 ``format``。
+    from tree_sitter_analyzer.class_mro import _node
+
+    assert _node("include/fmt/core.h:fmt::format:10") == (
+        "include/fmt/core.h",
+        "fmt::format",
+        10,
+    )
+
+
+def test_mro_node_rejects_a_class_prefix_with_double_colon() -> None:
+    # #2076：``class:`` 前缀不是带行号的符号节点。
+    from tree_sitter_analyzer.class_mro import _node
+
+    assert _node("class:fmt::format") is None

@@ -31,6 +31,40 @@ def _node_text(node: Any, source: str) -> str:
         return ""
 
 
+def cpp_enclosing_namespace(node: Any, source: str) -> str:
+    """从内到外收集 C++ 命名空间，返回 ``outer::inner``。没有则空串。
+
+    匿名命名空间不计入。这是符号上的独立字段，不写进 ``class``，
+    否则自由函数会被当成方法，裸名解析会把它丢掉。
+    """
+    names: list[str] = []
+    current = getattr(node, "parent", None)
+    for _ in range(256):
+        if current is None:
+            break
+        if getattr(current, "type", "") == "namespace_definition":
+            name = _cpp_namespace_name(current, source)
+            if name:
+                names.append(name)
+        current = getattr(current, "parent", None)
+    names.reverse()
+    return "::".join(names)
+
+
+def _cpp_namespace_name(node: Any, source: str) -> str:
+    name = (
+        node.child_by_field_name("name")
+        if hasattr(node, "child_by_field_name")
+        else None
+    )
+    if name is not None:
+        return _node_text(name, source).strip()
+    for child in getattr(node, "children", ()) or ():
+        if getattr(child, "type", "") in ("namespace_identifier", "identifier"):
+            return _node_text(child, source).strip()
+    return ""
+
+
 def _find_parent_class(
     node: Any, source: str, language: str | None = None
 ) -> str | None:

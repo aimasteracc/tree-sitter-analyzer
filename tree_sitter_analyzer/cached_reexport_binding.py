@@ -49,11 +49,19 @@ class _BindingIndex:
 
 
 def _class_node(node_id: str) -> tuple[str, str] | None:
-    """把 ``path:Class:line`` 形式的节点 id 拆成 ``(path, Class)``。"""
-    parts = str(node_id).rsplit(":", 2)
-    if len(parts) != 3 or not parts[0] or not parts[1]:
+    """把 ``path:Class:line`` 形式的节点 id 拆成 ``(path, Class)``。
+
+    类名可以含 ``::``（#2076）。``class:`` 占位不是项目内的类。
+    """
+    from .graph.edge_store import split_node_id
+
+    text = str(node_id)
+    if text.startswith(("file:", "module:", "class:")):
         return None
-    return parts[0], parts[1]
+    file_path, name, line = split_node_id(text)
+    if line is None or not file_path or not name:
+        return None
+    return file_path, name
 
 
 def _load_index(conn: Any) -> _BindingIndex:

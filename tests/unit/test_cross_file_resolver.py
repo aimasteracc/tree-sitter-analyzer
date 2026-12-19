@@ -344,3 +344,121 @@ class TestDataclassSerialization:
         assert d["caller_name"] == "main"
         assert d["callee_resolved_file"] == "handlers.py"
         assert d["confidence"] == 0.9
+
+
+def test_cpp_namespace_is_stored_apart_from_the_class(tmp_path) -> None:
+    # #2076：命名空间不能写进 class，否则自由函数会被裸名解析丢掉。
+    import json
+
+    root = tmp_path / "nsproj"
+    root.mkdir()
+    (root / "format.cpp").write_text("namespace fmt { void format() {} }\n")
+    cache = ASTCache(str(root))
+    try:
+        cache.index_project(max_files=10)
+        row = cache._get_conn().execute("SELECT symbols_json FROM ast_index").fetchone()
+        symbols = json.loads(row["symbols_json"])["symbols"]
+        function = next(item for item in symbols if item["name"] == "format")
+        assert function.get("namespace") == "fmt"
+        assert function.get("class") is None
+    finally:
+        cache.close()
+
+
+def test_indexed_rust_crate_path_resolves_to_the_module_file(tmp_path) -> None:
+    # #2076：索引后的 ``crate::inner::value()`` 对到定义它的文件。
+    root = tmp_path / "crateproj"
+    source = root / "src"
+    source.mkdir(parents=True)
+    (root / "Cargo.toml").write_text('[package]\nname = "demo"\n')
+    (source / "lib.rs").write_text("pub fn top() { crate::inner::value(); }\n")
+    (source / "inner.rs").write_text("pub fn value() {}\n")
+    cache = ASTCache(str(root))
+    try:
+        cache.index_project(max_files=10)
+        edges = CrossFileResolver(cache).resolve_call_edges()
+        matched = [edge for edge in edges if edge.callee_name == "crate::inner::value"]
+        assert len(matched) == 1
+        assert (
+            matched[0].callee_resolved_file.replace("\\", "/").endswith("src/inner.rs")
+        )
+    finally:
+        cache.close()
+
+
+def test_indexed_alias_and_include_find_the_correct_definition(tmp_path):
+    """#2076：混合项目中分别验证 Rust 别名和 C++ 宏命名空间。"""
+    (tmp_path / "Cargo.toml").write_text('[package]\nname="demo"\n', encoding="utf-8")
+    (tmp_path / "lib.rs").write_text(
+        "pub extern crate other; use crate::api::go as run;\npub fn top(){run();}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "api.rs").write_text("pub fn go(){}\n", encoding="utf-8")
+    (tmp_path / "fmt").mkdir()
+    (tmp_path / "fmt" / "util.h").write_text("void emit() {}\n", encoding="utf-8")
+    (tmp_path / "main.cpp").write_text(
+        '#include "fmt/util.h"\n#include <missing>\nvoid work(){fmt::emit();}\n',
+        encoding="utf-8",
+    )
+    cache = ASTCache(str(tmp_path))
+    try:
+        cache.index_project(max_files=10)
+        resolver = CrossFileResolver(cache)
+        resolver.build()
+        assert resolver._qualified_file("run", "lib.rs") == "api.rs"
+        assert resolver._qualified_file("fmt::emit", "main.cpp") == "fmt/util.h"
+        assert resolver._qualified_file("Foo::bar", "unindexed") is None
+        assert resolver._included_paths("#include MISSING_MACRO") == set()
+    finally:
+        cache.close()
+
+
+def test_anonymous_and_legacy_cpp_namespace_nodes():
+    from types import SimpleNamespace
+
+    from tree_sitter_analyzer.cache._symbol_syntax import cpp_enclosing_namespace
+
+    named = SimpleNamespace(
+        type="namespace_definition",
+        children=[
+            SimpleNamespace(type="namespace"),
+            SimpleNamespace(type="identifier", text=b"outer"),
+        ],
+    )
+    anonymous = SimpleNamespace(type="namespace_definition", parent=named, children=[])
+    assert cpp_enclosing_namespace(SimpleNamespace(parent=anonymous), "") == "outer"
+    named.parent = named
+    assert cpp_enclosing_namespace(named, "") == "::".join(["outer"] * 256)
+
+
+@pytest.mark.parametrize("malformed", ["x.py:C", ":C:8", "x.py::8"])
+def test_incomplete_class_identity_is_not_a_binding(malformed):
+    from tree_sitter_analyzer.cached_reexport_binding import _class_node
+    from tree_sitter_analyzer.class_mro import _node
+
+    assert _class_node(malformed) is None
+    assert _node(malformed) is None
+
+
+@pytest.mark.parametrize("external", [True, False])
+def test_unqualified_call_rejects_external_or_ambiguous_candidates(
+    multi_file_project, monkeypatch, external
+):
+    """#2076：限定名分流不能改变裸名的歧义和外部包规则。"""
+    resolver = CrossFileResolver(multi_file_project[1])
+    resolver.build()
+    resolver._imports_by_file["main.ts"] = [ImportEntry("main.ts", "lib", ["run"])]
+    choices = [("one.ts", 0.9)] if external else [("one.ts", 0.4), ("two.ts", 0.4)]
+    monkeypatch.setattr(resolver, "resolve_callee", lambda *args: choices)
+    result = resolver.resolve_call_edges(
+        edges=[
+            {
+                "caller_file": "main.ts",
+                "caller_name": "top",
+                "caller_line": 2,
+                "callee_name": "run",
+                "callee_full": "run",
+            }
+        ]
+    )
+    assert [item.callee_resolved_file for item in result] == [""]

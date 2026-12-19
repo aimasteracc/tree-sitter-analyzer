@@ -80,16 +80,10 @@ def path_for_token(conn: sqlite3.Connection, token: str) -> str | None:
 
 
 def _split(node_id: str) -> tuple[str, str, int | None]:
-    parts = node_id.rsplit(":", 2)
-    if len(parts) == 3:
-        try:
-            return parts[0], parts[1], int(parts[2])
-        except ValueError:
-            pass
-    if ":" in node_id:
-        path, name = node_id.rsplit(":", 1)
-        return path, name, None
-    return "", node_id, None
+    """与 ``split_node_id`` 同一规则。名字里的冒号不再被当成路径。"""
+    from .edge_store import split_node_id
+
+    return split_node_id(node_id)
 
 
 def encode_node_id(conn: sqlite3.Connection, node_id: str, *, create: bool) -> str:
@@ -106,15 +100,24 @@ def encode_node_id(conn: sqlite3.Connection, node_id: str, *, create: bool) -> s
         head, sep, _tail = node_id[1:].partition(":")
         if sep and head.isdigit():
             return node_id
+    from .edge_store import _encode_node_name, _encode_node_path
+
     path, name, line = _split(node_id)
+    # 无行号的旧式单冒号尾段有歧义，保留原值。新名字已转义，旧限定名使用双冒号。
+    if line is None and ":" in name:
+        raw_name = node_id.removeprefix(_encode_node_path(path) + ":")
+        if ":" in raw_name.replace("::", ""):
+            return node_id
     if not path or _is_token(path):
         return node_id
     token = intern_path(conn, path) if create else token_for(conn, path)
     if not token:
         return node_id
+    # split_node_id 会把 %3A 还原。写回时重新转义，才能和 symbol_node 的 id 相同。
+    encoded = _encode_node_name(name)
     if line is None:
-        return f"{token}:{name}" if name else token
-    return f"{token}:{name}:{line}"
+        return f"{token}:{encoded}" if encoded else token
+    return f"{token}:{encoded}:{line}"
 
 
 def decode_node_id(conn: sqlite3.Connection, node_id: str) -> str:
@@ -130,5 +133,10 @@ def decode_node_id(conn: sqlite3.Connection, node_id: str) -> str:
             real = path_for_token(conn, f"#{head}")
             if real is None:
                 return node_id
-            return f"{real}:{tail}" if sep else real
+            if not sep:
+                return real
+            # 路径写回 id 时重新转义，parse_node_id 才能把冒号还回路径。
+            from .edge_store import _encode_node_path
+
+            return f"{_encode_node_path(real)}:{tail}"
     return node_id

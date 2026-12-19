@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,6 +15,7 @@ from typing import Any
 import pytest
 
 from tree_sitter_analyzer.graph import path_ids
+from tree_sitter_analyzer.graph.edge_store import file_node, symbol_node
 from tree_sitter_analyzer.graph.path_ids import (
     _split,
     decode_node_id,
@@ -131,3 +133,48 @@ def test_rollback_does_not_publish_or_reuse_paths(tmp_path: Path) -> None:
     finally:
         reader.close()
         conn.close()
+
+
+@pytest.mark.parametrize("path", ["src:archive/a.rs", "C:/lib%3A/a.rs", "src/a.rs"])
+def test_file_and_qualified_symbol_share_one_raw_path(path: str) -> None:
+    """#2076 和 #1993：文件和符号使用同一条未经转义的路径。"""
+    with closing(sqlite3.connect(":memory:")) as conn:
+        node = symbol_node(path, "Foo::bar", 8)
+        encoded = encode_node_id(conn, node, create=True)
+        assert path_for_token(conn, "#1") == path
+        assert encode_node_id(conn, file_node(path), create=False) == "file:#1"
+        assert decode_node_id(conn, encoded) == node
+        assert encode_node_id(conn, node, create=False) == encoded
+        assert encoded == "#1:Foo%3A%3Abar:8"
+
+
+def test_legacy_qualified_symbol_uses_canonical_name() -> None:
+    """#2076：旧式未转义限定名仍能定位同一条边。"""
+    with closing(sqlite3.connect(":memory:")) as conn:
+        old = "src/a.rs:Foo::bar:8"
+        assert encode_node_id(conn, old, create=True) == "#1:Foo%3A%3Abar:8"
+
+
+def test_colons_without_line_number_round_trip() -> None:
+    """#2076：路径和名字都包含冒号、没有行号时，保留转义层次。"""
+    with closing(sqlite3.connect(":memory:")) as conn:
+        node = symbol_node("C:/src:copy/a.rs", "a:b%3A")
+        token = encode_node_id(conn, node, create=True)
+        assert token == "#1:a%3Ab%253A"
+        assert decode_node_id(conn, token) == node
+
+
+def test_token_without_symbol_preserves_raw_path(tmp_path: Path) -> None:
+    """#1993：独立文件号没有符号分隔符，返回原始路径。"""
+    with closing(sqlite3.connect(tmp_path / "index.db")) as conn:
+        path = "src:a/%3A.rs"
+        token = intern_path(conn, path)
+        assert decode_node_id(conn, token) == path
+
+
+def test_escaped_path_does_not_hide_invalid_line() -> None:
+    """#2076：路径的转义不能让非法行号变成合法符号。"""
+    with closing(sqlite3.connect(":memory:")) as conn:
+        odd = "src%3Aa/a.rs:helper:not_a_number"
+        assert encode_node_id(conn, odd, create=True) == odd
+        assert token_for(conn, "src:a/a.rs") is None
