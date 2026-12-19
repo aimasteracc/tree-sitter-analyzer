@@ -1756,6 +1756,10 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
 永远不能回收，保留数因此变成 active + 2 + 空闲读者数。40 文件夹具实测：无变化刷新 5 次
 由 3 份降到 1 份；空闲 impact 读者 + 3 次变化刷新由 4 份降到 3 份。
 
+2026-12-20 Spring Framework 自测。写者发布 9,653 个文件和 239,665 个符号，
+但 2,161,336,320 字节的数据库超过读取端 512 MiB 的进程预算。状态显示 0 个文件，
+搜索仅给坐标，原因是 `INDEX_SNAPSHOT_CAPACITY`。
+
 ### Lessons learned
 
 1. **保留上限是对“整个进程”的承诺。** 只用短命读者或无读者测出的上限，不能代表长驻
@@ -1764,12 +1768,17 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
    提前释放与换绑语义相同，但必须排除仍在进行中的调用所绑定的版本。
 3. **“刷新”不等于“发布”。** 运行结果为零变化、且认证清单（覆盖全部查询可见行的
    `index_fingerprint`）与父版本逐行相同时，发布新版本只是复制磁盘。
+4. 发布成功之后要用新进程读取并核验。快照与备份共享显式配置的容量，默认仍为
+   512 MiB。整仓认证默认 60 秒。启动时可分别选择 512–4096 MiB 和 60–300 秒；
+   非十进制或越界值回落默认值。任何配置都必须经过原有的准入和一致性校验。
 
 ### Required guardrail
 
 `tests/unit/test_generation_retirement.py` 经公共路由 `index action=cache mode=index`
 固定：5 次无变化刷新后仍只有 1 个版本且 `publication_reason == "INDEX_UNCHANGED"`；
 空闲的长驻 nav 实例不再钉住旧版本；进行中的读者所用版本绝不被回收。
+
+`tests/unit/test_index_snapshot_limits.py` 固定启动预算和容量不足的操作提示。
 
 ## 2026-10 — 死代码的“根”与“边”必须覆盖非调用的使用
 
