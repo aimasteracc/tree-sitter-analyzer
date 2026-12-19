@@ -60,8 +60,9 @@ def absolute_rust_path(path: str, module: RustModule) -> str:
         index = 0
         pending = [head, *tail]
         while index < len(pending) and pending[index] == "super":
-            if parts:
-                parts.pop()
+            if not parts:
+                return ""
+            parts.pop()
             index += 1
         prefix = (module.crate, *parts)
         tail = pending[index:]
@@ -183,8 +184,9 @@ def _anchor(
         parts = list(here.parts)
         index = 0
         while index < len(segments) and segments[index] == "super":
-            if parts:
-                parts.pop()
+            if not parts:
+                return None
+            parts.pop()
             index += 1
         return here.crate, tuple(parts), segments[index:]
     if any(item.crate == head for item in modules.values()):

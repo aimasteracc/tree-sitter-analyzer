@@ -343,6 +343,9 @@ test_plugin_analyzes_5000_deep_nesting 覆盖 JSON 和 YAML 的 5000 层样本�
 fmt 没有这类 Rust 再导出，找回条数是 0。这次调用总数和先前记录的 17968 不同，
 所以非空 3853 不能直接减 3488 当成找回。
 
+补测时，根模块的 `super::go` 错连到本地函数，残缺的分组导入产生了不存在的别名。
+模块、类和独立名字里的字面量 `%3A` 还会被误解码。
+
 ### Lessons learned
 
 1. 分隔符出现在名字里时，从右边数固定个数的冒号没有唯一拆法。
@@ -350,6 +353,7 @@ fmt 没有这类 Rust 再导出，找回条数是 0。这次调用总数和先�
 3. 同一套拆分要走所有手写的 `rsplit(":", 2)`，不能只改 `parse_node_id`。
 4. 限定名对不上项目里的类型、命名空间或模块时留空。退回“全项目唯一的同名函数”会把 `grep::cli::resolve_binary` 接到另一个 crate。`std::` 保持为空。
 5. 模块上的 `pub use` 和 `pub extern crate` 不是定义。限定名要追到写出函数的文件。`grep::cli::resolve_binary` 经再导出落到 `decompress.rs`，这是定义，不是另一个 crate 的同名函数。
+6. 只对写入时转义过的字段解码。限定名越过 crate 根或泛型未闭合时，不推断定义文件。
 
 ### Required guardrail
 

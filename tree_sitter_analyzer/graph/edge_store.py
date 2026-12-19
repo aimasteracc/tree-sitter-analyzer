@@ -714,9 +714,9 @@ def split_node_id(node_id: str) -> tuple[str, str, int | None]:
     if node_id.startswith("file:"):
         return node_id.removeprefix("file:"), "", None
     if node_id.startswith("module:"):
-        return "", _decode_node_name(node_id.removeprefix("module:")), None
+        return "", node_id.removeprefix("module:"), None
     if node_id.startswith("class:"):
-        return "", _decode_node_name(node_id.removeprefix("class:")), None
+        return "", node_id.removeprefix("class:"), None
     drive = ""
     rest = node_id
     if _WINDOWS_DRIVE.match(node_id):
@@ -724,7 +724,7 @@ def split_node_id(node_id: str) -> tuple[str, str, int | None]:
         rest = node_id[2:]
     path, sep, remainder = rest.partition(":")
     if not sep:
-        return "", _decode_node_name(drive + rest), None
+        return "", node_id, None
     name = remainder
     line: int | None = None
     if ":" in remainder:

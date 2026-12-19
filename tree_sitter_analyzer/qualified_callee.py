@@ -53,13 +53,10 @@ def resolve_qualified_file(
     """
     rewritten = _apply_alias(callee_name, aliases)
     path = _strip_turbofish(rewritten)
+    if path is None:
+        return ""
     if "::" not in path:
-        # ``use`` 把裸名指到一条路径时，按那条路径解析。
-        if rewritten == callee_name:
-            return None
-        path = rewritten
-        if "::" not in path:
-            return None
+        return None
     if path.startswith("std::") or path == "std":
         return ""
     if language == "rust" and _external_rust(path):
@@ -142,13 +139,11 @@ def parse_rust_use(statement: str) -> dict[str, str]:
         if brace >= 0:
             head = rest[:brace].strip().strip(":")
             group, tail = _matching_group(rest[brace:])
-            if group is None:
+            if group is None or tail.strip():
                 continue
             joined = _join_path(prefix, head)
             for part in _split_top_commas(group):
                 stack.append((joined, part))
-            if tail.strip():
-                stack.append((prefix, tail))
             continue
         path, _, alias = rest.partition(" as ")
         path = _join_path(prefix, path.strip())
@@ -184,7 +179,7 @@ def _apply_alias(callee_name: str, aliases: dict[str, str]) -> str:
     target = aliases.get(head)
     if not target:
         return callee_name
-    return f"{target}::{tail}" if tail else target
+    return f"{target}::{tail}"
 
 
 def _external_rust(path: str) -> bool:
@@ -192,7 +187,7 @@ def _external_rust(path: str) -> bool:
     return root in _EXTERNAL_ROOTS
 
 
-def _strip_turbofish(text: str) -> str:
+def _strip_turbofish(text: str) -> str | None:
     """去掉 ``::<...>``，留下 ``Foo::bar``。"""
     pieces: list[str] = []
     index = 0
@@ -213,6 +208,8 @@ def _strip_turbofish(text: str) -> str:
                         cursor += 1
                         break
                 cursor += 1
+            else:
+                return None
             index = cursor
             continue
         pieces.append(text[index])
@@ -288,8 +285,9 @@ def _resolve_rust_module(
             parts_list = list(here.parts)
             index = 0
             while index < len(segments) and segments[index] == "super":
-                if parts_list:
-                    parts_list.pop()
+                if not parts_list:
+                    return None
+                parts_list.pop()
                 index += 1
             parts = tuple(parts_list) + tuple(segments[index:])
         return RustModule(crate=here.crate, parts=parts)
@@ -318,9 +316,9 @@ def _included_namespace_function(
             or not _same_language("cpp", item.language)
         ):
             continue
-        if item.namespace and item.namespace not in (owner, root):
-            if not owner.endswith("::" + item.namespace):
-                continue
+        # 显式命名空间的精确匹配已由 _owner_files 处理。
+        if item.namespace and item.namespace != root:
+            continue
         if item.file != caller_file and item.file not in includes:
             continue
         if not _path_has_namespace(item.file, root):
@@ -359,8 +357,6 @@ def _join_path(prefix: str, path: str) -> str:
 
 def _matching_group(text: str) -> tuple[str | None, str]:
     """``{a, b}tail`` → (``a, b``, ``tail``)。括号不配对时第一项是 None。"""
-    if not text.startswith("{"):
-        return None, text
     depth = 0
     for index, char in enumerate(text):
         if char == "{":
@@ -458,11 +454,8 @@ def _crate_for(
             resolved = (name.replace("-", "_"), current)
             cache[current] = resolved
             return resolved
-        if current == root or current in ("", "/", "."):
-            cache[current] = ("", "")
-            return "", ""
         parent = os.path.dirname(current)
-        if parent == current:
+        if current == root or parent == current or current == ".":
             cache[current] = ("", "")
             return "", ""
         current = parent

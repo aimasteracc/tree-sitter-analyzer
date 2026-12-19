@@ -3,6 +3,11 @@
 新模块 ``qualified_callee`` 的行为测试。索引接线仍在 ``test_cross_file_resolver``。
 """
 
+import pytest
+
+from tree_sitter_analyzer import qualified_callee as qc
+from tree_sitter_analyzer import qualified_reexport as qr
+
 
 def test_qualified_type_method_matches_the_defining_file() -> None:
     # #2076：``Type::method`` 对到该类的定义，而不是另一个同名方法。
@@ -299,3 +304,294 @@ def test_rust_use_group_records_each_imported_name() -> None:
         "escape": "crate::escape::escape",
         "escape_os": "crate::escape::escape_os",
     }
+
+
+def _resolve(name, definitions, *, lang="rust", caller="main", **options):
+    return qc.resolve_qualified_file(
+        name,
+        caller,
+        language=lang,
+        definitions=definitions,
+        rust_modules=options.pop("rust_modules", {}),
+        aliases=options.pop("aliases", {}),
+        includes=options.pop("includes", set()),
+        **options,
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("bare", None),
+        ("alias", None),
+        ("core::build", ""),
+        ("X::build::<u8>", "maker"),
+        ("::build", ""),
+        ("X::", ""),
+        ("Self::build", "main"),
+        ("Self::missing", ""),
+        ("Maker::<Vec<u8>>::build::<String>", "maker"),
+        ("X::build", "maker"),
+    ],
+)
+def test_rust_owner_alias_and_nested_generics(name, expected):
+    """#2076：裸名、外部库、本地 Self 和泛型调用有不同的回退语义。"""
+    definitions = [
+        qc.QualifiedDef("build", "main", "rust"),
+        qc.QualifiedDef("build", "maker", "rust", "Maker"),
+        qc.QualifiedDef("build", "wrong", "cpp", "Maker"),
+    ]
+    assert (
+        _resolve(name, definitions, aliases={"X": "Maker", "alias": "bare"}) == expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("owner", "expected"),
+    [
+        ("crate::shared", "shared"),
+        ("self", "main"),
+        ("super", "parent"),
+        ("super::super::shared", "shared"),
+        ("other", "other"),
+        ("missing", ""),
+    ],
+)
+def test_module_search_is_relative_to_the_call_site(owner, expected):
+    modules = {
+        "main": qc.RustModule("app", ("a", "b")),
+        "parent": qc.RustModule("app", ("a",)),
+        "shared": qc.RustModule("app", ("shared",)),
+        "other": qc.RustModule("other", ()),
+    }
+    defs = [qc.QualifiedDef("go", file, "rust") for file in modules]
+    assert _resolve(owner + "::go", defs, rust_modules=modules) == expected
+
+
+def test_relative_module_requires_an_indexed_caller():
+    assert _resolve("crate::go", []) == ""
+
+
+@pytest.mark.parametrize(
+    ("name", "caller", "headers", "expected"),
+    [
+        ("pkg::Box::go", "main", set(), "pkg.h"),
+        ("other::Box::go", "main", set(), "other.h"),
+        ("Box::go", "main", {"other.h"}, "other.h"),
+        ("Box::go", "pkg.h", set(), "pkg.h"),
+        ("Box::go", "main", set(), ""),
+        ("deep::Free::go", "main", set(), "free.h"),
+    ],
+)
+def test_cpp_member_ambiguity_depends_on_scope_and_includes(
+    name, caller, headers, expected
+):
+    defs = [
+        qc.QualifiedDef("go", "pkg.h", "cpp", "Box<T>", "pkg"),
+        qc.QualifiedDef("go", "other.h", "cpp", "Box", "other"),
+        qc.QualifiedDef("go", "free.h", "cpp", "Free"),
+    ]
+    assert _resolve(name, defs, lang="cpp", caller=caller, includes=headers) == expected
+
+
+def test_namespace_header_prefers_local_function_and_rejects_wrong_scope():
+    defs = [
+        qc.QualifiedDef("go", "fmt.h", "c"),
+        qc.QualifiedDef("go", "fmt/one.h", "cpp"),
+        qc.QualifiedDef("go", "fmt/two.h", "cpp", namespace="other"),
+        qc.QualifiedDef("go", "fmt/unused.h", "cpp"),
+        qc.QualifiedDef("go", "fmt/box.h", "cpp", "Other"),
+    ]
+    assert (
+        _resolve(
+            "fmt::go",
+            defs,
+            lang="cpp",
+            caller="fmt.h",
+            includes={"fmt/one.h", "fmt/two.h"},
+        )
+        == "fmt.h"
+    )
+    assert _resolve("fmt::go", defs, lang="cpp", includes={"fmt/two.h"}) == ""
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("pub(crate) use crate::a::b as x;", {"x": "crate::a::b"}),
+        (
+            "pub use crate::{x, a::{y, z}, *};",
+            {"x": "crate::x", "y": "crate::a::y", "z": "crate::a::z"},
+        ),
+        ("use foo::{bad;", {}),
+        ("use foo::{x,};", {"x": "foo::x"}),
+        ("use ;", {}),
+        ("fn main() {}", {}),
+    ],
+)
+def test_import_tree_parsing(text, expected):
+    assert qc.parse_rust_use(text) == expected
+
+
+def test_crate_discovery_skips_unowned_files_and_reuses_nearest_package(tmp_path):
+    source = tmp_path / "pkg" / "src"
+    source.mkdir(parents=True)
+    (tmp_path / "pkg" / "Cargo.toml").write_text(
+        "[workspace]\n[package]\nversion='0.1.0'\nname = 'my-lib'\n[lib]\npath='src/lib.rs'\n",
+        encoding="utf-8",
+    )
+    files = ["pkg/src/lib.rs", "pkg/src/net/mod.rs", "pkg/src/net/io.rs", "other.rs"]
+    assert qc.discover_rust_crates(str(tmp_path), files) == {
+        files[0]: qc.RustModule("my_lib", ()),
+        files[1]: qc.RustModule("my_lib", ("net",)),
+        files[2]: qc.RustModule("my_lib", ("net", "io")),
+    }
+
+
+def test_unavailable_or_incomplete_cargo_manifest(tmp_path):
+    cargo = tmp_path / "Cargo.toml"
+    assert qc._package_name(str(cargo)) == ""
+    assert qc._declared_roots(str(tmp_path)) == []
+    cargo.write_text("[workspace]\nmembers=[]\n", encoding="utf-8")
+    assert qc._package_name(str(cargo)) == ""
+    assert qc.rust_module_of("src/no-extension", "demo", "") == qc.RustModule(
+        "demo", ()
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("use crate::x;", {}),
+        ("pub(crate) use self::a as b;", {"b": "self::a"}),
+        ("pub extern crate core;", {"core": "core"}),
+        ("pub extern crate ;", {}),
+        ("pub fn helper() {}", {}),
+        ("pub(broken", {}),
+    ],
+)
+def test_public_exports_and_private_imports_are_distinct(text, expected):
+    assert qr.parse_rust_reexport(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("::", ""),
+        ("crate::f", "lib::f"),
+        ("self::f", "lib::a::b::f"),
+        ("super::super::f", "lib::f"),
+        ("other::f", "other::f"),
+    ],
+)
+def test_absolute_reexport_paths(path, expected):
+    assert qr.absolute_rust_path(path, qc.RustModule("lib", ("a", "b"))) == expected
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["self::alias", "crate::inner::alias", "lib::inner::alias", "super::inner::alias"],
+)
+def test_reexport_relative_anchors_and_ambiguous_destinations(path):
+    modules = {
+        "main": qc.RustModule("lib", ("inner",)),
+        "def": qc.RustModule("lib", ("source",)),
+    }
+    exports = qr.index_rust_reexports(
+        {
+            "main": ["pub use super::source::f as alias;"],
+            "ignored": ["pub use other::f;"],
+        },
+        modules,
+    )
+    defs = [qc.QualifiedDef("f", "def", "rust")]
+    assert _resolve(path, defs, rust_modules=modules, reexports=exports) == "def"
+    modules["dup"] = modules["def"]
+    defs.append(qc.QualifiedDef("f", "dup", "rust"))
+    assert _resolve(path, defs, rust_modules=modules, reexports=exports) == ""
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "lib::cycle",
+        "lib::a",
+        "lib::absent",
+        "outside::x",
+        "bare",
+        "::",
+        "super::super",
+        "lib::empty",
+    ],
+)
+def test_missing_cyclic_and_overlong_reexports_are_bounded(path):
+    modules = {"main": qc.RustModule("lib", ())}
+    exports = {("lib", (), "cycle"): "lib::cycle", ("lib", (), "empty"): "lib::missing"}
+    exports.update({("lib", (), chr(i)): "lib::" + chr(i + 1) for i in range(97, 108)})
+    assert qr.reexported_rust_file(path, "main", modules, [], exports) is None
+    assert (
+        qr.reexported_rust_file("self::unknown", "missing", modules, [], exports)
+        is None
+    )
+
+
+def test_reexport_lookup_preserves_local_owner_resolution():
+    assert (
+        _resolve(
+            "Box::go",
+            [qc.QualifiedDef("go", "boxed.rs", "rust", "Box")],
+            reexports={("other", (), "x"): "other::impls::x"},
+        )
+        == "boxed.rs"
+    )
+
+
+def test_super_must_not_escape_the_crate_root():
+    """#2076：根模块没有父模块，不能悄悄把 super 当作当前 crate。"""
+    root = qc.RustModule("app", ())
+    modules = {"main": root}
+    defs = [qc.QualifiedDef("go", "main", "rust")]
+    assert _resolve("super::go", defs, rust_modules=modules) == ""
+    assert qr.index_rust_reexports({"main": ["pub use super::go;"]}, modules) == {}
+    assert (
+        qr.reexported_rust_file(
+            "super::x", "main", modules, defs, {("app", (), "x"): "app::go"}
+        )
+        is None
+    )
+
+
+def test_invalid_groups_and_unclosed_generics_do_not_invent_a_target():
+    assert qc.parse_rust_use("use crate::a::{b}broken;") == {}
+    assert qc.parse_rust_use("use crate::a::{{b,c}};") == {
+        "b": "crate::a::b",
+        "c": "crate::a::c",
+    }
+    assert (
+        _resolve("Box::go::<u8", [qc.QualifiedDef("go", "box.rs", "rust", "Box")]) == ""
+    )
+
+
+def test_cpp_header_lookup_rejects_global_prefix():
+    assert _resolve("::unknown::go", [], lang="cpp") == ""
+
+
+def test_crate_search_stops_at_filesystem_root(tmp_path):
+    assert qc._crate_for(str(tmp_path), str(tmp_path.anchor), {}) == ("", "")
+
+
+def test_sibling_binary_does_not_own_the_library(tmp_path):
+    (tmp_path / "Cargo.toml").write_text(
+        "[package]\nname='app'\n[[bin]]\npath='tools/main.rs'\n",
+        encoding="utf-8",
+    )
+    assert qc.discover_rust_crates(str(tmp_path), ["src/lib.rs"]) == {
+        "src/lib.rs": qc.RustModule("app", ())
+    }
+
+
+def test_reexport_cannot_end_at_an_ancestor_without_a_name():
+    """#2076：两级 super 回到根以后没有目标名，不能推断文件。"""
+    modules = {"main": qc.RustModule("app", ("a", "b"))}
+    aliases = {("app", (), "go"): "app::shared::go"}
+    assert qr.reexported_rust_file("super::super", "main", modules, [], aliases) is None

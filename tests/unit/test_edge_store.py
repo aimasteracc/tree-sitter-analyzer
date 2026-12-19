@@ -986,3 +986,10 @@ def test_calls_row_keeps_qualified_callee_name(tmp_path: Path) -> None:
         assert tuple(row) == ("caller", "Foo::bar", "src/main.rs", "src/lib.rs")
     finally:
         store.close()
+
+
+@pytest.mark.parametrize("prefix", ["module:", "class:", ""])
+def test_non_symbol_name_keeps_literal_percent_sequences(prefix: str) -> None:
+    """#2076：未通过 symbol_node 编码的名字不应解码。"""
+    name = "a%3Ab%25"
+    assert parse_node_id(prefix + name).name == name
