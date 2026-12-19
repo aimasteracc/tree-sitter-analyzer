@@ -16,6 +16,7 @@ from .index_source_snapshot import CurrentSourceSnapshot, inventory_fingerprint
 from .index_source_stream import hash_source_at
 from .indexing_limits import KNOWLEDGE_INDEX_MAX_FILES
 from .languages.lang_extension_map import EXT_TO_LANG
+from .source_directories import prune_directory
 
 _SOURCE_BYTE_BUDGET = 512 * 1024 * 1024
 _SOURCE_ENTRY_BUDGET = 1_000_000
@@ -170,7 +171,7 @@ class _Walk:
                     raise TimeoutError
                 before = os.lstat(path)
                 if stat.S_ISDIR(before.st_mode):
-                    if name in EXCLUDE_DIRS or name.startswith("."):
+                    if prune_directory(name, relative, EXCLUDE_DIRS):
                         continue
                     if _is_reparse(before):
                         continue

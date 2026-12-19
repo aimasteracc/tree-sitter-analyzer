@@ -25,6 +25,7 @@ from .index_source_scope import (
 from .index_source_stream import hash_source_or_unsafe, opened_entry_matches
 from .indexing_limits import KNOWLEDGE_INDEX_MAX_FILES
 from .languages.lang_extension_map import EXT_TO_LANG
+from .source_directories import prune_directory
 
 __all__ = [
     "SOURCE_SCOPE_DESCRIPTOR_BYTE_BUDGET",
@@ -548,7 +549,7 @@ class _InventoryWalk:
         self, directory_fd: int, name: str, rel: str, info: os.stat_result
     ) -> _OpenDirectory | None:
         """Pin a subdirectory to descend into; None if it is skipped or unsafe."""
-        if name in EXCLUDE_DIRS or name.startswith("."):
+        if prune_directory(name, rel, EXCLUDE_DIRS):
             return None
         try:
             child_fd = os.open(name, _directory_open_flags(), dir_fd=directory_fd)
