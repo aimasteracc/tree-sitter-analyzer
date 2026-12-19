@@ -8,10 +8,10 @@ from typing import Any
 from tree_sitter_analyzer.cli.commands.mcp_command_helpers import McpCommandSpec
 
 from ....mcp.tools._call_tree import DEFAULT_MAX_NODES as _DEFAULT_TREE_MAX_NODES
-from ....mcp.tools.symbol_search_tool import (
+from ....mcp.tools.search_defaults import (
     DEFAULT_SYMBOL_SEARCH_LIMIT as _DEFAULT_SYMBOL_SEARCH_LIMIT,
 )
-from ....mcp.tools.text_search_tool import (
+from ....mcp.tools.search_defaults import (
     DEFAULT_TEXT_SEARCH_LIMIT as _DEFAULT_TEXT_SEARCH_LIMIT,
 )
 from ._builders import (

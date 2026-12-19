@@ -689,6 +689,10 @@ NO1-006B 回执把采集时的 uv 记成 `uv 0.12.3`。
 修法：从答案里**已经存在**的 `source_evidence.source_generation` 取值，不碰文件系统；
 读不到就 `null`（诚实：agent 仍可依赖 `files`）。
 
+2026-12-20 自测。在新 Python 进程中只加载 CLI 命令表，原入口就从 59 个实现模块导入了
+63 个工具类。即使只查文本也会初始化无关的调用树和可视化工具。
+反过来，原白名单中的 `ConstraintCheckTool` 没有对应类绑定，单比名称集合发现不了。
+
 ### Lessons learned
 
 1. **行为测试证明功能存在，不变量测试证明它没在别处收税。** 只写前者，就会像这次一样：
@@ -701,6 +705,9 @@ NO1-006B 回执把采集时的 uv 记成 `uv 0.12.3`。
    时答案就**不能**免问复用（`reusable_without_reask: false`）。省掉一次探测可以，
    但不能把省下的证据当成还在。
 
+4. 注册表只保留模块路径和类名。默认值从轻量模块读取，按需解析选中的类。
+   既要检查冷进程没有导入无关工具，又要逐一解析注册项，不能只检查字符串。
+
 ### Required guardrail
 
 `tree_sitter_analyzer/mcp/tools/callers_agent_fields.py` 的 `expires_when()` 只读响应内已有字段（`source_evidence` 的 `source_generation`），
@@ -709,6 +716,10 @@ NO1-006B 回执把采集时的 uv 记成 `uv 0.12.3`。
 并由既有的 `tests/integration/test_resident_handle.py::test_warm_requests_probe_nothing`
 与 `tests/integration/test_resident_snapshot_memo.py::test_requests_racing_a_republish_never_mix_snapshots`
 守住「热路径零探测」这条预算。
+
+`tests/unit/cli/test_mcp_commands.py` 在新进程中验证命令表和文本搜索的导入边界，
+并验证所有允许的类均能解析、未知名称仍被拒绝、替换的工具类优先。
+
 ## 2026-11 — 门禁看不见自己要看的输入
 
 ### Context

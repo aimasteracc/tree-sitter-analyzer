@@ -90,6 +90,9 @@ cli/commands/
 The MCP/CLI parity contract requires that every MCP tool has a CLI flag. The mapping is
 enforced by `tests/unit/cli/test_mcp_commands.py`.
 
+`mcp_commands/__init__.py` 的 `_TOOL_MODULES` 将工具类名映射到实现模块。
+分发器只导入选中的工具。新增命令需同时维护命令规格和映射，默认参数应从轻量模块取得。
+
 Categories of CLI surface:
 
 ### Structural Analysis
