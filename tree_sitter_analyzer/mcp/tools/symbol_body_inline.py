@@ -101,6 +101,11 @@ def _record_span(
             "class": record.get("class"),
         }
 
+    # 导入名可能是整条语句，也可能恰好与函数同名。只使用导入自身的
+    # 明确范围，避免全库扫描和误附其他文件的函数正文。
+    if record.get("kind") == "import":
+        return None
+
     # No usable end_line — resolve via the def-index (cap to this one name).
     # Gate on the record's language so a Python builtin call (no real Python
     # def) cannot inline a same-named definition from another language (e.g. a
