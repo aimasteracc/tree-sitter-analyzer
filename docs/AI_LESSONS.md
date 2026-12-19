@@ -1579,6 +1579,10 @@ and required structure.
 `CONSTRAINT_EVALUATION_CAPACITY` 失败。首次修复把容量移到近似 SQL 候选上，又暴露了
 无字面前缀 glob、重复边与缺少导入表三条边界。
 
+2026-12-20 自测。在已建立索引的 TSA 仓库中用新 CLI 进程查找 `search_text_bounded`，返回
+1 个函数和 3 条导入。性能剖析发现，缺失结束行的 3 条导入分别触发一次
+`_build_def_index_scan`，把整条导入语句当作函数名，扫描了三遍全库符号 JSON。
+
 ### Lessons learned
 
 1. **容量边界必须跟用户请求的相关集合对齐。** 全局支持表可以很大；只有通过规则 glob、
@@ -1589,6 +1593,8 @@ and required structure.
    大量重复行；需要流式读取并在 Python 去重，才能持续执行 deadline callback。
 4. **兼容回退不能支付无用预扫描。** `ast_imports` 不存在时不会使用候选调用方集合，必须先
    检查证据表，再决定是否进行第二次边扫描。
+5. 用候选记录的类型限制定义回退。没有完整范围的导入只保留坐标与导入信息，
+   不能因为名字相同就附上另一处函数的正文。已有完整范围的记录仍按原坐标读取。
 
 ### Required guardrail
 
@@ -1596,6 +1602,10 @@ and required structure.
 精确候选、重复候选持续检查 deadline，以及缺少导入表时只扫描一次 edge；约束求值的
 focused patch-coverage gate 必须覆盖这些边界。真实全量索引 dogfood 还必须返回三条规则、
 零违规和非零 evaluated-edge 计数，不能用空索引的 SAFE 替代。
+
+`tests/unit/mcp/tools/test_symbol_body_inline.py` 验证导入记录不触发定义查询，
+同名函数仍会解析，显式导入范围仍可读取。
+
 ## 2026-09 — 验证命令必须能选中它声称验证的目标
 
 ### Context

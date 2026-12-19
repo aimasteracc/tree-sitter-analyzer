@@ -337,3 +337,46 @@ def test_one_unreadable_record_does_not_stop_the_next(tmp_path):
     )
     assert "body" not in enriched[0]
     assert "SMALL_MARKER" in enriched[1]["body"]["content"]
+
+
+def test_import_summary_does_not_query_function_definitions(tmp_path):
+    """2026-12-20：缺失结束行的导入曾逐条扫描全库符号。"""
+    cache = MagicMock()
+    rows = [
+        {"kind": "import", "name": "from pkg import small", "line": 1, "end_line": 0},
+        {"kind": "import", "name": "small", "line": 2},
+    ]
+    reader = MagicMock()
+    result = sbi.inline_search_summaries(
+        str(tmp_path), cache, rows, source_reader=reader
+    )
+    assert result == rows
+    cache.get_conn.assert_not_called()
+    reader.assert_not_called()
+
+
+def test_import_does_not_borrow_same_name_function_body(tmp_path):
+    cache = _build_cache(tmp_path)
+    rows = [
+        {"kind": "import", "name": "small", "file": "other.py", "line": 1},
+        {"kind": "function", "name": "small", "file": "small.py", "line": 1},
+    ]
+    result = sbi.inline_search_summaries(
+        str(tmp_path), cache, rows, source_reader=_reader(tmp_path)
+    )
+    assert result[0] == rows[0]
+    assert result[1]["body"]["content"] == _SRC_SMALL
+
+
+def test_import_with_explicit_span_preserves_its_own_text(tmp_path):
+    record = {
+        "kind": "import",
+        "name": "small",
+        "file": "other.py",
+        "line": 1,
+        "end_line": 1,
+    }
+    result = sbi.inline_search_summaries(
+        str(tmp_path), MagicMock(), [record], source_reader=lambda _: "import small\n"
+    )
+    assert result[0]["body"]["content"] == "import small\n"
