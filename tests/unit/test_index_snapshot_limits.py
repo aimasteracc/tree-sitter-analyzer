@@ -63,3 +63,14 @@ def test_status_reports_unavailable_counts_instead_of_implying_empty_index(
     assert result["completeness"] == "unknown"
     assert "TSA_INDEX_SNAPSHOT_MIB" in result["hint"]
     assert "0 files" not in result["agent_summary"]["summary_line"]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [(" 600 ", 600), ("4096", 4096), ("4097", 512), ("-600", 512), ("６００", 512)],
+)
+def test_integer_limits_require_ascii_decimal(monkeypatch, raw, expected):
+    from tree_sitter_analyzer.index_snapshot_limits import _bounded_int
+
+    monkeypatch.setenv("TSA_INDEX_SNAPSHOT_MIB", raw)
+    assert _bounded_int("TSA_INDEX_SNAPSHOT_MIB", 512, 4096) == expected
