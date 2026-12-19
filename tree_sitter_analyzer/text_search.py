@@ -18,6 +18,7 @@ from operator import attrgetter
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
+from ._text_search_reads import ReadSchedule
 from .index_candidate_walker import (
     CandidateDiscoveryBudgetExceeded,
     CandidateDiscoveryError,
@@ -500,6 +501,11 @@ def _read_ahead(
     )
     pending: deque[tuple[str, Future[SafePath | None]]] = deque()
 
+    schedule = ReadSchedule(_READ_AHEAD)
+
+    def read(path: str) -> SafePath | None:
+        return _read_admitted(reader, project_root, path)
+
     def drain_one() -> _AdmittedSource | None:
         path, future = pending.popleft()
         captured = _capture(future, path, request, progress)
@@ -513,7 +519,7 @@ def _read_ahead(
             pending.append(
                 (
                     relative,
-                    pool.submit(_read_admitted, reader, project_root, relative),
+                    schedule.submit(pool, read, relative),
                 )
             )
             if len(pending) >= _READ_AHEAD and (source := drain_one()) is not None:

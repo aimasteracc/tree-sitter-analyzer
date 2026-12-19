@@ -1716,6 +1716,10 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
 `idx_edges_kind`，每个文件扫描全部调用边：62,263 条边时每次查询 252 ms，改为 UNION
 两支各走专用索引后为 0.55 ms。两处修复后同一顺序索引降到 178 s（CPU 352 s → 147 s）。
 
+2026-12-20 在 Spring Framework 的 9,303 个 Java 文件上自测。查找
+`class DispatcherServlet extends` 时，扫描 11,378 个文件、57,759,602 字节。
+同一台 Linux 主机的读取实验中，8 线程耗时 16.71 秒，顺序读耗时 4.04–4.34 秒。
+
 ### Lessons learned
 
 1. **由安装环境决定的对象是进程级的。** 插件注册表、语法加载器、entry point 扫描不随
@@ -1725,6 +1729,10 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
    每文件循环里。
 3. **`OR` 连接的不同列条件会让 SQLite 放弃两条索引。** 每文件执行的查询必须用
    `EXPLAIN QUERY PLAN` 固定，否则随边表增长退化为二次复杂度，而功能测试全绿。
+4. 本地快速读取时，线程切换成本会高于文件读取本身。保留首批并发和 Windows 预读，
+   POSIX 后续在调用线程读取，连续慢读则恢复并发。调度不改变文件核验、顺序或预算。
+   在 Spring 上为三次读取各注入 5 ms 延迟后，余下 11,409 次读取全部落入线程池。
+   限制每次恢复并发的窗口为 256 个文件，之后重新测量，持续慢读仍可再次并发。
 
 ### Required guardrail
 
@@ -1732,6 +1740,9 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
 固定多次标注只构造一个 `PluginManager`；`tests/unit/test_cache_write.py` 的
 `test_incoming_resolution_lookup_uses_both_edge_indexes` 固定查询计划只走
 `idx_edges_resolved` 与 `idx_edges_callee_name`。
+
+`tests/unit/test_text_search.py` 检查快慢路径、输出顺序和错误传播，
+`tests/unit/test_text_search_budget.py` 继续检查并发、预算和目录复核。
 
 ## 2026-10 — 保留上限必须在真实长驻读者存在时测量
 
