@@ -439,3 +439,68 @@ def test_no_hit_guidance_names_the_skipped_files(tmp_path) -> None:
         "Absence is not established for them; narrow root/globs to files within "
         "the per-file limit or read them in bounded pieces."
     )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="仅 POSIX 采用本地直接读取")
+def test_fast_reads_avoid_per_file_worker_dispatch(tmp_path, monkeypatch):
+    import threading
+
+    from tree_sitter_analyzer import text_search
+
+    owner = threading.get_ident()
+    callers = []
+    original = text_search._read_admitted
+
+    def record(*args):
+        callers.append(threading.get_ident())
+        return original(*args)
+
+    count = text_search._READ_AHEAD + 3
+    for n in range(count):
+        (tmp_path / f"{n:02}.txt").write_bytes(b"needle\n")
+    monkeypatch.setattr(text_search, "_read_admitted", record)
+    report = search_text(_request(tmp_path))
+    assert callers.count(owner) == 3
+    assert report.files_scanned == report.total_count == count
+    assert [h.file for h in report.hits] == [f"{n:02}.txt" for n in range(count)]
+
+
+def test_slow_reads_resume_pool_and_keep_exceptions_in_order(monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tree_sitter_analyzer import _text_search_reads as reads
+
+    owner = threading.get_ident()
+    clock = [0.0]
+    monkeypatch.setattr(reads, "perf_counter", lambda: clock[0])
+    schedule = reads.ReadSchedule(0, local=True)
+
+    def read(path):
+        if path == "bad":
+            raise FileNotFoundError(path)
+        clock[0] += 0.05 if path == "slow" else 0.0
+        return threading.get_ident()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = schedule.submit(pool, read, "bad")
+        with pytest.raises(FileNotFoundError):
+            pending.result()
+        for name in ("slow", "slow", "fast", "slow", "slow", "slow"):
+            assert schedule.submit(pool, read, name).result() == owner
+        assert schedule.submit(pool, read, "next").result() != owner
+
+
+def test_high_latency_platform_keeps_overlapping_reads():
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tree_sitter_analyzer._text_search_reads import ReadSchedule
+
+    schedule = ReadSchedule(0, local=False)
+    owner = threading.get_ident()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        assert (
+            schedule.submit(pool, lambda _: threading.get_ident(), "a").result()
+            != owner
+        )
