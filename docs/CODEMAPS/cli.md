@@ -121,6 +121,9 @@ Categories of CLI surface:
 - `--rename SYMBOL --rename-new-name NAME [--rename-mode preview|apply]` — published v1.29.5 rename; default preview, explicit apply writes source
 - `FILE --unreachable-code [--unreachable-code-mode file|project]` — statement-level reachability; project options `--unreachable-code-include-tests`, `--unreachable-code-max-files N`
 - `--detect-middleware [--detect-middleware-mode all|summary|lookup]` — middleware chains with `--detect-middleware-framework` and `--detect-middleware-url-prefix`
+  - Apply the framework filter in all three modes. Summary counts include only the selected framework. Lookup intersects the framework and URL prefix.
+  - Run `tree-sitter-analyzer --detect-middleware --detect-middleware-mode summary --detect-middleware-framework flask --format json` from the project root. The equivalent MCP call is `health` with `{"action":"middleware","mode":"summary","framework":"flask"}`.
+  - Each call reflects current files, including additions and removals. Python files without candidate hooks or settings skip parsing. Only AST matches count, so examples in strings and comments do not qualify.
 - `--outline` — hierarchical outline (package → class → method, no bodies)
 - `--safe-to-edit` — edit risk verdict
 - `--file-health` — per-file score
