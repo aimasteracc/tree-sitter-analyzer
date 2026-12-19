@@ -361,6 +361,8 @@ Casi nada. Los valores predeterminados están diseñados para que puedas conecta
 * **Ubicación de la caché**: `<project>/.ast-cache/`. Segura de eliminar — se reconstruye automáticamente.
 * **Opcional**: `TREE_SITTER_OUTPUT_PATH` como destino de escritura para salidas grandes.
 
+Para repositorios grandes, consulta la [guía de búsqueda en Java, verificación del índice y uso de memoria de MCP](docs/large-project-workflow.md).
+
 ---
 
 ## Calidad y pruebas

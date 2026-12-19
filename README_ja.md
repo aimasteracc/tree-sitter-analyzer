@@ -357,6 +357,8 @@ Lua はインデックス受け入れ済みで call dispatch と resolver slot �
 * **キャッシュ場所**: `<project>/.ast-cache/`。安全に削除可 — 自動再構築される。
 * **任意**: `TREE_SITTER_OUTPUT_PATH` 大出力の書き込み先。
 
+大規模なリポジトリでは、[Java の検索、インデックスの確認と MCP のメモリ使用量](docs/large-project-workflow.md)をご覧ください。
+
 ---
 
 ## 品質とテスト

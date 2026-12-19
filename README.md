@@ -370,6 +370,8 @@ Mostly nothing. The defaults are designed so you can hook it into your agent and
 * **Cache location**: `<project>/.ast-cache/`. Safe to delete — auto-rebuilds.
 * **Optional**: `TREE_SITTER_OUTPUT_PATH` for large-output write target.
 
+For large repositories, see [Java search, index checks and MCP memory use](docs/large-project-workflow.md).
+
 ---
 
 ## Quality & Testing

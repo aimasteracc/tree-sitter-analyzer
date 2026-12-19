@@ -356,6 +356,8 @@ Lua 已获索引准入，并具备 call dispatch 与 resolver slot，但 import 
 * **缓存位置**：`<project>/.ast-cache/`。可安全删除 — 会自动重建。
 * **可选**：`TREE_SITTER_OUTPUT_PATH` 用于大输出写入目标。
 
+大型仓库请参阅 [Java 搜索、索引核对和 MCP 内存使用指南](docs/large-project-workflow.md)。
+
 ---
 
 ## 质量与测试
