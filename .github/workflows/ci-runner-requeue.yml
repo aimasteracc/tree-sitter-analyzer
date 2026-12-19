@@ -12,6 +12,7 @@
 # failed), the run is still the newest for its branch and event, and it is
 # below attempt 3. Decision logic: scripts/ci_runner_requeue.py.
 #
+# 原生安装验证只整次重跑，不能跨 attempt 拼接证明材料（#2091）。
 # workflow_run workflows run from the default branch, so this takes effect
 # once it reaches main.
 
@@ -19,7 +20,7 @@ name: CI Runner Re-queue
 
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, Native Install Qualification]
     types: [completed]
 
 permissions:
@@ -40,7 +41,7 @@ jobs:
         with:
           sparse-checkout: scripts/ci_runner_requeue.py
           sparse-checkout-cone-mode: false
-      - name: Re-run failed jobs when only runner acquisition failed
+      - name: Recover stranded jobs or incomplete native attempts
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
