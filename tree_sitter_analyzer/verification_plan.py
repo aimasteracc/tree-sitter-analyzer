@@ -260,17 +260,41 @@ def attach_commands(response: dict[str, Any], context: Any) -> dict[str, Any]:
             replacements[response[key]] = command
 
         def replace(value: Any) -> Any:
-            if isinstance(value, str):
-                for old, new in sorted(
-                    replacements.items(), key=lambda item: len(item[0]), reverse=True
-                ):
-                    value = value.replace(old, new)
-                return value
-            if isinstance(value, list):
-                return [replace(item) for item in value]
-            if isinstance(value, dict):
-                return {key: replace(item) for key, item in value.items()}
-            return value
+            results: list[Any] = []
+            pending: list[tuple[Any, tuple[str, int] | None]] = [(value, None)]
+            while pending:
+                current, state = pending.pop()
+                if state is None:
+                    if isinstance(current, str):
+                        for old, new in sorted(
+                            replacements.items(),
+                            key=lambda item: len(item[0]),
+                            reverse=True,
+                        ):
+                            current = current.replace(old, new)
+                        results.append(current)
+                        continue
+                    if isinstance(current, list):
+                        pending.append((current, ("list", len(current))))
+                        for item in reversed(current):
+                            pending.append((item, None))
+                        continue
+                    if isinstance(current, dict):
+                        pending.append((current, ("dict", len(current))))
+                        for item in reversed(list(current.values())):
+                            pending.append((item, None))
+                        continue
+                    results.append(current)
+                    continue
+                count = state[1]
+                built = results[-count:] if count else []
+                if count:
+                    del results[-count:]
+                if state[0] == "list":
+                    results.append(built)
+                    continue
+                results.append(dict(zip(current, built, strict=True)))
+            return results[-1]
 
         return cast(dict[str, Any], replace(response))
     except (AttributeError, ValueError, OSError, subprocess.SubprocessError) as exc:

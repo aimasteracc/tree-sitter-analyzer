@@ -205,15 +205,26 @@ class HtmlElementExtractor(ElementExtractor):
         r37ch (dogfood): tool flagged this at nesting depth 8 (L163). The
         per-html-node creation logic moved into ``_try_create_html_element``.
         """
-        if hasattr(node, "type") and self._is_html_element_node(node.type):
-            created = self._try_create_html_element(node, elements, source_code, parent)
-            if created:
-                return
-
-        # Continue traversing children if this node is not an HTML element
-        if hasattr(node, "children"):
-            for child in node.children:
-                self._traverse_for_html_elements(child, elements, source_code, parent)
+        # 栈上带着父元素。创建成功后用新父元素下降，并跳过 self_closing_tag。
+        stack: list[tuple[Any, MarkupElement | None]] = [(node, parent)]
+        while stack:
+            current, current_parent = stack.pop()
+            next_parent = current_parent
+            created = False
+            if hasattr(current, "type") and self._is_html_element_node(current.type):
+                element = self._try_create_html_element(
+                    current, elements, source_code, current_parent
+                )
+                if element is not None:
+                    next_parent = element
+                    created = True
+            children = getattr(current, "children", None)
+            if not children:
+                continue
+            for child in reversed(list(children)):
+                if created and getattr(child, "type", None) == "self_closing_tag":
+                    continue
+                stack.append((child, next_parent))
 
     def _try_create_html_element(
         self,
@@ -221,32 +232,21 @@ class HtmlElementExtractor(ElementExtractor):
         elements: list[MarkupElement],
         source_code: str,
         parent: MarkupElement | None,
-    ) -> bool:
-        """Create a MarkupElement for ``node`` and recurse with it as parent.
+    ) -> MarkupElement | None:
+        """创建元素并返回它。子节点由遍历函数入栈，这里不再往下走。
 
-        r37ch (dogfood): extracted from ``_traverse_for_html_elements`` to
-        drop nesting from 8 to ≤3. Returns True when an element was
-        created (signalling the caller NOT to walk children again with
-        the parent context).
+        #632: element 包着 self_closing_tag。父元素已经带上标签名，
+        再走这个子节点会记成两条。跳过它的是遍历函数。
         """
         try:
             element = self._create_markup_element(node, source_code, parent)
         except Exception as e:
             log_debug(f"Failed to extract HTML element: {e}")
-            return False
+            return None
         if not element:
-            return False
+            return None
         elements.append(element)
-        if hasattr(node, "children"):
-            for child in node.children:
-                # #632: an element node wraps its self_closing_tag child
-                # (element > self_closing_tag); the parent capture above
-                # already carries the tag_name/attributes extracted from
-                # that child, so walking it would duplicate the entry.
-                if getattr(child, "type", None) == "self_closing_tag":
-                    continue
-                self._traverse_for_html_elements(child, elements, source_code, element)
-        return True
+        return element
 
     def _is_html_element_node(self, node_type: str) -> bool:
         """Check if a node type represents an HTML element in tree-sitter-html grammar"""

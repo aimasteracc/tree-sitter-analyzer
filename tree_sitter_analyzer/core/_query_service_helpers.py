@@ -3,6 +3,8 @@
 import logging
 from typing import Any
 
+from ..tree_walk import walk_preorder
+
 logger = logging.getLogger("tree_sitter_analyzer.core.query_service")
 
 
@@ -43,11 +45,9 @@ def plugin_strategy_captures(
 def _walk_for_plugin_categories(
     node: Any, node_types: list[str], query_key: str, captures: list[tuple[Any, str]]
 ) -> None:
-    if node.type in node_types:
-        captures.append((node, query_key))
-
-    for child in node.children:
-        _walk_for_plugin_categories(child, node_types, query_key, captures)
+    for current in walk_preorder(node):
+        if current.type in node_types:
+            captures.append((current, query_key))
 
 
 def plugin_category_captures(
@@ -91,16 +91,10 @@ def fallback_query_captures(
 ) -> list[tuple[Any, str]]:
     captures: list[tuple[Any, str]] = []
 
-    def walk_tree_basic(node: Any) -> None:
+    for node in walk_preorder(root_node):
         node_type = getattr(node, "type", "")
         if not isinstance(node_type, str):
             node_type = str(node_type)
-
         if _node_matches_query(node_type, query_key):
             captures.append((node, query_key or "element"))
-
-        for child in getattr(node, "children", []):
-            walk_tree_basic(child)
-
-    walk_tree_basic(root_node)
     return captures

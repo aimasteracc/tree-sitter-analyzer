@@ -41,17 +41,32 @@ _PY_DJANGO_IMPORT_RE = re.compile(
 
 
 def _string_value(node: Any) -> str:
-    """Return a string literal's value without quotes or ``r``/``u`` prefix.
+    """去掉引号和 ``r``/``u`` 前缀。拼接字符串按从左到右用显式栈展开。
 
-    An f-string with placeholders has no static value; its source text is kept.
+    带占位符的 f-string 没有静态值，保留源码文本。
     """
-    if node.type == "concatenated_string":
-        return "".join(_string_value(c) for c in node.children if c.type == "string")
-    if node.type == "string" and all(c.type != "interpolation" for c in node.children):
-        return "".join(
-            c.text.decode() for c in node.children if c.type == "string_content"
-        )
-    return unquote(node.text.decode())
+    parts: list[str] = []
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        if current.type == "concatenated_string":
+            for child in reversed(current.children):
+                if child.type == "string":
+                    pending.append(child)
+            continue
+        if current.type == "string" and all(
+            child.type != "interpolation" for child in current.children
+        ):
+            parts.append(
+                "".join(
+                    child.text.decode()
+                    for child in current.children
+                    if child.type == "string_content"
+                )
+            )
+            continue
+        parts.append(unquote(current.text.decode()))
+    return "".join(parts)
 
 
 def _callee_name(call: Any) -> str | None:

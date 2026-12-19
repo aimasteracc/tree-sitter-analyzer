@@ -367,7 +367,7 @@ Mostly nothing. The defaults are designed so you can hook it into your agent and
 
 * **Output format**: JSON. The `output_format: "json"` parameter is retained for explicitness.
 * **Project root**: `TREE_SITTER_PROJECT_ROOT` (env var, MCP) or `--project-root` (CLI).
-* **Cache location**: `<project>/.ast-cache/`. Safe to delete — auto-rebuilds.
+* **Cache location**: `<project>/.ast-cache/`. Safe to delete — auto-rebuilds. For large repositories, see [Java search, index checks and MCP memory use](docs/large-project-workflow.md).
 * **Optional**: `TREE_SITTER_OUTPUT_PATH` for large-output write target.
 
 ---

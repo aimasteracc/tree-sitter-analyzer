@@ -293,3 +293,41 @@ def test_index_row_imports_skip_empty_text():
     row = {"imports_json": '[{"text": ""}, "from .b import helper"]'}
     imports = ig._imports_from_index_row(Parser(), row, "python")
     assert [imp["module_name"] for imp in imports] == [".b"]
+
+
+def test_query_helper_includes_only_importing_parent_test(tmp_path):
+    """2026-12-20：通过所属模块暴露的快照适配器漏选了生命周期测试。"""
+    source = "pkg/index_snapshot_query.py"
+    parent = "pkg/index_snapshot.py"
+    exact = "tests/test_index_snapshot.py"
+    direct = "tests/test_caller.py"
+    other = "other/index_snapshot.py"
+    partial = "pkg/index_snap.py"
+    graph = CachedDependencyGraph(
+        str(tmp_path), {source, parent, other, partial, direct, exact}
+    )
+    graph.add_edge(direct, source)
+    for module in (parent, other, partial):
+        graph.add_edge(module, source)
+    graph.add_edge(exact, parent)
+    graph.add_edge("tests/test_index_snapshot_stats.py", parent)
+    graph.add_edge("other/tests/test_index_snapshot.py", other)
+    graph.add_edge("tests/test_index_snap.py", partial)
+
+    path = source.replace("/", "\\")
+    mapping, tests = analysis._build_test_plan([path], graph, True)
+    assert tests == [direct, exact]
+    assert mapping[path] == [analysis.AUTO_DISCOVER_TEST_HINT, direct, exact]
+
+
+@pytest.mark.parametrize("suffix", ["py", "ts"])
+def test_parent_requires_both_python_and_test_import(tmp_path, suffix):
+    """仅同名或跨语言的模块不应扩大测试选择。"""
+    source = f"pkg/orders_query.{suffix}"
+    parent = "pkg/orders.py"
+    test = "tests/test_orders.py"
+    graph = CachedDependencyGraph(str(tmp_path), {source, parent, test})
+    graph.add_edge(parent, source)
+    if suffix == "ts":
+        graph.add_edge(test, parent)
+    assert analysis._add_importer_tests({source: []}, graph) == {source: []}

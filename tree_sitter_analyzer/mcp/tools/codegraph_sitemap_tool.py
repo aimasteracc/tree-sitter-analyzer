@@ -373,15 +373,47 @@ class CodeGraphSitemapTool(BaseMCPTool):
         return [f for f in functions if f.get("class") == class_name]
 
     def _clean_tree(self, tree: dict[str, Any]) -> dict[str, Any]:
-        out: dict[str, Any] = {}
-        for key, val in tree.items():
-            if isinstance(val, dict) and "_kind" not in val and "_language" not in val:
-                cleaned = self._clean_tree(val)
-                if cleaned:
-                    out[key] = cleaned
-            else:
-                out[key] = val
-        return out
+        results: list[dict[str, Any]] = []
+        pending: list[tuple[dict[str, Any], list[tuple[str, Any]] | None]] = [
+            (tree, None)
+        ]
+        while pending:
+            current, items = pending.pop()
+            if items is None:
+                pairs = list(current.items())
+                pending.append((current, pairs))
+                for _key, val in reversed(pairs):
+                    if (
+                        isinstance(val, dict)
+                        and "_kind" not in val
+                        and "_language" not in val
+                    ):
+                        pending.append((val, None))
+                continue
+            nested = [
+                val
+                for _key, val in items
+                if isinstance(val, dict) and "_kind" not in val and "_language" not in val
+            ]
+            built = results[-len(nested) :] if nested else []
+            if nested:
+                del results[-len(nested) :]
+            out: dict[str, Any] = {}
+            cursor = 0
+            for key, val in items:
+                if (
+                    isinstance(val, dict)
+                    and "_kind" not in val
+                    and "_language" not in val
+                ):
+                    cleaned = built[cursor]
+                    cursor += 1
+                    if cleaned:
+                        out[key] = cleaned
+                else:
+                    out[key] = val
+            results.append(out)
+        return results[-1]
 
     def _build_api_surface(
         self, files: list[dict[str, Any]], max_symbols: int = DEFAULT_MAX_SYMBOLS

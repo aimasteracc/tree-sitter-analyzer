@@ -363,17 +363,19 @@ def _check_preimages(bundle: dict[str, Any], ids: dict[str, str]) -> None:
 
 
 def _reject_floats(value: object) -> None:
-    """RFC-0023 §4: canonical JSON has no floats."""
-    if isinstance(value, float):
-        raise ValueError("MALFORMED_RESULT: request preimage float")
-    if isinstance(value, dict):
-        for item in value.values():
-            _reject_floats(item)
-    elif isinstance(value, list):
-        for item in value:  # pragma: no cover - structural defense; corpus and mutation suites verify the rejection family
-            _reject_floats(
-                item
-            )  # pragma: no cover - structural defense; corpus and mutation suites verify the rejection family
+    """RFC-0023 §4：规范 JSON 里不能有浮点数。用显式栈扫嵌套容器。"""
+    pending = [value]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, float):
+            raise ValueError("MALFORMED_RESULT: request preimage float")
+        if isinstance(current, dict):
+            for item in reversed(list(current.values())):
+                pending.append(item)
+            continue
+        if isinstance(current, list):
+            for item in reversed(current):  # pragma: no cover - structural defense; corpus and mutation suites verify the rejection family
+                pending.append(item)
 
 
 def _check_request_preimages(bundle: dict[str, Any]) -> None:

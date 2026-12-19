@@ -378,22 +378,17 @@ def _child_name_overlap(a: ASTNodeInfo, b: ASTNodeInfo) -> int:
     return len(a_names & b_names)
 
 
-def _diff_matched_nodes(old_n: ASTNodeInfo, new_n: ASTNodeInfo) -> list[ASTDiffHunk]:
-    hunks: list[ASTDiffHunk] = []
-
+def _own_change_hunks(old_n: ASTNodeInfo, new_n: ASTNodeInfo) -> list[ASTDiffHunk]:
+    """这一对节点自己的 hunk。子节点由显式栈另走，哈希相同则没有 hunk。"""
     if old_n.text_hash == new_n.text_hash:
-        return hunks
-
+        return []
     name_changed = old_n.name != new_n.name and old_n.name and new_n.name
-
     sig_fields = _extract_signature(old_n)
     new_sig = _extract_signature(new_n)
     sig_changed = sig_fields != new_sig
-
     body_changed = _body_hash_changed(old_n, new_n)
-
     if name_changed:
-        hunks.append(
+        return [
             ASTDiffHunk(
                 diff_kind=DiffKind.NODE_RENAMED,
                 node_kind=old_n.kind,
@@ -401,9 +396,9 @@ def _diff_matched_nodes(old_n: ASTNodeInfo, new_n: ASTNodeInfo) -> list[ASTDiffH
                 new_node=new_n,
                 summary=f"Renamed {old_n.kind.value}: '{old_n.name}' -> '{new_n.name}'",
             )
-        )
-    elif sig_changed and body_changed:
-        hunks.append(
+        ]
+    if sig_changed and body_changed:
+        return [
             ASTDiffHunk(
                 diff_kind=DiffKind.SIGNATURE_CHANGED,
                 node_kind=old_n.kind,
@@ -412,9 +407,9 @@ def _diff_matched_nodes(old_n: ASTNodeInfo, new_n: ASTNodeInfo) -> list[ASTDiffH
                 summary=f"Signature + body changed for {old_n.kind.value} '{old_n.name}'",
                 details=_sig_diff(sig_fields, new_sig),
             )
-        )
-    elif sig_changed:
-        hunks.append(
+        ]
+    if sig_changed:
+        return [
             ASTDiffHunk(
                 diff_kind=DiffKind.SIGNATURE_CHANGED,
                 node_kind=old_n.kind,
@@ -423,9 +418,9 @@ def _diff_matched_nodes(old_n: ASTNodeInfo, new_n: ASTNodeInfo) -> list[ASTDiffH
                 summary=f"Signature changed for {old_n.kind.value} '{old_n.name}'",
                 details=_sig_diff(sig_fields, new_sig),
             )
-        )
-    elif body_changed:
-        hunks.append(
+        ]
+    if body_changed:
+        return [
             ASTDiffHunk(
                 diff_kind=DiffKind.BODY_CHANGED,
                 node_kind=old_n.kind,
@@ -433,21 +428,72 @@ def _diff_matched_nodes(old_n: ASTNodeInfo, new_n: ASTNodeInfo) -> list[ASTDiffH
                 new_node=new_n,
                 summary=f"Body changed in {old_n.kind.value} '{old_n.name}'",
             )
+        ]
+    return [
+        ASTDiffHunk(
+            diff_kind=DiffKind.NODE_CHANGED,
+            node_kind=old_n.kind,
+            old_node=old_n,
+            new_node=new_n,
+            summary=f"{old_n.kind.value.title()} '{old_n.name}' changed",
         )
-    else:
-        hunks.append(
-            ASTDiffHunk(
-                diff_kind=DiffKind.NODE_CHANGED,
-                node_kind=old_n.kind,
-                old_node=old_n,
-                new_node=new_n,
-                summary=f"{old_n.kind.value.title()} '{old_n.name}' changed",
+    ]
+
+
+def _diff_walk(stack: list[tuple[Any, ...]]) -> None:
+    """先写父节点，再按匹配顺序写子节点，最后是删除和新增。"""
+    while stack:
+        frame = stack.pop()
+        kind = frame[0]
+        if kind == "matched":
+            _, old_n, new_n, dest = frame
+            dest.extend(_own_change_hunks(old_n, new_n))
+            if old_n.text_hash != new_n.text_hash:
+                stack.append(("children", old_n, new_n, dest))
+            continue
+        if kind == "children":
+            _, old_n, new_n, dest = frame
+            matched, old_rem, new_rem = _match_nodes(old_n.children, new_n.children)
+            stack.append(("remain", old_n, new_n, dest, old_rem, new_rem))
+            for oi, ni in reversed(matched):
+                stack.append(
+                    ("matched", old_n.children[oi], new_n.children[ni], dest)
+                )
+            continue
+        _, old_n, new_n, dest, old_rem, new_rem = frame
+        for oi in old_rem:
+            removed = old_n.children[oi]
+            dest.append(
+                ASTDiffHunk(
+                    diff_kind=DiffKind.NODE_REMOVED,
+                    node_kind=removed.kind,
+                    old_node=removed,
+                    new_node=None,
+                    summary=(
+                        f"Removed {removed.kind.value} "
+                        f"'{removed.name or removed.node_type}'"
+                    ),
+                )
             )
-        )
+        for ni in new_rem:
+            added = new_n.children[ni]
+            dest.append(
+                ASTDiffHunk(
+                    diff_kind=DiffKind.NODE_ADDED,
+                    node_kind=added.kind,
+                    old_node=None,
+                    new_node=added,
+                    summary=(
+                        f"Added {added.kind.value} '{added.name or added.node_type}'"
+                    ),
+                )
+            )
 
-    child_hunks = _diff_children(old_n, new_n)
-    hunks.extend(child_hunks)
 
+def _diff_matched_nodes(old_n: ASTNodeInfo, new_n: ASTNodeInfo) -> list[ASTDiffHunk]:
+    """用显式栈比较一对已匹配节点。父 hunk 在子 hunk 之前。"""
+    hunks: list[ASTDiffHunk] = []
+    _diff_walk([("matched", old_n, new_n, hunks)])
     return hunks
 
 
@@ -494,37 +540,9 @@ def _sig_diff(old_sig: dict[str, Any], new_sig: dict[str, Any]) -> dict[str, Any
 
 
 def _diff_children(old_n: ASTNodeInfo, new_n: ASTNodeInfo) -> list[ASTDiffHunk]:
+    """用显式栈比较子节点。匹配对从左到右，然后是删除，再是新增。"""
     hunks: list[ASTDiffHunk] = []
-    matched, old_rem, new_rem = _match_nodes(old_n.children, new_n.children)
-
-    for oi, ni in matched:
-        child_hunks = _diff_matched_nodes(old_n.children[oi], new_n.children[ni])
-        hunks.extend(child_hunks)
-
-    for oi in old_rem:
-        c = old_n.children[oi]
-        hunks.append(
-            ASTDiffHunk(
-                diff_kind=DiffKind.NODE_REMOVED,
-                node_kind=c.kind,
-                old_node=c,
-                new_node=None,
-                summary=f"Removed {c.kind.value} '{c.name or c.node_type}'",
-            )
-        )
-
-    for ni in new_rem:
-        c = new_n.children[ni]
-        hunks.append(
-            ASTDiffHunk(
-                diff_kind=DiffKind.NODE_ADDED,
-                node_kind=c.kind,
-                old_node=None,
-                new_node=c,
-                summary=f"Added {c.kind.value} '{c.name or c.node_type}'",
-            )
-        )
-
+    _diff_walk([("children", old_n, new_n, hunks)])
     return hunks
 
 

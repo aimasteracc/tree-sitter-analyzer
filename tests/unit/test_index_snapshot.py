@@ -2511,3 +2511,24 @@ class TestWalSnapshotPath:
             "WAL_PRIVATE_SNAPSHOT_UNSUPPORTED",
         )
         assert opened == []
+
+
+@pytest.mark.parametrize("reason", ["INDEX_SNAPSHOT_DEADLINE", "INDEX_SNAPSHOT_CLOSED"])
+def test_borrowed_graph_cache_cleanup(tmp_path, reason):
+    """2026-12-20：调用图延迟回收不应重访已过期或已关闭的所有者。"""
+    from tree_sitter_analyzer.call_graph import CachedCallGraph
+
+    reader, connection = _certified_source_reader(tmp_path)
+    try:
+        cache = reader.query_cache()
+        graph = CachedCallGraph(str(tmp_path), cache=cache, fallback=False)
+        if reason == "INDEX_SNAPSHOT_CLOSED":
+            reader.close()
+        else:
+            reader.deadline = 0.0
+        graph.close()
+        graph.close()
+        with pytest.raises(RuntimeError, match=reason):
+            cache.get_conn()
+    finally:
+        connection.close()

@@ -12,6 +12,7 @@ from typing import Any
 
 from .constants import EXCLUDE_DIRS
 from .languages.lang_extension_map import EXT_TO_LANG
+from .source_directories import prune_child
 from .source_oracle import SourceOracleError, safe_workspace_path
 
 _POLL_ENTRIES = 2000
@@ -105,9 +106,7 @@ def _entries(root: str) -> Iterator[tuple[str, str, Any]]:
             try:
                 info = entry.stat(follow_symlinks=False)
                 if stat.S_ISDIR(info.st_mode) and not _reparse(info):
-                    if entry.name not in EXCLUDE_DIRS and not entry.name.startswith(
-                        "."
-                    ):
+                    if not prune_child(root, path, entry.name, EXCLUDE_DIRS):
                         child, child_fd = _open_directory(root, path, parent_fd, info)
                         stack.append((path, child, child_fd))
                     yield "skip", path, None

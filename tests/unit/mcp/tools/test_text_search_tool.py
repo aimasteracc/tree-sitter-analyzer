@@ -193,3 +193,22 @@ def test_search_facade_rejects_symlink_project_root(tmp_path) -> None:
     assert result["verdict"] == "ERROR"
     assert result["error_code"] == "SOURCE_ROOT_SYMLINK"
     assert result["results"] == []
+
+
+def test_display_limit_reaches_worker_before_serialization(tmp_path, monkeypatch):
+    from tree_sitter_analyzer.mcp.tools import text_search_tool
+
+    (tmp_path / "a.py").write_text("needle\nneedle\n", encoding="utf-8")
+    worker = text_search_tool.search_text_bounded
+    received = []
+
+    def observe(request):
+        report = worker(request)
+        received.append(len(report.hits))
+        return report
+
+    monkeypatch.setattr(text_search_tool, "search_text_bounded", observe)
+    tool = text_search_tool.TextSearchTool(str(tmp_path))
+    result = asyncio.run(tool.execute({"query": "needle", "limit": 1}))
+    assert received == [1]
+    assert (result["total_count"], result["displayed_count"]) == (2, 1)

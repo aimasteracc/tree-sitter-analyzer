@@ -39,6 +39,9 @@ from .yaml_helpers import (
     append_sequence_element as _append_sequence_element_standalone,
 )
 from .yaml_helpers import (
+    bind_yaml_ancestors as _bind_yaml_ancestors,
+)
+from .yaml_helpers import (
     calculate_nesting_level as _calc_nesting_standalone,
 )
 from .yaml_helpers import (
@@ -64,6 +67,9 @@ from .yaml_helpers import (
 )
 from .yaml_helpers import (
     traverse_nodes as _traverse_standalone,
+)
+from .yaml_helpers import (
+    unbind_yaml_ancestors as _unbind_yaml_ancestors,
 )
 
 if TYPE_CHECKING:
@@ -145,6 +151,7 @@ class YAMLElementExtractor(ElementExtractor):
         if tree is None or tree.root_node is None:
             return elements
 
+        token = _bind_yaml_ancestors(tree.root_node)
         try:
             # Extract documents first to set document indices
             self._extract_documents(tree.root_node, elements)
@@ -159,6 +166,8 @@ class YAMLElementExtractor(ElementExtractor):
             self._extract_comments(tree.root_node, elements)
         except Exception as e:
             log_error(f"Error during YAML element extraction: {e}")
+        finally:
+            _unbind_yaml_ancestors(token)
 
         log_debug(f"Extracted {len(elements)} YAML elements")
         return elements

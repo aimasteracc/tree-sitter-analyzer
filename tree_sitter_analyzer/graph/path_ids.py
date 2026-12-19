@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from .read_interrupt import raise_if_interrupted
+
 PATH_IDS_DDL = (
     "CREATE TABLE IF NOT EXISTS path_ids ("
     "id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE)"
@@ -19,38 +21,16 @@ def _is_token(path: str) -> bool:
     return len(path) > 1 and path[0] == "#" and path[1:].isdigit()
 
 
-def _file_key(conn: sqlite3.Connection) -> str | None:
-    """磁盘库按文件名缓存。内存库不缓存：连接不能挂属性，id 关闭后会被复用。"""
-    try:
-        row = conn.execute("PRAGMA database_list").fetchone()
-    except sqlite3.OperationalError:
-        return None
-    name = str(row[2] or "") if row is not None else ""
-    return name or None
-
-
-# (文件, 路径) -> id，以及 (文件, id) -> 路径。只服务磁盘上的同一份库。
-_ID_BY_PATH: dict[tuple[str, str], int] = {}
-_PATH_BY_ID: dict[tuple[str, int], str] = {}
-
-
-def _remember(key: str, path: str, fid: int) -> None:
-    _ID_BY_PATH[(key, path)] = fid
-    _PATH_BY_ID[(key, fid)] = path
-
-
+# 文件名无法标识 SQLite 事务或数据库实例。始终在调用者的连接上读取，
+# 让索引查找遵守该连接的可见性、回滚与快照边界。
 def intern_path(conn: sqlite3.Connection, path: str) -> str:
     """返回 ``#id``。空串与已经是 token 的值原样返回。"""
     if not path or _is_token(path):
         return path
-    key = _file_key(conn)
-    if key is not None:
-        fid = _ID_BY_PATH.get((key, path))
-        if fid is not None:
-            return f"#{fid}"
     try:
         row = conn.execute("SELECT id FROM path_ids WHERE path = ?", (path,)).fetchone()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        raise_if_interrupted(exc)
         conn.execute(PATH_IDS_DDL)
         row = None
     if row is None:
@@ -65,8 +45,6 @@ def intern_path(conn: sqlite3.Connection, path: str) -> str:
             )
     else:
         fid = int(row[0])
-    if key is not None:
-        _remember(key, path, fid)
     return f"#{fid}"
 
 
@@ -76,20 +54,14 @@ def token_for(conn: sqlite3.Connection, path: str) -> str | None:
         return None
     if _is_token(path):
         return path
-    key = _file_key(conn)
-    if key is not None:
-        fid = _ID_BY_PATH.get((key, path))
-        if fid is not None:
-            return f"#{fid}"
     try:
         row = conn.execute("SELECT id FROM path_ids WHERE path = ?", (path,)).fetchone()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        raise_if_interrupted(exc)
         return None
     if row is None:
         return None
     fid = int(row[0])
-    if key is not None:
-        _remember(key, path, fid)
     return f"#{fid}"
 
 
@@ -97,21 +69,14 @@ def path_for_token(conn: sqlite3.Connection, token: str) -> str | None:
     if not _is_token(token):
         return None
     fid = int(token[1:])
-    key = _file_key(conn)
-    if key is not None:
-        found = _PATH_BY_ID.get((key, fid))
-        if found is not None:
-            return found
     try:
         row = conn.execute("SELECT path FROM path_ids WHERE id = ?", (fid,)).fetchone()
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        raise_if_interrupted(exc)
         return None
     if row is None:
         return None
-    path = str(row[0])
-    if key is not None:
-        _remember(key, path, fid)
-    return path
+    return str(row[0])
 
 
 def _split(node_id: str) -> tuple[str, str, int | None]:

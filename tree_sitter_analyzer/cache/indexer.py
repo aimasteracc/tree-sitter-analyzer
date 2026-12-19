@@ -15,6 +15,7 @@ from typing import Any, cast
 
 
 from ..constants import EXCLUDE_DIRS as _EXCLUDE_DIRS
+from ..source_directories import prune_child, prune_directory
 from ..ignore_rules import IgnoreRules
 from ..ignore_rules import is_gitignored as _is_gitignored
 from ..ignore_rules import load_ignore_rules as _load_ignore_rules
@@ -166,10 +167,10 @@ def _walk_source_files(project_root: str) -> Iterator[str]:
         inherited = ignore_rules[rel_dir]
         retained: list[str] = []
         for dirname in dirnames:
-            if dirname in _EXCLUDE_DIRS or dirname.startswith("."):
+            child_rel = os.path.join(rel_dir, dirname) if rel_dir else dirname
+            if prune_directory(dirname, child_rel, _EXCLUDE_DIRS):
                 continue
             candidate = os.path.join(dirpath, dirname)
-            child_rel = os.path.join(rel_dir, dirname) if rel_dir else dirname
             if os.path.islink(candidate):
                 if not _is_gitignored(child_rel, inherited, directory=False):
                     if os.path.splitext(dirname)[1].lower() in _EXT_TO_LANG:
@@ -213,9 +214,9 @@ def _bounded_selected_supported_paths(
         ):
             retained: list[str] = []
             for dirname in dirnames:
-                if dirname in _EXCLUDE_DIRS or dirname.startswith("."):
-                    continue
                 candidate = os.path.join(dirpath, dirname)
+                if prune_child(project_root, candidate, dirname, _EXCLUDE_DIRS):
+                    continue
                 if os.path.islink(candidate):
                     if os.path.splitext(dirname)[1].lower() in _EXT_TO_LANG:
                         yield candidate

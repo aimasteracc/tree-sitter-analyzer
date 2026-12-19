@@ -121,23 +121,53 @@ def _subpath_entry(exports: Any, subpath: str) -> Any:
 
 
 def _substitute(value: Any, middle: str) -> Any:
-    if isinstance(value, str):
-        return value.replace("*", middle)
-    if isinstance(value, list):
-        return [_substitute(item, middle) for item in value]
-    if isinstance(value, dict):
-        return {key: _substitute(item, middle) for key, item in value.items()}
-    return value
+    results: list[Any] = []
+    pending: list[tuple[Any, tuple[str, int] | None]] = [(value, None)]
+    while pending:
+        current, state = pending.pop()
+        if state is None:
+            if isinstance(current, str):
+                results.append(current.replace("*", middle))
+                continue
+            if isinstance(current, list):
+                pending.append((current, ("list", len(current))))
+                for item in reversed(current):
+                    pending.append((item, None))
+                continue
+            if isinstance(current, dict):
+                pending.append((current, ("dict", len(current))))
+                for item in reversed(list(current.values())):
+                    pending.append((item, None))
+                continue
+            results.append(current)
+            continue
+        count = state[1]
+        built = results[-count:] if count else []
+        if count:
+            del results[-count:]
+        if state[0] == "list":
+            results.append(built)
+            continue
+        results.append(dict(zip(current, built, strict=True)))
+    return results[-1]
 
 
 def _leaves(entry: Any) -> list[str]:
-    if isinstance(entry, str):
-        return [entry]
-    if isinstance(entry, list):
-        return [leaf for item in entry for leaf in _leaves(item)]
-    if isinstance(entry, dict):
-        return [leaf for item in entry.values() for leaf in _leaves(item)]
-    return []
+    found: list[str] = []
+    pending = [entry]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, str):
+            found.append(current)
+            continue
+        if isinstance(current, list):
+            for item in reversed(current):
+                pending.append(item)
+            continue
+        if isinstance(current, dict):
+            for item in reversed(list(current.values())):
+                pending.append(item)
+    return found
 
 
 def _join(package_dir: str, target: str) -> str:

@@ -517,3 +517,78 @@ class TestSpringInterceptorRegistrationShapes:
             }
             """,
         ) == ["AuditInterceptor"]
+
+
+def test_python_scan_parses_only_possible_hooks_and_settings(tmp_path, monkeypatch):
+    """用解析次数约束开销，用实际语法树排除注释和字符串。"""
+    _write_fixture(tmp_path, "other.py", "@cache\ndef x(): pass\nMIDDLEWARE = []\n")
+    _write_fixture(tmp_path, "settings.py", "DEBUG = True\n")
+    _write_fixture(tmp_path, "base.py", 'MIDDLEWARE = ["pkg.Auth"]\n')
+    _write_fixture(
+        tmp_path, "docs.py", '# @app.after_request\ns = "@x.before_request"\n'
+    )
+    _write_fixture(
+        tmp_path, "api.py", '@app.middleware("http")\nasync def log(): pass\n'
+    )
+    _write_fixture(tmp_path, "web.py", "@app . before_request\ndef check(): pass\n")
+    detector = MiddlewareDetector(str(tmp_path))
+    parsed = []
+    parse = detector._parser.parse_code
+
+    def counted(source_code, language, filename=None):
+        parsed.append(Path(filename).name)
+        return parse(source_code, language, filename=filename)
+
+    monkeypatch.setattr(detector._parser, "parse_code", counted)
+    found = detector.detect_all()
+    assert sorted(m.middleware_name for m in found) == ["Auth", "check", "log"]
+    assert sorted(parsed) == ["api.py", "base.py", "docs.py", "web.py"]
+
+
+@pytest.mark.asyncio
+async def test_same_tool_observes_updated_added_and_deleted_files(tmp_path):
+    import os
+
+    tool = MiddlewareDetectorTool(str(tmp_path))
+    path = Path(
+        _write_fixture(tmp_path, "app.py", "@app.after_request\ndef old(): pass\n")
+    )
+    stamp = path.stat()
+    assert (await tool.execute({}))["middlewares"][0]["middleware_name"] == "old"
+    path.write_text("@app.after_request\ndef new(): pass\n")
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert (await tool.execute({}))["middlewares"][0]["middleware_name"] == "new"
+    _write_fixture(tmp_path, "extra.py", "@app.before_request\ndef added(): pass\n")
+    assert (await tool.execute({"mode": "summary"}))["total_middlewares"] == 2
+    path.unlink()
+    assert (await tool.execute({}))["middleware_count"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["all", "summary", "lookup"])
+async def test_framework_applies_before_reporting(tmp_path, mode):
+    _write_fixture(tmp_path, "web.py", "@app.after_request\ndef finish(): pass\n")
+    _write_fixture(
+        tmp_path, "api.py", '@app.middleware("http")\nasync def log(): pass\n'
+    )
+    tool = MiddlewareDetectorTool(str(tmp_path))
+    result = await tool.execute({"mode": mode, "framework": "flask", "url_prefix": "/"})
+    if mode == "summary":
+        assert result["by_framework"] == {"flask": 1}
+        assert result["by_type"] == {"after_request": 1}
+        assert result["total_middlewares"] == result["file_count"] == 1
+    else:
+        assert [m["middleware_name"] for m in result["middlewares"]] == ["finish"]
+    assert (await tool.execute({"mode": "summary"}))["total_middlewares"] == 2
+
+
+def test_missing_python_file_remains_an_empty_result(tmp_path):
+    detector = MiddlewareDetector(str(tmp_path))
+    assert detector.detect_file(str(tmp_path / "deleted.py")) == []
+
+
+def test_unavailable_python_parser_preserves_empty_result(tmp_path, monkeypatch):
+    path = _write_fixture(tmp_path, "app.py", "@app.after_request\ndef x(): pass\n")
+    detector = MiddlewareDetector(str(tmp_path))
+    monkeypatch.setattr(detector._parser, "is_language_supported", lambda _: False)
+    assert detector.detect_file(path) == []

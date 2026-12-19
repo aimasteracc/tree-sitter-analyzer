@@ -12,6 +12,7 @@ from .discovery_budget import discovery_deadline
 from .ignore_rules import IgnoreRules
 from .ignore_rules import is_gitignored as _is_gitignored
 from .ignore_rules import load_ignore_rules as _load_ignore_rules
+from .source_directories import prune_directory
 
 
 class CandidateDiscoveryBudgetExceeded(RuntimeError):
@@ -186,7 +187,7 @@ def walk_candidate_entries(
                 ):
                     yield abs_path
                 continue
-            if entry.name in excluded_dir_names or entry.name.startswith("."):
+            if prune_directory(entry.name, rel_path, excluded_dir_names):
                 continue
             if _is_gitignored(
                 rel_path, ignore_rules.get(parent_rel, []), directory=True
@@ -349,8 +350,7 @@ def _walk_path_entries(
                 ):
                     yield os.fspath(entry.path)
             elif (
-                entry.name not in excluded_dir_names
-                and not entry.name.startswith(".")
+                not prune_directory(entry.name, rel_path, excluded_dir_names)
                 and not _is_gitignored(
                     rel_path, ignore_rules.get(parent_rel, []), directory=True
                 )

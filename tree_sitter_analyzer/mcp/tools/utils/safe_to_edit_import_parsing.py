@@ -221,12 +221,14 @@ def _propagate_loader_assignments(statements: list[ast.stmt], names: set[str]) -
 def _python_ast_name(node: ast.expr) -> str | None:
     """Return one dotted Python name without evaluating the expression."""
 
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        owner = _python_ast_name(node.value)
-        return f"{owner}.{node.attr}" if owner else None
-    return None
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    parts.append(node.id)
+    return ".".join(reversed(parts))
 
 
 def _python_static_import_specs(import_text: str) -> tuple[str, ...] | None:

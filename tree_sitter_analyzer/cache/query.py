@@ -33,10 +33,11 @@ _SQL_COUNT_CROSS_FILE_EDGES = (
     "WHERE kind = 'calls' AND callee_resolved_file != '' "
     "AND callee_resolved_file != file_path"
 )
+# #2076：同一行的另一个被调用方不能被这次解析写到。
 _SQL_UPDATE_CALLEE_RESOLVED = (
     "UPDATE edges SET callee_resolved_file = ? "
     "WHERE kind = 'calls' AND file_path = ? AND caller_line = ? "
-    "AND caller_name = ? AND callee_line = ? "
+    "AND caller_name = ? AND callee_line = ? AND callee_name = ? "
     "AND callee_resolution = 'unknown' AND callee_symbol_id IS NULL"
 )
 
@@ -423,6 +424,7 @@ def _count_resolved_edges(conn: sqlite3.Connection, edges: Any) -> tuple[int, in
             edge.caller_line,
             edge.caller_name,
             edge.callee_line,
+            edge.callee_name,
         )
         try:
             cursor = conn.execute(_SQL_UPDATE_CALLEE_RESOLVED, params)

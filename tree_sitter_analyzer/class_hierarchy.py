@@ -160,6 +160,7 @@ class ClassHierarchy:
     def _build_edges_from_edge_store(self) -> bool:
         try:
             from .graph.edge_store import EdgeKind, EdgeStore, parse_node_id
+            from .graph.path_ids import decode_node_id
 
             store = EdgeStore(self._cache.get_conn(), ensure_schema=False)
             rows = store.conn.execute(
@@ -177,8 +178,14 @@ class ClassHierarchy:
         # can confirm a same-named child belongs to THIS specific base, not
         # just to some base (Codex P2 on #659: Worker(Base) vs Worker(Other)).
         confirmed_child_files: dict[str, set[tuple[str, str]]] = defaultdict(set)
+        from .graph.path_ids import decode_node_id
+
         for row in rows:
-            source_ref = parse_node_id(row["source_node_id"])
+            # 节点 id 里的路径以 ``#id`` 存储；先换回路径，``source_ref.file_path``
+            # 才能和 ``ast_index.file_path`` 对上（同#659 的同名类消歧依赖它）。
+            source_ref = parse_node_id(
+                decode_node_id(store.conn, row["source_node_id"])
+            )
             child = source_ref.name
             parent = str(row["metadata"] or "")
             try:
@@ -187,7 +194,9 @@ class ClassHierarchy:
             except (TypeError, json.JSONDecodeError):
                 parent = ""
             if not parent:
-                parent = parse_node_id(row["target_node_id"]).name
+                parent = parse_node_id(
+                    decode_node_id(store.conn, row["target_node_id"])
+                ).name
             if not child or not parent:
                 continue
             parent_map[child].append(parent)
@@ -408,10 +417,36 @@ class ClassHierarchy:
         }
 
     def _measure_depth(self, name: str, visited: set[str]) -> int:
+        """继承深度。已见过的节点按 0 计，不把环再展开。"""
         if name in visited:
             return 0
-        visited.add(name)
-        children = self._children.get(name, [])
-        if not children:
-            return 0
-        return 1 + max(self._measure_depth(c, visited) for c in children)
+
+        def start(node: str) -> int | None:
+            if node in visited:
+                return 0
+            visited.add(node)
+            children = list(self._children.get(node, []))
+            if not children:
+                return 0
+            frames.append([children, 0, 0])
+            return None
+
+        frames: list[list[Any]] = []
+        done = start(name)
+        if done is not None:
+            return done
+        while frames:
+            children, index, best = frames[-1]
+            if index >= len(children):
+                frames.pop()
+                value = 1 + int(best)
+                if not frames:
+                    return value
+                frames[-1][2] = max(frames[-1][2], value)
+                frames[-1][1] += 1
+                continue
+            child_done = start(children[index])
+            if child_done is not None:
+                frames[-1][2] = max(frames[-1][2], child_done)
+                frames[-1][1] += 1
+        return 0

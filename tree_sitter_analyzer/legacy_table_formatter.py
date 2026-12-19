@@ -287,21 +287,38 @@ class LegacyTableFormatter:
             "Collection": "C",
         }
 
-        # Handle generic types like Map<String, Object>
-        if "<" in type_str:
-            base_type = type_str.split("<")[0]
-            inner = type_str[type_str.index("<") + 1 : type_str.rindex(">")]
-            inner_parts = [p.strip() for p in inner.split(",")]
-            inner_abbrevs = [self._abbreviate_type(p) for p in inner_parts]
-            base_abbrev = abbrev_map.get(base_type, base_type[0].upper())
-            return f"{base_abbrev}<{', '.join(inner_abbrevs)}>"
-
-        # Handle array types
-        if type_str.endswith("[]"):
-            base = type_str[:-2]
-            return f"{self._abbreviate_type(base)}[]"
-
-        return abbrev_map.get(type_str, type_str[0].upper() if type_str else "?")
+        results: list[str] = []
+        pending: list[tuple[str, tuple[Any, ...] | None]] = [(type_str, None)]
+        while pending:
+            current, state = pending.pop()
+            if state is None:
+                if "<" in current:
+                    base_type = current.split("<")[0]
+                    inner = current[current.index("<") + 1 : current.rindex(">")]
+                    inner_parts = [part.strip() for part in inner.split(",")]
+                    pending.append((current, ("gen", base_type, len(inner_parts))))
+                    for part in reversed(inner_parts):
+                        pending.append((part, None))
+                    continue
+                if current.endswith("[]"):
+                    pending.append((current, ("arr",)))
+                    pending.append((current[:-2], None))
+                    continue
+                results.append(
+                    abbrev_map.get(current, current[0].upper() if current else "?")
+                )
+                continue
+            if state[0] == "gen":
+                count = int(state[2])
+                built = results[-count:] if count else []
+                if count:
+                    del results[-count:]
+                base_type = str(state[1])
+                base_abbrev = abbrev_map.get(base_type, base_type[0].upper())
+                results.append(f"{base_abbrev}<{', '.join(built)}>")
+                continue
+            results.append(f"{results.pop()}[]")
+        return results[-1]
 
     # Format data for output: _format_compact_table (removed)
     def _format_compact_table(self, data: dict[str, Any]) -> str:

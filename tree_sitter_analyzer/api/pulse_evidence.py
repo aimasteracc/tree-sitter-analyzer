@@ -8,6 +8,7 @@ from contextlib import ExitStack, contextmanager
 from typing import Any
 
 from .. import index_snapshot
+from ..index_snapshot_limits import CAPACITY_REASONS, capacity_hint
 from ..read_existing_access import _stable_consumer_code
 
 _STALE_REASONS = frozenset({"SOURCE_INDEX_MISMATCH", "SOURCE_GENERATION_MISMATCH"})
@@ -27,10 +28,9 @@ _COORDINATE_FALLBACK_REASONS = frozenset(
 # 失败不说明源码过期、并发写入或索引损坏，只说明「本次无法证明 fresh」。
 _CERTIFICATION_BOUND_REASONS = frozenset(
     {
-        "INDEX_BACKUP_BUDGET",
+        *CAPACITY_REASONS,
         "INDEX_FINGERPRINT_BUDGET",
         "INDEX_FINGERPRINT_DEADLINE",
-        "INDEX_SNAPSHOT_CAPACITY",
         "INDEX_SNAPSHOT_DEADLINE",
         "SOURCE_SCAN_DEADLINE",
         "SOURCE_SCOPE_UNBOUNDED",
@@ -80,6 +80,8 @@ class PulseSourceError(ValueError):
         """认证上限给出可执行的下一步；其他失败沿用调用方原有提示。"""
         if not self.certification_bound:
             return None
+        if self.reason in CAPACITY_REASONS:
+            return capacity_hint(self.reason)
         return CERTIFICATION_BOUND_NEXT_STEP.format(reason=self.reason)
 
     def to_response(self, operation: str = "Pulse") -> dict[str, Any]:

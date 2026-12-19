@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fnmatch
+import heapq
 import json
 import re
 import stat
@@ -13,9 +14,11 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
+from operator import attrgetter
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
+from ._text_search_reads import ReadSchedule
 from .index_candidate_walker import (
     CandidateDiscoveryBudgetExceeded,
     CandidateDiscoveryError,
@@ -70,6 +73,14 @@ class TextSearchRequest:
     include_globs: tuple[str, ...]
     exclude_globs: tuple[str, ...]
     timeout: float = DEFAULT_TEXT_SEARCH_TIMEOUT_SECONDS
+    hit_limit: int | None = None
+
+    def __post_init__(self) -> None:
+        # nsmallest(0, ...) 不会消费迭代器，不能让非法上限跳过扫描和复核。
+        if self.hit_limit is not None and (
+            type(self.hit_limit) is not int or self.hit_limit < 1
+        ):
+            raise ValueError("hit_limit")
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,21 +109,16 @@ class TextSearchReport:
     ``skipped_files`` 后继续扫描，不把其余命中丢掉。
     """
 
+    # hits 只保存展示前缀，两个计数覆盖通过复核的完整扫描。
     hits: tuple[TextSearchHit, ...]
+    total_count: int
+    file_count: int
     files_scanned: int
     bytes_scanned: int
     binary_files_skipped: int
     scan_complete: bool = True
     skipped_files: tuple[TextSearchSkip, ...] = ()
     unmatched_exclude_globs: tuple[str, ...] = ()
-
-    @property
-    def total_count(self) -> int:
-        return len(self.hits)
-
-    @property
-    def file_count(self) -> int:
-        return len({hit.file for hit in self.hits})
 
 
 @dataclass(frozen=True, slots=True)
@@ -259,7 +265,7 @@ def _map_oracle_error(exc: SourceOracleError) -> TextSearchError:
 
 
 class _ScanProgress:
-    """扫描进度计数器；只用于错误载荷，从不代表完整结果。"""
+    """扫描计数器；仅在遍历及目录复核成功后用于完整报告。"""
 
     def __init__(self) -> None:
         self.started = time.monotonic()
@@ -267,6 +273,9 @@ class _ScanProgress:
         self.candidates_discovered = 0
         self.files_scanned = 0
         self.bytes_scanned = 0
+        self.binary_files_skipped = 0
+        self.total_count = 0
+        self.file_count = 0
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -492,6 +501,11 @@ def _read_ahead(
     )
     pending: deque[tuple[str, Future[SafePath | None]]] = deque()
 
+    schedule = ReadSchedule(_READ_AHEAD)
+
+    def read(path: str) -> SafePath | None:
+        return _read_admitted(reader, project_root, path)
+
     def drain_one() -> _AdmittedSource | None:
         path, future = pending.popleft()
         captured = _capture(future, path, request, progress)
@@ -505,7 +519,7 @@ def _read_ahead(
             pending.append(
                 (
                     relative,
-                    pool.submit(_read_admitted, reader, project_root, relative),
+                    schedule.submit(pool, read, relative),
                 )
             )
             if len(pending) >= _READ_AHEAD and (source := drain_one()) is not None:
@@ -517,6 +531,55 @@ def _read_ahead(
         for _path, future in pending:
             future.cancel()
         pool.shutdown(wait=True, cancel_futures=True)
+
+
+def _iter_hits(
+    sources: Iterator[_AdmittedSource],
+    matcher: re.Pattern[str],
+    progress: _ScanProgress,
+    on_progress: Callable[[dict[str, Any]], None] | None,
+) -> Iterator[TextSearchHit]:
+    """逐行产生命中，预算按完整扫描计费，与保留条数无关。"""
+    for source in sources:
+        raw = source.data
+        progress.files_scanned += 1
+        progress.bytes_scanned += len(raw)
+        if progress.bytes_scanned > _MAX_TOTAL_BYTES:
+            raise _budget_error(
+                "SOURCE_SCAN_BUDGET_EXCEEDED",
+                progress,
+                name="total_bytes",
+                limit=_MAX_TOTAL_BYTES,
+                unit="bytes",
+            )
+        if on_progress is not None:
+            on_progress(progress.snapshot())
+        if b"\x00" in raw:
+            progress.binary_files_skipped += 1
+            continue
+        matched_file = False
+        for number, line in enumerate(decode_index_source(raw).splitlines(), 1):
+            match = matcher.search(line)
+            if match is None:
+                continue
+            if not matched_file:
+                progress.file_count += 1
+                matched_file = True
+            progress.total_count += 1
+            if progress.total_count > _MAX_MATCHES:
+                raise _budget_error(
+                    "SOURCE_MATCH_BUDGET_EXCEEDED",
+                    progress,
+                    name="matches",
+                    limit=_MAX_MATCHES,
+                    unit="lines",
+                )
+            yield TextSearchHit(
+                file=source.file,
+                line=number,
+                column=match.start() + 1,
+                text=line,
+            )
 
 
 def search_text(
@@ -535,12 +598,10 @@ def search_text(
 
     progress = _ScanProgress()
     deadline = progress.started + request.timeout
-    hits: list[TextSearchHit] = []
-    binary_files_skipped = 0
     audit = _ExcludeAudit.from_request(request, project_root)
     skipped: list[TextSearchSkip] = []
 
-    for source in _admitted_sources(
+    sources = _admitted_sources(
         request,
         project_root,
         scope,
@@ -548,51 +609,22 @@ def search_text(
         progress,
         audit=audit,
         skipped=skipped,
-    ):
-        raw = source.data
-        progress.files_scanned += 1
-        progress.bytes_scanned += len(raw)
-        if progress.bytes_scanned > _MAX_TOTAL_BYTES:
-            raise _budget_error(
-                "SOURCE_SCAN_BUDGET_EXCEEDED",
-                progress,
-                name="total_bytes",
-                limit=_MAX_TOTAL_BYTES,
-                unit="bytes",
-            )
-        if on_progress is not None:
-            on_progress(progress.snapshot())
-        if b"\x00" in raw:
-            binary_files_skipped += 1
-            continue
-        for number, line in enumerate(decode_index_source(raw).splitlines(), 1):
-            match = matcher.search(line)
-            if match is None:
-                continue
-            hits.append(
-                TextSearchHit(
-                    file=source.file,
-                    line=number,
-                    column=match.start() + 1,
-                    text=line,
-                )
-            )
-            if len(hits) > _MAX_MATCHES:
-                raise _budget_error(
-                    "SOURCE_MATCH_BUDGET_EXCEEDED",
-                    progress,
-                    name="matches",
-                    limit=_MAX_MATCHES,
-                    unit="lines",
-                )
-
-    hits.sort(key=lambda hit: (hit.file, hit.line, hit.column))
+    )
+    # 发现顺序不保证按路径排序。两种路径均耗尽迭代器，执行末尾的目录复核。
+    rows = _iter_hits(sources, matcher, progress, on_progress)
+    key = attrgetter("file", "line", "column")
+    if request.hit_limit is None:
+        hits = sorted(rows, key=key)
+    else:
+        hits = heapq.nsmallest(request.hit_limit, rows, key=key)
     skipped.sort(key=lambda item: item.file)
     return TextSearchReport(
         hits=tuple(hits),
+        total_count=progress.total_count,
+        file_count=progress.file_count,
         files_scanned=progress.files_scanned,
         bytes_scanned=progress.bytes_scanned,
-        binary_files_skipped=binary_files_skipped,
+        binary_files_skipped=progress.binary_files_skipped,
         skipped_files=tuple(skipped),
         unmatched_exclude_globs=audit.unmatched(),
     )
@@ -608,6 +640,8 @@ def _request_payload(request: TextSearchRequest) -> dict[str, Any]:
 def _report_payload(report: TextSearchReport) -> dict[str, Any]:
     return {
         "hits": [asdict(hit) for hit in report.hits],
+        "total_count": report.total_count,
+        "file_count": report.file_count,
         "files_scanned": report.files_scanned,
         "bytes_scanned": report.bytes_scanned,
         "binary_files_skipped": report.binary_files_skipped,
@@ -617,11 +651,26 @@ def _report_payload(report: TextSearchReport) -> dict[str, Any]:
     }
 
 
-def _report_from_payload(payload: Any) -> TextSearchReport:
+def _report_from_payload(payload: Any, *, hit_limit: int | None) -> TextSearchReport:
     if not isinstance(payload, dict) or not isinstance(payload.get("hits"), list):
         raise TextSearchError("SOURCE_WORKER_INVALID_RESPONSE")
     try:
         hits = tuple(TextSearchHit(**item) for item in payload["hits"])
+        total = payload["total_count"]
+        files = payload["file_count"]
+        scanned = int(payload["files_scanned"])
+        visible_files = len({hit.file for hit in hits})
+        if (
+            payload["scan_complete"] is not True
+            or type(total) is not int
+            or type(files) is not int
+            or not 0 <= total <= _MAX_MATCHES
+            or len(hits) != (total if hit_limit is None else min(total, hit_limit))
+            or not visible_files <= files <= scanned
+            # 未展示的每一行最多再贡献一个匹配文件。
+            or files - visible_files > total - len(hits)
+        ):
+            raise ValueError("inconsistent scan counts")
         skipped_raw = payload.get("skipped_files", [])
         unmatched_raw = payload.get("unmatched_exclude_globs", [])
         if not isinstance(skipped_raw, list) or not isinstance(unmatched_raw, list):
@@ -633,10 +682,11 @@ def _report_from_payload(payload: Any) -> TextSearchReport:
         unmatched = tuple(str(item) for item in unmatched_raw)
         return TextSearchReport(
             hits=hits,
-            files_scanned=int(payload["files_scanned"]),
+            total_count=total,
+            file_count=files,
+            files_scanned=scanned,
             bytes_scanned=int(payload["bytes_scanned"]),
             binary_files_skipped=int(payload["binary_files_skipped"]),
-            scan_complete=payload["scan_complete"] is True,
             skipped_files=skipped,
             unmatched_exclude_globs=unmatched,
         )
@@ -707,7 +757,7 @@ def search_text_bounded(request: TextSearchRequest) -> TextSearchReport:
         raise TextSearchError(
             payload["error"], details if isinstance(details, dict) else None
         )
-    return _report_from_payload(payload)
+    return _report_from_payload(payload, hit_limit=request.hit_limit)
 
 
 def _progress_writer() -> Callable[[dict[str, Any]], None]:
@@ -738,6 +788,7 @@ def _main() -> None:
             include_globs=tuple(payload["include_globs"]),
             exclude_globs=tuple(payload["exclude_globs"]),
             timeout=float(payload["timeout"]),
+            hit_limit=payload.get("hit_limit"),
         )
         report = search_text(request, on_progress=_progress_writer())
         encoded = json.dumps(_report_payload(report), ensure_ascii=False)

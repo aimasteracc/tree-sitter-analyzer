@@ -496,6 +496,25 @@ LARGE_REPO_INDEXES: tuple[tuple[str, str], ...] = (
     # B1.3: ast_call_edges hot-path indexes removed — CALLS rows + their
     # caller_name/callee_name/file_path/callee_resolved_file columns are now in
     # ``edges`` (indexed by ``EDGE_STORE_SCHEMA_STATEMENTS``).
+    # #1993：调用图一致性核验（cache/callgraph_state.py 的两条反连接）只读这两个部分
+    # 覆盖索引，核验从每次 22-27 秒降到 0.04-0.07 秒（3 万文件的 elasticsearch）。
+    # WHERE 必须是核验 SQL 里**单个** WHERE 项能蕴含的条件，规划器才会选用部分索引；
+    # ``kind`` 作为尾列存放，核验里的 ``+kind = 'calls'`` 残余过滤才能不回表。
+    # 只收录已解析出目标的边（3 万文件的 elasticsearch 各约 90 万行、93 MiB），不随未解析的
+    # 边增长。可写的库初始化时在这里幂等补建，不升版本号，不触发重建；已发布的 generation
+    # 只读打开、不走这里，要到下一次写入产生的新 generation 才带上索引（本语料共约 46 秒）。
+    (
+        "edges",
+        "CREATE INDEX IF NOT EXISTS idx_edges_resolved_target "
+        "ON edges(callee_resolved_file, kind) "
+        "WHERE callee_resolved_file <> ''",
+    ),
+    (
+        "edges",
+        "CREATE INDEX IF NOT EXISTS idx_edges_callee_symbol "
+        "ON edges(callee_symbol_id, callee_resolved_file, kind) "
+        "WHERE callee_symbol_id IS NOT NULL",
+    ),
 )
 
 SCHEMA_VERSIONS_DDL = """
