@@ -160,9 +160,9 @@ def test_java_evidence_loaded_once_per_index(tmp_path, monkeypatch):
     loads = []
     original = _java_typed.load_java_call_context
 
-    def record(conn):
+    def record(conn, **kwargs):
         loads.append(1)
-        return original(conn)
+        return original(conn, **kwargs)
 
     monkeypatch.setattr(_java_typed, "load_java_call_context", record)
     monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1)
@@ -214,3 +214,95 @@ async def test_new_generation_replaces_relation_answers(tmp_path, monkeypatch):
         _index(tmp_path)
         response = await tool.execute({"function_name": "leaf"})
         assert [ref["name"] for ref in response["callers"]] == [caller]
+
+
+def test_java_navigation_reads_only_reachable_files(tmp_path, monkeypatch):
+    from tree_sitter_analyzer import navigation_graph as nav
+
+    for path, source in {
+        "Base.java": "package a;\npublic class Base {\n public void target() {}\n}",
+        "Middle.java": "package b;\nimport a.*;\npublic class Middle extends Base {}",
+        "Example.java": (
+            "package c;\nimport b.Middle;\npublic class Example extends Middle {\n"
+            " void run(){ target(); }\n void repeat(){ target(); }\n}"
+        ),
+        "Noise.java": "package d;\nclass Base {\n public void target() {}\n}",
+    }.items():
+        (tmp_path / path).write_text(source)
+    _index(tmp_path)
+    root = str(tmp_path)
+    cache = ASTCache(root)
+    try:
+        full = CachedCallGraph(root, fallback=False)
+        full._cache = cache
+        expected = full.callees_of("Example.run")
+        assert [ref["file"] for ref in expected] == ["Base.java"]
+        monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1)
+        monkeypatch.setattr(nav, "_identity", lambda _: "stable")
+        queries = []
+        cache.get_conn().set_trace_callback(queries.append)
+        assert (
+            nav.relation_graph(root, cache, "run").callees_of("Example.run") == expected
+        )
+        assert (
+            nav.relation_graph(root, cache, "repeat").callees_of("Example.repeat")
+            == expected
+        )
+        reads = [q.lower() for q in queries]
+        assert (
+            sum(
+                "symbols_json" in q
+                and "from ast_index" in q
+                and "language = 'python'" not in q
+                for q in reads
+            )
+            == 1
+        )
+        for table in ("ast_imports", "ast_symbol_rows"):
+            details = [
+                q for q in reads if f"from {table}" in q and "local_name =" not in q
+            ]
+            assert len(details) == 3
+            for path in ("base", "middle", "example"):
+                assert sum(f"'{path}.java'" in q for q in details) == 1
+    finally:
+        cache.close()
+
+
+def test_lazy_java_missing_position_and_static_import(tmp_path):
+    import sqlite3
+
+    from tree_sitter_analyzer import navigation_graph as nav
+    from tree_sitter_analyzer.synapse_resolver._java_typed import java_inherited_method
+
+    (tmp_path / "Sample.java").write_text(
+        "package p;\nimport static other.Util.shadow;\n"
+        "class Base {\n void missing() {}\n void shadow() {}\n"
+        " void pick() {}\n void pick(int arg) {}\n void valid() {}\n}\n"
+        "class Child extends Base {\n void run() { valid(); }\n}\n"
+    )
+    _index(tmp_path)
+    cache = ASTCache(str(tmp_path))
+    conn = sqlite3.connect(":memory:")
+    try:
+        cache.get_conn().backup(conn)
+        conn.execute("DELETE FROM ast_symbol_rows WHERE name = 'missing'")
+        directory = nav._Index(str(tmp_path), cache)
+        java = directory.java
+        bundle = java.bind(conn, directory.definitions._func_by_file)
+        assert not java.loaded and java.index.prepare_file is None
+        assert bundle[0].prepare_file is not None
+
+        def resolve(name):
+            return java_inherited_method(*bundle, "Sample.java", "Child", name)
+
+        assert resolve("shadow") is None
+        assert resolve("missing") is None
+        assert resolve("pick") is None
+        assert resolve("valid") == ("Sample.java", "Base", 8)
+        assert java.loaded == {"Sample.java"}
+        assert "shadow" in java.index.methods[("Sample.java", "Base")]
+        assert "missing" not in java.index.methods[("Sample.java", "Base")]
+    finally:
+        conn.close()
+        cache.close()

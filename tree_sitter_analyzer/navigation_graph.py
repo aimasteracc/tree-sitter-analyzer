@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 from collections import OrderedDict, defaultdict
@@ -14,6 +15,7 @@ from typing import Any
 from . import call_graph_snapshot_inputs
 from .cache import graph_input_rows
 from .cache.generation_routing import resolve_index_location
+from .cache.helpers import _build_function_entry
 from .cached_reexport_binding import PackageReexportBinder
 from .call_graph import (
     CachedCallGraph,
@@ -22,6 +24,7 @@ from .call_graph import (
     _resolve_edge,
 )
 from .call_graph_self_dispatch import SubclassIndex
+from .navigation_java import JavaNavigation
 from .overload_stubs import drop_overload_stubs
 
 MIN_INDEX_BYTES = 256 * 1024 * 1024
@@ -76,10 +79,17 @@ class _Index:
         self.definitions = CachedCallGraph(root)
         conn = cache.get_conn()
         # 重载按文件分组，可以逐文件解码。
-        for row in conn.execute(graph_input_rows.FUNCTION_ROWS_SQL):
-            entries = graph_input_rows.FunctionRows([tuple(row)]).to_functions()
+        self.java = JavaNavigation()
+        for path, raw, language in conn.execute(graph_input_rows.FUNCTION_ROWS_SQL):
+            payload = json.loads(raw)
+            if language == "java":
+                self.java.register(path, payload)
+            entries = [
+                _build_function_entry(symbol, path, language)
+                for symbol in payload.get("symbols", [])
+                if symbol.get("kind") in graph_input_rows._FUNCTION_KINDS
+            ]
             self.definitions._index_function_entries(drop_overload_stubs(entries))
-        self.java_context: tuple[Any, Any] | None = None
         self.imports = cache.get_imports()
         self.extras = _extra_names(conn)
         self.views: OrderedDict[str, dict[str, Any]] = OrderedDict()
@@ -105,19 +115,18 @@ class _Index:
         # 连接归调用方所有，返回的图不保留连接。
         graph._cache = cache
         try:
+            subclasses = SubclassIndex(cache)
+            subclasses._anonymous = self.java.anonymous
             resolver = graph._make_edge_resolver(
-                self.imports, PackageReexportBinder(cache), SubclassIndex(cache)
+                self.imports, PackageReexportBinder(cache), subclasses
             )
-            # 同一索引版本的 Java 类型、方法与导入表不可变。仅共享成功加载的表，
-            # 不共享绑定了数据库连接的解析器。
-            if self.java_context is not None:
-                resolver._java_call_context = self.java_context
-                resolver._java_call_context_loaded = True
+            resolver.java_context_loader = lambda: self.java.bind(
+                cache.get_conn(), graph._func_by_file
+            )
             records = [
                 _resolve_edge(graph._func_by_name, resolver, edge)
                 for edge in graph_input_rows.iter_edges(rows)
             ]
-            self.java_context = resolver._java_call_context
             resolver.release_memos()
         finally:
             graph._cache = None
