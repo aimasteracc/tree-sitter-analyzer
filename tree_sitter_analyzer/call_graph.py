@@ -1281,23 +1281,29 @@ class CachedCallGraph(CallGraph):
     def _apply_edge_records(self, records: list[call_graph_store.EdgeRecord]) -> None:
         """按边的读取顺序把解析结果写入调用图（#1675：现场与已存结果共用）。
 
-        #1723：增量更新每次都重放全部结果，这里把属性查找提到循环之外（效果与逐条
-        调用 ``_add_possible_edges`` 相同）。
+        #2081：按引用对象的顺序和身份分组。FunctionRef 的相等判断忽略接收者
+        和结束行，前向查询仍须保留这两项。
         """
         callees, callers, call_edges = self._callees, self._callers, self._call_edges
-        possible_callees, possible_callers = (
-            self._possible_callees,
-            self._possible_callers,
+        compact = any(
+            r is not None and len(r[2]) >= call_graph_store.MIN_SHARED_TARGETS
+            for r in records
         )
+        if compact:
+            self._group_possible_edges(records)
+        forward: dict[FunctionRef, list[FunctionRef]] = defaultdict(list)
+        reverse: dict[FunctionRef, list[FunctionRef]] = defaultdict(list)
+        if not compact:
+            self._possible_callees, self._possible_callers = forward, reverse
         record_binding = self._record_edge_binding
         for record in records:
             if record is None:
                 continue
             caller_ref, certain, possible, binding, line = record
-            if possible:
-                possible_callees[caller_ref].extend(possible)
-                for candidate in possible:
-                    possible_callers[candidate].append(caller_ref)
+            if possible and not compact:
+                forward[caller_ref].extend(possible)
+                for target in possible:
+                    reverse[target].append(caller_ref)
             for callee_ref in certain:
                 callees[caller_ref].append(callee_ref)
                 callers[callee_ref].append(caller_ref)

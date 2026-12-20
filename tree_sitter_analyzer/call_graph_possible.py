@@ -12,16 +12,53 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections.abc import Iterator, Mapping, Sequence
+from heapq import merge
+from operator import itemgetter
 from typing import TYPE_CHECKING, Any
 
 from .call_graph_binding import ref_identity
 
 if TYPE_CHECKING:
     from .call_graph import FunctionRef
+    from .call_graph_store import EdgeRecord
 
 #: 仅凭同名匹配得到的调用方 / 被调用方在输出中的标记值。
 NAME_ONLY_MATCH = "name_only"
+
+
+class CandidateLists(Mapping["FunctionRef", list["FunctionRef"]]):
+    """前向查询按原顺序保留各调用点的候选列表。"""
+
+    def __init__(self) -> None:
+        self.sites: dict[FunctionRef, list[Sequence[FunctionRef]]] = {}
+
+    def __iter__(self) -> Iterator[FunctionRef]:
+        return iter(self.sites)
+
+    def __len__(self) -> int:
+        return len(self.sites)
+
+    def __getitem__(self, key: FunctionRef) -> list[FunctionRef]:
+        return [target for candidates in self.sites[key] for target in candidates]
+
+
+class CandidateSites(Mapping["FunctionRef", list["FunctionRef"]]):
+    """反向查询为每组候选保留一个有序的调用点序列。"""
+
+    def __init__(self) -> None:
+        self.streams: dict[FunctionRef, list[list[tuple[int, FunctionRef]]]] = {}
+
+    def __iter__(self) -> Iterator[FunctionRef]:
+        return iter(self.streams)
+
+    def __len__(self) -> int:
+        return len(self.streams)
+
+    def __getitem__(self, key: FunctionRef) -> list[FunctionRef]:
+        streams = self.streams[key]
+        # 候选列表里的重复目标也要保留对应次数的调用。
+        return [caller for _, caller in merge(*streams, key=itemgetter(0))]
 
 
 class PossibleEdgesMixin:
@@ -38,18 +75,35 @@ class PossibleEdgesMixin:
         ) -> list[FunctionRef]: ...
 
     def _init_possible_edges(self) -> None:
-        self._possible_callees: dict[FunctionRef, list[FunctionRef]] = defaultdict(list)
-        self._possible_callers: dict[FunctionRef, list[FunctionRef]] = defaultdict(list)
+        self._possible_callees: Mapping[FunctionRef, list[FunctionRef]] = {}
+        self._possible_callers: Mapping[FunctionRef, list[FunctionRef]] = {}
 
-    def _add_possible_edges(
-        self, caller: FunctionRef, candidates: list[FunctionRef]
-    ) -> None:
-        """记录 ``caller`` 可能调用的模糊候选（双向）。"""
-        if not candidates:
-            return
-        self._possible_callees[caller].extend(candidates)
-        for candidate in candidates:
-            self._possible_callers[candidate].append(caller)
+    def _group_possible_edges(self, records: list[EdgeRecord]) -> None:
+        """只在本次构图内共享有序候选，避免在不同快照间复用引用。"""
+        forward, reverse = CandidateLists(), CandidateSites()
+        groups: dict[tuple[int, ...], Sequence[FunctionRef]] = {}
+        streams: dict[int, list[tuple[int, FunctionRef]]] = {}
+        for ordinal, record in enumerate(records):
+            if record is None or not record[2]:
+                continue
+            caller, certain, candidates, binding, line = record
+            # 解码后的候选列表已经共享，避免逐调用点重复扫描。
+            stream = streams.get(id(candidates))
+            if stream is None:
+                key = tuple(map(id, candidates))
+                shared = groups.setdefault(key, candidates)
+                if shared is candidates:
+                    stream = streams[id(shared)] = []
+                    for target in shared:
+                        reverse.streams.setdefault(target, []).append(stream)
+                else:
+                    stream = streams[id(shared)]
+                    records[ordinal] = (caller, certain, shared, binding, line)
+                    candidates = shared
+            stream.append((ordinal, caller))
+            forward.sites.setdefault(caller, []).append(candidates)
+        self._possible_callees = forward
+        self._possible_callers = reverse
 
     def reachable_callee_refs_of(self, func: FunctionRef) -> list[FunctionRef]:
         """确定的被调用方加上模糊候选；供死代码 / 爆炸半径过近似使用。"""

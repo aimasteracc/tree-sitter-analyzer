@@ -33,6 +33,8 @@ from .source_fingerprint import source_fingerprint
 
 #: 文件格式版本；记录结构变化时递增。
 FORMAT = 1
+# 短候选列表直接展开比单独分组更便宜。
+MIN_SHARED_TARGETS = 16
 #: ``.ast-cache`` 下的目录名。
 DIR_NAME = "graph-memo"
 #: 保留的文件数（当前图与上一张图）。
@@ -84,7 +86,9 @@ def load(
         if directory is None:
             return None
         data = (directory / _file_name(input_digest)).read_bytes()
-        payload = marshal.loads(data)  # nosec B302 — 只读本进程族写入的内建值，校验后才用
+        payload = marshal.loads(
+            data
+        )  # nosec B302 — 只读本进程族写入的内建值，校验后才用
     except (OSError, ValueError, EOFError, TypeError):
         return None
     if not (
@@ -113,7 +117,13 @@ def save(
         return
     index = {id(ref): position for position, ref in enumerate(functions)}
     try:
-        encoded = [_encode_record(record, index) for record in records]
+        # marshal 第四版保留共享引用。编码后按元组的值去重，
+        # 函数表外的引用保留全部六个字段。
+        pool: dict[tuple[Any, ...], tuple[Any, ...]] = {}
+        by_identity: dict[int, tuple[Any, ...]] = {}
+        encoded = [
+            _encode_record(record, index, pool, by_identity) for record in records
+        ]
         data = marshal.dumps(
             (FORMAT, input_digest, len(functions), len(records), encoded),
             _MARSHAL_VERSION,
@@ -156,14 +166,27 @@ def _encode_ref(ref: Any, index: dict[int, int]) -> Any:
     )
 
 
-def _encode_record(record: EdgeRecord, index: dict[int, int]) -> Any:
+def _encode_record(
+    record: EdgeRecord,
+    index: dict[int, int],
+    pool: dict[tuple[Any, ...], tuple[Any, ...]],
+    by_identity: dict[int, tuple[Any, ...]],
+) -> Any:
     if record is None:
         return None
     caller, certain, possible, binding, line = record
+    if len(possible) < MIN_SHARED_TARGETS:
+        candidates = tuple(_encode_ref(ref, index) for ref in possible)
+    else:
+        key = id(possible)
+        if key not in by_identity:
+            values = tuple(_encode_ref(ref, index) for ref in possible)
+            by_identity[key] = pool.setdefault(values, values)
+        candidates = by_identity[key]
     return (
         _encode_ref(caller, index),
         tuple(_encode_ref(ref, index) for ref in certain),
-        tuple(_encode_ref(ref, index) for ref in possible),
+        candidates,
         binding,
         line,
     )
@@ -201,11 +224,21 @@ def decode(
         except IndexError:
             raise ValueError("function index out of range") from None
 
+    # 本次读取期间，编码列表始终持有这些元组。
+    # 解码后的函数引用不能跨图复用。
+    decoded: dict[int, list[Any]] = {}
     records: list[EdgeRecord] = []
     for item in encoded:
         if item is None:
             records.append(None)
             continue
         caller, certain, possible, binding, line = item
-        records.append((ref(caller), refs(certain), refs(possible), binding, int(line)))
+        if len(possible) < MIN_SHARED_TARGETS:
+            candidates = refs(possible)
+        else:
+            key = id(possible)
+            if key not in decoded:
+                decoded[key] = refs(possible)
+            candidates = decoded[key]
+        records.append((ref(caller), refs(certain), candidates, binding, int(line)))
     return records
