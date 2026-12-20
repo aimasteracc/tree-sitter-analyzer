@@ -126,6 +126,11 @@ class CachedEdgeResolver:
             {} if memoize else None
         )
         self._wide_candidates: dict[CandidateKey, list[FunctionRef]] = {}
+        self._shared_ids: set[int] = set()
+        self._global_groups: dict[
+            tuple[str, str, bool],
+            tuple[dict[str | None, FunctionRef | None], EdgeTargets],
+        ] = {}
         #: #1763：定义是否嵌套在同文件另一个函数之内。
         self._nested_memo: dict[FunctionRef, bool] = {}
         #: #2003：Java 继承调用的类型索引，一次构图只建一次。
@@ -135,6 +140,8 @@ class CachedEdgeResolver:
     def release_memos(self) -> None:
         """#1657：构图结束后释放记忆（全局兜底列表约占数十 MB），之后不再记忆。"""
         self._static_memo = None
+        self._global_groups.clear()
+        self._shared_ids.clear()
         self._wide_candidates.clear()
         self._java_call_context = None
         self._java_call_context_loaded = False
@@ -507,10 +514,15 @@ class CachedEdgeResolver:
         if cached is None:
             cached = self._static_targets(edge, caller_file)
             # 不同文件的解析键仍各自保存确定目标和绑定，只共享有序候选。
-            if len(cached.possible) >= MIN_SHARED_TARGETS:
+            # 池持有列表的强引用，释放时同步清空标识，已经共享的列表无需再次遍历。
+            if (
+                len(cached.possible) >= MIN_SHARED_TARGETS
+                and id(cached.possible) not in self._shared_ids
+            ):
                 shared = self._wide_candidates.setdefault(
                     CandidateKey(cached.possible), cached.possible
                 )
+                self._shared_ids.add(id(shared))
                 if shared is not cached.possible:
                     cached = EdgeTargets(cached.certain, shared, cached.binding)
             self._static_memo[key] = cached
@@ -710,6 +722,23 @@ class CachedEdgeResolver:
             )
         if hidden:
             return EdgeTargets(possible=hidden)
+        return self._global_targets(full_name, qualifier, caller_file)
+
+    def _global_targets(
+        self, full_name: str, qualifier: str, caller_file: str
+    ) -> EdgeTargets:
+        """本地与导入均未命中，才允许跨文件复用同一语言和测试范围的候选。"""
+        base_name = full_name.rsplit(".", 1)[-1]
+        if (
+            self._static_memo is not None
+            and qualifier
+            and qualifier not in _SELF_QUALIFIERS
+            and len(self._functions_by_name.get(base_name, ())) >= MIN_SHARED_TARGETS
+        ):
+            return self._wide_global_targets(
+                base_name, full_name, qualifier, caller_file
+            )
+        hidden: list[FunctionRef] = []
         globals_ = self._global_candidates(full_name, qualifier, caller_file)
         if not qualifier:
             globals_, hidden = self._split_nested(globals_, caller_file)
@@ -725,6 +754,26 @@ class CachedEdgeResolver:
                 self._possible_globals(full_name, qualifier, caller_file),
             )
         )
+
+    def _wide_global_targets(
+        self, base_name: str, full_name: str, qualifier: str, caller_file: str
+    ) -> EdgeTargets:
+        """显式接收者必须唯一命中所属类。重载保持歧义，测试替身仍计入可能目标。"""
+        key = (base_name, *self._resolver.global_scope(caller_file))
+        group = self._global_groups.get(key)
+        if group is None:
+            candidates = self._global_candidates(full_name, qualifier, caller_file)
+            unique: dict[str | None, FunctionRef | None] = {}
+            for ref in candidates:
+                unique[ref.receiver] = None if ref.receiver in unique else ref
+            possible = _merged(
+                candidates, self._possible_globals(full_name, qualifier, caller_file)
+            )
+            group = (unique, EdgeTargets(possible=possible))
+            self._global_groups[key] = group
+        owners, ambiguous = group
+        match = owners.get(_receiver_name(qualifier))
+        return EdgeTargets(certain=[match]) if match is not None else ambiguous
 
     def _split_nested(
         self, refs: list[FunctionRef], caller_file: str
