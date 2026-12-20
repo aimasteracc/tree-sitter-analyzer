@@ -629,3 +629,30 @@ def test_waiter_builds_itself_when_the_owner_stores_nothing(
 
     assert bool(resolutions) is True
     assert _snapshot(graph) == _snapshot(first)
+
+
+def test_wait_expiry_cannot_start_a_second_build(project, monkeypatch):
+    """等待周期结束后仍须等拥有者发布，不能在慢机器上构建两份。"""
+    _refresh(project, watcher=False)
+    first = _graph(project, persist=False)
+    digest = first._input_digest
+    root = str(first.project_root)
+    call_graph_memo.clear()
+    assert call_graph_memo.claim(root, digest) is None
+    monkeypatch.setattr(call_graph, "_INFLIGHT_WAIT_SECONDS", 0.01)
+    monkeypatch.setattr(
+        CachedCallGraph,
+        "_build_after_miss",
+        lambda *a: pytest.fail("同一摘要重复构建"),
+    )
+
+    def publish():
+        call_graph_memo.store(root, digest, first._export_state())
+        call_graph_memo.release(root, digest)
+
+    worker = threading.Timer(0.25, publish)
+    worker.start()
+    try:
+        assert _snapshot(_graph(project, persist=False)) == _snapshot(first)
+    finally:
+        worker.join()

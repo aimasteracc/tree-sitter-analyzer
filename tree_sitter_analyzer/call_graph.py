@@ -1010,27 +1010,19 @@ class CachedCallGraph(CallGraph):
                 )
         self._input_digest = digest
         call_graph_snapshot_inputs.remember(snapshot, digest)
-        owned = False
+        # 同一摘要只允许拥有者构建。等待周期结束并不表示拥有者已退出。
         if digest is not None:
-            state = call_graph_memo.lookup(root, digest)
-            if state is not None:
-                self._adopt_state(state)
-                return
-            # #1708：同一输入的构建已在进行（发布后的后台预构图）时等它完成并复用，
-            # 不并行构建第二份；输入不同（另一个版本）的构建互不等待。
-            pending = call_graph_memo.claim(root, digest)
-            if pending is not None:
+            while (pending := call_graph_memo.claim(root, digest)) is not None:
                 pending.wait(_INFLIGHT_WAIT_SECONDS)
+        try:
+            # 认领后再查一次，覆盖前一个拥有者刚发布并释放的窗口。
+            if digest is not None:
                 state = call_graph_memo.lookup(root, digest)
                 if state is not None:
                     self._adopt_state(state)
                     return
-                pending = call_graph_memo.claim(root, digest)
-            owned = pending is None
-        # 原始行交给构图后由它释放（构图期间不在本帧多持有一份）。
-        sources = [edge_source, function_source]
-        del edge_source, function_source
-        try:
+            sources = [edge_source, function_source]
+            del edge_source, function_source
             self._build_after_miss(
                 root,
                 digest,
@@ -1041,7 +1033,7 @@ class CachedCallGraph(CallGraph):
                 subclasses,
             )
         finally:
-            if owned and digest is not None:
+            if digest is not None:
                 call_graph_memo.release(root, digest)
 
     def _adopt_snapshot_graph(self, snapshot: tuple[str, ...] | None) -> bool:
@@ -1316,7 +1308,7 @@ class CachedCallGraph(CallGraph):
         CallGraph.__init__(self, str(self.project_root))
 
 
-#: #1708：等待同一输入的在途构建（发布后的后台预构图）的上限；超时后自行构建。
+#: #1708：等待同一输入的在途构建（发布后的后台预构图）的单次等待周期。
 _INFLIGHT_WAIT_SECONDS = 600.0
 #: 不随复用的图状态共享的属性：缓存句柄属于各自的图对象，项目根由构造参数给出。
 _UNSHARED_STATE = frozenset(

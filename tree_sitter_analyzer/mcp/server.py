@@ -136,6 +136,7 @@ class TreeSitterAnalyzerMCPServer:
         """
         self.server: Server | None = None
         self._initialization_complete = False
+        self._navigation_host: Any | None = None
         self._project_root = project_root
         self._registry_built = False
         self._tool_instances: list[Any] | None = None
@@ -351,6 +352,8 @@ class TreeSitterAnalyzerMCPServer:
         try:
             from ..resident import loader
 
+            if self._navigation_host is not None:
+                self._navigation_host.bind(self._project_root)
             loader.touch(self._project_root)
             if loader.start(self._project_root):
                 self._schedule_facade_warm(self._project_root)
@@ -526,6 +529,17 @@ class TreeSitterAnalyzerMCPServer:
             logger.info("Server running, waiting for requests...")
             await server.run(read_stream, write_stream, options)
 
+    async def _run_with_navigation(self, server: Server, options: Any) -> None:
+        """让 CLI 通道与本次标准输入输出会话同时退出，包括异常退出。"""
+        from ..resident.navigation import Host
+
+        self._navigation_host = Host()
+        try:
+            await self._run_server_loop(server, options)
+        finally:
+            self._navigation_host.close()
+            self._navigation_host = None
+
     async def run(self) -> None:
         """Run the MCP server via stdio."""
         _log_err = logger.error
@@ -546,7 +560,7 @@ class TreeSitterAnalyzerMCPServer:
             _log_safely(
                 logger.info, "Starting MCP server: %s v%s", self.name, self.version
             )
-            await self._run_server_loop(server, options)
+            await self._run_with_navigation(server, options)
         except BaseException as e:
             _log_safely(_log_err, _MSG_SERVER_ERROR, e)
             primary_error = e
