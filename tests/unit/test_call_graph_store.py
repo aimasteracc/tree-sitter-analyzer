@@ -344,7 +344,7 @@ def test_wide_candidate_groups_are_shared_only_within_one_load(tmp_path):
 
 
 def test_legacy_unshared_wide_candidates_still_decode(tmp_path):
-    """#2081: a format-1 memo need not have interned its candidates."""
+    """#2081: 格式 1 的旧缓存可以逐条存储候选序列。"""
     (tmp_path / ".ast-cache").mkdir()
     directory = tmp_path / ".ast-cache" / call_graph_store.DIR_NAME
     directory.mkdir()
@@ -361,7 +361,7 @@ def test_legacy_unshared_wide_candidates_still_decode(tmp_path):
 
 @pytest.mark.parametrize(("width", "reads"), [(15, 45), (16, 16)])
 def test_candidate_table_reads_per_shared_tuple(width, reads):
-    """#2081: count actual lookups, including the narrow-list control."""
+    """#2081: 核对实际查表次数，短候选列表作为对照。"""
 
     class Table(list):
         lookups = 0
@@ -374,13 +374,13 @@ def test_candidate_table_reads_per_shared_tuple(width, reads):
     group = tuple(range(width))
     rows = [(0, (), group, None, i) for i in range(3)]
     decoded = call_graph_store.decode(rows, table, FunctionRef)
-    # Each of the three callers also needs a lookup.
+    # 三个调用方各自还需要一次查表。
     assert table.lookups == len(rows) + reads
     assert [list(row[2]) for row in decoded] == [list(table)] * 3
 
 
 def test_wide_groups_distinguish_equal_refs_inside_and_outside_table(tmp_path):
-    """#2081: preserve receiver, language and extent even for equal refs."""
+    """#2081: 即使引用相等，也要保留接收者、语言和行范围。"""
     (tmp_path / ".ast-cache").mkdir()
     ref = _fake_ref("step")
     twin = FunctionRef("a.py", "step", 1, "java", "B", 10)
