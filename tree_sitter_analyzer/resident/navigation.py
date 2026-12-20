@@ -38,7 +38,15 @@ _FIELDS = {
 
 
 def _directory(root: str) -> Path:
-    key = os.fsencode(os.path.realpath(root)) + b"\0" + source_fingerprint().encode()
+    # 显式选择 SCIP 和自动发现同名文件的缺失语义不同，保留选择方式。
+    scip = os.environ.get("TSA_SCIP_INDEX", "").strip()
+    key = b"\0".join(
+        (
+            os.fsencode(os.path.realpath(root)),
+            source_fingerprint().encode(),
+            os.fsencode(scip),
+        )
+    )
     parent = Path(tempfile.gettempdir())
     info = parent.stat()
     # 共享临时目录必须有粘滞位，避免其他用户替换已校验的目录。
@@ -99,14 +107,18 @@ def query(root: str, action: str, arguments: dict[str, Any]) -> dict[str, Any] |
     except (OSError, StopIteration):
         return None
     try:
-        fd = os.open(session / "notify", os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
-        try:
-            _publish(ticket / "request", data)
-            # 管道已满表示已有唤醒信号，消费者每次都扫描所有已提交的请求。
+        with contextlib.ExitStack() as channel:
+            try:
+                fd = os.open(
+                    session / "notify", os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+                )
+                channel.callback(os.close, fd)
+                _publish(ticket / "request", data)
+            except OSError:
+                return None
+            # 原子发布后，其他请求也可能已经唤醒消费者。此时不能再本地重试。
             with contextlib.suppress(BlockingIOError):
                 os.write(fd, b".")
-        finally:
-            os.close(fd)
         delay = _POLL
         deadline = time.monotonic() + _TIMEOUT
         response = ticket / "response"

@@ -300,3 +300,64 @@ def test_endpoint_uses_platform_temp_and_rejects_unprotected_parent(
     with pytest.raises(PermissionError):
         navigation._directory(str(tmp_path))
     assert navigation.query(str(tmp_path), "callers", {}) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "server,client", [("", "a.scip"), ("a.scip", ""), ("a.scip", "b.scip")]
+)
+async def test_scip_selection_must_agree_before_routing(
+    tmp_path, monkeypatch, server, client
+):
+    monkeypatch.setenv("TSA_RESIDENT", "first-use")
+    monkeypatch.setenv("TSA_SCIP_INDEX", server)
+    root = str(tmp_path)
+    host = navigation.Host()
+    host.bind(root)
+    try:
+        monkeypatch.setattr(navigation, "_TIMEOUT", 0)
+        monkeypatch.setenv("TSA_SCIP_INDEX", client)
+        assert navigation.query(root, "callers", {"function_name": "target"}) is None
+        monkeypatch.setenv("TSA_SCIP_INDEX", f" {server} ")
+        assert navigation._live(navigation._directory(root))
+    finally:
+        host.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["open", "publish", "notify"])
+async def test_disconnect_only_falls_back_before_publication(
+    tmp_path, monkeypatch, stage
+):
+    monkeypatch.setenv("TSA_RESIDENT", "first-use")
+    root = str(tmp_path)
+    host = navigation.Host()
+    host.bind(root)
+    session = next(navigation._directory(root).glob("session-*"))
+    try:
+        make = navigation.tempfile.mkdtemp
+        publish = navigation._publish
+
+        def create_then_close(**kwargs):
+            result = make(**kwargs)
+            host.close()
+            return result
+
+        def close_during_publish(path, data):
+            if stage == "publish":
+                host.close()
+            publish(path, data)
+            host.close()
+
+        if stage == "open":
+            monkeypatch.setattr(navigation.tempfile, "mkdtemp", create_then_close)
+        else:
+            monkeypatch.setattr(navigation, "_publish", close_during_publish)
+        if stage == "notify":
+            with pytest.raises(BrokenPipeError):
+                navigation.query(root, "callers", {})
+        else:
+            assert navigation.query(root, "callers", {}) is None
+        assert not session.exists()
+    finally:
+        host.close()
