@@ -212,12 +212,30 @@ two adjacency maps. The peak includes temporary construction and input records.
 Grouping every wide list pushed the sliding control to 8,456,408 peak bytes.
 The revised probe holds at most 256 samples and requires an identity-ordered
 repeat of width at least 16. A miss keeps eager indexes. A single hit can still
-enable grouping across a mostly unique graph. Measure this mixed case next.
+enable grouping across a mostly unique graph. The mixed control below tests that risk.
 
 Across five untraced builds the median repeated-wide construction took 8.55 ms
 before and 5.80 ms after. Sliding construction rose from 10.82 to 12.22 ms.
 Reading all 2,000 callers of target 32 cost 6.3 vs 34.4 microseconds per call
 (median of five batches of 50). Reconstructing ordered answers has a read cost.
+
+### Mixed control and provisional selection rule
+
+Repeat just the first window of the sliding control and drop the last window
+to keep 2,000 sites. That one duplicate raised the traced peak from 3,768,644
+bytes on the baseline to 8,452,528 bytes at `eea8c91b`.
+The [follow-up probe](https://github.com/aimasteracc/tree-sitter-analyzer/commit/e35c355f4736d00f9e3fecd7603c8d70e6753148)
+only enables grouping when verified repeats of wide lists cover at least a
+quarter of all possible target slots. First occurrences contribute nothing to
+the numerator. Narrow lists still count in the denominator. This experimental
+threshold kept the mixed peak at 3,785,348 bytes and the repeated-wide retained
+size at 202,532 bytes. Tests pin one repeat among four, five and 2,000 sites.
+
+One additional instrumented Spring pair with this rule selected grouping on
+both paths for 527,207 records. First use took 84.399 s with other validation
+running. Replay took 10.851 s. Peak RSS was 2,010,024 and 1,254,252 KiB
+respectively. Both answers matched the baseline and the memo stayed at
+28,392,009 bytes. Repeat on a dedicated runner before choosing a threshold.
 
 ### Correctness checks on the experimental branches
 
