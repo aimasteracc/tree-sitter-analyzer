@@ -39,7 +39,14 @@ _FIELDS = {
 
 def _directory(root: str) -> Path:
     key = os.fsencode(os.path.realpath(root)) + b"\0" + source_fingerprint().encode()
-    return Path("/tmp") / f"tsa-nav-v1-{os.getuid()}-{hashlib.sha256(key).hexdigest()}"
+    parent = Path(tempfile.gettempdir())
+    info = parent.stat()
+    # 共享临时目录必须有粘滞位，避免其他用户替换已校验的目录。
+    if info.st_uid not in {0, os.getuid()} or (
+        info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX
+    ):
+        raise PermissionError("RESIDENT_UNSAFE_DIRECTORY")
+    return parent / f"tsa-nav-v1-{os.getuid()}-{hashlib.sha256(key).hexdigest()}"
 
 
 def _private(path: Path) -> bool:

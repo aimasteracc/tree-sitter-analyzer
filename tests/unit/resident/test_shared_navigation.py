@@ -286,3 +286,17 @@ async def test_cli_does_not_race_background_input_scan(tmp_path, monkeypatch):
         assert calls == [True]
     finally:
         host.close()
+
+
+def test_endpoint_uses_platform_temp_and_rejects_unprotected_parent(
+    tmp_path, monkeypatch
+):
+    """遵循平台临时目录，拒绝易被其他用户替换的端点。"""
+    parent = tmp_path / "runtime"
+    parent.mkdir(mode=0o700)
+    monkeypatch.setattr(navigation.tempfile, "tempdir", str(parent))
+    assert navigation._directory(str(tmp_path)).parent == parent
+    parent.chmod(0o777)
+    with pytest.raises(PermissionError):
+        navigation._directory(str(tmp_path))
+    assert navigation.query(str(tmp_path), "callers", {}) is None
