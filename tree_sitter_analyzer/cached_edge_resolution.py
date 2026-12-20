@@ -134,6 +134,7 @@ class CachedEdgeResolver:
         #: #1763：定义是否嵌套在同文件另一个函数之内。
         self._nested_memo: dict[FunctionRef, bool] = {}
         #: #2003：Java 继承调用的类型索引，一次构图只建一次。
+        self.java_context_loader: Callable[[], tuple[Any, Any]] | None = None
         self._java_call_context: tuple[Any, Any] | None = None
         self._java_call_context_loaded = False
 
@@ -144,6 +145,7 @@ class CachedEdgeResolver:
         self._shared_ids.clear()
         self._wide_candidates.clear()
         self._java_call_context = None
+        self.java_context_loader = None
         self._java_call_context_loaded = False
         self._resolver.release_global_memo()
 
@@ -462,6 +464,9 @@ class CachedEdgeResolver:
         if self._java_call_context_loaded:
             return self._java_call_context
         self._java_call_context_loaded = True
+        if self.java_context_loader is not None:
+            self._java_call_context = self.java_context_loader()
+            return self._java_call_context
         subclasses = self._subclasses
         cache = getattr(subclasses, "_cache", None) if subclasses is not None else None
         getter = getattr(cache, "get_conn", None)

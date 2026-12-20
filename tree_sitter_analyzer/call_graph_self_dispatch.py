@@ -41,6 +41,21 @@ def own_class_target(
     return own[0] if len(own) == 1 else None
 
 
+def collect_anonymous(
+    spans: dict[str, list[tuple[str, int, int]]],
+    file_path: str,
+    payload: dict[str, Any],
+) -> None:
+    for item in payload.get("java_anonymous") or []:
+        spans[str(item.get("base") or "")].append(
+            (
+                str(file_path),
+                int(item.get("line") or 0),
+                int(item.get("end_line") or 0),
+            )
+        )
+
+
 class SubclassIndex:
     """惰性读取 ``extends`` 边，按类名给出传递子类；读库失败则没有子类证据。"""
 
@@ -63,14 +78,7 @@ class SubclassIndex:
                 )
                 for file_path, symbols_json in rows:
                     payload = json.loads(symbols_json or "{}")
-                    for item in payload.get("java_anonymous") or []:
-                        spans[str(item.get("base") or "")].append(
-                            (
-                                str(file_path),
-                                int(item.get("line") or 0),
-                                int(item.get("end_line") or 0),
-                            )
-                        )
+                    collect_anonymous(spans, file_path, payload)
             except Exception:  # nosec B110 — 缺表 / 旧索引：没有匿名子类证据。
                 spans = defaultdict(list)
             self._anonymous = spans
