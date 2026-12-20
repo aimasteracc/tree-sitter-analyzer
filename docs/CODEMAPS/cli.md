@@ -3,6 +3,11 @@
 
 Six installed console-script entry points; the main analyzer and its aliases dispatch through `cli_main.py`.
 
+本机 POSIX 上，MCP 完成初始化后，同一用户、项目根和分析器源码指纹的
+`--callers`、`--callees` 自动交给该进程执行。每次请求仍检查索引版本。
+没有可用服务时照常在 CLI 进程内执行。可用 `TSA_RESIDENT=off` 显式关闭，
+或用 `TSA_RESIDENT=first-use` 延后预热。详见[共享常驻调用图](../specs/shared-resident-navigation.md)。
+
 ## Task → Command（先看这张表）
 
 | 任务 | 命令（`--format json` 可加在任意一条上） |

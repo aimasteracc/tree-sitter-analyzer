@@ -1,0 +1,211 @@
+"""将本机 CLI 的只读调用关系查询交给同项目的 MCP 进程。
+
+独占锁随进程退出自动释放。每次启动使用新目录，每个请求独立发布，
+不通过仓库发现服务，不传递可执行对象，也不缓存查询答案。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import contextvars
+import hashlib
+import json
+import os
+import shutil
+import stat
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+from ..source_fingerprint import source_fingerprint
+from . import loader
+
+_POLL = 0.01
+_TIMEOUT = 1800.0
+_MAX_REQUEST = 1024 * 1024
+_ACTIONS = {"callers", "callees"}
+_FIELDS = {
+    "function_name",
+    "file_path",
+    "limit",
+    "include_bodies",
+    "if_none_match",
+    "previous_entries",
+    "output_format",
+}
+
+
+def _directory(root: str) -> Path:
+    key = os.fsencode(os.path.realpath(root)) + b"\0" + source_fingerprint().encode()
+    return Path("/tmp") / f"tsa-nav-v1-{os.getuid()}-{hashlib.sha256(key).hexdigest()}"
+
+
+def _private(path: Path) -> bool:
+    info = path.lstat()
+    return (
+        stat.S_ISDIR(info.st_mode)
+        and info.st_uid == os.getuid()
+        and not info.st_mode & 0o077
+    )
+
+
+def _acquire(fd: int, *, exclusive: bool) -> bool:
+    import fcntl
+
+    try:
+        mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+        fcntl.flock(fd, mode | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+
+
+def _live(path: Path) -> bool:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        return not _acquire(fd, exclusive=False)
+    finally:
+        os.close(fd)
+
+
+def _publish(path: Path, data: bytes) -> None:
+    partial = path.with_suffix(".partial")
+    partial.write_bytes(data)
+    partial.replace(path)
+
+
+def query(root: str, action: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
+    """仅在提交前可回退到本地工具。服务繁忙时不能另起一份构建。"""
+    if os.name != "posix" or action not in _ACTIONS or loader.mode() == "off":
+        return None
+    try:
+        directory = _directory(root)
+        if not _private(directory) or not _live(directory):
+            return None
+        session = next(directory.glob("session-*"))
+        data = json.dumps([action, arguments]).encode()
+        if len(data) > _MAX_REQUEST:
+            raise ValueError("RESIDENT_REQUEST_TOO_LARGE")
+        ticket = Path(tempfile.mkdtemp(dir=session, prefix="job-"))
+    except (OSError, StopIteration):
+        return None
+    try:
+        fd = os.open(session / "notify", os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        try:
+            _publish(ticket / "request", data)
+            # 管道已满表示已有唤醒信号，消费者每次都扫描所有已提交的请求。
+            with contextlib.suppress(BlockingIOError):
+                os.write(fd, b".")
+        finally:
+            os.close(fd)
+        delay = _POLL
+        deadline = time.monotonic() + _TIMEOUT
+        response = ticket / "response"
+        while not response.exists():
+            if not session.is_dir() or not _live(directory):
+                raise RuntimeError("RESIDENT_DISCONNECTED")
+            if time.monotonic() >= deadline:
+                raise TimeoutError("RESIDENT_TIMEOUT")
+            time.sleep(delay)
+            delay = min(0.25, delay * 2)
+        result = json.loads(response.read_bytes())
+        if not isinstance(result, dict):
+            raise RuntimeError("RESIDENT_QUERY_FAILED")
+        return result
+    finally:
+        shutil.rmtree(ticket, ignore_errors=True)
+
+
+async def _execute(root: str, request: Path) -> bytes:
+    """只允许 CLI 已有的两种工具及其参数，项目根只能由服务提供。"""
+    from ..mcp.tools.callees_tool import CodeGraphCalleesTool
+    from ..mcp.tools.callers_tool import CodeGraphCallersTool
+
+    with request.open("rb") as stream:
+        data = stream.read(_MAX_REQUEST + 1)
+    if len(data) > _MAX_REQUEST:
+        raise ValueError("RESIDENT_REQUEST_TOO_LARGE")
+    action, args = json.loads(data)
+    if action not in _ACTIONS or not isinstance(args, dict) or args.keys() - _FIELDS:
+        raise ValueError("RESIDENT_INVALID_REQUEST")
+    loader.touch(root)
+    cls = CodeGraphCallersTool if action == "callers" else CodeGraphCalleesTool
+    result = await cls(project_root=root).execute(args)
+    return json.dumps(result).encode()
+
+
+async def _serve(root: str, session: Path, ready: asyncio.Event) -> None:
+    """与 MCP 在同一事件循环串行消费队列，共用现有图和索引新鲜度检查。"""
+    while True:
+        await ready.wait()
+        ready.clear()
+        # 预热可能仍在取快照或计算摘要，在其完成前不要同时扫描全部输入。
+        while not loader.wait(root, 0):
+            await asyncio.sleep(0.05)
+        for request in session.glob("job-*/request"):
+            try:
+                running = request.rename(request.parent / "running")
+                answer = await _execute(root, running)
+            except Exception:
+                answer = b"null"
+            with contextlib.suppress(OSError):
+                _publish(request.parent / "response", answer)
+
+
+class Host:
+    """每个 MCP 进程只服务当前的项目根。"""
+
+    def __init__(self) -> None:
+        self._root: str | None = None
+        self._resources = contextlib.ExitStack()
+
+    def bind(self, root: str | None) -> None:
+        if root == self._root:
+            return
+        self.close()
+        if not root or os.name != "posix" or loader.mode() == "off":
+            return
+        # 文件系统不支持锁或命名管道时，MCP 的普通请求和预热仍正常进行。
+        with contextlib.suppress(OSError, NotImplementedError):
+            self._listen(root)
+
+    def _listen(self, root: str) -> None:
+        loop = asyncio.get_running_loop()
+        directory = _directory(root)
+        directory.mkdir(mode=0o700, exist_ok=True)
+        if not _private(directory):
+            return
+        with contextlib.ExitStack() as resources:
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            resources.callback(os.close, fd)
+            if not _acquire(fd, exclusive=True):
+                return
+            for stale in directory.glob("session-*"):
+                shutil.rmtree(stale, ignore_errors=True)
+            session = Path(tempfile.mkdtemp(dir=directory, prefix="session-"))
+            resources.callback(shutil.rmtree, session, ignore_errors=True)
+            fifo = session / "notify"
+            os.mkfifo(fifo, 0o600)
+            signal = os.open(fifo, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
+            resources.callback(os.close, signal)
+            ready = asyncio.Event()
+
+            def wake() -> None:
+                os.read(signal, 65536)
+                ready.set()
+
+            loop.add_reader(signal, wake)
+            resources.callback(loop.remove_reader, signal)
+            # 不继承触发服务启动的请求所绑定的索引版本。
+            task = contextvars.Context().run(
+                loop.create_task, _serve(root, session, ready)
+            )
+            resources.callback(task.cancel)
+            self._resources = resources.pop_all()
+            self._root = root
+
+    def close(self) -> None:
+        self._resources.close()
+        self._root = None
