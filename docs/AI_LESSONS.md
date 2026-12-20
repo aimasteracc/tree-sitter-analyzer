@@ -1,5 +1,23 @@
 # AI Lessons
 
+## 2026-12 — 根目录首次读取元数据失败时也要关闭描述符
+
+### Context
+
+Linux、CPython 3.13.5 上，给 `_revalidate_source_rows` 的第一次 `fstat` 注入
+`OSError` 后，根目录仍有 1 个描述符未关闭。正常路径没有泄漏。这里的描述符
+指向目录，不能据此认定它造成了 #1904 的 SQLite 共享锁。
+
+### Lessons learned
+
+1. `open` 成功后立即进入清理范围，连首次检查身份的 `fstat` 也可能失败。
+2. 测试只清理仍持有的描述符。按历史编号再次关闭可能误关其他代码复用的描述符。
+
+### Required guardrail
+
+`tests/unit/test_index_source_snapshot.py` 用模块内的描述符记录器验证首次
+`fstat` 异常原样传播，异常和成功返回时都必须剩余 0 个描述符。
+
 ## 2026-12 — 文本检索只展示一行，未展示的命中却耗尽了响应预算
 
 ### Context

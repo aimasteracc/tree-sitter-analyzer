@@ -232,8 +232,8 @@ def _revalidate_source_rows(
     """
     root_before = os.stat(root, follow_symlinks=False)
     root_fd = os.open(root, _directory_open_flags())
-    root_opened = os.fstat(root_fd)
     try:
+        root_opened = os.fstat(root_fd)
         if not stat.S_ISDIR(root_opened.st_mode) or not opened_entry_matches(
             root_before, root_opened
         ):
