@@ -234,3 +234,75 @@ def test_static_memo_shares_wide_candidates_across_files():
         resolver.resolve(_edge("a.py", "send", full="obj.send"), "a.py").possible
         is not first.possible
     )
+
+
+def test_wide_global_work_is_shared_before_merging(monkeypatch):
+    """跨文件、跨变量名的同一组全局候选只扫描一次。"""
+    from tree_sitter_analyzer import cached_edge_resolution as edges
+
+    refs = [FunctionRef(f"p{i}.py", "send", 1, "python", f"T{i}") for i in range(32)]
+    resolver = CachedEdgeResolver(
+        functions_by_name={"send": refs},
+        functions_by_file={r.file_path: [r] for r in refs},
+        file_import_map={},
+        memoize=True,
+    )
+    merges = []
+    merge = edges._merged
+
+    def record(first, more):
+        merges.append(len(more))
+        return merge(first, more)
+
+    monkeypatch.setattr(edges, "_merged", record)
+    for i in range(40):
+        path = f"source{i}.py"
+        result = resolver.resolve(_edge(path, "send", full=f"x{i}.send"), path)
+        assert result.possible == refs and not result.certain
+    assert merges == [32]
+    resolver.release_memos()
+    refs.append(FunctionRef("new.py", "send", 2, "python", "New"))
+    result = resolver.resolve(_edge("source0.py", "send", full="x0.send"), "source0.py")
+    assert result.possible == refs
+
+
+def test_wide_global_cache_matches_reference_for_each_receiver_and_scope():
+    """限定符、重载、测试替身、语言、导入及本地优先级必须和逐次解析相同。"""
+    refs = [FunctionRef(f"p{i}.py", "send", 1, "python", f"T{i}") for i in range(18)]
+    refs[:0] = [
+        FunctionRef("tests/test_mock.py", "send", 9, "python", "T0"),
+        FunctionRef("p1.py", "send", 3, "python", "T1"),
+        FunctionRef("lib.js", "send", 1, "javascript", "T0"),
+    ]
+    by_file = defaultdict(list)
+    for ref in refs:
+        by_file[ref.file_path].append(ref)
+    by_file["generated.py"].append(FunctionRef("generated.py", "f", 1, "javascript"))
+    args = {
+        "functions_by_name": {"send": refs},
+        "functions_by_file": by_file,
+        "file_import_map": {"imported.py": {"T0": "p0.py"}},
+    }
+    plain = CachedEdgeResolver(**args)
+    cached = CachedEdgeResolver(**args, memoize=True)
+    for path in (
+        "main.py",
+        "tests/test_app.py",
+        "main.js",
+        "generated.py",
+        "p0.py",
+        "imported.py",
+    ):
+        for name in (
+            "obj.send",
+            "T0.send",
+            "mod.T2(1).send",
+            "T1.send",
+            "self.send",
+            "send",
+        ):
+            edge = _edge(path, "send", full=name)
+            expected = plain.resolve(edge, path)
+            actual = cached.resolve(edge, path)
+            assert actual == expected, (path, name)
+            assert list(map(id, actual.possible)) == list(map(id, expected.possible))
