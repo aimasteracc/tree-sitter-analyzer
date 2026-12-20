@@ -70,6 +70,37 @@ equal references with different receivers, mixed precise and possible
 targets, corrupt indices and incremental refresh. Compare cold and resident
 queries on a pinned repository before making any end-to-end latency claim.
 
+## Exploratory replay on Spring Framework
+
+The [measurement branch](https://github.com/aimasteracc/tree-sitter-analyzer/commit/15bb3d53bd55e273c6a42414401be65688ba9a0c)
+implements a prototype. The benchmark ran before a comment-only translation.
+The baseline tree was identical to develop at `0069b18f`. Both used CPython
+3.12.16 on Linux. Other validation jobs shared the machine. The results cover
+one symbol on one repository and do not establish an SLA.
+
+Use Spring Framework at `fd5db19a18adc89b37b1c0be89d0167698660b5b` in a
+fresh directory. Set `TSA_INDEX_SNAPSHOT_MIB=2304` and
+`TSA_INDEX_CERTIFICATION_SECONDS=180`. Build one baseline index with
+`--full-index --full-index-mode full --full-index-max-files 15000` (9,713 files).
+Alternate the two Python environments, baseline first, for four pairs.
+From that directory, start a fresh process for each invocation of
+`python -I -m tree_sitter_analyzer --callers doDispatch --format json`.
+Keep the same index directory throughout. The graph cache key includes
+the source fingerprint, so each build creates a separate memo on first use.
+
+| Observation | Baseline | Prototype |
+| --- | ---: | ---: |
+| First invocation, seconds | 73.350 | 78.259 |
+| Subsequent invocations, seconds | 24.750, 23.429, 27.763 | 20.147, 18.935, 19.038 |
+| Median of those three, seconds | 24.750 | 19.038 |
+| Graph memo, bytes | 84,069,043 | 28,392,009 |
+
+All eight parsed JSON objects matched. The result retained one caller,
+`incomplete` and `OVERRIDE_DISPATCH`. The prototype reduced the memo by 66.2%
+and the median replay time by 23.1%. First use took 4.9 seconds longer in
+this single pair. Repeat first-use measurements and test a low-reuse
+workload before considering adoption. The Elasticsearch case remains open.
+
 ## Acceptance criteria
 
 - [ ] Shared lists survive a memo round trip. Corrupt indices still fail closed.
