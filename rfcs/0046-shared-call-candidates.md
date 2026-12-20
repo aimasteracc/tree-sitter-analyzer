@@ -164,6 +164,76 @@ and the median replay time by 23.1%. First use took 4.9 seconds longer in
 this single pair. Repeat first-use measurements and test a low-reuse
 workload before considering adoption. The Elasticsearch case remains open.
 
+## Follow-up experiments for review
+
+The original prototype above remains unchanged. Two experimental commits on
+`294a2424` isolate [format-1 memo sharing](https://github.com/aimasteracc/tree-sitter-analyzer/commit/271009b1dcb60dffe85331406f69ab2f0707c5de)
+and [grouped adjacency plus budget accounting](https://github.com/aimasteracc/tree-sitter-analyzer/commit/eea8c91bdf837e78a73901ddcc86662e55efd55c).
+Both are outside the release. The acceptance checklist stays open pending review.
+
+### Fresh-process Spring measurements
+
+Use the Spring revision, index, query and configuration above, on Linux with
+CPython 3.12.16 and a Xeon Platinum 8573C. For each pair, set
+`call_graph_store.DIR_NAME` to an empty temporary directory name under
+`.ast-cache` before calling `cli_main.main()`. Reuse that name in the second
+process. Require a save on first use and a decode on replay. Time the processes
+with a monotonic clock and record Linux `ru_maxrss` in KiB. The order was
+baseline, disk, disk, baseline, both, both. The runner was shared and the OS
+page cache was uncontrolled.
+
+| Build | First use (s) | Replay (s) | First peak (KiB) | Replay peak (KiB) | Memo bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 48.819 / 50.332 | 11.738 / 12.705 | 2,135,708 / 2,077,328 | 1,461,888 / 1,462,496 | 84,069,043 |
+| Disk | 70.582 / 37.740 | 11.838 / 11.551 | 2,184,672 / 2,066,900 | 1,391,488 / 1,393,972 | 28,392,009 |
+| Both | 47.792 / 34.526 | 10.745 / 8.655 | 1,940,392 / 1,938,524 | 1,249,960 / 1,251,484 | 28,392,009 |
+
+All twelve parsed answers matched, including the override uncertainty. The disk
+change alone accounts for the 66.2% smaller memo. Two pairs per build cannot
+establish an end-to-end speedup. These runs exclude an earlier development
+pair where a source edit changed the fingerprint between processes and forced
+a second save. Resident latency and Elasticsearch remain unmeasured here.
+
+### Adjacency controls
+
+Preallocate 2,064 distinct Java references. For one caller build 2,000 possible
+sites with separate lists. Repeat the first 64 targets at every site, or use a
+sliding window of 64 starting at each site ordinal. For the narrow control use
+one distinct target per site. Start `tracemalloc` before creating the records,
+apply them, drop the input list and collect garbage. Retained bytes isolate the
+two adjacency maps. The peak includes temporary construction and input records.
+
+| Shape | Baseline retained / peak bytes | Both retained / peak bytes |
+| --- | ---: | ---: |
+| Repeated wide | 2,115,968 / 3,589,204 | 202,532 / 1,490,412 |
+| Sliding wide | 2,295,360 / 3,768,636 | 2,295,504 / 3,785,340 |
+| Narrow | 266,136 / 731,412 | 266,280 / 731,668 |
+
+Grouping every wide list pushed the sliding control to 8,456,408 peak bytes.
+The revised probe holds at most 256 samples and requires an identity-ordered
+repeat of width at least 16. A miss keeps eager indexes. A single hit can still
+enable grouping across a mostly unique graph. Measure this mixed case next.
+
+Across five untraced builds the median repeated-wide construction took 8.55 ms
+before and 5.80 ms after. Sliding construction rose from 10.82 to 12.22 ms.
+Reading all 2,000 callers of target 32 cost 6.3 vs 34.4 microseconds per call
+(median of five batches of 50). Reconstructing ordered answers has a read cost.
+
+### Correctness checks on the experimental branches
+
+- Three sites sharing 16 targets charge 65 budget elements across the two
+  maps. A second group with the same site count raises that to 99. An old
+  graph remains readable after eviction. Moving, adding and deleting candidate
+  definitions inside existing files produced the same results as fresh builds.
+- A 19-file Python fixture used 18 classes defining `broadcast`, a direct call
+  to `helper` and two calls to `obj.broadcast()` inside `invoke`. Compare
+  `--callers broadcast --callers-file t0.py`, scoped callers of `helper` and
+  scoped callees of `invoke` with the corresponding stdio MCP `nav` requests.
+  On first query, repeat, removal of both ambiguous calls before reindexing,
+  and after reindexing, all 12 pairs matched except the presentation fields
+  `language` and `summary_line`. Both surfaces reported two name-only sites
+  and zero certain callers initially, then `SOURCE_INDEX_MISMATCH` while stale.
+
 ## Acceptance criteria
 
 - [ ] Shared lists survive a memo round trip. Corrupt indices still fail closed.
