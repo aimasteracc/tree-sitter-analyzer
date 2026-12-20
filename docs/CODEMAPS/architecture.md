@@ -117,6 +117,13 @@ POSIX 发布包含文件与目录同步；Windows 目录掉电持久性仍不作
 4. `registry/health_score_cache.py` — persistent per-file health scores keyed by
    source fingerprint plus coverage, weights, moving-window, repository-specific
    git metadata, and scoring-version context
+5. `call_graph_store.py` — format-1 resolution memo for cold processes (#2081).
+   Each save shares ordered possible-target tuples of length 16 or more by
+   their full encoding. Each decode resolves a shared tuple once against its
+   own function table. Older unshared tuples remain valid. Invalid indices
+   discard the whole replay. Certain targets, bindings, source lines and
+   duplicate occurrences stay per site. The graph still builds both directions
+   eagerly in memory.
 
 ### MCP / CLI parity
 Every MCP tool has a CLI equivalent — enforced by `tests/contracts/test_mcp_cli_parity_contract.py`
