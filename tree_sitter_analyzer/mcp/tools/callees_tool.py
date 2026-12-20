@@ -220,7 +220,7 @@ class CodeGraphCalleesTool(CodeGraphRelationToolMixin, BaseMCPTool):
         call_graph_built = (
             self._cache_call_graph_built(cache) if cache is not None else False
         )
-        # SQL stores the bare caller name. A.run must not include B.run.
+        # SQL 按裸名查询调用方。查询 A.run 时不能混入 B.run 的调用。
         call_graph_indexed = (
             not is_qualified_name(func_name)
             and cache is not None

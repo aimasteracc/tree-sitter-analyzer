@@ -1,7 +1,6 @@
-"""One-hop relation views for large indexes (#2081).
+"""大索引的一跳调用关系视图（#2081）。
 
-Keep definition lookup global. Only resolve rows that can enter or leave a
-requested name. Never put a partial view in the whole-graph memo or on disk.
+保留全局定义，只解析能进入或离开查询名称的边。局部视图不进全图缓存，也不落盘。
 """
 
 from __future__ import annotations
@@ -40,11 +39,10 @@ def large_index(root: str | None) -> bool:
 
 
 def _extra_names(conn: sqlite3.Connection) -> dict[str, list[int]]:
-    """Find exceptions to the callee_name index once, without reading all edge objects.
+    """一次找出仅凭被调名索引会遗漏的行，无需展开全部调用边。
 
-    A renamed import can bind to the original spelling. A full call can also
-    end in another name, or be a constructor whose type is stored separately.
-    Both receiver splitters end in the last segment for identifier queries.
+    改名导入按原名绑定，完整调用的末段也可能与记录的名字不同。
+    构造器另按类型名匹配。查询名限标识符，两种接收者拆分规则的结果都取末段。
     """
     rows = conn.execute(
         """SELECT id, callee_name, callee_full,
@@ -72,12 +70,12 @@ def _extra_names(conn: sqlite3.Connection) -> dict[str, list[int]]:
 
 
 class _Index:
-    """Connection-free, shared definitions and a bounded set of resolved views."""
+    """共享定义及有数量上限的已解析视图，不持有数据库连接。"""
 
     def __init__(self, root: str, cache: Any) -> None:
         self.definitions = CachedCallGraph(root)
         conn = cache.get_conn()
-        # Overloads are grouped within a file. Decode one file at a time.
+        # 重载按文件分组，可以逐文件解码。
         for row in conn.execute(graph_input_rows.FUNCTION_ROWS_SQL):
             entries = graph_input_rows.FunctionRows([tuple(row)]).to_functions()
             self.definitions._index_function_entries(drop_overload_stubs(entries))
@@ -104,14 +102,14 @@ class _Index:
                 ("id", self.extras.get(name, [])),
             ],
         )
-        # The caller owns the connection. Never retain it on a returned graph.
+        # 连接归调用方所有，返回的图不保留连接。
         graph._cache = cache
         try:
             resolver = graph._make_edge_resolver(
                 self.imports, PackageReexportBinder(cache), SubclassIndex(cache)
             )
-            # Java class/method and import maps are immutable index data. Only
-            # share a successful load, never a resolver bound to a connection.
+            # 同一索引版本的 Java 类型、方法与导入表不可变。仅共享成功加载的表，
+            # 不共享绑定了数据库连接的解析器。
             if self.java_context is not None:
                 resolver._java_call_context = self.java_context
                 resolver._java_call_context_loaded = True
@@ -142,7 +140,7 @@ def _identity(cache: Any) -> object:
 def relation_graph(
     root: str | None, cache: Any, function: str
 ) -> CachedCallGraph | None:
-    """A name-scoped graph only for single-hop callers and callees."""
+    """按名称取局部图，仅用于单次查询一跳调用方或被调用方。"""
     global _current
     name = function.rsplit(".", 1)[-1]
     if not root or cache is None or not name.isidentifier() or not large_index(root):
@@ -155,7 +153,7 @@ def relation_graph(
         else:
             _current = None
             index = _Index(root, cache)
-        # A literal dotted definition can also match a qualified lookup.
+        # 名称本身带点的定义也能命中限定名，此时交由全图处理。
         if name != function and function in index.definitions._func_by_name:
             return None
         graph = index.view(root, cache, name)
