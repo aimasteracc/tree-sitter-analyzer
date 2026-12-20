@@ -320,3 +320,113 @@ def test_call_graph_built_remembers_only_a_positive_verdict(monkeypatch) -> None
     assert cache.call_graph_built() is True
     assert cache.call_graph_built() is True
     assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "args", [{"function_name": "Widget.used"}, _args("used", "widget.py")]
+)
+async def test_callers_stops_after_first_memory_error(
+    project: Path, monkeypatch: pytest.MonkeyPatch, args: dict[str, Any]
+) -> None:
+    """#2081：范围探测失败后不得再构图，下一次独立请求可以恢复。"""
+    tool = CodeGraphCallersTool(str(project))
+    attempts = []
+    original = call_graph_module.CachedCallGraph._build_after_miss
+
+    def fail_once(graph, *a, **kw):
+        attempts.append(graph._cache)
+        if len(attempts) == 1:
+            raise MemoryError("graph allocation")
+        return original(graph, *a, **kw)
+
+    monkeypatch.setattr(
+        call_graph_module.CachedCallGraph, "_build_after_miss", fail_once
+    )
+    with pytest.raises(MemoryError, match="graph allocation"):
+        await tool.execute(args)
+    assert len(attempts) == 1
+    recovered = await tool.execute(args)
+    assert recovered["caller_count"] == 1
+    assert recovered["callers"][0]["name"] == "run"
+
+
+@pytest.mark.asyncio
+async def test_callers_stops_on_graph_factory_memory_error(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """取图工厂的资源失败也不能被唯一定义探测吞掉。"""
+    tool = CodeGraphCallersTool(str(project))
+    attempts = []
+
+    def fail(cache):
+        attempts.append(cache)
+        raise MemoryError("factory")
+
+    monkeypatch.setattr(tool, "_graph_for", fail)
+    with pytest.raises(MemoryError, match="factory"):
+        await tool.execute({"function_name": "Widget.used"})
+    assert len(attempts) == 1
+
+
+def test_sibling_probe_does_not_turn_memory_failure_into_missing_evidence():
+    """资源不足时不能把兄弟方法的候选当作未检查。"""
+    from tree_sitter_analyzer.mcp.tools.callers_tool import _sibling_methods
+
+    class Graph:
+        def function_refs_in_file(self, file_path):
+            raise MemoryError("siblings")
+
+    with pytest.raises(MemoryError, match="siblings"):
+        _sibling_methods(Graph(), "used", "widget.py")
+
+
+@pytest.mark.asyncio
+async def test_expired_snapshot_still_falls_back(project, monkeypatch):
+    """普通快照过期时仍可回退到可读索引。"""
+    tool = CodeGraphCallersTool(str(project))
+    original = tool._execute_one
+    attempts = []
+
+    async def expire(args, cache, reader):
+        attempts.append(cache)
+        if cache is not None:
+            raise RuntimeError("INDEX_SNAPSHOT_DEADLINE")
+        return await original(args, cache, reader)
+
+    monkeypatch.setattr(tool, "_execute_one", expire)
+    result = await tool.execute({"function_name": "Widget.used"})
+    assert result["caller_count"] == 1
+    assert len(attempts) == 2
+    assert isinstance(attempts[0], CertifiedSnapshotCache)
+    assert attempts[1] is None
+
+
+def test_unreadable_scope_evidence_still_preserves_the_original_query():
+    """可恢复的读取错误保留原查询，不推断唯一目标。"""
+    from tree_sitter_analyzer.mcp.tools.callers_target_set import sole_definition_file
+
+    class Graph:
+        def resolve_targets(self, name):
+            raise sqlite3.OperationalError("unavailable")
+
+    assert sole_definition_file(Graph(), None, "Widget.used") is None
+
+
+def test_unreadable_graph_keeps_optional_scope_probes_conservative(tmp_path):
+    """普通读取失败不补文件、不改写名称，也不把未检查的兄弟方法当成空列表。"""
+    from tree_sitter_analyzer.mcp.tools.callers_tool import _sibling_methods
+
+    class Graph:
+        def function_refs_in_file(self, file_path):
+            raise sqlite3.OperationalError("unavailable")
+
+    def unavailable():
+        raise RuntimeError("unavailable")
+
+    tool = CodeGraphCallersTool(str(tmp_path))
+    assert tool._sole_definition_file(None, "used", _QueryGraph(unavailable)) is None
+    graph = Graph()
+    query = _QueryGraph(lambda: (graph, "cache"))
+    assert tool._single_method_name(None, "used", "widget.py", query) == "used"
+    assert _sibling_methods(graph, "used", "widget.py") is None

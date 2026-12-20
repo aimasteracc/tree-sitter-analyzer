@@ -170,7 +170,9 @@ def _sibling_methods(
         return []
     try:
         refs = _same_name_definitions(graph, func_name, file_path)
-    except Exception:  # noqa: BLE001 — unreadable graph: the check did not run
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001 — 证据不可读时保留原有回退逻辑
         return None
     return sorted(
         {
@@ -594,7 +596,9 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                 else self._graph_for(bound_cache)
             )[0]
             refs = _same_name_definitions(graph, func_name, file_path)
-        except Exception:  # noqa: BLE001 — unreadable graph: keep the bare path
+        except MemoryError:
+            raise
+        except Exception:  # noqa: BLE001 — 证据不可读时保留原有回退逻辑
             return func_name
         if len(refs) != 1:
             return func_name
@@ -614,7 +618,9 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         """The declaring file of ``func_name``'s only definition, else ``None``."""
         try:
             graph = query_graph.get()[0]
-        except Exception:  # noqa: BLE001 — unreadable graph: keep the question as asked
+        except MemoryError:
+            raise
+        except Exception:  # noqa: BLE001 — 证据不可读时保留原有回退逻辑
             return None
         return sole_definition_file(graph, cache, func_name)
 
