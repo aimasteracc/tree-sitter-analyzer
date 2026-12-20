@@ -29,6 +29,10 @@ NAME_ONLY_MATCH = "name_only"
 
 def has_shared_candidates(records: list[EdgeRecord], minimum: int) -> bool:
     """仅在发现重复宽列表时分组，限制探测占用，漏掉远距离重复只影响性能。"""
+    # 滑动窗口对照中仅一对重复就能让分组峰值翻倍。按候选槽位加权，
+    # 至少四分之一可省时才为整图建索引，短列表也计入总代价。
+    slots = sum(len(r[2]) for r in records if r is not None)
+    repeated = 0
     samples: dict[tuple[int, int, int], Sequence[FunctionRef]] = {}
     for record in records:
         if record is None or len(record[2]) < minimum:
@@ -40,7 +44,10 @@ def has_shared_candidates(records: list[EdgeRecord], minimum: int) -> bool:
         if previous is group or (
             previous is not None and all(map(is_, previous, group))
         ):
-            return True
+            repeated += len(group)
+            if 4 * repeated >= slots:
+                return True
+            continue
         if len(samples) >= 256:
             samples.clear()
         samples[key] = group

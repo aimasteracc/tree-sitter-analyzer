@@ -43,7 +43,9 @@ tree_sitter_analyzer/
   Decode binds indices to the current function table. Invalid records trigger fresh resolution.
 - `call_graph.py` keeps certain edges separate. `call_graph_possible.py` indexes
   ordered candidate groups by caller and merges site streams by ordinal on reverse reads.
-  A bounded probe must find a repeated wide list first. Other graphs keep eager indexes.
+  A bounded probe must identify repeated wide lists covering at least a quarter
+  of all possible target slots, excluding first occurrences from the savings.
+  Other graphs keep eager indexes.
 - `call_graph_memo.py` charges the physical groups and index entries once per state.
   `call_graph_incremental.py` follows possible edges during invalidation and replays
   the merged records into new indexes without mutating readers of the old graph.

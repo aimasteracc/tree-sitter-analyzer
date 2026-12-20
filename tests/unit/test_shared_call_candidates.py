@@ -164,3 +164,18 @@ def test_unique_wide_lists_keep_eager_indexes(tmp_path):
     assert graph.reachable_callee_refs_of(_ref(90)) == [
         ref for group in groups for ref in group
     ]
+
+
+@pytest.mark.parametrize(("sites", "compact"), [(4, True), (5, False), (2000, False)])
+def test_grouping_requires_a_quarter_of_the_candidate_slots(tmp_path, sites, compact):
+    """只让第一对宽列表重复，避免极少的重复触发整图分组。"""
+    from tree_sitter_analyzer.call_graph_possible import CandidateSites
+
+    refs = [_ref(i) for i in range(sites + 64)]
+    groups = [refs[:64], *(refs[i : i + 64] for i in range(sites - 1))]
+    graph, _ = _state(tmp_path, groups)
+    assert isinstance(graph._possible_callers, CandidateSites) is compact
+    assert graph.reachable_caller_refs_of(refs[0]) == [_ref(90)] * 2
+    assert graph.reachable_callee_refs_of(_ref(90)) == [
+        ref for group in groups for ref in group
+    ]
