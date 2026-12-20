@@ -2,6 +2,44 @@
 
 ## [Unreleased]
 
+## [3.2.0] - Unreleased (release date set at tag time)
+
+### Upgrade notes
+
+- **Budget time for one full index rebuild** (#2071). The index now uses schema 19
+  and stores shared path IDs. Run `tree-sitter-analyzer --full-index` at the
+  project root, then check `tree-sitter-analyzer --codegraph-status --format json`.
+  A successful read of the previous generation does not complete the upgrade.
+  See [cold index measurements](docs/full-index-cold-cost.md) for the tradeoffs.
+
+### Added
+
+- **Larger index snapshots are opt-in** (#2100). Configure the memory and
+  certification budgets before starting the CLI or MCP server. A capacity
+  failure now identifies when counts are unavailable. See the
+  [large project guide](docs/large-project-workflow.md).
+
+### Fixed
+
+- **C++ and Rust qualified names preserve their source file** (#2078).
+  Symbol IDs distinguish name separators from drive letters, literal colons
+  and percent escapes in paths.
+- **Java discovery keeps packages named like build directories** (#2101).
+  Scans, snapshots and polling now agree on which source files to include.
+- **Change impact follows indexed imports to parent tests** (#2096).
+  Middleware scans also respect framework filters and live file changes (#2098).
+- **Incomplete evidence stays visible** (#2070). Dead-code results flag an
+  uncertified index. Full index progress reports the current phase (#2072).
+- **The installer handles termination during its probe** (#2104).
+
+### Performance
+
+- CLI tools load on demand (#2094). Documentation-only impact summaries can
+  skip graph construction (#2095), and text search limits buffered matches
+  and adapts to read latency (#2092, #2099).
+- Indexing avoids repeated incoming-edge resets (#2062). Deep tree walks use
+  an explicit stack (#2077), and graph counts run in SQL (#2089).
+
 ## [3.1.7] - Unreleased (release date set at tag time)
 
 ### Fixed
