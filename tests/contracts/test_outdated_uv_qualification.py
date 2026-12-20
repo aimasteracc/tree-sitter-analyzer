@@ -277,7 +277,7 @@ def test_workflow_routes_fixture_manifest_and_all_attestation_schemas() -> None:
 
 
 def test_trusted_installer_pin_matches_reviewed_source() -> None:
-    """Catch stale install.sh pins on PRs before the develop-only verifier runs."""
+    """在 PR 阶段发现安装脚本摘要过期，避免合入 develop 后才被独立校验拦截。"""
     import ast
     import hashlib
     import textwrap
