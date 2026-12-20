@@ -525,3 +525,41 @@ def test_build_releases_its_resolution_memos(indexed: Path) -> None:
     assert resolver is not None
     assert resolver._global_memo is None
     assert [c["name"] for c in graph.callers_of("Widget.used")] == ["run"]
+
+
+def test_build_never_materializes_all_call_dictionaries(indexed, monkeypatch):
+    """#2081: 逐行解析时保持边顺序和绑定证据。"""
+    from tree_sitter_analyzer.cache.graph_input_rows import CallEdgeRows
+
+    expected = _view(_fresh(indexed))
+
+    def forbidden(*args):
+        pytest.fail("the cold reader must not allocate a second full edge table")
+
+    monkeypatch.setattr(CallEdgeRows, "to_dicts", forbidden)
+    assert _view(_fresh(indexed)) == expected
+
+
+def test_raw_edges_share_repeated_path_text_without_changing_rows(indexed):
+    """#2081: 批内共享字符串时保留每个字段值和行号。"""
+    from tree_sitter_analyzer.cache import graph_input_rows as inputs
+
+    conn = _Conn(indexed).get_conn()
+    try:
+        original = conn.execute(inputs.CALL_EDGE_ID_SQL).fetchall()
+        edges = inputs.read_call_edge_rows(conn)
+    finally:
+        conn.close()
+    assert edges.ids == [row[0] for row in original]
+    assert edges.rows == [row[1:] for row in original]
+    columns = [edges.names.index(name) for name in ("caller_file", "file_path")]
+    paths = [row[c] for row in edges.rows for c in columns]
+    assert "main.py" in paths
+    assert len(set(map(id, paths))) == len(set(paths))
+
+
+def test_empty_call_input_remains_empty_before_iteration():
+    """#2081：空的原始行不能变成恒为真的生成器，触发空图构建。"""
+    from tree_sitter_analyzer.cache.graph_input_rows import CallEdgeRows, iter_edges
+
+    assert iter_edges(CallEdgeRows((), [])) == []

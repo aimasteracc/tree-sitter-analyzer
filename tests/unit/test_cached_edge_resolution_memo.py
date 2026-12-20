@@ -212,3 +212,25 @@ def test_global_memo_is_opt_in() -> None:
     )
     plain.resolve_items("only", "prod/user.py")
     assert plain._global_memo is None
+
+
+def test_static_memo_shares_wide_candidates_across_files():
+    """#2081: 不同的解析键共享相同的长候选列表。"""
+    targets = [FunctionRef(f"t{i}.py", "send", 2, "python", f"T{i}") for i in range(16)]
+    resolver = CachedEdgeResolver(
+        functions_by_name={"send": targets},
+        functions_by_file={r.file_path: [r] for r in targets},
+        file_import_map={},
+        memoize=True,
+    )
+    first, second = [
+        resolver.resolve(_edge(path, "send", full="obj.send"), path)
+        for path in ("a.py", "b.py")
+    ]
+    assert first.possible == targets
+    assert first.possible is second.possible
+    resolver.release_memos()
+    assert (
+        resolver.resolve(_edge("a.py", "send", full="obj.send"), "a.py").possible
+        is not first.possible
+    )

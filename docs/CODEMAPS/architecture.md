@@ -122,8 +122,21 @@ POSIX 发布包含文件与目录同步；Windows 目录掉电持久性仍不作
    their full encoding. Each decode resolves a shared tuple once against its
    own function table. Older unshared tuples remain valid. Invalid indices
    discard the whole replay. Certain targets, bindings, source lines and
-   duplicate occurrences stay per site. The graph still builds both directions
-   eagerly in memory.
+   duplicate occurrences stay per site.
+6. `call_graph_possible.py` — a graph may share possible edges when repeats
+   of wide lists (16+ targets) account for at least one quarter of **all**
+   candidate slots. First occurrences do not count towards the savings.
+   Match by ordered object identity, even across distant sites. Keep exact
+   edges separate. Forward reads concatenate groups. Reverse reads merge site
+   streams by original ordinal, preserving duplicates. Other graphs keep
+   eager adjacency. `call_graph_memo.py` counts retained groups, indexes and
+   sites without expanding neighbors. Incremental refresh invalidates callers
+   through possible targets and publishes new indexes for the merged records.
+   Existing readers keep their original graph.
+   For a cold build, `cache/graph_input_rows.py` shares repeated SQL text
+   within a batch and feeds one row dictionary at a time to the resolver.
+   `cached_edge_resolution.py` shares wide candidate lists across distinct
+   resolver keys without combining bindings or certain targets.
 
 ### MCP / CLI parity
 Every MCP tool has a CLI equivalent — enforced by `tests/contracts/test_mcp_cli_parity_contract.py`

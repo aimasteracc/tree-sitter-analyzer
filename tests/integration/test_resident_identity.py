@@ -396,3 +396,43 @@ async def test_a_rebuilding_index_is_skipped(
     status = _load(project)
     assert status == {**status, "state": "skipped", "reason": "INDEX_REBUILDING"}
     assert counter.captures == [] and counter.builds == []
+
+
+@pytest.mark.asyncio
+async def test_shared_candidates_survive_a_resident_republish(project: Path) -> None:
+    """#2081: 图缓存切换版本后，旧读者仍能访问原图。"""
+    from tree_sitter_analyzer.call_graph_possible import CandidateSites
+
+    source = project / "send.py"
+    source.write_text(
+        "def send(obj):\n    obj.emit()\n    obj.emit()\n", encoding="utf-8"
+    )
+    for i in range(18):
+        (project / f"t{i}.py").write_text(
+            f"class Target{i}:\n    def emit(self): pass\n", encoding="utf-8"
+        )
+    _backdate(project)
+    await _index(project)
+    _cold()
+    assert _load(project)["state"] == "ready"
+    args = _args("emit", "t0.py")
+    tool = CodeGraphCallersTool(str(project))
+    before = await tool.execute(args)
+    assert (before["caller_count"], before["name_only_sites_total"]) == (0, 2)
+    held = call_graph_memo.latest(str(project.resolve()))
+    assert held is not None
+    incoming = held["_possible_callers"]
+    assert isinstance(incoming, CandidateSites)
+    target = held["_func_by_file"]["t0.py"][0]
+    assert [r.name for r in incoming[target]] == ["send", "send"]
+
+    source.write_text("def send(obj):\n    pass\n", encoding="utf-8")
+    stale = await tool.execute(args)
+    assert "SOURCE_INDEX_MISMATCH" in stale["completeness_reasons"]
+    _backdate(project)
+    await _index(project)
+    after = await tool.execute(args)
+    assert (after["caller_count"], after["name_only_sites_total"]) == (0, 0)
+    assert after["completeness"] == "complete"
+    assert call_graph_memo.latest(str(project.resolve())) is not held
+    assert [r.name for r in incoming[target]] == ["send", "send"]
