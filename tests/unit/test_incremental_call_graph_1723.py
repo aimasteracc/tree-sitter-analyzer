@@ -207,3 +207,65 @@ def test_explicit_index_refresh_updates_the_graph_incrementally(tmp_path) -> Non
     assert call_graph_warm.wait(str(root), timeout=60)
     incremental = call_graph_memo.latest(str(root.resolve()))
     assert _normalised(incremental) == _normalised(_fresh_state(str(root)))
+
+
+@pytest.mark.slow_ok
+@pytest.mark.parametrize("edit", ["move", "remove", "add"])
+def test_possible_only_targets_replay_like_a_fresh_graph(tmp_path, edit):
+    """变更只经模糊边到达的定义，旧读者仍看到原候选，新图与全量构建相同。"""
+    from tree_sitter_analyzer import call_graph_store
+    from tree_sitter_analyzer.call_graph_incremental import _callers_into
+    from tree_sitter_analyzer.call_graph_possible import CandidateSites
+
+    root = tmp_path / "project"
+    _write_tree(root)
+    (root / "caller.py").write_text(
+        "def invoke(obj):\n    obj.broadcast()\n    obj.broadcast()\n", encoding="utf-8"
+    )
+    # 保持含函数的文件集合不变，让增删定义都走增量路径。
+    (root / "extra_target.py").write_text("def keep(): pass\n", encoding="utf-8")
+    for i in range(18):
+        (root / f"t{i}.py").write_text(
+            f"class C{i}:\n    def broadcast(self): pass\n", encoding="utf-8"
+        )
+    _established(root)
+    held = _graph(str(root))
+    assert isinstance(held._possible_callers, CandidateSites)
+    original = held.possible_callers_of("broadcast", "t0.py")
+    assert [(row["name"], row["match"]) for row in original] == [
+        ("invoke", "name_only")
+    ]
+    assert {
+        c.name for c in _callers_into(held._export_state(), frozenset({"t0.py"}))
+    } == {"invoke"}
+    if edit == "move":
+        (root / "t0.py").write_text(
+            "class C0:\n\n    def broadcast(self): pass\n", encoding="utf-8"
+        )
+    elif edit == "remove":
+        (root / "t0.py").write_text(
+            "class C0:\n    def keep(self): pass\n", encoding="utf-8"
+        )
+    else:
+        (root / "extra_target.py").write_text(
+            "def keep(): pass\nclass Extra:\n    def broadcast(self): pass\n",
+            encoding="utf-8",
+        )
+    outcome, incremental = _refresh_and_take_increment(root)
+    assert outcome.get("incremental", {}).get("applied") is True, outcome
+    assert held.possible_callers_of("broadcast", "t0.py") == original
+    live = _graph(str(root))
+    invoke = live._func_by_name["invoke"][0]
+    expected = {"move": 18, "remove": 17, "add": 19}[edit]
+    assert len(live._func_by_name["broadcast"]) == expected
+    assert len(live.reachable_callee_refs_of(invoke)) == 2 * expected
+    assert len(held._func_by_name["broadcast"]) == 18
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(call_graph_store, "load", lambda *a, **k: None)
+        fresh = _fresh_state(str(root))
+        oracle = _graph(str(root), persist=False)
+    assert _normalised(incremental) == _normalised(fresh)
+    assert live.possible_callers_of("broadcast") == oracle.possible_callers_of(
+        "broadcast"
+    )
+    assert live.callees_of("invoke") == oracle.callees_of("invoke")

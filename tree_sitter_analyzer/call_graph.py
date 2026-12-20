@@ -33,7 +33,7 @@ from .cache import graph_input_rows, index_file_facts
 from .cached_edge_resolution import CachedEdgeResolver
 from .cached_reexport_binding import PackageReexportBinder
 from .call_graph_binding import RefIdentity, pick_caller_ref, ref_identity
-from .call_graph_possible import PossibleEdgesMixin
+from .call_graph_possible import PossibleEdgesMixin, share_wide_candidates
 from .call_graph_self_dispatch import SubclassIndex
 from .callee_resolution import CalleeResolver
 from .class_mro import Hierarchy, load_hierarchy, load_hierarchy_update
@@ -985,6 +985,8 @@ class CachedCallGraph(CallGraph):
             if getattr(self._cache, "strict_sql_errors", False):
                 raise
             return
+        except MemoryError:
+            raise
         except Exception:
             return
 
@@ -1088,6 +1090,8 @@ class CachedCallGraph(CallGraph):
             functions = drop_overload_stubs(
                 graph_input_rows.materialize_functions(function_source)
             )
+        except MemoryError:
+            raise
         except Exception:
             return
         # #1675：冷进程先找同代码、同输入摘要下已存的边解析结果。
@@ -1118,10 +1122,12 @@ class CachedCallGraph(CallGraph):
                 if edge_source is None:
                     # 摘要已知但没有可用的落盘结果：照常读边并现场解析。
                     edge_source = graph_input_rows.read_edge_source(self._cache)
-                edges = graph_input_rows.materialize_edges(edge_source)
+                edges = graph_input_rows.iter_edges(edge_source)
+            except MemoryError:
+                raise
             except Exception:
                 return
-            # 原始行已转换完毕：构图期间不再同时持有两份边数据。
+            # 迭代器在解析期间持有原始行，耗尽后即可释放。
             del edge_source, function_source
             records = self._build_from_inputs(
                 edges, functions, imports_raw, reexport_binder, subclasses
@@ -1153,7 +1159,7 @@ class CachedCallGraph(CallGraph):
 
     def _build_from_inputs(
         self,
-        edges: list[dict[str, Any]],
+        edges: Iterable[dict[str, Any]],
         functions: list[dict[str, Any]],
         imports_raw: dict[str, Any],
         reexport_binder: PackageReexportBinder,
@@ -1191,11 +1197,9 @@ class CachedCallGraph(CallGraph):
             records = [
                 _resolve_edge(self._func_by_name, edge_resolver, e) for e in edges
             ]
-        # 现场解析与已存结果走同一个应用函数，两条路径构出的图状态相同。
-        self._apply_edge_records(records)
-
-        # #1657：构图内记忆只服务这一次构建；保留下来的裸名解析器不再带着它。
+        # 解析已完成，先释放解析缓存再分配双向索引。
         edge_resolver.release_memos()
+        self._apply_edge_records(records)
         self._built = True
         return records
 
@@ -1273,23 +1277,26 @@ class CachedCallGraph(CallGraph):
     def _apply_edge_records(self, records: list[call_graph_store.EdgeRecord]) -> None:
         """按边的读取顺序把解析结果写入调用图（#1675：现场与已存结果共用）。
 
-        #1723：增量更新每次都重放全部结果，这里把属性查找提到循环之外（效果与逐条
-        调用 ``_add_possible_edges`` 相同）。
+        #2081：按引用对象的顺序和身份分组。FunctionRef 的相等判断忽略接收者
+        和结束行，前向查询仍须保留这两项。
         """
         callees, callers, call_edges = self._callees, self._callers, self._call_edges
-        possible_callees, possible_callers = (
-            self._possible_callees,
-            self._possible_callers,
-        )
+        compact = share_wide_candidates(records, call_graph_store.MIN_SHARED_TARGETS)
+        if compact:
+            self._group_possible_edges(records)
+        forward: dict[FunctionRef, list[FunctionRef]] = defaultdict(list)
+        reverse: dict[FunctionRef, list[FunctionRef]] = defaultdict(list)
+        if not compact:
+            self._possible_callees, self._possible_callers = forward, reverse
         record_binding = self._record_edge_binding
         for record in records:
             if record is None:
                 continue
             caller_ref, certain, possible, binding, line = record
-            if possible:
-                possible_callees[caller_ref].extend(possible)
-                for candidate in possible:
-                    possible_callers[candidate].append(caller_ref)
+            if possible and not compact:
+                forward[caller_ref].extend(possible)
+                for target in possible:
+                    reverse[target].append(caller_ref)
             for callee_ref in certain:
                 callees[caller_ref].append(callee_ref)
                 callers[callee_ref].append(caller_ref)

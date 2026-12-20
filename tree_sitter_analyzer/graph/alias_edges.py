@@ -166,14 +166,16 @@ _ES_FANOUT_SQL = (
     "SELECT COUNT(*) FROM ast_imports i CROSS JOIN edges e "
     "ON e.callee_name = i.local_name AND e.kind = 'calls' " + _ES_WHERE
 )
-#: 默认计划要读的边数。
-_CALL_EDGES_SQL = "SELECT COUNT(*) FROM edges WHERE kind = 'calls'"
+#: 只需判断调用边数是否超过同名候选数。限制内层选行，外层聚合才能提前停止。
+_CALL_EDGES_SQL = (
+    "SELECT COUNT(*) FROM (SELECT 1 FROM edges WHERE kind = 'calls' LIMIT ?)"
+)
 
 
 def _es_join(conn: sqlite3.Connection) -> str:
     """``"cross"``：同名候选边少于全部调用边时由 ES 导入行驱动；否则 ``"default"``。
 
-    两个计数都只读索引（hono 上合计约 8 ms）。选择只影响速度、不影响结果（两种写法
+    调用边最多计到同名候选数加一，平局仍用默认计划。选择只影响速度、不影响结果（两种写法
     返回同样的行与顺序），因此在进程内按两张表的最大 rowid（O(1) 读取）记住：认证读
     每次落在不同的快照副本上，按库路径记忆永远不会命中；表被改写时 rowid 随之变化。
     即使不同的库恰好同键，代价也只是一次不够快的连接顺序。
@@ -182,9 +184,9 @@ def _es_join(conn: sqlite3.Connection) -> str:
     known = _JOIN_MEMO.get(key)
     if known is not None:
         return known
-    fanout = conn.execute(_ES_FANOUT_SQL).fetchone()[0]
-    calls = conn.execute(_CALL_EDGES_SQL).fetchone()[0]
-    choice = "cross" if int(fanout) < int(calls) else "default"
+    fanout = int(conn.execute(_ES_FANOUT_SQL).fetchone()[0])
+    calls = conn.execute(_CALL_EDGES_SQL, (fanout + 1,)).fetchone()[0]
+    choice = "cross" if fanout < calls else "default"
     if len(_JOIN_MEMO) >= _JOIN_MEMO_MAX:
         _JOIN_MEMO.pop(next(iter(_JOIN_MEMO)))
     _JOIN_MEMO[key] = choice
