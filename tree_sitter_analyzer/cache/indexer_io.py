@@ -7,7 +7,7 @@ import json
 import os
 import sqlite3
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, cast
 
@@ -482,6 +482,7 @@ def insert_index_row(
     include_activation: bool = True,
     invalidate_affected_resolutions: bool = True,
     skip_incoming_reset: bool = False,
+    skip_edge_deletes: bool = False,
 ) -> None:
     """Write one worker result to SQLite (main table + optional FTS5)."""
     rel_path = r["rel_path"]
@@ -522,7 +523,13 @@ def insert_index_row(
     # CALLS rows live in the unified ``edges`` table (B1.3 — no ast_call_edges).
     # Cross-file / synapse resolution UPDATEs these rows in the post-index pass.
     if not _write.write_graph_edges_for_file(
-        conn, rel_path, r["language"], symbols, imports_list, call_edges
+        conn,
+        rel_path,
+        r["language"],
+        symbols,
+        imports_list,
+        call_edges,
+        skip_deletes=skip_edge_deletes,
     ):
         raise sqlite3.OperationalError("GRAPH_EDGE_WRITE_FAILED")
     # 批量写入的调用方负责回滚整个批次；不得吞掉认证更新错误。
@@ -544,8 +551,12 @@ def index_parallel(
     frozen_paths: Mapping[str, str] | None = None,
     frozen_identities: Mapping[str, tuple[int, int, int]] | None = None,
     frozen_deadline: float | None = None,
+    on_chunk: Callable[[list[dict[str, Any]]], None] | None = None,
 ) -> list[dict[str, Any]]:
-    """Dispatch parse+extract to a spawn process pool (safe on macOS/Linux)."""
+    """把解析派到 spawn 进程池（macOS/Linux 安全）。
+
+    ``on_chunk`` 给定时按完成顺序把每块结果交出去，返回空列表。
+    """
     from multiprocessing import get_context
 
     from .extraction import _init_worker_parser, _worker_index_file
@@ -582,4 +593,5 @@ def index_parallel(
         args_iter,
         chunksize=8,
         on_completed=_on_completed if progress is not None else None,
+        on_chunk=on_chunk,
     )

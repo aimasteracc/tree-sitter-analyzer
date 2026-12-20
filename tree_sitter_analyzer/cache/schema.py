@@ -43,6 +43,9 @@ from .schema_extensions import (
     apply_migration_v18 as apply_migration_v18,
 )
 from .schema_extensions import (
+    apply_migration_v19 as apply_migration_v19,
+)
+from .schema_extensions import (
     schema_update,
 )
 

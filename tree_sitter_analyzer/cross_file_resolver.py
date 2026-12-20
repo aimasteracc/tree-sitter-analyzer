@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -446,24 +447,27 @@ class CrossFileResolver:
 
     def _build_function_index(self) -> None:
         conn = self._cache.get_conn()
-        rows = conn.execute(
-            "SELECT file_path, symbols_json, language FROM ast_index"
-        ).fetchall()
+        # 逐行解析后释放 ``symbols_json`` 文本，避免全表字符串同时驻留。
+        rows = conn.execute("SELECT file_path, symbols_json, language FROM ast_index")
         for row in rows:
-            fp = row["file_path"]
-            lang = row["language"]
+            fp = sys.intern(row["file_path"])
+            language = row["language"]
+            lang = sys.intern(language) if isinstance(language, str) else language
             self._file_language[fp] = lang or ""
             symbols = json.loads(row["symbols_json"])
             for sym in symbols.get("symbols", []):
                 if sym.get("kind") not in ("function", "method"):
                     continue
+                parent = sym.get("class")
+                if isinstance(parent, str):
+                    parent = sys.intern(parent)
                 func = FunctionDef(
                     name=sym["name"],
                     file=fp,
                     line=sym.get("line", 0),
                     end_line=sym.get("end_line", sym.get("line", 0)),
                     language=lang,
-                    parent_class=sym.get("class"),
+                    parent_class=parent,
                     namespace=sym.get("namespace"),
                 )
                 self._functions_by_name.setdefault(func.name, []).append(func)
@@ -480,12 +484,11 @@ class CrossFileResolver:
 
     def _build_import_index(self) -> None:
         conn = self._cache.get_conn()
-        rows = conn.execute(
-            "SELECT file_path, imports_json, language FROM ast_index"
-        ).fetchall()
+        rows = conn.execute("SELECT file_path, imports_json, language FROM ast_index")
         for row in rows:
-            fp = row["file_path"]
-            lang = row["language"]
+            fp = sys.intern(row["file_path"])
+            language = row["language"]
+            lang = sys.intern(language) if isinstance(language, str) else language
             imports_raw: list[Any] = json.loads(row["imports_json"])
             entries: list[ImportEntry] = []
             for imp in imports_raw:

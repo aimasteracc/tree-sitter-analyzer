@@ -38,16 +38,22 @@ def _fresh_guard():
 
 
 def _import_targets(dump: dict) -> dict[str, str]:
-    """``imports`` 边：``导入方 -> 模块节点`` 映射到写入的 ``callee_resolved_file``。"""
+    """``imports`` 边：``导入方 -> 模块节点`` 映射到写入的 ``callee_resolved_file``。
+
+    转储列序与 ``edges`` 建表一致（去掉 ``id``）：下标 0 是源节点，1 是目标，
+    8 是 ``file_path``，14 是 ``callee_resolved_file``。源节点可能是 ``file:#id``，
+    键仍用 ``file_path`` 列上的真实路径。
+    """
     out: dict[str, str] = {}
     for edge in dump["edges"]:
         if "imports" not in edge:
             continue
-        texts = [value for value in edge if isinstance(value, str)]
-        source = next(v for v in texts if v.startswith("file:"))
-        target = next(v for v in texts if v.startswith("module:"))
-        metadata = next(json.loads(v) for v in texts if v.startswith("{"))
-        out[f"{source} -> {target}"] = metadata.get("callee_resolved_file", "")
+        source = str(edge[0])
+        target = str(edge[1])
+        file_path = str(edge[8])
+        resolved = str(edge[14] or "")
+        shown = source if not source.startswith("file:#") else f"file:{file_path}"
+        out[f"{shown} -> {target}"] = resolved
     return out
 
 
@@ -172,5 +178,6 @@ def test_the_pass_rewrites_only_well_formed_js_edges_whose_target_changed() -> N
         "SELECT line, callee_resolved_file, metadata FROM edges ORDER BY line"
     ).fetchall()
     assert stats == {"total": 3, "resolved": 1, "unchanged": 2, "errors": 0}
-    assert stored[0] == (1, _TARGET, meta(_TARGET))
+    # 列更新为目标文件；JSON 与全新写入一样不再重复该路径和 language。
+    assert stored[0] == (1, _TARGET, "{}")
     assert [row[1:] for row in stored[1:]] == [(row[4], row[3]) for row in rows[1:]]

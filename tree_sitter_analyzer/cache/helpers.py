@@ -107,6 +107,8 @@ def _make_error_entry(rel_path: str, reason: str) -> dict[str, Any]:
 # a single transaction pushed RSS high enough to trigger OOM/swap and the apparent
 # "stall". Committing every _COMMIT_BATCH_SIZE files caps the dirty-page set.
 _COMMIT_BATCH_SIZE = 500
+# 一批 JSON 的字节上限。大文件的符号 JSON 远比“500 个文件”更占父进程堆（#1993）。
+_COMMIT_BATCH_BYTES = 8 * 1024 * 1024
 
 # #1993：完整索引的缓存仍写在项目内的 .ast-cache/。这里只控制 stderr 进度。
 _INDEX_PROGRESS: ContextVar[bool] = ContextVar("tsa_full_index_progress", default=False)
@@ -188,21 +190,137 @@ class IndexProgress:
         left = elapsed / mark * (self.files_total - mark)
         return f", about {left:.0f}s left in this phase at this rate"
 
-    def update(self, files_done: int) -> bool:
+    def finish(self, files_done: int) -> bool:
+        """收尾：不论是否跨过步长，都报告最终完成数；已报过同一数时不重复。"""
+        return self.update(files_done, final=True)
+
+    def update(self, files_done: int, *, final: bool = False) -> bool:
         """在步长边界或最后一文件写一行。返回是否写了。"""
-        mark = progress_mark(files_done, self.files_total, self.stride, self.last_mark)
-        if mark is None:
-            return False
+        mark: int
+        if final:
+            if files_done <= self.last_mark:
+                return False
+            mark = files_done
+        else:
+            on_stride = progress_mark(
+                files_done, self.files_total, self.stride, self.last_mark
+            )
+            if on_stride is None:
+                return False
+            mark = on_stride
         self.last_mark = mark
         elapsed = time.monotonic() - self.started
         self.stream.write(
             f"full-index: {self.phase} {mark}/{self.files_total} files, "
             f"elapsed {elapsed:.1f}s"
-            f"{self._left_in_phase(mark, elapsed)}\n"
+            f"{'' if final else self._left_in_phase(mark, elapsed)}\n"
         )
         self.stream.flush()
         self.writes += 1
         return True
+
+
+class IndexCommitSession:
+    """按批提交解析结果，批与批之间不保留载荷。
+
+    冷建原先把全部文件的 JSON 留到提取结束才写（#1993）。这里每凑满
+    ``batch_size`` 就提交并丢掉这批字典，父进程的峰值跟批大小走，不跟文件总数走。
+    """
+
+    def __init__(
+        self,
+        conn: Any,
+        stats: dict[str, Any],
+        insert_fn: Any,
+        indexed_at: str,
+        activation_enabled: bool,
+        *,
+        files_total: int,
+        batch_size: int | None = None,
+        result_guard: Any | None = None,
+        batch_guard: Any | None = None,
+        progress: IndexProgress | None = None,
+        done_before: int = 0,
+    ) -> None:
+        self.conn = conn
+        self.stats = stats
+        self.insert_fn = insert_fn
+        self.indexed_at = indexed_at
+        self.activation_enabled = activation_enabled
+        self.batch_size = batch_size or _COMMIT_BATCH_SIZE
+        self.result_guard = result_guard
+        self.batch_guard = batch_guard
+        self.pending = 0
+        self.pending_results: list[dict[str, Any]] = []
+        self.done = 0
+        self._open = False
+        # 写入阶段是单核长尾；按步长报告，不改变提交批次。
+        # 分批提交时由调用方传入同一个进度和此前已提交的文件数：整轮一条 0/N 的线，
+        # 而不是每批各报一次（#2071）。
+        self.done_before = done_before
+        self.progress = (
+            progress
+            if progress is not None
+            else IndexProgress.if_enabled("write", files_total)
+        )
+
+    def add(self, results: Any) -> None:
+        """写入一块结果。失败只回滚当前未提交的批。"""
+        self._begin()
+        try:
+            for result in results:
+                self.done += 1
+                if self.result_guard is None or self.result_guard(result):
+                    _process_one_index_result(
+                        result,
+                        self.stats,
+                        self.insert_fn,
+                        self.indexed_at,
+                        self.activation_enabled,
+                    )
+                    self.pending += 1
+                    self.pending_results.append(result)
+                if self.progress is not None:
+                    self.progress.update(self.done_before + self.done)
+                if self.pending >= self.batch_size:
+                    self._flush_full_batch()
+        except Exception:
+            self.abort()
+            raise
+
+    def finish(self) -> None:
+        """提交最后不足一批的结果。"""
+        self._begin()
+        try:
+            if self.batch_guard is not None and self.pending_results:
+                self.batch_guard(self.pending_results)
+            # ``commit()`` 而非裸 COMMIT：原地库的提交须经修订号 CAS（RFC-0032）。
+            self.conn.commit()
+            self._open = False
+            self.pending = 0
+            self.pending_results.clear()
+        except Exception:
+            self.abort()
+            raise
+
+    def abort(self) -> None:
+        """回滚当前事务。没有事务时是空操作。"""
+        self.conn.rollback()
+        self._open = False
+
+    def _begin(self) -> None:
+        if not self._open:
+            self.conn.execute("BEGIN")
+            self._open = True
+
+    def _flush_full_batch(self) -> None:
+        if self.batch_guard is not None:
+            self.batch_guard(self.pending_results)
+        self.conn.commit()
+        self._open = False
+        self.pending = 0
+        self.pending_results.clear()
+        self._begin()
 
 
 def _commit_index_results(
@@ -212,43 +330,28 @@ def _commit_index_results(
     insert_fn: Any,
     indexed_at: str,
     activation_enabled: bool,
-    batch_size: int = _COMMIT_BATCH_SIZE,
+    batch_size: int | None = None,
     result_guard: Any | None = None,
     batch_guard: Any | None = None,
+    progress: IndexProgress | None = None,
+    done_before: int = 0,
 ) -> None:
-    """Commit worker results to the DB in bounded-size transactions.
+    """按有界事务提交 worker 结果。
 
-    Iterates *results*, accumulates into *stats* via ``_process_one_index_result``,
-    committing every *batch_size* files so the dirty-page set (and RSS) stays
-    bounded on large repos. A failure rolls back only the current batch and
-    re-raises; previously committed batches persist.
+    每 ``batch_size`` 个文件提交一次，脏页和这批载荷随之释放。失败只回滚当前批。
     """
-    pending = 0
-    pending_results: list[dict[str, Any]] = []
-    # 写入阶段是单核长尾；按步长报告，不改变提交批次。
-    progress = IndexProgress.if_enabled("write", len(results))
-    conn.execute("BEGIN")
-    try:
-        for done, r in enumerate(results, start=1):
-            if result_guard is None or result_guard(r):
-                _process_one_index_result(
-                    r, stats, insert_fn, indexed_at, activation_enabled
-                )
-                pending += 1
-                pending_results.append(r)
-            if progress is not None:
-                progress.update(done)
-            if pending >= batch_size:
-                if batch_guard is not None:
-                    batch_guard(pending_results)
-                # ``commit()`` 而非裸 COMMIT：原地库的提交须经修订号 CAS（RFC-0032）。
-                conn.commit()
-                pending = 0
-                pending_results.clear()
-                conn.execute("BEGIN")
-        if batch_guard is not None and pending_results:
-            batch_guard(pending_results)
-        conn.commit()
-    except Exception:
-        conn.rollback()  # 围栏拒绝时事务已回滚；rollback() 对无事务是空操作
-        raise
+    session = IndexCommitSession(
+        conn,
+        stats,
+        insert_fn,
+        indexed_at,
+        activation_enabled,
+        files_total=len(results),
+        batch_size=batch_size,
+        result_guard=result_guard,
+        batch_guard=batch_guard,
+        progress=progress,
+        done_before=done_before,
+    )
+    session.add(results)
+    session.finish()
