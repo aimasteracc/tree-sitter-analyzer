@@ -91,6 +91,7 @@ _DEPENDENCIES: tuple[str, ...] = (
     "tree_sitter_analyzer.ast_cache",
     "tree_sitter_analyzer.call_graph",
     "tree_sitter_analyzer.call_graph_warm",
+    "tree_sitter_analyzer.navigation_graph",
     "tree_sitter_analyzer.resident.handle",
     "tree_sitter_analyzer.cache.query_cost",
     # Imported lazily inside functions on the capture and graph paths
@@ -275,10 +276,13 @@ def load(project_root: str) -> dict[str, Any]:
     started = time.perf_counter()
     outcome: dict[str, Any] = {"state": "ready", "certified": _lease(project_root)}
     outcome["lease_seconds"] = round(time.perf_counter() - started, 3)
-    from .. import call_graph_warm
+    from .. import call_graph_warm, navigation_graph
 
-    outcome["graph"] = call_graph_warm.warm_now(project_root)
-    if outcome["certified"] is None:
+    deferred = navigation_graph.large_index(project_root)
+    outcome["graph"] = (
+        {"deferred": True} if deferred else call_graph_warm.warm_now(project_root)
+    )
+    if not deferred and outcome["certified"] is None:
         outcome["snapshot_graph"] = _bind_snapshot_graph(project_root)
     outcome["preloaded"] = _preload()
     outcome["handle"] = _publish_handle(project_root)
