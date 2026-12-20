@@ -15,6 +15,7 @@ from typing import Any
 from ...utils import setup_logger
 from ._response_builder import build_response
 from .base_tool import BaseMCPTool
+from .callers_target_set import is_qualified_name
 from .codegraph_relation_tool import (
     _STALE_CACHE_WARNING,
     CodeGraphRelationToolMixin,
@@ -219,8 +220,12 @@ class CodeGraphCalleesTool(CodeGraphRelationToolMixin, BaseMCPTool):
         call_graph_built = (
             self._cache_call_graph_built(cache) if cache is not None else False
         )
+        # SQL stores the bare caller name. A.run must not include B.run.
         call_graph_indexed = (
-            cache is not None and call_graph_built and cache.has_call_edges()
+            not is_qualified_name(func_name)
+            and cache is not None
+            and call_graph_built
+            and cache.has_call_edges()
         )
         if call_graph_indexed:
             callees = self._sql_native_callees(
@@ -229,8 +234,12 @@ class CodeGraphCalleesTool(CodeGraphRelationToolMixin, BaseMCPTool):
             data_source = "sql"
             has_any_call_edges = True  # SQL path only runs when edges exist
         else:
-            graph: Any
-            if bound_cache is not None:
+            from ...navigation_graph import relation_graph
+
+            graph: Any = relation_graph(self.project_root, cache, func_name)
+            if graph is not None:
+                data_source = "cache"
+            elif bound_cache is not None:
                 from ...call_graph import CachedCallGraph
 
                 # #1675：边解析结果落盘，冷进程的首个 callees 不再重新解析。

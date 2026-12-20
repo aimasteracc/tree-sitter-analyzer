@@ -493,9 +493,11 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                     with certified_index_read(self.project_root) as owner:
                         certification_timeouts.record(
                             self.project_root,
-                            None
-                            if owner is not None
-                            else _certified_index_read_reason(),
+                            (
+                                None
+                                if owner is not None
+                                else _certified_index_read_reason()
+                            ),
                         )
                         if owner is not None:
                             bound = await self._answer_all(
@@ -532,7 +534,11 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         ``fallible``：认证绑定下单个输入的读取失败记为 ``None``，由调用方按单次
         ``execute`` 的规则改走未认证回退，其余输入不受影响。
         """
-        token = _BATCH_GRAPH.set(_QueryGraph(lambda: self._graph_for(bound_cache)))
+        token = _BATCH_GRAPH.set(
+            _QueryGraph(lambda: self._graph_for(bound_cache))
+            if len(requests) > 1
+            else None
+        )
         answers: list[dict[str, Any] | None] = []
         try:
             for arguments in requests:
@@ -677,10 +683,19 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         # keeps the union path below (#1740), never more confident than any one.
         # #1774：本次查询只取一次调用图，裸名改写与下方两条路径共用它。
         # 批量回答时同一绑定下的输入共用一张图（见 ``_answer_all``）。
-        query_graph = _BATCH_GRAPH.get() or _QueryGraph(
-            lambda: self._graph_for(bound_cache)
-        )
         cache = bound_cache if bound_cache is not None else self._try_get_cache()
+
+        def for_name(name: str = func_name) -> tuple[Any, str]:
+            from ...navigation_graph import relation_graph
+
+            scoped = relation_graph(self.project_root, cache, name)
+            return (
+                (scoped, "cache")
+                if scoped is not None
+                else self._graph_for(bound_cache)
+            )
+
+        query_graph = _BATCH_GRAPH.get() or _QueryGraph(for_name)
         # #1798: a name with one definition in the project, asked without
         # `file_path`, is the same question as asked with its declaring file —
         # scope it so both go through the same rewrite and the same target set.
@@ -915,9 +930,11 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                 func_name if is_qualified else count_name,
                 file_path,
                 qualified=is_qualified,
-                declaring=None
-                if is_qualified or cache is None
-                else _declaring_files(cache, count_name, file_path),
+                declaring=(
+                    None
+                    if is_qualified or cache is None
+                    else _declaring_files(cache, count_name, file_path)
+                ),
                 listed=all_listed,
             )
             declaring_sites, excluded_sites, _moved = drop_graph_bound(
@@ -1049,19 +1066,21 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             verdict=(
                 "INFO"
                 if callers or total_callers
-                else "REVIEW"
-                # #1969 / #2015：符号已定义，但证据只剩未解析、仅同名或未归属的调用点。
-                # 这不是「符号不存在」。没有任何这类证据时仍是 NOT_FOUND。
-                if (
-                    defined is True
-                    and completeness != "complete"
-                    and (
-                        unattributed_call_sites
-                        or unresolved_inbound
-                        or name_only_inbound
+                else (
+                    "REVIEW"
+                    # #1969 / #2015：符号已定义，但证据只剩未解析、仅同名或未归属的调用点。
+                    # 这不是「符号不存在」。没有任何这类证据时仍是 NOT_FOUND。
+                    if (
+                        defined is True
+                        and completeness != "complete"
+                        and (
+                            unattributed_call_sites
+                            or unresolved_inbound
+                            or name_only_inbound
+                        )
                     )
+                    else "NOT_FOUND"
                 )
-                else "NOT_FOUND"
             ),
             warnings=warnings_list or None,
             data_source=data_source,

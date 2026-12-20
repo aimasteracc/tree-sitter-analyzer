@@ -1174,17 +1174,7 @@ class CachedCallGraph(CallGraph):
         if not functions and not edges and stored is None:
             return None
 
-        self._index_function_refs(
-            FunctionRef(
-                file_path=func["file"],
-                name=func["name"],
-                start_line=func["line"],
-                language=func["language"],
-                end_line=func.get("end_line", func["line"]),
-                receiver=func.get("class"),
-            )
-            for func in functions
-        )
+        self._index_function_entries(functions)
         edge_resolver = self._make_edge_resolver(
             imports_raw, reexport_binder, subclasses
         )
@@ -1202,6 +1192,20 @@ class CachedCallGraph(CallGraph):
         self._apply_edge_records(records)
         self._built = True
         return records
+
+    def _index_function_entries(self, functions: Iterable[dict[str, Any]]) -> None:
+        """全量图和一跳查询以相同的字段与顺序登记定义。"""
+        self._index_function_refs(
+            FunctionRef(
+                file_path=func["file"],
+                name=func["name"],
+                start_line=func["line"],
+                language=func["language"],
+                end_line=func.get("end_line", func["line"]),
+                receiver=func.get("class"),
+            )
+            for func in functions
+        )
 
     def _index_function_refs(self, refs: Iterable[FunctionRef]) -> None:
         """按读取顺序登记函数定义（#1723：增量更新复用同一登记）。"""
