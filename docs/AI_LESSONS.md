@@ -1,5 +1,26 @@
 # AI Lessons
 
+## 2026-12 — 调用图构建耗尽内存后，同一查询又构建了一次
+
+### Context
+
+#2081 的 Elasticsearch 对照实验中，6 GiB 地址空间上限下，
+`IndicesService.createIndex` 在 304 秒时抛出 `MemoryError`。
+唯一声明文件探测把异常当作无法确定范围，后续查询重复构图，623 秒时再次失败。
+无消息的异常还导致 CLI 只打印了错误前缀。
+
+### Lessons learned
+
+一次 callers 请求中，读构图输入、确定查询范围或构图时内存耗尽，必须立即向上抛出，
+禁止再次构图、退回源码解析或返回成功。普通快照过期仍允许按现有约定回退。
+后续独立请求仍可使用健康的索引。CLI 保持失败退出码并显示非空诊断。
+
+### Required guardrail
+
+`tests/unit/mcp/tools/test_callers_warm_graph_reuse_1774.py` 用真实索引检查失败次数和恢复。
+`tests/unit/test_call_graph_memo.py` 覆盖构图输入读取失败。
+`tests/unit/cli/test_mcp_commands.py` 检查无消息异常的输出。
+
 ## 2026-12 — 文本检索只展示一行，未展示的命中却耗尽了响应预算
 
 ### Context

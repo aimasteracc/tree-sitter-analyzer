@@ -985,6 +985,8 @@ class CachedCallGraph(CallGraph):
             if getattr(self._cache, "strict_sql_errors", False):
                 raise
             return
+        except MemoryError:
+            raise
         except Exception:
             return
 
@@ -1096,6 +1098,8 @@ class CachedCallGraph(CallGraph):
             functions = drop_overload_stubs(
                 graph_input_rows.materialize_functions(function_source)
             )
+        except MemoryError:
+            raise
         except Exception:
             return
         # #1675：冷进程先找同代码、同输入摘要下已存的边解析结果。
@@ -1127,6 +1131,8 @@ class CachedCallGraph(CallGraph):
                     # 摘要已知但没有可用的落盘结果：照常读边并现场解析。
                     edge_source = graph_input_rows.read_edge_source(self._cache)
                 edges = graph_input_rows.iter_edges(edge_source)
+            except MemoryError:
+                raise
             except Exception:
                 return
             # 迭代器在解析期间持有原始行，耗尽后即可释放。

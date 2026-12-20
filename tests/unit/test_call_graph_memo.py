@@ -563,3 +563,28 @@ def test_empty_call_input_remains_empty_before_iteration():
     from tree_sitter_analyzer.cache.graph_input_rows import CallEdgeRows, iter_edges
 
     assert iter_edges(CallEdgeRows((), [])) == []
+
+
+@pytest.mark.parametrize("stage", ["rows", "functions", "memo_miss"])
+def test_input_memory_failure_never_falls_back_to_parse(indexed, monkeypatch, stage):
+    """#2081：读行和展开函数时耗尽内存必须中止，不得退回源码解析。"""
+    from tree_sitter_analyzer import call_graph
+
+    def fail(*args):
+        raise MemoryError(stage)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("内存耗尽后不应再解析整个仓库")
+
+    monkeypatch.setattr(call_graph.CallGraph, "build", forbidden)
+    known = ("digest", 1) if stage == "memo_miss" else None
+    monkeypatch.setattr(call_graph, "_known_graph_input", lambda stamp: known)
+    reader = "materialize_functions" if stage == "functions" else "read_edge_source"
+    monkeypatch.setattr(call_graph.graph_input_rows, reader, fail)
+    graph = CachedCallGraph(str(indexed), cache=ASTCache(str(indexed)), fallback=True)
+    try:
+        with pytest.raises(MemoryError, match=stage):
+            graph.build()
+        assert not graph._built
+    finally:
+        graph.close()
