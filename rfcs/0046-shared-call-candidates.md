@@ -9,7 +9,17 @@
   - `tree_sitter_analyzer/call_graph_store.py`
   - `tree_sitter_analyzer/call_graph_possible.py`
   - `tree_sitter_analyzer/call_graph.py`
+  - `tree_sitter_analyzer/call_graph_memo.py`
+  - `tree_sitter_analyzer/call_graph_incremental.py`
   - `tests/unit/test_shared_call_candidates.py`
+  - `tests/unit/test_call_graph_memo_budget.py`
+  - `tests/unit/test_call_graph_memo.py`
+  - `tests/unit/test_call_graph_store.py`
+  - `tests/unit/test_incremental_call_graph_1723.py`
+  - `tests/unit/test_call_graph_warm_1708.py`
+  - `tests/integration/test_resident_snapshot_memo.py`
+  - `tests/integration/test_resident_identity.py`
+  - `tests/integration/test_resident_lease_renewal.py`
 
 ## Summary and motivation
 
@@ -28,7 +38,7 @@ ordered lists once per graph and link each call site to its list.
    Old unshared tuples remain readable. There is no SQLite migration.
 2. Within one graph, group wide lists by ordered reference identity. Two
    references with the same path, name and start line can have different
-   receivers or end lines. FunctionRef equality alone loses that evidence.
+   receivers, end lines or languages. FunctionRef equality alone loses that evidence.
    Keep actual call sites in input order and preserve the candidate order
    and multiplicity at each site. Keep narrow lists inexpensive.
 3. In the forward direction, concatenate the requested caller's lists.
@@ -40,13 +50,30 @@ ordered lists once per graph and link each call site to its list.
 4. Each build owns its groups. Incremental replay builds new indexes from
    the merged records. No mutation of a prior generation or process-wide
    pool is allowed. An invalid memo is a miss and follows normal resolution.
+   The private consumer `call_graph_incremental._callers_into` must still
+   discover callers through possible edges when a target definition changes.
+   Editing or deleting a possible target, or adding a same-name definition,
+   must invalidate every affected resolution record, with the rebuilt graph
+   matching a fresh build.
+5. Account for the stored representation in `call_graph_memo.estimate_state_bytes`.
+   Count the unique candidate groups, site records and lookup-index entries
+   without expanding the eager caller/candidate product. Shared containers
+   must not become opaque single elements or be charged repeatedly through
+   aliases. Test narrow unique lists as well as wide repeated lists.
+   Keep the existing multi-project eviction policy: the newest single root
+   may exceed its budget, and eviction only removes memo ownership. An
+   in-flight request retaining an older graph must keep its complete state.
+   This estimator is a budget model; validate its new representation against
+   measured retained memory before carrying forward its conservative-bound claim.
 
 ## Three-Surface impact (CLI ↔ MCP parity)
 
 Compare CLI `--callers` and `--callees`, MCP `nav` actions `callers` and
 `callees`, and Python graph reads against the same fixture. Check identity,
-order, reasons and completeness. Keep existing flags, actions, return shapes
-and budgets. Never promote a name-only candidate into an exact call.
+receiver, language, line ranges, order, binding evidence, reasons,
+completeness and freshness. Include edits before and after index refresh.
+Keep existing flags, actions, return shapes and budgets. Never promote a
+name-only candidate into an exact call.
 
 ## Drawbacks and alternatives
 
@@ -69,6 +96,42 @@ to an eager reference in both directions. Include interleaving, duplicates,
 equal references with different receivers, mixed precise and possible
 targets, corrupt indices and incremental refresh. Compare cold and resident
 queries on a pinned repository before making any end-to-end latency claim.
+
+The existing test modules listed above are extension points, not evidence
+that the grouped representation already passes. Cover each lifetime separately:
+
+| Path | Required negative case and oracle |
+| --- | --- |
+| Disk memo round trip | Shared and old unshared records yield the same ordered references; corrupt indices cause a miss, never an empty successful answer. |
+| Same-process memo | Adding call sites or groups changes the exact documented budget count; shared aliases count once and estimation never invokes eager neighbor expansion. |
+| Multi-project retention | Known fixture sizes cross the configured budget and evict the expected root; a held old graph still returns its original answer. Preserve the single-root exception. |
+| Incremental replay | Change or delete a possible-only target and add a same-name definition; compare both complete internal sequences and public answers with a fresh build. |
+| Resident snapshots | Publish while an old reader is active, then acquire the new identity. Check the old answer remains valid for its pinned state and new reads use the new state. |
+| CLI and MCP | Compare exact and possible edges, evidence and uncertainty on cold, memo-hit and resident paths; stale source must keep the existing stale/unknown behavior. |
+
+Pin exact deterministic operation counts once the representation is selected.
+The prototype's loose hash-call ceiling is exploratory, not an acceptable
+regression assertion under `CLAUDE.md`. Counting must distinguish unique groups
+from call sites, so a per-site expansion cannot hide below an arbitrary ceiling.
+
+## Review blockers before adoption
+
+The prototype's `CandidateLists` and `CandidateSites` implement `Mapping`.
+The current `estimate_state_bytes` descends only into `dict` and built-in
+sequences, so it treats each custom container as one element regardless of
+its stored call sites. The existing byte budget therefore does not account
+for these two tables. This is a defect in the unmerged prototype, not a
+reported defect in the released representation. Implement the accounting and
+multi-project tests together with the in-memory representation change.
+
+`_callers_into` uses `_possible_callers.get` during invalidation. A compatible
+`Mapping.get` signature alone does not establish that changed possible targets
+reach every affected caller; the incremental cases above are required.
+
+Keep delivery in two independently reviewable slices: first the compatible
+disk encoding/decoding, then the grouped in-memory graph with its budget,
+incremental and resident consumers. The RFC stays draft until its design
+review is complete. Neither slice belongs to the v3.2.0 release.
 
 ## Exploratory replay on Spring Framework
 
@@ -105,10 +168,20 @@ workload before considering adoption. The Elasticsearch case remains open.
 
 - [ ] Shared lists survive a memo round trip. Corrupt indices still fail closed.
 - [ ] Eager and grouped reads agree on order, duplicates and certainty.
+- [ ] Shared-container accounting covers the stored groups, sites and indexes
+      without eager expansion; multi-project eviction and the existing
+      single-root exception pass with exact fixture counts.
+- [ ] Possible-target edits, deletions and new same-name definitions produce
+      invalidation of every affected record and the same ordered edges and
+      public answers as a fresh build.
+- [ ] An in-flight old reader remains valid across memo eviction and a new
+      publication; a new reader observes the new identity and source state.
 - [ ] Incremental rebuild, cold replay and resident snapshot tests pass.
 - [ ] CLI↔MCP parity and completeness tests pass.
 - [ ] Record memo bytes, construction time, peak memory and cold query time
       on the same pinned corpus, including a low-reuse control.
+- [ ] Separate first memo construction, fresh-process replay and resident
+      query measurements; record hardware, versions and cache conditions.
 - [ ] Update the affected code map with the final representation.
 
 ## Deferred and open questions
