@@ -50,6 +50,58 @@ def _stub_hierarchy(names_with_parents: dict[str, list[str]]) -> ClassHierarchy:
     return hierarchy
 
 
+@pytest.mark.parametrize("short_first", [True, False])
+def test_summary_counts_shared_tail_on_longest_path(short_first):
+    """较短分支先到达汇合点时，较长分支也必须计入其后的继承边。"""
+    hierarchy = _stub_hierarchy(
+        {
+            "Root": [],
+            "Short": ["Root"],
+            "Long": ["Root"],
+            "Middle": ["Long"],
+            "Join": ["Short", "Middle"],
+            "Leaf": ["Join"],
+        }
+    )
+    if not short_first:
+        hierarchy._children["Root"].reverse()
+    assert hierarchy.summary() == {
+        "total_classes": 6,
+        "unique_class_names": 6,
+        "root_classes": 1,
+        "leaf_classes": 1,
+        "max_inheritance_depth": 4,
+        "classes_with_parents": 5,
+    }
+
+
+def test_summary_handles_deep_chain_and_excludes_external_root():
+    """深链各段只需计算一次，且外部父类不算项目内的起点。"""
+    count = 2000
+    hierarchy = _stub_hierarchy({str(i): [str(i - 1)] for i in range(count)})
+    assert hierarchy.summary()["max_inheritance_depth"] == count - 1
+
+
+def test_summary_keeps_cycle_policy_and_disconnected_dag():
+    hierarchy = _stub_hierarchy({"A": ["B"], "B": ["A"]})
+    assert hierarchy.summary()["max_inheritance_depth"] == 2
+    mixed = _stub_hierarchy(
+        {
+            "A": ["B"],
+            "B": ["A"],
+            "Root": [],
+            "Short": ["Root"],
+            "Long": ["Root"],
+            "Middle": ["Long"],
+            "Join": ["Short", "Middle"],
+            "Leaf": ["Join"],
+        }
+    )
+    assert mixed.summary()["max_inheritance_depth"] == 4
+    assert _stub_hierarchy({}).summary()["max_inheritance_depth"] == 0
+    assert _stub_hierarchy({"Only": []}).summary()["max_inheritance_depth"] == 0
+
+
 def test_has_class_distinguishes_existence_from_emptiness() -> None:
     """has_class is True for a defined leaf class (no subclasses) and False for
     an unknown name — the distinction the tree verdict relies on."""

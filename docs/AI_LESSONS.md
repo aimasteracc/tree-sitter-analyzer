@@ -298,6 +298,9 @@ GitHub 的 macOS runner 上 8.7–16.6 秒，越过单测 8 秒预算。develop 
 各红了一次（后者自动重试仍超时）。本机的 3.3 秒离预算很远，所以在本地一直看不出来。
 状态改为随遍历自顶向下推出后，同一个测试 0.08 秒。
 
+继承深度也曾从每个类重新遍历子图。6 个类的多重继承图里，两条分支汇合后还有
+一个叶子。先走短分支时，全局去重让最长链从 4 条边缩成 3 条，交换顺序又得到 4。
+
 ### Lessons learned
 
 1. 把递归改成显式栈时，凡是“从某个节点向上或向外找东西”的辅助函数也要一起看：它对每个
@@ -307,6 +310,8 @@ GitHub 的 macOS runner 上 8.7–16.6 秒，越过单测 8 秒预算。develop 
    本机超过 2 秒的单元测试就是一个信号，先量再决定。
 3. 等价性靠对照实现逐点核对：保留旧算法，遍历时对每个调用点断言新旧结果相同。只靠几条
    手写的期望不够——这次手写的期望错了两处，对照实现一次就指了出来。
+4. 计算最长路径时，共享后缀应复用已算好的深度，不能按重复访问记为零。
+   先处理不依赖环的节点，避免一个无关的环改变正常继承图的结果。
 
 ### Required guardrail
 
@@ -314,6 +319,8 @@ GitHub 的 macOS runner 上 8.7–16.6 秒，越过单测 8 秒预算。develop 
 逐点向上的 `extract_branch_context`。
 `tests/unit/test_nested_function_call_edges.py` 的
 `test_deeply_nested_generated_java_extracts_every_call` 必须留在单测预算内。
+`tests/unit/test_codegraph_class_hierarchy_tool.py` 对调长短分支顺序，并覆盖
+独立的环、外部父类和 2000 层继承链。
 
 ## 2026-12 — 一个通过的测试把 output.txt 写进了仓库根目录
 

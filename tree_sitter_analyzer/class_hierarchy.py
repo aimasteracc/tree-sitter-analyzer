@@ -19,6 +19,7 @@ import json
 import logging
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
+from graphlib import CycleError, TopologicalSorter
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -403,18 +404,39 @@ class ClassHierarchy:
         total_classes = sum(len(v) for v in self._classes.values())
         roots = [name for name in self._classes if not self._parent_map.get(name)]
         leaves = [name for name in self._classes if not self._children.get(name)]
-        max_depth = 0
-        for name in self._classes:
-            depth = self._measure_depth(name, set())
-            max_depth = max(max_depth, depth)
         return {
             "total_classes": total_classes,
             "unique_class_names": len(self._classes),
             "root_classes": len(roots),
             "leaf_classes": len(leaves),
-            "max_inheritance_depth": max_depth,
+            "max_inheritance_depth": self._max_inheritance_depth(),
             "classes_with_parents": sum(1 for v in self._parent_map.values() if v),
         }
+
+    def _max_inheritance_depth(self) -> int:
+        """从叶子向上计算深度，共享子树的每条入边都要计入完整的剩余深度。"""
+        order = TopologicalSorter(self._children)
+        try:
+            order.prepare()
+        except CycleError:
+            # 仍可取出所有不依赖环的节点。只有受环影响的起点沿用原有截断规则。
+            logger.debug("继承图存在环，受影响的起点将按已访问节点截断")
+
+        depths: dict[str, int] = {}
+        while order.is_active():
+            ready = order.get_ready()
+            for name in ready:
+                children = self._children.get(name, ())
+                depths[name] = max((1 + depths[c] for c in children), default=0)
+            order.done(*ready)
+
+        # 外部父类可能在边表里出现，但只有项目内定义的类才可作为起点。
+        deepest = 0
+        for name in self._classes:
+            if name not in depths and self._children.get(name):
+                depths[name] = self._measure_depth(name, set())
+            deepest = max(deepest, depths.get(name, 0))
+        return deepest
 
     def _measure_depth(self, name: str, visited: set[str]) -> int:
         """继承深度。已见过的节点按 0 计，不把环再展开。"""
