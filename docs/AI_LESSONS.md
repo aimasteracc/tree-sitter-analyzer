@@ -2010,6 +2010,10 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
 但 2,161,336,320 字节的数据库超过读取端 512 MiB 的进程预算。状态显示 0 个文件，
 搜索仅给坐标，原因是 `INDEX_SNAPSHOT_CAPACITY`。
 
+#2081 实验把可能边换成两个自定义映射。16 个候选、3 个调用点的夹具里，
+旧估算只数到 2 个顶层槽位（400 字节）。按实际存储的条目计算是 65 项
+（13,000 预算字节），该数值是逐出策略的输入，不等于进程常驻内存。
+
 ### Lessons learned
 
 1. **保留上限是对“整个进程”的承诺。** 只用短命读者或无读者测出的上限，不能代表长驻
@@ -2021,8 +2025,13 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
 4. 发布成功之后要用新进程读取并核验。快照与备份共享显式配置的容量，默认仍为
    512 MiB。整仓认证默认 60 秒。启动时可分别选择 512–4096 MiB 和 60–300 秒；
    非十进制或越界值回落默认值。任何配置都必须经过原有的准入和一致性校验。
+5. 新容器必须明确如何计费。候选组和有序调用点序列分别去重，索引引用按实际
+   数量计算。估算不得调用会展开邻居的映射接口。
 
 ### Required guardrail
+
+`tests/unit/test_shared_call_candidates.py` 固定共享组的条目数、跨项目逐出及旧读者结果。
+`tests/unit/test_incremental_call_graph_1723.py` 核验可能目标增删改后的重放结果。
 
 `tests/unit/test_generation_retirement.py` 经公共路由 `index action=cache mode=index`
 固定：5 次无变化刷新后仍只有 1 个版本且 `publication_reason == "INDEX_UNCHANGED"`；

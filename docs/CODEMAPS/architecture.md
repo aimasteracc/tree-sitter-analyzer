@@ -37,6 +37,17 @@ tree_sitter_analyzer/
 └── utils/            ← log, tree-sitter compat, encoding
 ```
 
+## Call graph reuse
+
+- `call_graph_store.py` pools wide candidate tuples in each format-1 memo.
+  Decode binds indices to the current function table. Invalid records trigger fresh resolution.
+- `call_graph.py` keeps certain edges separate. `call_graph_possible.py` indexes
+  ordered candidate groups by caller and merges site streams by ordinal on reverse reads.
+  A bounded probe must find a repeated wide list first. Other graphs keep eager indexes.
+- `call_graph_memo.py` charges the physical groups and index entries once per state.
+  `call_graph_incremental.py` follows possible edges during invalidation and replays
+  the merged records into new indexes without mutating readers of the old graph.
+
 ## Data Flow (one analysis request)
 
 ```
