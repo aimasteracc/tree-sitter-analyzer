@@ -34,11 +34,13 @@ from .cached_annotated_binding import (
     parse_binding,
 )
 from .call_graph_kotlin_bare import kotlin_site, kotlin_targets
+from .call_graph_possible import CandidateKey
 from .call_graph_self_dispatch import (
     OWN_INSTANCE_QUALIFIERS,
     override_candidates,
     own_class_target,
 )
+from .call_graph_store import MIN_SHARED_TARGETS
 from .callee_resolution import CalleeResolver
 from .class_mro import ClassKey, Hierarchy
 from .receiver_proof import receiver_type_name, split_receiver
@@ -123,6 +125,7 @@ class CachedEdgeResolver:
         self._static_memo: dict[tuple[Any, ...], EdgeTargets] | None = (
             {} if memoize else None
         )
+        self._wide_candidates: dict[CandidateKey, list[FunctionRef]] = {}
         #: #1763：定义是否嵌套在同文件另一个函数之内。
         self._nested_memo: dict[FunctionRef, bool] = {}
         #: #2003：Java 继承调用的类型索引，一次构图只建一次。
@@ -132,6 +135,7 @@ class CachedEdgeResolver:
     def release_memos(self) -> None:
         """#1657：构图结束后释放记忆（全局兜底列表约占数十 MB），之后不再记忆。"""
         self._static_memo = None
+        self._wide_candidates.clear()
         self._java_call_context = None
         self._java_call_context_loaded = False
         self._resolver.release_global_memo()
@@ -502,6 +506,13 @@ class CachedEdgeResolver:
             return self._static_targets(edge, caller_file)
         if cached is None:
             cached = self._static_targets(edge, caller_file)
+            # 不同文件的解析键仍各自保存确定目标和绑定，只共享有序候选。
+            if len(cached.possible) >= MIN_SHARED_TARGETS:
+                shared = self._wide_candidates.setdefault(
+                    CandidateKey(cached.possible), cached.possible
+                )
+                if shared is not cached.possible:
+                    cached = EdgeTargets(cached.certain, shared, cached.binding)
             self._static_memo[key] = cached
         return cached
 
