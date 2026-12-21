@@ -614,3 +614,37 @@ def test_first_java_view_does_not_decode_anonymous_body_twice(tmp_path, monkeypa
         assert len(seen) == 1
     finally:
         cache.close()
+
+
+def test_first_view_streams_symbol_payloads_in_file_order():
+    """匿名类和按名称命中的定义合并时，禁止临时排序整批 JSON。"""
+    import sqlite3
+
+    from tree_sitter_analyzer import navigation_graph as nav
+
+    conn = sqlite3.connect(":memory:")
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE ast_index(file_path TEXT, symbols_json TEXT, language TEXT);
+            CREATE INDEX idx_ast_language ON ast_index(language);
+            CREATE TABLE ast_symbol_rows(file_path TEXT, name TEXT, kind TEXT);
+            INSERT INTO ast_index VALUES
+              ('Z.java','{"java_anonymous": []}','java'),
+              ('B.java','{}','java'),
+              ('A.java','{"java_anonymous": []}','java'),
+              ('C.java','{}','java');
+            INSERT INTO ast_symbol_rows VALUES
+              ('B.java','run','method'), ('A.java','run','method');
+            """
+        )
+        queries = []
+        conn.set_trace_callback(queries.append)
+        rows = nav._definition_rows(conn, {"run"}, {"A.java": 3, "B.java": 2}, True)
+        assert [row[0] for row in rows] == ["Z.java", "B.java", "A.java"]
+        conn.set_trace_callback(None)
+        sql = next(q for q in queries if "symbols_json" in q)
+        plan = conn.execute("EXPLAIN QUERY PLAN " + sql).fetchall()
+        assert not any("TEMP B-TREE" in step[3] for step in plan), plan
+    finally:
+        conn.close()

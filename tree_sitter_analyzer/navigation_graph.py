@@ -140,9 +140,10 @@ def _definition_rows(
         )
     if include_anonymous:
         # 首次建立匿名类目录时只读一遍同时命中名称与匿名类的文件。
+        # 强制按行号顺序流式扫描，避免 OR 多索引计划在内存里排序所有命中的 JSON。
         yield from conn.execute(
             graph_input_rows.FUNCTION_ROWS_SQL
-            + " WHERE rowid IN (SELECT value FROM json_each(?)) OR "
+            + " NOT INDEXED WHERE rowid IN (SELECT value FROM json_each(?)) OR "
             "(language='java' AND instr(symbols_json, 'java_anonymous')>0) ORDER BY rowid",
             (json.dumps([files[path] for path in paths]),),
         )
