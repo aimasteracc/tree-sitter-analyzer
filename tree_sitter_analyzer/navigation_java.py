@@ -23,6 +23,7 @@ class JavaNavigation:
     def __init__(self) -> None:
         self.index = _java_typed.JavaTypeIndex()
         self.anonymous: dict[str, list[tuple[str, int, int]]] = defaultdict(list)
+        self.packages: dict[str, str] | None = None
         self.context: JavaResolverContext | None = None
         self.loaded: set[str] = set()
 
@@ -49,7 +50,7 @@ class JavaNavigation:
     ) -> tuple[_java_typed.JavaTypeIndex, JavaResolverContext]:
         if self.context is None:
             _, self.context = _java_typed.load_java_call_context(
-                conn, declarations=self.index
+                conn, declarations=self.index, packages=self.packages
             )
         ctx = self.context
 

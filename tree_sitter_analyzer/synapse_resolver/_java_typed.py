@@ -229,7 +229,10 @@ def _declares_anywhere(
 
 
 def load_java_call_context(
-    conn: Any, *, declarations: JavaTypeIndex | None = None
+    conn: Any,
+    *,
+    declarations: JavaTypeIndex | None = None,
+    packages: dict[str, str] | None = None,
 ) -> tuple[JavaTypeIndex, JavaResolverContext]:
     """从索引连接构建 Java 类型索引与解析上下文（一次构图共用）。"""
     from ._imports import ImportEntry
@@ -239,7 +242,9 @@ def load_java_call_context(
     if declarations is not None:
         ctx = JavaResolverContext()
         ctx.file_package.update(
-            conn.execute(
+            packages
+            if packages is not None
+            else conn.execute(
                 "SELECT file_path, module_path FROM ast_imports "
                 "WHERE local_name = ? AND language = 'java' ORDER BY id",
                 (_PACKAGE_MARKER,),

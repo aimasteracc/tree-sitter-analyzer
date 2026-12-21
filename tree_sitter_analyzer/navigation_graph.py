@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from . import call_graph_snapshot_inputs
+from . import call_graph_snapshot_inputs, navigation_index
 from .cache import graph_input_rows
 from .cache.generation_routing import resolve_index_location
 from .cache.helpers import _build_function_entry
@@ -162,7 +162,6 @@ class _Index:
         self.java = JavaNavigation()
         self.relations: list[tuple[str, str]] = []
         self.extends: list[tuple[str, str]] = []
-        self.extras = _extra_names(cache.get_conn(), self.relations, self.extends)
         self.views: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.files: dict[str, int] = {}
         self.projected: bool | None = None
@@ -170,6 +169,21 @@ class _Index:
         self.anonymous_ready = False
         self.children: dict[str, set[str]] | None = None
         self.binding: Any = None
+        conn = cache.get_conn()
+        self.directory = navigation_index.read(
+            root,
+            conn,
+            certified_copy=call_graph_snapshot_inputs.snapshot_key(cache) is not None,
+        )
+        if self.directory is None:
+            self.extras = _extra_names(conn, self.relations, self.extends)
+        else:
+            self.extras = self.directory.extras
+            self.relations = self.directory.relations
+            self.java = self.directory.java
+            self.binding = self.directory.binding
+            self.files = {path: i for i, (path, _) in enumerate(self.directory.files)}
+            self.projected = self.anonymous_ready = True
 
     def _register(
         self,
@@ -179,6 +193,9 @@ class _Index:
         callers: set[str],
         pending: dict[str, list[dict[str, Any]]],
     ) -> None:
+        if names is not None and self.directory is not None:
+            graph._index_function_refs(self.directory.definitions(names))
+            return
         if self.full and names is None:
             graph._functions = self.definitions._functions
             graph._func_by_file = self.definitions._func_by_file
@@ -221,6 +238,7 @@ class _Index:
             if entries:
                 graph._index_function_entries(drop_overload_stubs(entries))
         if names is None:
+            self.directory = None
             self.full = True
             self.definitions._functions = graph._functions
             self.definitions._func_by_file = graph._func_by_file
@@ -276,6 +294,7 @@ class _Index:
                 imports,
                 binder,
                 subclasses,
+                hierarchy_base=self.directory.hierarchy if self.directory else None,
                 definition_files=set(self.files) if names is not None else None,
             )
             resolver.java_context_loader = lambda: self.java.bind(
@@ -316,6 +335,12 @@ def relation_graph(
     if not root or cache is None or not name.isidentifier() or not large_index(root):
         return None
     with _LOCK, _cyclic_gc_paused():
+        # 这一跳可能跨数百个文件。限制已发布库的读连接，避免目录之外
+        # 再常驻 64 MiB 页缓存和至多 256 MiB 映射页。每次请求可能换连接。
+        if getattr(cache, "_read_only", False) is True:
+            conn = cache.get_conn()
+            conn.execute("PRAGMA mmap_size=0")
+            conn.execute("PRAGMA cache_size=-8192")
         identity = _identity(cache)
         key = (root, identity)
         if identity is not None and _current is not None and _current[0] == key:
