@@ -474,7 +474,7 @@ def test_legacy_index_preserves_java_and_reexport_evidence(tmp_path):
         index = nav._Index(str(tmp_path), legacy)
         first = index.view(str(tmp_path), legacy, "next")
         assert first._built and index.full
-        assert len(index.relations) > len(index.extends) > 0
+        assert (len(index.relations), len(index.extends)) == (2, 1)
         assert index.binding is not None
         second = index.view(str(tmp_path), legacy, "run")
         assert [r["name"] for r in second.callees_of("C.run")] == ["leaf"]
@@ -540,6 +540,7 @@ async def test_no_root_keeps_unfiltered_sites(project, monkeypatch):
         )
         monkeypatch.setattr(tool, "_try_get_cache", lambda: cache)
         result = await tool.execute({"function_name": "target"})
-        assert result["success"] and result["caller_count"] >= 1
+        assert result["success"] and result["caller_count"] == 2
+        assert sorted(r["name"] for r in result["callers"]) == ["other", "start"]
     finally:
         cache.close()
