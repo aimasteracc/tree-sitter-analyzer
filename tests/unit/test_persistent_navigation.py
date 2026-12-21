@@ -1,0 +1,145 @@
+"""持久化目录须保持原始导航答案和定义顺序（#2081）。"""
+
+import sqlite3
+from contextlib import closing
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+
+from tree_sitter_analyzer import navigation_graph as nav
+from tree_sitter_analyzer.ast_cache import ASTCache
+from tree_sitter_analyzer.mcp.tools.callees_tool import CodeGraphCalleesTool
+from tree_sitter_analyzer.mcp.tools.callers_tool import CodeGraphCallersTool
+from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
+
+
+@pytest.mark.asyncio
+async def test_published_navigation(tmp_path, monkeypatch):
+    root = str(tmp_path)
+    (tmp_path / "Main.java").write_text(
+        "package app; class Base { void target() {} } "
+        "class Main extends Base { void start() { target(); } void unrelated() {} }"
+    )
+    monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1)
+    result = await CodeGraphFullIndexTool(root).execute({"mode": "full"})
+    assert result["success"], result
+    location = nav.resolve_index_location(root)
+    with closing(
+        sqlite3.connect(location.path.as_uri() + "?mode=ro", uri=True)
+    ) as conn:
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='navigation_index'"
+        ).fetchone() == (1,)
+
+    async def answers():
+        return [
+            await tool(root).execute({"function_name": name})
+            for tool, name in (
+                (CodeGraphCallersTool, "Base.target"),
+                (CodeGraphCalleesTool, "Main.start"),
+            )
+        ]
+
+    monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 10**12)
+    expected = await answers()
+    assert expected[0]["callers"]
+    monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1)
+    monkeypatch.setattr(nav, "_extra_names", lambda *_: pytest.fail("global scan"))
+    monkeypatch.setattr(
+        nav, "_has_projection", lambda *_: pytest.fail("projection scan")
+    )
+    cache = ASTCache(root)
+    try:
+        graph = nav.relation_graph(root, cache, "Base.target")
+        assert [(f.name, f.receiver) for f in graph._functions] == [
+            ("target", "Base"),
+            ("start", "Main"),
+        ]
+        assert await answers() == expected
+    finally:
+        cache.close()
+
+
+def test_invalid_directory_is_ignored(tmp_path, monkeypatch):
+    from tree_sitter_analyzer import navigation_index as directory
+
+    root = str(tmp_path)
+    db = tmp_path / "candidate.db"
+    location = nav.resolve_index_location(root)
+    with closing(sqlite3.connect(db)) as conn:
+        assert directory.read(root, conn) is None
+        monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 0)
+        directory.prepare(db, "one")
+        assert conn.execute("SELECT name FROM sqlite_master").fetchall() == []
+        selected = replace(
+            location, published=True, selector=SimpleNamespace(generation_id="one")
+        )
+        monkeypatch.setattr(directory, "resolve_index_location", lambda _: selected)
+        assert directory.read(root, conn) is None
+        selected = replace(selected, path=db)
+        assert directory.read(root, conn) is None
+        monkeypatch.setattr(nav, "_has_projection", lambda _: True)
+        monkeypatch.setattr(
+            directory, "_blocks", lambda _: [("files", []), ("types", {})]
+        )
+        directory.prepare(db, "other")
+        assert directory.read(root, conn) is None
+        directory.prepare(db, "one")
+        conn.execute("DELETE FROM navigation_index WHERE id=1")
+        assert directory.read(root, conn) is None
+        conn.rollback()
+        conn.execute("UPDATE navigation_index SET data='not JSON' WHERE id=0")
+        assert directory.read(root, conn) is None
+        conn.rollback()
+
+        def fail(_):
+            yield "files", []
+            raise sqlite3.OperationalError("write failed")
+
+        monkeypatch.setattr(directory, "_blocks", fail)
+        directory.prepare(db, "two")
+        assert conn.execute(
+            "SELECT label FROM navigation_index ORDER BY id"
+        ).fetchall() == [("one",), ("files",), ("types",)]
+
+
+@pytest.mark.asyncio
+async def test_anonymous_and_mixed_views(tmp_path, monkeypatch):
+    root = str(tmp_path)
+    (tmp_path / "Marker.java").write_text("interface Marker {}")
+    (tmp_path / "Job.java").write_text(
+        "class Job { void entry() { Runnable r = new Runnable() { public void run() { work(); } }; } void work() {} }"
+    )
+    (tmp_path / "lib.py").write_text(
+        "class Parent:\n    def base(self): pass\n"
+        "class Child(Parent, Exception): pass\n"
+        "def target(): pass\ndef start(): target()\n"
+    )
+    monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1)
+    result = await CodeGraphFullIndexTool(root).execute({"mode": "full"})
+    assert result["success"], result
+    cache = ASTCache(root)
+    try:
+        index = nav._Index(root, cache)
+        from tree_sitter_analyzer.class_mro import load_hierarchy
+
+        expected = load_hierarchy(cache.get_conn())
+        assert sorted(k.name for k in expected.parents) == ["Child", "Parent"]
+        assert index.directory.hierarchy == expected
+        assert list(index.java.anonymous) == ["Runnable"]
+        assert "Marker.java" in index.java.index.classes
+        assert "Marker.java" not in index.files
+        assert [f.name for f in index.view(root, cache, "work")._functions] == [
+            "run",
+            "work",
+        ]
+        assert not index.full
+        index.view(root, cache, "target")
+        assert index.full
+        assert index.directory is None
+        assert (
+            index.view(root, cache, "entry")._functions is index.definitions._functions
+        )
+    finally:
+        cache.close()
