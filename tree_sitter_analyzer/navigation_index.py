@@ -126,6 +126,15 @@ def prepare_private(root: str, conn: sqlite3.Connection) -> None:
     prepare(conn, location.path.parent.name)
 
 
+def _insert_chunks(conn: sqlite3.Connection, values: list[str | bytes]) -> None:
+    """一次绑定一批有序切片，避免触发器对每一行重复开启语句事务。"""
+    placeholders = ",".join(["(?,?)"] * (len(values) // 2))
+    conn.execute(
+        "INSERT INTO navigation_index(label,data) VALUES " + placeholders,  # nosec B608
+        values,
+    )
+
+
 def prepare(conn: sqlite3.Connection, generation: str) -> None:
     """中断时仅回滚可选目录，旧目录仍受版本号隔离。"""
     from .navigation_graph import _has_projection
@@ -156,17 +165,25 @@ def prepare(conn: sqlite3.Connection, generation: str) -> None:
         )
         conn.execute("DELETE FROM navigation_index")
         digest = hashlib.sha256()
+        values: list[str | bytes] = []
+        batch_bytes = 0
         for label, block in _blocks(conn):
             data = json.dumps(block, separators=(",", ":")).encode()
             _update(digest, label, data)
             # 全局类型表可能超过认证单元格预算，按字节切分，同名块连续存放。
-            conn.executemany(
-                "INSERT INTO navigation_index(label,data) VALUES (?,?)",
-                (
-                    (label, data[i : i + _CHUNK_BYTES])
-                    for i in range(0, len(data), _CHUNK_BYTES)
-                ),
-            )
+            for i in range(0, len(data), _CHUNK_BYTES):
+                chunk = data[i : i + _CHUNK_BYTES]
+                # 每批最多 128 行、两个完整切片的数据量。只拼接占位符。
+                if len(values) == 256 or batch_bytes + len(chunk) > 2 * _CHUNK_BYTES:
+                    _insert_chunks(conn, values)
+                    values.clear()
+                    batch_bytes = 0
+                values.extend((label, chunk))
+                batch_bytes += len(chunk)
+        if not values:
+            # 即使没有符号也应有目录元数据。空生成器不能覆盖父代目录。
+            raise ValueError("empty navigation directory")
+        _insert_chunks(conn, values)
         conn.execute(
             "INSERT INTO navigation_index VALUES (0,?,?)",
             (generation, json.dumps([_FORMAT, digest.hexdigest()])),

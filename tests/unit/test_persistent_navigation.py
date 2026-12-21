@@ -282,3 +282,54 @@ async def test_sparse_alias_indexes_preserve_real_aliases(tmp_path, monkeypatch)
         ]:
             plan = [r[3] for r in conn.execute("EXPLAIN QUERY PLAN " + sql)]
             assert any(index in step for step in plan), plan
+
+
+def test_directory_writes_in_ordered_bounded_batches(tmp_path, monkeypatch):
+    """有变更跟踪触发器时，逐行执行 SQL 会重复开启语句事务。"""
+    import json
+
+    monkeypatch.setattr(nav, "_has_projection", lambda _: True)
+    blocks = [(f"f:{i}", [i]) for i in range(257)]
+    monkeypatch.setattr(nav.navigation_index, "_blocks", lambda _: iter(blocks))
+    with closing(sqlite3.connect(tmp_path / "directory.db")) as conn:
+        conn.execute(
+            "CREATE TABLE ast_imports(is_star,alias_of,local_name,language,file_path)"
+        )
+        conn.execute(
+            "CREATE TABLE ast_index(file_path,mtime_ns,file_size,content_hash)"
+        )
+        statements = []
+        conn.set_trace_callback(statements.append)
+        nav.navigation_index.prepare(conn, "parent")
+        conn.set_trace_callback(None)
+        inserts = [
+            s
+            for s in statements
+            if s.startswith("INSERT INTO navigation_index(label,data)")
+        ]
+        assert [sql.lower().count("x'") for sql in inserts] == [128, 128, 1]
+
+        def contents():
+            return [
+                (name, json.loads(data))
+                for name, data in conn.execute(
+                    "SELECT label,data FROM navigation_index WHERE id>0 ORDER BY id"
+                )
+            ]
+
+        assert contents() == blocks
+        conn.execute(
+            "CREATE TRIGGER interrupted BEFORE INSERT ON navigation_index "
+            "WHEN NEW.label='f:129' BEGIN SELECT RAISE(ABORT, 'stop'); END"
+        )
+        original = blocks.copy()
+        blocks.clear()
+        nav.navigation_index.prepare(conn, "empty")
+        assert contents() == original
+        blocks.extend(original)
+        blocks[0] = ("new", [99])
+        nav.navigation_index.prepare(conn, "candidate")
+        assert contents() == original
+        assert conn.execute(
+            "SELECT label FROM navigation_index WHERE id=0"
+        ).fetchone() == ("parent",)
