@@ -27,3 +27,15 @@ TSA_RESIDENT=off python -m tree_sitter_analyzer --callers IndicesService.createI
 ```
 
 在 Linux 上每次计时前，从 `.ast-cache/index-generations/active.json` 取 generation_id，对对应 generations 子目录中的 index.db 单独调用 `posix_fadvise(..., POSIX_FADV_DONTNEED)`。用新进程计时并读取 wait4 的 ru_maxrss 和 ru_inblock。结果描述的是已建库、请求释放数据库文件缓存后的首查，不包括源码抓取、全仓解析和重启操作系统。另测常驻进程交替接收 CLI 和 MCP 请求。
+
+## 大型继承目录的路径读取
+
+构建子类映射时，预载目录有至少 4096 条继承或实现关系才尝试从当前连接顺序读一次
+`path_ids`。读取上限为 50000 行、合计 800 万路径字符，任一超限或旧库缺表时
+整批退回逐项解码。临时字典限于本次加载，不跨连接、事务或请求共享。
+小目录与流式边读取继续逐项解码。解码必须保留路径转义、未登记编号和语言占位规则。
+查询被中断时向上传播，不得缓存空子类表。
+
+验收以 SQL 跟踪验证路径表只读一次，并对照逐项解码检查子类集合、回滚和中断后重试。
+真实库交替测量两条路径，核对调用方、分派证据与完整性，分别报告局部和端到端耗时。
+子类索引内的类名计数与匿名类位置读取也遵守相同的中断和重试规则。
