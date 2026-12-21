@@ -25,7 +25,7 @@ from .call_graph import (
     _index_file_stamp,
     _resolve_edge,
 )
-from .call_graph_self_dispatch import SubclassIndex
+from .call_graph_self_dispatch import SubclassIndex, collect_anonymous
 from .graph.edge_store import NAVIGATION_FILTER
 from .navigation_java import JavaNavigation
 from .overload_stubs import drop_overload_stubs
@@ -118,7 +118,10 @@ def _has_projection(conn: sqlite3.Connection) -> bool:
 
 
 def _definition_rows(
-    conn: sqlite3.Connection, names: set[str], files: dict[str, int]
+    conn: sqlite3.Connection,
+    names: set[str],
+    files: dict[str, int],
+    include_anonymous: bool,
 ) -> Iterator[Any]:
     """由名称索引定位文件，按原始文件顺序逐个解码，保持同名候选优先级。"""
     paths: set[str] = set()
@@ -135,6 +138,15 @@ def _definition_rows(
             )
             if row[0] in files
         )
+    if include_anonymous:
+        # 首次建立匿名类目录时只读一遍同时命中名称与匿名类的文件。
+        yield from conn.execute(
+            graph_input_rows.FUNCTION_ROWS_SQL
+            + " WHERE rowid IN (SELECT value FROM json_each(?)) OR "
+            "(language='java' AND instr(symbols_json, 'java_anonymous')>0) ORDER BY rowid",
+            (json.dumps([files[path] for path in paths]),),
+        )
+        return
     for path in sorted(paths, key=files.__getitem__):
         yield conn.execute(
             graph_input_rows.FUNCTION_ROWS_SQL + " WHERE file_path = ?", (path,)
@@ -159,7 +171,12 @@ class _Index:
         self.binding: Any = None
 
     def _register(
-        self, graph: CachedCallGraph, conn: sqlite3.Connection, names: set[str] | None
+        self,
+        graph: CachedCallGraph,
+        conn: sqlite3.Connection,
+        names: set[str] | None,
+        callers: set[str],
+        pending: dict[str, list[dict[str, Any]]],
     ) -> None:
         if self.full and names is None:
             graph._functions = self.definitions._functions
@@ -169,25 +186,31 @@ class _Index:
             return
         if names is not None:
             if not self.files:
-                self.files = {
-                    row[0]: i
-                    for i, row in enumerate(
-                        conn.execute(
-                            "SELECT a.file_path FROM ast_index a WHERE EXISTS (SELECT 1 "
-                            "FROM ast_symbol_rows r WHERE r.file_path=a.file_path AND "
-                            "r.kind IN ('method','function')) ORDER BY a.rowid"
-                        )
+                self.files = dict(
+                    conn.execute(
+                        "SELECT a.file_path,a.rowid FROM ast_index a WHERE EXISTS (SELECT 1 "
+                        "FROM ast_symbol_rows r WHERE r.file_path=a.file_path AND "
+                        "r.kind IN ('method','function')) ORDER BY a.rowid"
                     )
-                }
+                )
                 self.java.directory(conn)
-            rows = _definition_rows(conn, names, self.files)
+            rows = _definition_rows(conn, names, self.files, not self.anonymous_ready)
         else:
             self.java = JavaNavigation()
             rows = iter(conn.execute(graph_input_rows.FUNCTION_ROWS_SQL))
+        # 限制本次请求暂留的调用文件原始符号量，避免高扇入查询固定全部语法树。
+        budget = 4 * 1024 * 1024
         for path, raw, language in rows:
             payload = json.loads(raw)
-            if names is None and language == "java":
-                self.java.register(path, payload)
+            if language == "java":
+                if names is None:
+                    self.java.register(path, payload)
+                else:
+                    if not self.anonymous_ready:
+                        collect_anonymous(self.java.anonymous, path, payload)
+                    if path in callers and len(raw) <= budget:
+                        pending[path] = payload.get("symbols", [])
+                        budget -= len(raw)
             entries = [
                 _build_function_entry(symbol, path, language)
                 for symbol in payload.get("symbols", [])
@@ -223,12 +246,14 @@ class _Index:
                 self.projected = _has_projection(conn)
             if not self.projected or self.full:
                 names = None
-        self._register(graph, conn, names)
+        callers = {edge["caller_file"] for edge in edges}
+        pending: dict[str, list[dict[str, Any]]] = {}
+        self._register(graph, conn, names, callers, pending)
         if names is None:
             imports = cache.get_imports()
         else:
             imports = {}
-            for path in {edge["caller_file"] for edge in edges}:
+            for path in callers:
                 row = conn.execute(
                     "SELECT imports_json FROM ast_index WHERE file_path = ?", (path,)
                 ).fetchone()
@@ -238,8 +263,7 @@ class _Index:
         graph._cache = cache
         try:
             subclasses = SubclassIndex(cache)
-            if self.full or self.anonymous_ready:
-                subclasses._anonymous = self.java.anonymous
+            subclasses._anonymous = self.java.anonymous
             subclasses.relations = self.relations
             subclasses._children = self.children
             binder = PackageReexportBinder(cache)
@@ -254,14 +278,12 @@ class _Index:
                 definition_files=set(self.files) if names is not None else None,
             )
             resolver.java_context_loader = lambda: self.java.bind(
-                conn, graph._func_by_file if names is None else None
+                conn, graph._func_by_file if names is None else None, pending
             )
             records = [
                 _resolve_edge(graph._func_by_name, resolver, edge) for edge in edges
             ]
-            if subclasses._anonymous is not None:
-                self.java.anonymous = subclasses._anonymous
-                self.anonymous_ready = True
+            self.anonymous_ready = True
             self.children = subclasses._children
             self.binding = binder._index
             resolver.release_memos()

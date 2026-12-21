@@ -544,3 +544,73 @@ async def test_no_root_keeps_unfiltered_sites(project, monkeypatch):
         assert sorted(r["name"] for r in result["callers"]) == ["other", "start"]
     finally:
         cache.close()
+
+
+def test_force_full_index_builds_navigation_index(tmp_path):
+    (tmp_path / "Example.java").write_text(
+        "class Example {\n void run(){ leaf(); }\n void leaf(){}\n}"
+    )
+    cache = ASTCache(str(tmp_path))
+    try:
+        cache.index_project(force=True, workers=0)
+    finally:
+        cache.close()
+    cache = ASTCache(str(tmp_path))
+    try:
+        assert "idx_edges_navigation" in {
+            row[1] for row in cache.get_conn().execute("PRAGMA index_list(edges)")
+        }
+    finally:
+        cache.close()
+
+
+def test_external_producer_only_reads_one_language(project):
+    from tree_sitter_analyzer.mcp.tools.callers_external_producers import (
+        ExternalProducers,
+    )
+
+    cache = ASTCache(project)
+    try:
+        sql = []
+        cache.get_conn().set_trace_callback(sql.append)
+        producers = ExternalProducers(cache, project)
+        assert producers._language("app.py") == "python"
+        assert producers._language("app.py") == "python"
+        reads = [q for q in sql if "language FROM ast_index" in q]
+        assert len(reads) == 1 and "'app.py'" in reads[0]
+    finally:
+        cache.close()
+
+
+def test_first_java_view_does_not_decode_anonymous_body_twice(tmp_path, monkeypatch):
+    from tree_sitter_analyzer import navigation_graph as nav
+
+    (tmp_path / "Adapter.java").write_text(
+        "package p;\nabstract class Adapter {\n abstract void visit();\n void run(){ visit(); }\n}"
+    )
+    (tmp_path / "Example.java").write_text(
+        "package p;\nclass Example {\n Adapter item = new Adapter() {\n"
+        " @Override\n void visit(){ uniqueAnonymousBody(); }\n };\n}"
+    )
+    _index(tmp_path)
+    cache = ASTCache(str(tmp_path))
+    try:
+        monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1)
+        original = nav.json.loads
+        seen = []
+
+        def count(raw, *args, **kwargs):
+            value = original(raw, *args, **kwargs)
+            if isinstance(value, dict) and value.get("java_anonymous"):
+                seen.append(value["java_anonymous"])
+            return value
+
+        monkeypatch.setattr(nav.json, "loads", count)
+        graph = nav.relation_graph(str(tmp_path), cache, "visit")
+        assert {ref.file_path for ref in graph._func_by_name["visit"]} == {
+            "Example.java",
+            "Adapter.java",
+        }
+        assert len(seen) == 1
+    finally:
+        cache.close()

@@ -42,7 +42,10 @@ class JavaNavigation:
                 self.index.register_class(path, str(symbol["name"]), symbol)
 
     def bind(
-        self, conn: sqlite3.Connection, definitions: dict[str, list[FunctionRef]] | None
+        self,
+        conn: sqlite3.Connection,
+        definitions: dict[str, list[FunctionRef]] | None,
+        pending: dict[str, list[dict[str, Any]]] | None = None,
     ) -> tuple[_java_typed.JavaTypeIndex, JavaResolverContext]:
         if self.context is None:
             _, self.context = _java_typed.load_java_call_context(
@@ -79,12 +82,15 @@ class JavaNavigation:
             methods: dict[_java_typed.ClassKey, dict[str, list[tuple[int, int]]]] = {}
             # 继承证据跨名称共享。必须读齐访问文件的所有方法，不能用首个视图的子集。
             if definitions is None:
-                raw = conn.execute(
-                    "SELECT symbols_json FROM ast_index WHERE file_path = ?", (path,)
-                ).fetchone()
-                if raw is None:
-                    return
-                symbols = json.loads(raw[0]).get("symbols", [])
+                symbols = (pending or {}).get(path)
+                if symbols is None:
+                    raw = conn.execute(
+                        "SELECT symbols_json FROM ast_index WHERE file_path = ?",
+                        (path,),
+                    ).fetchone()
+                    if raw is None:
+                        return
+                    symbols = json.loads(raw[0]).get("symbols", [])
                 for symbol in symbols:
                     if symbol.get("kind") == "class" and symbol.get("name"):
                         self.index.register_class(path, str(symbol["name"]), symbol)
