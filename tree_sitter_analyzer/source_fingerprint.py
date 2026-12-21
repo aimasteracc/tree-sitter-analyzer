@@ -54,16 +54,17 @@ def source_fingerprint(root: Path | None = None) -> str:
 
 def _entries(root: Path) -> list[str]:
     entries: list[str] = []
-    stack = [root]
+    # 沿目录传递相对前缀，保留原有 POSIX 路径，避免每个文件重复拆解根路径。
+    stack = [(os.fspath(root), "")]
     while stack:
-        directory = stack.pop()
+        directory, prefix = stack.pop()
         with os.scandir(directory) as scan:
             for entry in scan:
                 if entry.is_dir(follow_symlinks=False):
                     if entry.name != "__pycache__":
-                        stack.append(Path(entry.path))
+                        stack.append((entry.path, f"{prefix}{entry.name}/"))
                 elif entry.name.endswith(".py"):
                     info = entry.stat(follow_symlinks=False)
-                    rel = Path(entry.path).relative_to(root).as_posix()
+                    rel = prefix + entry.name
                     entries.append(f"{rel}|{info.st_size}|{info.st_mtime_ns}")
     return entries
