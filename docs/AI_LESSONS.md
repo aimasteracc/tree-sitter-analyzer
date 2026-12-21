@@ -2243,3 +2243,59 @@ MCP 客户端。此次依赖修复将 Swift 和 Lua 纳入核心安装，并将 
 ### Required guardrail
 
 运行 `tests/unit/test_persistent_navigation.py`、`tests/unit/test_java_virtual_dispatch_1743.py` 和 `tests/unit/test_index_snapshot_limits.py`，用 `scripts/verify_elasticsearch_dispatch.py` 对照已标注的真实调用点。
+
+## 2026-12 — 冷查询要区分索引页与目录遍历证据
+
+### Context
+
+Elasticsearch 的 29,908 文件索引副本首次查询时还没有遍历记录。
+同一版代码请求逐出数据库页后，前后两轮的 `createIndex` 分别为 28.71 和
+16.30 秒，`createShard` 为 18.28 和 9.16 秒。仅凭这两轮无法把差值归因于某一优化。
+
+### Lessons learned
+
+1. 数据库文件页、进程内视图、目录遍历记录是三种不同状态。代码修改也会改变遍历记录的键。
+2. 把新进程、已有常驻服务和服务内工具分开计时。只统计服务端会漏掉客户端启动和通信。
+
+### Required guardrail
+
+按 `docs/specs/navigation-query-dependencies.md` 记录首次与复测条件，
+用 `scripts/verify_elasticsearch_dispatch.py` 对照源码真值。
+`tests/unit/test_walk_notifications.py` 约束首次落盘复核与后续订阅时机。
+
+## 2026-12 — CLI 运行后验证 LSP 警告要指定记录器
+
+### Context
+
+按变更影响分组执行 CLI 和 LSP 测试，两次都出现 699 项通过、1 项失败和 8 项跳过。
+只读缓存正确保留旧定义，但上一个 CLI 命令把父记录器级别设成 ERROR，
+导致警告断言没有拿到日志。单独先调用 `cli_main._configure_logging` 也复现了失败。
+
+### Lessons learned
+
+1. 日志测试应明确订阅目标模块和级别，避免依赖同一工作进程的执行顺序。
+2. 保留原始值断言和完整警告文本断言。两者分别验证状态和可观测性。
+
+### Required guardrail
+
+`tests/unit/lsp/test_client.py::test_read_only_lsp_cache_keeps_original_resolution`
+局部订阅目标模块的 WARNING，测试结束时恢复。
+
+## 2026-12 — 目录失效测试要经过真实的竞争窗口检查
+
+### Context
+
+Windows 上 29,521 项通过，1 项失败。测试直接记录刚创建的目录；
+新增文件时目录时间仍可能处在同一刻度。真实缓存会拒绝这份过新的证据。修复后，完整差异检查还指出辅助函数只断言了非空。
+
+### Lessons learned
+
+1. 先验证新目录不能提供可复用证据，再从稳定目录出发测试下一次变更。
+2. 在变更前设置固定的历史时间，避免依赖调度速度或额外等待。
+3. 校验实际路径与元数据，提交后按整个分支差异检查断言。
+
+### Required guardrail
+
+`tests/unit/test_walk_notifications.py` 使用生产逻辑收集证据，
+覆盖过新的目录、无通知时新文件失效，以及真实的新增、删除和改名。
+提交后运行 `scripts/check_loose_assertions.sh`，以目标分支为基线。

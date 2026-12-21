@@ -180,6 +180,7 @@ class _Index:
         else:
             self.extras = self.directory.extras
             self.relations = self.directory.relations
+            self.children = self.directory.children
             self.java = self.directory.java
             self.binding = self.directory.binding
             self.files = {path: i for i, (path, _) in enumerate(self.directory.files)}

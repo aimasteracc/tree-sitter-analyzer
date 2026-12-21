@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import contextvars
 import hashlib
@@ -18,10 +17,13 @@ import stat
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..source_fingerprint import source_fingerprint
 from . import loader
+
+if TYPE_CHECKING:
+    import asyncio
 
 _LIVENESS_INTERVAL = 0.25
 _TIMEOUT = 1800.0
@@ -177,6 +179,8 @@ def _respond(ticket: Path, answer: bytes) -> None:
 
 async def _serve(root: str, session: Path, ready: asyncio.Event) -> None:
     """与 MCP 在同一事件循环串行消费队列，共用现有图和索引新鲜度检查。"""
+    import asyncio
+
     while True:
         await ready.wait()
         ready.clear()
@@ -211,6 +215,8 @@ class Host:
             self._listen(root)
 
     def _listen(self, root: str) -> None:
+        import asyncio
+
         loop = asyncio.get_running_loop()
         directory = _directory(root)
         directory.mkdir(mode=0o700, exist_ok=True)

@@ -8,6 +8,7 @@ from collections import defaultdict
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from . import navigation_java_inputs
 from .call_graph_self_dispatch import collect_anonymous
 from .synapse_resolver import _java_typed
 from .synapse_resolver._imports import ImportEntry
@@ -26,6 +27,7 @@ class JavaNavigation:
         self.packages: dict[str, str] | None = None
         self.context: JavaResolverContext | None = None
         self.loaded: set[str] = set()
+        self.inputs: navigation_java_inputs.Manifest = {}
 
     def directory(self, conn: sqlite3.Connection) -> None:
         """全局只取类型名，基类与方法位置在实际访问文件时填充。"""
@@ -57,6 +59,7 @@ class JavaNavigation:
         def prepare(path: str) -> None:
             if path in self.loaded:
                 return
+            projected = navigation_java_inputs.read_file(conn, self.inputs.get(path))
             imports = [
                 ImportEntry(
                     file_path=path,
@@ -66,24 +69,34 @@ class JavaNavigation:
                     is_star=bool(star),
                     line=int(line or 0),
                 )
-                for module, local, star, line in conn.execute(
-                    "SELECT module_path, local_name, is_star, line FROM ast_imports "
-                    "WHERE file_path = ? AND language = 'java' ORDER BY id",
-                    (path,),
+                for module, local, star, line in (
+                    projected[1]
+                    if projected is not None
+                    else conn.execute(
+                        "SELECT module_path, local_name, is_star, line FROM ast_imports "
+                        "WHERE file_path = ? AND language = 'java' ORDER BY id",
+                        (path,),
+                    )
                 )
             ]
             positions = {
                 (name, line): symbol_id
-                for name, line, symbol_id in conn.execute(
-                    "SELECT name, line, id FROM ast_symbol_rows WHERE file_path = ? "
-                    "AND kind IN ('method', 'function')",
-                    (path,),
+                for name, line, symbol_id in (
+                    projected[2]
+                    if projected is not None
+                    else conn.execute(
+                        "SELECT name, line, id FROM ast_symbol_rows WHERE file_path = ? "
+                        "AND kind IN ('method', 'function')",
+                        (path,),
+                    )
                 )
             }
             methods: dict[_java_typed.ClassKey, dict[str, list[tuple[int, int]]]] = {}
             # 继承证据跨名称共享。必须读齐访问文件的所有方法，不能用首个视图的子集。
             if definitions is None:
-                symbols = (pending or {}).get(path)
+                symbols = (
+                    projected[0] if projected is not None else (pending or {}).get(path)
+                )
                 if symbols is None:
                     raw = conn.execute(
                         "SELECT symbols_json FROM ast_index WHERE file_path = ?",

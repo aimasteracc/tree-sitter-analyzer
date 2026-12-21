@@ -427,3 +427,107 @@ def test_failed_header_restores_replaced_and_trimmed_chunks(monkeypatch):
         blocks[:] = [("files", ["b"])]
         directory.prepare(conn, "failed")
         assert _directory_rows(conn) == expected
+
+
+@pytest.mark.asyncio
+async def test_java_file_slices_are_lazy_and_verified(tmp_path, monkeypatch):
+    """应仅读命中路径。损坏的投影不能让父类方法消失。"""
+    monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1)
+    for name, source in {
+        "Main": "class Main extends Base { void run(){ target(); } }",
+        "Base": "class Base { void target(){} }",
+        "Unused": "class Unused { void unrelated(){} }",
+    }.items():
+        (tmp_path / f"{name}.java").write_text("package app; " + source)
+    root = str(tmp_path)
+    result = await CodeGraphFullIndexTool(root).execute({"mode": "full"})
+    assert result["success"], result
+    db = nav.resolve_index_location(root).path
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+        statements = []
+        conn.set_trace_callback(statements.append)
+        directory = nav.navigation_index.read(root, conn)
+        assert directory is not None
+        assert not any("FROM navigation_java_inputs" in q for q in statements)
+        index, ctx = directory.java.bind(conn, None)
+        from tree_sitter_analyzer.synapse_resolver import _java_typed
+
+        def lookup(index, ctx):
+            return _java_typed.java_inherited_method(
+                index, ctx, "Main.java", "Main", "target"
+            )
+
+        assert lookup(index, ctx) == ("Base.java", "Base", 1)
+        assert sum("FROM navigation_java_inputs" in q for q in statements) == 2
+        assert not any("SELECT symbols_json FROM ast_index" in q for q in statements)
+        assert not any("FROM ast_symbol_rows" in q for q in statements)
+        assert "Main" in directory.children["Base"]
+        assert any(key.startswith("g:") for key in directory.postings)
+        assert "Unused.java" not in directory.java.loaded
+        conn.execute(
+            "CREATE TEMP TABLE navigation_java_inputs(id INTEGER PRIMARY KEY, data BLOB)"
+        )
+        conn.execute(
+            "INSERT INTO temp.navigation_java_inputs SELECT id, x'00' FROM main.navigation_java_inputs"
+        )
+        again = nav.navigation_index.read(root, conn)
+        statements.clear()
+        assert lookup(*again.java.bind(conn, None)) == ("Base.java", "Base", 1)
+        assert sum("SELECT symbols_json FROM ast_index" in q for q in statements) == 2
+
+
+def test_java_projection_limits_and_unavailable_storage(monkeypatch):
+    import hashlib
+
+    from tree_sitter_analyzer import navigation_java_inputs as inputs
+
+    monkeypatch.setattr(inputs, "_BATCH", 1)
+    with closing(sqlite3.connect(":memory:")) as conn:
+        assert inputs.read_file(conn, (1, "missing")) is None
+        conn.execute(
+            "CREATE TABLE ast_imports(id, file_path, module_path, local_name, "
+            "is_star, line, language)"
+        )
+        conn.execute("CREATE TABLE ast_symbol_rows(id, file_path, name, line, kind)")
+        writer = inputs.JavaInputs(conn)
+        writer.add("A.java", [{"kind": "class", "name": "A"}])
+        stored = writer.finish()
+        entry = stored["A.java"]
+        assert inputs.read_file(conn, entry) == (
+            [{"kind": "class", "name": "A"}],
+            [],
+            [],
+        )
+        monkeypatch.setattr(inputs, "_MAX_BYTES", 8)
+        assert inputs.read_file(conn, entry) is None
+        conn.execute("UPDATE navigation_java_inputs SET data=?", (b"bad",))
+        assert inputs.read_file(conn, (1, hashlib.sha256(b"bad").hexdigest())) is None
+        replacement = inputs.JavaInputs(conn)
+        replacement.add("Large.java", [{"kind": "class", "name": "Large"}])
+        assert replacement.finish() == {}
+        assert (
+            conn.execute("SELECT COUNT(*) FROM navigation_java_inputs").fetchone()[0]
+            == 0
+        )
+
+
+def test_version_three_directory_still_accepts_raw_inputs():
+    blocks = dict.fromkeys(
+        "files extras relations exports classes bases parents methods".split(), b"[]"
+    )
+    blocks.update(dict.fromkeys("modules packages types anonymous".split(), b"{}"))
+    blocks.update({"files": b'[["A.java","java"]]', "f:legacy": b"[[0,0,10,11,null]]"})
+    directory = nav.navigation_index.Directory(blocks)
+    assert [ref.name for ref in directory.definitions({"legacy"})] == ["legacy"]
+    assert directory.java.inputs == {}
+    assert list(directory.definitions({"missing"})) == []
+
+
+def test_subclass_query_fallback_cannot_publish_an_empty_projection():
+    from tree_sitter_analyzer.call_graph_self_dispatch import SubclassIndex
+
+    with closing(sqlite3.connect(":memory:")) as conn:
+        subclasses = SubclassIndex(SimpleNamespace(get_conn=lambda: conn))
+        with pytest.raises(sqlite3.OperationalError, match="no such table"):
+            subclasses.build_children()
+        assert subclasses.evidence() == {}

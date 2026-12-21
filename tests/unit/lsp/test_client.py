@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -304,6 +305,8 @@ def test_read_only_lsp_cache_keeps_original_resolution(
     tmp_path, ast_cache_conn, caplog
 ):
     """PR #1352：可选缓存写入遇只读数据库时告警，不能覆盖既有定义。"""
+    # 同一进程中的 CLI 可能已将父记录器设为 ERROR。显式订阅被测警告。
+    caplog.set_level(logging.WARNING, logger=cache_lsp_resolution.__module__)
     edge = _seed_edge(ast_cache_conn)
     values = {
         "edge_id": edge,

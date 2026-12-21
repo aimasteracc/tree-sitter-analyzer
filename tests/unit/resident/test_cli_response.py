@@ -150,3 +150,114 @@ async def test_lost_signal_preserves_the_published_answer(tmp_path, monkeypatch,
         assert sentinel.read_bytes() == b"unchanged"
     finally:
         host.close()
+
+
+def test_simple_json_request_does_not_load_server_or_global_parser():
+    code = """
+import sys
+from tree_sitter_analyzer.resident import navigation
+def answer(root, action, args):
+    return dict(success=True, args=args, imports=sorted(sys.modules))
+navigation.query = answer
+from tree_sitter_analyzer.cli_main import main
+main()
+"""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            code,
+            "--project-root",
+            os.getcwd(),
+            "--callers",
+            "Some.run",
+            "--format",
+            "json",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    data = json.loads(result.stdout)
+    assert "asyncio" not in data["imports"]
+    assert "tree_sitter_analyzer.cli.argument_parser_builder" not in data["imports"]
+    assert data["args"] == {
+        "function_name": "Some.run",
+        "file_path": None,
+        "limit": 50,
+        "include_bodies": True,
+        "if_none_match": None,
+        "previous_entries": None,
+        "output_format": "json",
+    }
+
+
+@pytest.mark.parametrize("action", ["callers", "callees"])
+def test_simple_client_matches_registry_and_never_resubmits(
+    action, monkeypatch, capsys
+):
+    from tree_sitter_analyzer.cli.commands.mcp_commands import MCP_COMMAND_SPECS
+    from tree_sitter_analyzer.cli_main import create_argument_parser
+    from tree_sitter_analyzer.resident.client import simple_query
+
+    argv = ["--format", "json", "--" + action, "f"]
+    sent = []
+
+    def query(root, name, args):
+        sent.append((root, name, args))
+        raise RuntimeError("RESIDENT_DISCONNECTED")
+
+    monkeypatch.setattr(navigation, "query", query)
+    assert simple_query(argv) == 1
+    parsed = create_argument_parser().parse_args(argv)
+    spec = next(s for s in MCP_COMMAND_SPECS if s.flag_name == action)
+    assert sent == [(os.getcwd(), action, spec.build_tool_args(parsed, "json"))]
+    assert json.loads(capsys.readouterr().out)["success"] is False
+
+
+def test_simple_client_defers_to_parser(tmp_path, monkeypatch):
+    from tree_sitter_analyzer.resident.client import simple_query
+
+    def unexpected(*args):
+        pytest.fail("不完整或附加的参数不能进入常驻快捷路径")
+
+    monkeypatch.setattr(navigation, "query", unexpected)
+    basic = ["--callers", "f", "--format", "json"]
+    for flags in (
+        [],
+        ["--help"],
+        basic * 2,
+        basic + ["--format", "json"],
+        basic + ["--project-root", str(tmp_path / "missing")],
+        basic + ["--project-root", "--invalid"],
+        basic + ["--call-limit", "3"],
+        ["--callers", " ", "--format", "json"],
+        ["--callers", "f", "--format", "table"],
+    ):
+        assert simple_query(flags) is None
+    monkeypatch.setattr(navigation, "query", lambda *_: None)
+    assert simple_query(basic) is None
+
+
+def test_cli_main_dispatches_exactly_once(monkeypatch, capsys):
+    from tree_sitter_analyzer import cli_main
+
+    monkeypatch.setenv("LOG_LEVEL", "WARNING")
+    monkeypatch.setattr(sys, "argv", ["tsa", "--callers", "foo", "--format", "json"])
+    monkeypatch.setattr(navigation, "query", lambda *_: {"success": True})
+    with pytest.raises(SystemExit) as done:
+        cli_main.main()
+    assert done.value.code == 0
+    assert json.loads(capsys.readouterr().out) == {"success": True}
+    monkeypatch.setattr(sys, "argv", ["tsa", "--help"])
+    with pytest.raises(SystemExit) as help_done:
+        cli_main.main()
+    assert help_done.value.code == 0
+    assert "--callers" in capsys.readouterr().out
+    assert (
+        cli_main.handle_special_commands(
+            cli_main.create_argument_parser().parse_args([])
+        )
+        is None
+    )
