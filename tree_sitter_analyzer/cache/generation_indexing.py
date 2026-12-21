@@ -408,12 +408,6 @@ async def run_full_index(
                 # #1674：未发布即失败，并给出类型化的 error / error_code / next_step。
                 return unpublished_result(result)
             try:
-                from .. import navigation_index
-
-                store._verify_database(selector)
-                navigation_index.prepare(
-                    store.database(selector), selector.generation_id
-                )
                 store.seal(selector)
                 store.publish(PreparedGeneration(candidate, selector, SyncResult()))
             except (OSError, ValueError, RuntimeError) as exc:

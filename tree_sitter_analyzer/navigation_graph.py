@@ -170,7 +170,11 @@ class _Index:
         self.children: dict[str, set[str]] | None = None
         self.binding: Any = None
         conn = cache.get_conn()
-        self.directory = navigation_index.read(root, conn)
+        self.directory = navigation_index.read(
+            root,
+            conn,
+            certified_copy=call_graph_snapshot_inputs.snapshot_key(cache) is not None,
+        )
         if self.directory is None:
             self.extras = _extra_names(conn, self.relations, self.extends)
         else:

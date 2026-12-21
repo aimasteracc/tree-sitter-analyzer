@@ -8,7 +8,7 @@ import logging
 import sqlite3
 from collections import defaultdict
 from collections.abc import Iterator
-from contextlib import closing
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +23,8 @@ from .navigation_java import JavaNavigation
 from .overload_stubs import drop_overload_stubs
 from .synapse_resolver._java_imports import _PACKAGE_MARKER
 
-_FORMAT = 2
+_FORMAT = 3
+_CHUNK_BYTES = 512 * 1024
 
 
 def _blocks(conn: sqlite3.Connection) -> Iterator[tuple[str, Any]]:
@@ -107,28 +108,32 @@ def _update(digest: Any, label: str, data: bytes) -> None:
         digest.update(part)
 
 
-def prepare(database: Path, generation: str) -> None:
-    """只写入即将封存的私有库。中断时旧目录仍受版本号隔离。"""
+def prepare_private(root: str, conn: sqlite3.Connection) -> None:
+    """完整索引仅在已绑定的私有版本中生成目录，随后由主索引一并认证。"""
     from .navigation_graph import MIN_INDEX_BYTES
 
-    if database.stat().st_size < MIN_INDEX_BYTES:
+    location = resolve_index_location(root)
+    if location.published or location.verify is None:
         return
-    try:
-        _write(database, generation)
-    except (sqlite3.Error, ValueError, TypeError, KeyError) as exc:
-        logging.getLogger(__name__).warning("跳过可选导航目录 %s", exc)
+    location.verify()
+    if Path(conn.execute("PRAGMA database_list").fetchone()[2]) != location.path:
+        return
+    # 包括未合并的 WAL 页。
+    pages = conn.execute("PRAGMA page_count").fetchone()[0]
+    size = conn.execute("PRAGMA page_size").fetchone()[0]
+    if pages * size < MIN_INDEX_BYTES:
+        return
+    prepare(conn, location.path.parent.name)
 
 
-def _write(database: Path, generation: str) -> None:
+def prepare(conn: sqlite3.Connection, generation: str) -> None:
+    """中断时仅回滚可选目录，旧目录仍受版本号隔离。"""
     from .navigation_graph import _has_projection
 
-    with (
-        closing(sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)) as conn,
-        conn,
-    ):
-        if not _has_projection(conn):
-            return
-        conn.execute("BEGIN")
+    if not _has_projection(conn):
+        return
+    conn.execute("SAVEPOINT tsa_navigation")
+    try:
         conn.execute("DROP TABLE IF EXISTS navigation_index")
         conn.execute(
             "CREATE TABLE navigation_index(id INTEGER PRIMARY KEY, label TEXT, data BLOB)"
@@ -137,13 +142,23 @@ def _write(database: Path, generation: str) -> None:
         for label, block in _blocks(conn):
             data = json.dumps(block, separators=(",", ":")).encode()
             _update(digest, label, data)
-            conn.execute(
-                "INSERT INTO navigation_index(label,data) VALUES (?,?)", (label, data)
+            # 全局类型表可能超过认证单元格预算，按字节切分，同名块连续存放。
+            conn.executemany(
+                "INSERT INTO navigation_index(label,data) VALUES (?,?)",
+                (
+                    (label, data[i : i + _CHUNK_BYTES])
+                    for i in range(0, len(data), _CHUNK_BYTES)
+                ),
             )
         conn.execute(
             "INSERT INTO navigation_index VALUES (0,?,?)",
             (generation, json.dumps([_FORMAT, digest.hexdigest()])),
         )
+    except (sqlite3.Error, ValueError, TypeError, KeyError) as exc:
+        conn.execute("ROLLBACK TO tsa_navigation")
+        logging.getLogger(__name__).warning("跳过可选导航目录 %s", exc)
+    finally:
+        conn.execute("RELEASE tsa_navigation")
 
 
 class Directory:
@@ -196,13 +211,20 @@ class Directory:
             yield FunctionRef(path, name, line, language, receiver, end)
 
 
-def read(root: str, conn: sqlite3.Connection) -> Directory | None:
+def read(
+    root: str, conn: sqlite3.Connection, *, certified_copy: bool = False
+) -> Directory | None:
     """仅使用本连接对应的已发布版本。摘要不符时整个目录作废。"""
     location = resolve_index_location(root)
     if not location.published or location.selector is None:
         return None
     try:
-        if Path(conn.execute("PRAGMA database_list").fetchone()[2]) != location.path:
+        # 认证快照是已核过主库指纹的只读内存副本，没有磁盘路径，仍须匹配代号与摘要。
+        if (
+            not certified_copy
+            and Path(conn.execute("PRAGMA database_list").fetchone()[2])
+            != location.path
+        ):
             return None
         header = conn.execute(
             "SELECT label,data FROM navigation_index WHERE id=0"
@@ -211,9 +233,11 @@ def read(root: str, conn: sqlite3.Connection) -> Directory | None:
             return None
         digest = hashlib.sha256()
         blocks = {}
-        for label, data in conn.execute(
+        rows = conn.execute(
             "SELECT label,data FROM navigation_index WHERE id<>0 ORDER BY id"
-        ):
+        )
+        for label, chunks in groupby(rows, key=lambda row: row[0]):
+            data = b"".join(row[1] for row in chunks)
             _update(digest, label, data)
             blocks[label] = data
         if json.loads(header[1]) != [_FORMAT, digest.hexdigest()]:

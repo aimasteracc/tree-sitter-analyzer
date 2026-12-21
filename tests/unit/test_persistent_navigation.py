@@ -69,23 +69,31 @@ def test_invalid_directory_is_ignored(tmp_path, monkeypatch):
     location = nav.resolve_index_location(root)
     with closing(sqlite3.connect(db)) as conn:
         assert directory.read(root, conn) is None
+        directory.prepare_private(root, conn)
         monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 0)
-        directory.prepare(db, "one")
+        directory.prepare(conn, "one")
         assert conn.execute("SELECT name FROM sqlite_master").fetchall() == []
         selected = replace(
             location, published=True, selector=SimpleNamespace(generation_id="one")
         )
         monkeypatch.setattr(directory, "resolve_index_location", lambda _: selected)
         assert directory.read(root, conn) is None
-        selected = replace(selected, path=db)
+        selected = replace(location, verify=lambda: None)
+        directory.prepare_private(root, conn)
+        selected = replace(
+            selected,
+            path=db,
+            published=True,
+            selector=SimpleNamespace(generation_id="one"),
+        )
         assert directory.read(root, conn) is None
         monkeypatch.setattr(nav, "_has_projection", lambda _: True)
         monkeypatch.setattr(
             directory, "_blocks", lambda _: [("files", []), ("types", {})]
         )
-        directory.prepare(db, "other")
+        directory.prepare(conn, "other")
         assert directory.read(root, conn) is None
-        directory.prepare(db, "one")
+        directory.prepare(conn, "one")
         conn.execute("DELETE FROM navigation_index WHERE id=1")
         assert directory.read(root, conn) is None
         conn.rollback()
@@ -98,7 +106,7 @@ def test_invalid_directory_is_ignored(tmp_path, monkeypatch):
             raise sqlite3.OperationalError("write failed")
 
         monkeypatch.setattr(directory, "_blocks", fail)
-        directory.prepare(db, "two")
+        directory.prepare(conn, "two")
         assert conn.execute(
             "SELECT label FROM navigation_index ORDER BY id"
         ).fetchall() == [("one",), ("files",), ("types",)]
@@ -143,3 +151,37 @@ async def test_anonymous_and_mixed_views(tmp_path, monkeypatch):
         )
     finally:
         cache.close()
+
+
+@pytest.mark.asyncio
+async def test_directory_is_covered_by_manifest_after_refresh(tmp_path, monkeypatch):
+    import time
+
+    from tree_sitter_analyzer.index_certification_tree import certification_root
+
+    root = str(tmp_path.resolve())
+    monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1)
+    monkeypatch.setattr(nav.navigation_index, "_CHUNK_BYTES", 16)
+    for mode in ("full", "incremental"):
+        (tmp_path / "X.java").write_text("class X { void method_" + mode + "() {} }")
+        result = await CodeGraphFullIndexTool(root).execute({"mode": mode})
+        assert result["scope_complete"], result
+        location = nav.resolve_index_location(root)
+        with closing(
+            sqlite3.connect(location.path.as_uri() + "?mode=ro", uri=True)
+        ) as conn:
+            expected = conn.execute(
+                "SELECT index_fingerprint FROM ast_index_snapshot_manifest"
+            ).fetchone()[0]
+            assert (
+                certification_root(conn, root, deadline=time.monotonic() + 20)
+                == expected
+            )
+            assert conn.execute(
+                "SELECT max(length(data)) FROM navigation_index WHERE id>0"
+            ).fetchone() == (16,)
+            index = nav.navigation_index.read(root, conn)
+            assert [
+                ref.name
+                for ref in index.definitions({"method_full", "method_incremental"})
+            ] == ["method_" + mode]
