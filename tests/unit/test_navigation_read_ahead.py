@@ -15,7 +15,7 @@ from tree_sitter_analyzer.mcp.tools import relation_freshness as fresh
 def store(tmp_path, monkeypatch):
     from tree_sitter_analyzer import navigation_read_ahead as ahead
 
-    path = tmp_path / "test?#.db"
+    path = tmp_path.resolve() / "test # %.db"
     with closing(sqlite3.connect(path)) as db:
         db.executescript(
             """
