@@ -2243,3 +2243,22 @@ MCP 客户端。此次依赖修复将 Swift 和 Lua 纳入核心安装，并将 
 ### Required guardrail
 
 运行 `tests/unit/test_persistent_navigation.py`、`tests/unit/test_java_virtual_dispatch_1743.py` 和 `tests/unit/test_index_snapshot_limits.py`，用 `scripts/verify_elasticsearch_dispatch.py` 对照已标注的真实调用点。
+
+## 2026-12 — 冷查询要区分索引页与目录遍历证据
+
+### Context
+
+Elasticsearch 的 29,908 文件索引副本首次查询时还没有遍历记录。
+同一版代码请求逐出数据库页后，前后两轮的 `createIndex` 分别为 28.71 和
+16.30 秒，`createShard` 为 18.28 和 9.16 秒。仅凭这两轮无法把差值归因于某一优化。
+
+### Lessons learned
+
+1. 数据库文件页、进程内视图、目录遍历记录是三种不同状态。代码修改也会改变遍历记录的键。
+2. 把新进程、已有常驻服务和服务内工具分开计时。只统计服务端会漏掉客户端启动和通信。
+
+### Required guardrail
+
+按 `docs/specs/navigation-query-dependencies.md` 记录首次与复测条件，
+用 `scripts/verify_elasticsearch_dispatch.py` 对照源码真值。
+`tests/unit/test_walk_notifications.py` 约束首次落盘复核与后续订阅时机。

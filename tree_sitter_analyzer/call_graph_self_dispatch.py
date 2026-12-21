@@ -91,43 +91,46 @@ class SubclassIndex:
 
     def _load(self) -> dict[str, set[str]]:
         if self._children is None:
-            children: dict[str, set[str]] = defaultdict(set)
             try:
-                conn = self._cache.get_conn()
-                rows = (
-                    self.relations
-                    if self.relations is not None
-                    else conn.execute(
-                        "SELECT source_node_id, target_node_id FROM edges "
-                        "WHERE kind IN ('extends', 'implements')"
-                    )
-                )
-                paths = (
-                    load_batch_paths(conn)
-                    if self.relations is not None
-                    and len(self.relations) >= _BATCH_RELATIONS
-                    else None
-                )
-                for source, target in rows:
-                    source = decode_node_id(conn, str(source), paths=paths)
-                    target = decode_node_id(conn, str(target), paths=paths)
-                    child, parent = _class_name(source), _class_name(target)
-                    if not parent and _is_java_node(source):
-                        # #1743：Java 的 extends / implements 目标以 ``class:Name``
-                        # 占位（名字未解析到节点）；按类名记入子类关系。
-                        parent = _placeholder_class(target)
-                    elif not parent and _is_python_node(source):
-                        # #1834：第二遍解析留下的 Python 占位——基类名在项目里有歧义
-                        # （同名类不止一个）。哪个都可能是基类，按类名记入子类关系，
-                        # 覆写因此仍是可能目标；静默丢弃它会让覆写答 complete。
-                        parent = self._project_class(_python_placeholder_class(target))
-                    if child and parent and child != parent:
-                        children[parent].add(child)
+                self._children = self.build_children()
             except Exception as exc:  # 缺表 / 旧索引：没有子类证据。
                 raise_if_interrupted(exc)
-                children = defaultdict(set)
-            self._children = children
+                self._children = defaultdict(set)
         return self._children
+
+    def build_children(self) -> dict[str, set[str]]:
+        """构建目录时保留读取失败信号，避免把暂时失败写成空关系。"""
+        children: dict[str, set[str]] = defaultdict(set)
+        conn = self._cache.get_conn()
+        rows = (
+            self.relations
+            if self.relations is not None
+            else conn.execute(
+                "SELECT source_node_id, target_node_id FROM edges "
+                "WHERE kind IN ('extends', 'implements')"
+            )
+        )
+        paths = (
+            load_batch_paths(conn)
+            if self.relations is not None and len(self.relations) >= _BATCH_RELATIONS
+            else None
+        )
+        for source, target in rows:
+            source = decode_node_id(conn, str(source), paths=paths)
+            target = decode_node_id(conn, str(target), paths=paths)
+            child, parent = _class_name(source), _class_name(target)
+            if not parent and _is_java_node(source):
+                # #1743：Java 的 extends / implements 目标以 ``class:Name``
+                # 占位（名字未解析到节点）；按类名记入子类关系。
+                parent = _placeholder_class(target)
+            elif not parent and _is_python_node(source):
+                # #1834：第二遍解析留下的 Python 占位——基类名在项目里有歧义
+                # （同名类不止一个）。哪个都可能是基类，按类名记入子类关系，
+                # 覆写因此仍是可能目标；静默丢弃它会让覆写答 complete。
+                parent = self._project_class(_python_placeholder_class(target))
+            if child and parent and child != parent:
+                children[parent].add(child)
+        return children
 
     def evidence(self) -> dict[str, set[str]]:
         """#1657：构图实际使用的子类关系（读库失败时为空），供输入摘要使用。"""

@@ -182,14 +182,17 @@ def _prefetch_stamps(paths: Sequence[str]) -> list[tuple[int, int] | None] | Non
         # 热目录中的 stat 很快，多线程争用反而昂贵。按批测量本次实际读取，
         # 遇到慢盘则只把尚未检查的路径交给线程池，绝不跨请求复用戳记。
         # 连续慢批次才切换，避免单次调度停顿改变整个查询的读取方式。
-        slow_batches = 0
+        slow_batches = elapsed = 0
         for start in range(0, len(paths), _STAT_BATCH):
             batch = paths[start : start + _STAT_BATCH]
             begin = perf_counter_ns()
             prefix.extend(_stamp(path) for path in batch)
-            slow = perf_counter_ns() - begin > len(batch) * _FAST_STAT_NS
+            duration = perf_counter_ns() - begin
+            elapsed += duration
+            slow = duration > len(batch) * _FAST_STAT_NS
             slow_batches = slow_batches + 1 if slow else 0
-            if slow_batches == 3:
+            # 短暂抖动不能推翻本次已经测得的大量快速读取。
+            if slow_batches >= 3 and elapsed > len(prefix) * _FAST_STAT_NS:
                 break
         paths = paths[len(prefix) :]
         if not paths:

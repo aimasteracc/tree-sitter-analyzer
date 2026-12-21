@@ -65,9 +65,9 @@ class TestCodeGraphCalleesResolutionFields:
         )
         assert result["success"] is True, f"tool errored: {result}"
         callees = result.get("callees", [])
-        assert isinstance(callees, list), (
-            f"expected list of callees, got {type(callees).__name__}"
-        )
+        assert isinstance(
+            callees, list
+        ), f"expected list of callees, got {type(callees).__name__}"
         assert callees, (
             "build is known to call helper; got an empty "
             "callees list, which suggests the cache is stale or the index "
@@ -96,9 +96,9 @@ class TestCodeGraphCalleesResolutionFields:
         allowed = {"local", "project", "stdlib", "third_party", "dynamic", "unknown"}
         for entry in callees:
             res = entry["callee_resolution"]
-            assert res in allowed, (
-                f"callee_resolution={res!r} not in allowed set {sorted(allowed)}"
-            )
+            assert (
+                res in allowed
+            ), f"callee_resolution={res!r} not in allowed set {sorted(allowed)}"
             # resolved_file is a string (possibly empty for unknown/stdlib).
             assert isinstance(entry["callee_resolved_file"], str)
 
@@ -596,6 +596,7 @@ async def test_callees_if_none_match_returns_a_minimal_unchanged_answer(
         (True, 32, 128),
         (True, "pause", 4099),
         (True, "local", 4099),
+        (True, "burst", 4099),
         (False, None, 0),
     ],
 )
@@ -614,6 +615,8 @@ def test_large_stamp_schedule_preserves_order_and_reads_once(
         reads.append((path, threading.get_ident() == main))
         if slow_after == "local":
             tick[0] += 16000
+        elif slow_after == "burst":
+            tick[0] += 50000 if 2048 < len(reads) <= 2144 else 5000
         elif slow_after == "pause":
             tick[0] += 1000000 if len(reads) == 65 else 1000
         else:

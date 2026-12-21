@@ -31,7 +31,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from ...discovery_budget import DISCOVERY_SECONDS_PER_ENTRY
-from . import reference_vocab
+from . import evidence_file_cache, reference_vocab
 from .absence_text_kinds import reference_text, text_language
 from .absence_text_refs import CONFIG_LANGUAGE, string_code
 from .callers_alias_refs import alias_reference_check
@@ -248,6 +248,55 @@ def _budget_hint(func_name: str) -> str:
     )
 
 
+_last_override: (
+    tuple[tuple[Any, ...], evidence_file_cache.SourceReads, DecoratorFinding] | None
+) = None
+
+
+def _dispatch_finding(
+    cache: Any, root: str, declarations: list[tuple[str, int, str]], bare: str
+) -> DecoratorFinding | None:
+    """只记住阻止穷尽性证明的 Java 覆写证据，未命中仍走原检查。"""
+    global _last_override
+    from ...cache import index_file_facts as facts
+
+    def compute() -> DecoratorFinding | None:
+        return decorator_finding(root, declarations, cache=cache, bare=bare)
+
+    if (
+        getattr(cache, "_read_only", False) is not True
+        or len(declarations) > 128
+        or any(lang != "java" for _, _, lang in declarations)
+    ):
+        return compute()
+    try:
+        database = facts.database_of(cache.get_conn())
+    except sqlite3.Error:
+        return compute()
+    stamp = facts.evidence(database)
+    if stamp is None:
+        return compute()
+    key = (root, stamp, tuple(declarations), bare)
+    prior = _last_override
+    if (
+        prior is not None
+        and prior[0] == key
+        and prior[1].unchanged()
+        and facts.evidence(database) == stamp
+    ):
+        return prior[2]
+    with evidence_file_cache.trace_sources() as reads:
+        result = compute()
+    if (
+        result is not None
+        and result.reason == OVERRIDE_REASON
+        and reads.unchanged()
+        and facts.evidence(database) == stamp
+    ):
+        _last_override = key, reads, result
+    return result
+
+
 def _assess_absence(
     cache: Any,
     project_root: str,
@@ -315,7 +364,7 @@ def _assess_absence(
     # 只用于边层已判未知时的可选穷尽性复核。未封闭的 Java 覆写已经
     # 排除穷尽列表，继续扫描非调用引用无法使它成立。常规缺席证明仍走全部门。
     if dispatch_bound_only:
-        override = decorator_finding(project_root, declarations, cache=cache, bare=bare)
+        override = _dispatch_finding(cache, project_root, declarations, bare)
         if override is not None and override.reason == OVERRIDE_REASON:
             checks.append(
                 ("registering_decorator", _decorator_outcome(scope, override))

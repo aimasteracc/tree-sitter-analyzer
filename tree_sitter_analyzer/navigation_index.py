@@ -6,10 +6,12 @@ import hashlib
 import json
 import logging
 import sqlite3
+import zlib
 from collections import defaultdict
 from collections.abc import Iterator
 from itertools import groupby
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from .cache import graph_input_rows
@@ -17,14 +19,20 @@ from .cache.generation_routing import resolve_index_location
 from .cache.helpers import _build_function_entry
 from .cached_reexport_binding import _BindingIndex, _load_index, _Reexport
 from .call_graph import FunctionRef
-from .call_graph_self_dispatch import collect_anonymous
+from .call_graph_self_dispatch import SubclassIndex, collect_anonymous
 from .class_mro import ClassKey, Hierarchy, load_hierarchy
 from .navigation_java import JavaNavigation
+from .navigation_java_inputs import JavaInputs
 from .overload_stubs import drop_overload_stubs
 from .synapse_resolver._java_imports import _PACKAGE_MARKER
 
-_FORMAT = 3
+_FORMAT = 4
 _CHUNK_BYTES = 512 * 1024
+
+
+def _group(name: str) -> str:
+    # 固定分组免去冷读时逐行处理十几万个名称。组内仍按完整名称查找。
+    return "g:" + str(zlib.crc32(name.encode()) % 4096)
 
 
 def _blocks(conn: sqlite3.Connection) -> Iterator[tuple[str, Any]]:
@@ -33,7 +41,9 @@ def _blocks(conn: sqlite3.Connection) -> Iterator[tuple[str, Any]]:
     relations: list[tuple[str, str]] = []
     extends: list[tuple[str, str]] = []
     yield "extras", _extra_names(conn, relations, extends)
-    yield "relations", relations
+    subclasses = SubclassIndex(SimpleNamespace(get_conn=lambda: conn))
+    subclasses.relations = relations
+    yield "children", {k: sorted(v) for k, v in subclasses.build_children().items()}
     binding = _load_index(conn, extends)
     yield "modules", binding.module_to_file
     yield "exports", [
@@ -72,12 +82,14 @@ def _blocks(conn: sqlite3.Connection) -> Iterator[tuple[str, Any]]:
     )
     files: list[tuple[str, str]] = []
     postings: dict[str, list[tuple[Any, ...]]] = defaultdict(list)
+    inputs = JavaInputs(conn)
     for path, raw, language in conn.execute(
         graph_input_rows.FUNCTION_ROWS_SQL + " ORDER BY rowid"
     ):
         payload = json.loads(raw)
         if language == "java":
             collect_anonymous(java.anonymous, path, payload)
+            inputs.add(path, payload.get("symbols", []))
         entries = drop_overload_stubs(
             _build_function_entry(s, path, language)
             for s in payload.get("symbols", [])
@@ -98,8 +110,11 @@ def _blocks(conn: sqlite3.Connection) -> Iterator[tuple[str, Any]]:
                 )
     yield "files", files
     yield "anonymous", java.anonymous
+    groups: dict[str, dict[str, Any]] = defaultdict(dict)
     for name, items in postings.items():
-        yield "f:" + name, items
+        groups[_group(name)][name] = items
+    yield from groups.items()
+    yield "java_inputs", inputs.finish()
 
 
 def _update(digest: Any, label: str, data: bytes) -> None:
@@ -210,8 +225,15 @@ class Directory:
 
         self.files = take("files")
         self.extras = take("extras")
-        self.relations = [(a, b) for a, b in take("relations")]
+        self.children: dict[str, set[str]] | None = None
+        self.relations: list[tuple[str, str]] = []
+        if "children" in blocks:
+            self.children = {k: set(v) for k, v in take("children").items()}
+        else:
+            self.relations = [(a, b) for a, b in take("relations")]
         self.java = JavaNavigation()
+        if "java_inputs" in blocks:
+            self.java.inputs = take("java_inputs")
         self.java.packages = take("packages")
         for path, names in take("types").items():
             self.java.index.classes[path] = {name: [] for name in names}
@@ -238,13 +260,17 @@ class Directory:
         self.postings = blocks
 
     def definitions(self, names: set[str]) -> Iterator[FunctionRef]:
+        selected = {}
+        for key in {_group(name) for name in names}:
+            if key in self.postings:
+                selected.update(json.loads(self.postings[key]))
+        for name in names:
+            if "f:" + name in self.postings:
+                selected[name] = json.loads(self.postings["f:" + name])
         ordered = sorted(
             (file_id, ordinal, name, line, end, receiver)
             for name in names
-            if "f:" + name in self.postings
-            for file_id, ordinal, line, end, receiver in json.loads(
-                self.postings["f:" + name]
-            )
+            for file_id, ordinal, line, end, receiver in selected.get(name, ())
         )
         for file_id, _, name, line, end, receiver in ordered:
             path, language = self.files[file_id]
@@ -280,7 +306,11 @@ def read(
             data = b"".join(row[1] for row in chunks)
             _update(digest, label, data)
             blocks[label] = data
-        if json.loads(header[1]) != [_FORMAT, digest.hexdigest()]:
+        # 旧目录仍含完整类型信息，只缺可选的逐文件输入。
+        if json.loads(header[1]) not in (
+            [3, digest.hexdigest()],
+            [_FORMAT, digest.hexdigest()],
+        ):
             return None
         return Directory(blocks)
     except (sqlite3.Error, ValueError, TypeError, KeyError, AttributeError):
