@@ -2279,4 +2279,4 @@ Elasticsearch 的 29,908 文件索引副本首次查询时还没有遍历记录�
 ### Required guardrail
 
 `tests/unit/lsp/test_client.py::test_read_only_lsp_cache_keeps_original_resolution`
-通过 `caplog.set_level` 局部订阅目标模块的 WARNING，测试结束时恢复。
+局部订阅目标模块的 WARNING，测试结束时恢复。
