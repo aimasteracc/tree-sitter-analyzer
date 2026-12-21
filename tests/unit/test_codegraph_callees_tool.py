@@ -586,3 +586,55 @@ async def test_callees_if_none_match_returns_a_minimal_unchanged_answer(
 
     assert (second["unchanged"], "callees" in second) == (True, False)
     assert second["answer_etag"] == first["answer_etag"]
+
+
+@pytest.mark.parametrize(
+    ("linux", "slow_after", "expected_serial"),
+    [
+        (True, None, 4099),
+        (True, 0, 96),
+        (True, 32, 128),
+        (True, "pause", 4099),
+        (False, None, 0),
+    ],
+)
+def test_large_stamp_schedule_preserves_order_and_reads_once(
+    monkeypatch, linux, slow_after, expected_serial
+):
+    import threading
+    from collections import Counter
+
+    paths = [str(i) for i in range(4097)] + ["0", "missing"]
+    reads = []
+    main = threading.get_ident()
+    tick = [0]
+
+    def read(path):
+        reads.append((path, threading.get_ident() == main))
+        if slow_after == "pause":
+            tick[0] += 1000000 if len(reads) == 65 else 1000
+        else:
+            tick[0] += 1000 if slow_after is None or len(reads) <= slow_after else 50000
+        return None if path == "missing" else (int(path), 3)
+
+    monkeypatch.setattr(rf, "_LINUX", linux)
+    monkeypatch.setattr(rf, "perf_counter_ns", lambda: tick[0])
+    monkeypatch.setattr(rf, "_stamp", read)
+    stamps = rf._prefetch_stamps(paths)
+    assert stamps == [None if p == "missing" else (int(p), 3) for p in paths]
+    assert Counter(p for p, _ in reads) == Counter(paths)
+    assert [p for p, serial in reads if serial] == paths[:expected_serial]
+
+
+def test_large_stamp_refresh_rechecks_mutated_source(tmp_path, monkeypatch):
+    monkeypatch.setattr(rf, "_LINUX", True)
+    monkeypatch.setattr(rf, "perf_counter_ns", lambda: 0)
+    source = tmp_path / "sample.py"
+    source.write_text("pass")
+    paths = [str(source)] * 4096
+    before = rf._prefetch_stamps(paths)
+    source.write_text("changed = True")
+    after = rf._prefetch_stamps(paths)
+    assert before[0][1] == 4 and after[-1][1] == 14
+    source.unlink()
+    assert rf._prefetch_stamps(paths) == [None] * len(paths)
