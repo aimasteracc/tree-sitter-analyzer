@@ -20,7 +20,8 @@ import json
 from collections import defaultdict, deque
 from typing import TYPE_CHECKING, Any
 
-from .graph.path_ids import decode_node_id
+from .graph.path_ids import decode_node_id, load_batch_paths
+from .graph.read_interrupt import raise_if_interrupted
 
 if TYPE_CHECKING:
     from .call_graph import FunctionRef
@@ -29,6 +30,8 @@ if TYPE_CHECKING:
 OWN_INSTANCE_QUALIFIERS = frozenset({"self", "cls", "this"})
 #: 子类闭包最多访问的类数，防止异常索引拖慢构图。
 _MAX_SUBCLASSES = 256
+#: 小目录不为少量路径编号扫描整张路径表。
+_BATCH_RELATIONS = 4096
 
 
 def own_class_target(
@@ -80,7 +83,8 @@ class SubclassIndex:
                 for file_path, symbols_json in rows:
                     payload = json.loads(symbols_json or "{}")
                     collect_anonymous(spans, file_path, payload)
-            except Exception:  # nosec B110 — 缺表 / 旧索引：没有匿名子类证据。
+            except Exception as exc:  # 缺表 / 旧索引：没有匿名子类证据。
+                raise_if_interrupted(exc)
                 spans = defaultdict(list)
             self._anonymous = spans
         return [span for name in class_names for span in self._anonymous.get(name, ())]
@@ -98,9 +102,15 @@ class SubclassIndex:
                         "WHERE kind IN ('extends', 'implements')"
                     )
                 )
+                paths = (
+                    load_batch_paths(conn)
+                    if self.relations is not None
+                    and len(self.relations) >= _BATCH_RELATIONS
+                    else None
+                )
                 for source, target in rows:
-                    source = decode_node_id(conn, str(source))
-                    target = decode_node_id(conn, str(target))
+                    source = decode_node_id(conn, str(source), paths=paths)
+                    target = decode_node_id(conn, str(target), paths=paths)
                     child, parent = _class_name(source), _class_name(target)
                     if not parent and _is_java_node(source):
                         # #1743：Java 的 extends / implements 目标以 ``class:Name``
@@ -113,7 +123,8 @@ class SubclassIndex:
                         parent = self._project_class(_python_placeholder_class(target))
                     if child and parent and child != parent:
                         children[parent].add(child)
-            except Exception:  # nosec B110 — 缺表 / 旧索引：没有子类证据。
+            except Exception as exc:  # 缺表 / 旧索引：没有子类证据。
+                raise_if_interrupted(exc)
                 children = defaultdict(set)
             self._children = children
         return self._children
@@ -146,15 +157,16 @@ class SubclassIndex:
     def _counts(self) -> dict[str, int] | None:
         """项目类名 -> 定义个数；读库失败为 None。"""
         if not self._counts_loaded:
-            self._counts_loaded = True
             try:
                 rows = self._cache.get_conn().execute(
                     "SELECT name, count(*) FROM ast_symbol_rows "
                     "WHERE kind = 'class' GROUP BY name"
                 )
                 self._class_counts = {str(name): int(count) for name, count in rows}
-            except Exception:  # nosec B110 — 缺表 / 旧索引：没有类证据。
+            except Exception as exc:  # 缺表 / 旧索引：没有类证据。
+                raise_if_interrupted(exc)
                 self._class_counts = None
+            self._counts_loaded = True
         return self._class_counts
 
     def ancestors(self, class_name: str) -> set[str] | None:
