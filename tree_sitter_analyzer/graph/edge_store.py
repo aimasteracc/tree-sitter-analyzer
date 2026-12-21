@@ -88,6 +88,16 @@ class NodeRef:
     line: int
 
 
+# 同一谓词用于部分索引和查询。旧库没有索引也能读取，改名绑定更新由 SQLite 同步。
+NAVIGATION_FILTER = """CASE WHEN +kind IN ('extends','implements') OR (+kind = 'calls' AND (
+              (callee_resolution = 'project' AND instr(metadata, 'import_alias') > 0)
+              OR instr(callee_name, '.') > 0
+              OR (lower(substr(callee_full, 1, 4)) = 'new ' AND trim(callee_name) <> callee_name)
+              OR (callee_full <> '' AND callee_full IS NOT callee_name
+                  AND substr(callee_full, -length(callee_name)-1) IS NOT '.' || callee_name
+                  AND callee_full IS NOT 'new ' || callee_name)
+           )) THEN 1 ELSE 0 END = 1"""
+
 EDGE_STORE_SCHEMA_STATEMENTS: tuple[str, ...] = (
     """
 CREATE TABLE IF NOT EXISTS edges (
@@ -123,6 +133,7 @@ CREATE TABLE IF NOT EXISTS edges (
 # 冷启动批量写入时先丢掉这些二级索引，装完再一次性建（#1993）。
 # 唯一索引跟着表走，不能丢。
 _SECONDARY_EDGE_INDEXES: tuple[str, ...] = (
+    "idx_edges_navigation",
     "idx_edges_target_kind",
     "idx_edges_callee_name",
     "idx_edges_caller_name",
@@ -602,6 +613,14 @@ class EdgeStore:
         marker there; a raw ``NOT IN`` over the column alone disagrees on exactly
         those rows.
         """
+        from ..query_scope import scoped
+
+        return scoped(
+            ("classified_sites", self._conn, file_path),
+            lambda: self._read_classified_sites(file_path),
+        )
+
+    def _read_classified_sites(self, file_path: str) -> list[dict[str, Any]]:
         rows = self._conn.execute(
             "SELECT * FROM edges WHERE kind = ? AND file_path = ? ORDER BY line",
             (EdgeKind.CALLS.value, file_path),
@@ -609,9 +628,10 @@ class EdgeStore:
         normalized = file_path.replace("\\", "/")
         sites: list[dict[str, Any]] = []
         for row in rows:
-            if _resolution_is_resolved(row):
+            # 只用调用列和元数据，不展开源与目标节点的路径。
+            edge = _edge_from_row(row)
+            if _resolution_is_resolved(row, edge):
                 continue
-            edge = _edge_from_row(row, self._conn)
             callee_full = str(_row_col(row, "callee_full", "callee_full", edge) or "")
             reason = exclusion_reason(callee_full)
             site: dict[str, Any] = {
@@ -1152,7 +1172,7 @@ def _bound_to(
     return target is not None and target in bound_targets
 
 
-def _resolution_is_resolved(row: sqlite3.Row) -> bool:
+def _resolution_is_resolved(row: sqlite3.Row, edge: Edge | None = None) -> bool:
     """Whether an edge row's ``callee_resolution`` establishes its callee.
 
     The single reader behind every completeness count.  The marker is read
@@ -1161,7 +1181,7 @@ def _resolution_is_resolved(row: sqlite3.Row) -> bool:
     disagrees with that fallback on exactly those rows, which is how a caller
     list and its completeness could describe different edge sets.
     """
-    edge = _edge_from_row(row)
+    edge = edge if edge is not None else _edge_from_row(row)
     resolution = str(
         _row_col(row, "callee_resolution", "callee_resolution", edge) or ""
     )

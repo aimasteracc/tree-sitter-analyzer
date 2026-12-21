@@ -12,6 +12,7 @@ import contextvars
 import os
 import sqlite3
 from collections.abc import Callable
+from copy import deepcopy
 from typing import Any
 
 from ...graph.edge_store import direct_callers_memo
@@ -347,6 +348,22 @@ def _describe_sites(sites: list[dict[str, Any]] | None) -> str:
     if remaining > 0:
         parts.append(f"and {remaining} more")
     return "; ".join(parts)
+
+
+def _view_fact(
+    graph: Any, slot: str, key: tuple[Any, ...], read: Callable[[], Any]
+) -> Any:
+    """每个一跳视图按证据种类只留一组索引结果。读取失败和源码判断不进缓存。"""
+    memo = getattr(graph, "_navigation_evidence", None)
+    if not isinstance(memo, dict):
+        return read()
+    saved = memo.get(slot)
+    if saved is not None and saved[0] == key:
+        return deepcopy(saved[1])
+    value = read()
+    if value is not None and not (isinstance(value, tuple) and None in value):
+        memo[slot] = (key, deepcopy(value))
+    return value
 
 
 class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
@@ -794,7 +811,12 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             )
             # RFC-0040: the cache-built graph drops module-level edges without a
             # call line, so this path used to fix the count at 0 without looking.
-            unattributed_call_sites = unattributed_sites(cache, target)
+            unattributed_call_sites = _view_fact(
+                graph,
+                "unattributed",
+                (target.count_name, target.file_path),
+                lambda: unattributed_sites(cache, target),
+            )
             # #981 defense-in-depth: the built marker can be a false-negative
             # (e.g. cleared while the index actually holds 125K call edges).
             # Trust an actual edge probe in addition to the marker so a missing
@@ -861,8 +883,14 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         # `target.publish` 这类接收者未知的调用可能指向任何同名方法。
         count_name = target.count_name
         # #1706：计数由调用点得出，答复同时点名它们（按接近程度排序后截断）。
-        unresolved_inbound, unresolved_list = read_unresolved_inbound(
-            cache, count_name, file_path, bound_targets
+        scope_key = (count_name, file_path, bound_targets)
+        unresolved_inbound, unresolved_list = _view_fact(
+            graph,
+            "inbound",
+            scope_key,
+            lambda: read_unresolved_inbound(
+                cache, count_name, file_path, bound_targets
+            ),
         )
         if unresolved_list is not None:
             # #1936：其他文件里的未解析同名调用（占位目标在调用方文件中）同样是入边。
@@ -881,6 +909,7 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                 unresolved_inbound = len(unresolved_list)
         if unresolved_list:
             unresolved_list = rank_sites(cache, unresolved_list, func_name, file_path)
+
         # RFC-0028 §1.2 scope guard.  A computed dispatch site is recorded under
         # its source text (`HANDLERS[name]`, `getattr(self, name)`), so it names
         # no symbol and the per-symbol count above cannot see it.  An unresolved
@@ -899,21 +928,21 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         # over `{e: getattr(self, "handle_" + e)}` reaches `Handler.handle_open`
         # without naming it, yet the qualified answer was `complete, 0` while the
         # bare one was (correctly) `unknown`.
-        declaring_sites = _declaring_file_unresolved(cache, count_name, file_path)
-        # The complement of the sites above: what was ruled out, and on what
-        # grounds. Without it, "this file is not a census" cannot be checked
-        # against "this file is a browser asset full of builtin attribute calls".
-        excluded_sites = _declaring_file_excluded(cache, count_name, file_path)
-        declaring_sites = drop_bound_sites(declaring_sites, bound_targets)
+        def declaring_evidence() -> (
+            tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None]
+        ):
+            unresolved = _declaring_file_unresolved(cache, count_name, file_path)
+            excluded = _declaring_file_excluded(cache, count_name, file_path)
+            remaining = drop_bound_sites(unresolved, bound_targets)
+            if self.project_root:
+                return narrow_to_target(remaining, excluded, count_name)
+            return remaining, excluded
+
+        declaring_sites, excluded_sites = _view_fact(
+            graph, "declaring", scope_key, declaring_evidence
+        )
         graph_bound_inbound: list[dict[str, Any]] = []
-        # #1596 / #1643：非调用引用门（#1593）会扫描别名与回调，守卫只需计入
-        # 可能点名目标的调用点（同名或计算式分发）。该门对有无调用方都运行，
-        # 因此收窄也不再限于 0 调用方。
         if self.project_root:
-            declaring_sites, excluded_sites = narrow_to_target(
-                declaring_sites, excluded_sites, count_name
-            )
-            # #1759：项目外函数产出的可调用对象不经点名到达不了项目内的目标。
             declaring_sites, excluded_sites = drop_external_producers(
                 cache, self.project_root, declaring_sites, excluded_sites
             )

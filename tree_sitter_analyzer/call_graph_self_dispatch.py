@@ -61,6 +61,7 @@ class SubclassIndex:
 
     def __init__(self, cache: Any) -> None:
         self._cache = cache
+        self.relations: list[tuple[str, str]] | None = None
         self._children: dict[str, set[str]] | None = None
         self._parents: dict[str, set[str]] | None = None
         self._class_counts: dict[str, int] | None = None
@@ -89,9 +90,13 @@ class SubclassIndex:
             children: dict[str, set[str]] = defaultdict(set)
             try:
                 conn = self._cache.get_conn()
-                rows = conn.execute(
-                    "SELECT source_node_id, target_node_id FROM edges "
-                    "WHERE kind IN ('extends', 'implements')"
+                rows = (
+                    self.relations
+                    if self.relations is not None
+                    else conn.execute(
+                        "SELECT source_node_id, target_node_id FROM edges "
+                        "WHERE kind IN ('extends', 'implements')"
+                    )
                 )
                 for source, target in rows:
                     source = decode_node_id(conn, str(source))

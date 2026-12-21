@@ -485,7 +485,7 @@ class CachedEdgeResolver:
         self, caller_file: str, caller_class: str, base_name: str
     ) -> FunctionRef | None:
         """#1677：外围类没有 `base_name` 时，完全已知的 MRO 中最近定义它的方法。"""
-        if self._hierarchy is None or not caller_file:
+        if self._hierarchy is None or not caller_file or caller_file.endswith(".java"):
             return None
         hierarchy = self._hierarchy()
         owner = ClassKey(caller_file, caller_class)

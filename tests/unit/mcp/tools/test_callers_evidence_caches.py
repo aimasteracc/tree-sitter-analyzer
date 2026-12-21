@@ -619,3 +619,18 @@ def test_vocab_cannot_decide_non_word_needles(indexed_root) -> None:
             [str(indexed_root / "widget.py")], b"a-b"
         )
     assert lacking == set()
+
+
+def test_default_source_cache_evicts_after_32_mib(tmp_path) -> None:
+    """零调用方复核可能遍历全仓，原始字节不能挤占常驻类型目录的空间。"""
+    cache = EvidenceFileCache()
+    payload = b"z" * (8 * 1024 * 1024)
+    for i in range(5):
+        path = tmp_path / f"{i}.java"
+        path.write_bytes(payload)
+        _backdate(path)
+        assert cache.read_bytes(str(path)) == payload
+    assert cache.total_bytes == 32 * 1024 * 1024
+    assert len(cache) == 4
+    assert cache.read_bytes(str(tmp_path / "0.java")) == payload
+    assert cache.total_bytes == 32 * 1024 * 1024

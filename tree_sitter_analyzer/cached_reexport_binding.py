@@ -64,7 +64,9 @@ def _class_node(node_id: str) -> tuple[str, str] | None:
     return file_path, name
 
 
-def _load_index(conn: Any) -> _BindingIndex:
+def _load_index(
+    conn: Any, extends: list[tuple[str, str]] | None = None
+) -> _BindingIndex:
     files = [row[0] for row in conn.execute("SELECT file_path FROM ast_index")]
     reexports: dict[tuple[str, str], _Reexport] = {}
     for row in conn.execute(
@@ -83,15 +85,21 @@ def _load_index(conn: Any) -> _BindingIndex:
     # 顺序。不写 ORDER BY 时行序取决于查询计划（有 idx_edges_kind 时恰好是 rowid 序，
     # 没有时是唯一索引的字符串序），MRO 会随计划变化（#2071 的
     # test_receiver_shapes_1699 回归）。
-    for row in conn.execute(
-        "SELECT source_node_id, target_node_id FROM edges "
-        "WHERE kind = 'extends' ORDER BY rowid"
-    ):
-        child, parent = (
-            _class_node(decode_node_id(conn, str(row[0]))),
-            _class_node(decode_node_id(conn, str(row[1]))),
+    rows = (
+        extends
+        if extends is not None
+        else conn.execute(
+            "SELECT source_node_id, target_node_id FROM edges "
+            "WHERE kind = 'extends' ORDER BY rowid"
         )
-        if child is not None and parent is not None:
+    )
+    for row in rows:
+        # 占位基类不能提供再导出证据，先排除它，避免逐条解码子类路径。
+        parent = _class_node(decode_node_id(conn, str(row[1])))
+        if parent is None:
+            continue
+        child = _class_node(decode_node_id(conn, str(row[0])))
+        if child is not None:
             bases.setdefault(child, []).append(parent)
     return _BindingIndex(_build_module_to_file(files), reexports, classes, bases)
 
@@ -103,12 +111,13 @@ class PackageReexportBinder:
         self._cache = cache
         self._index: _BindingIndex | None = None
         self._loaded = False
+        self.extends: list[tuple[str, str]] | None = None
 
     def _get_index(self) -> _BindingIndex | None:
         if not self._loaded:
             self._loaded = True
             try:
-                self._index = _load_index(self._cache.get_conn())
+                self._index = _load_index(self._cache.get_conn(), self.extends)
             except Exception:  # nosec B110 — 缺表 / 旧索引：不绑定，交给 possible。
                 self._index = None
         return self._index
