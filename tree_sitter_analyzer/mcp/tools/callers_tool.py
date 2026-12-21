@@ -63,6 +63,7 @@ from .callers_cross_file import cross_file_unresolved_sites
 from .callers_dispatch import narrow_to_target
 from .callers_external_producers import drop_external_producers
 from .callers_graph_bindings import drop_graph_bound, graph_bindings
+from .callers_java_dispatch import attach_dispatch, dispatch_sites
 from .callers_name_only import (
     name_only_fields,
     name_only_lines_exact,
@@ -1170,6 +1171,18 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             result["excluded_sites"] = None
             result["excluded_sites_total"] = None
             result["excluded_by_reason"] = None
+        java_sites = (
+            _view_fact(
+                graph,
+                "java_dispatch",
+                (func_name, file_path),
+                lambda: dispatch_sites(
+                    graph, cache, func_name, file_path, name_only_list
+                ),
+            )
+            if name_only_list and is_qualified
+            else []
+        )
         if completeness == "unknown":
             # PR-4：列出的调用点是否就是阻止 complete 的全部证据。调用边层先判定时
             # 复核门没有运行，界限只在它们也补跑过之后才算穷尽。
@@ -1190,6 +1203,7 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                         "complete",
                         0,
                         evidence,
+                        dispatch_bound_only=bool(java_sites),
                     )
                 ),
             )
@@ -1359,6 +1373,7 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             "next_step": as_next_step,
         }
         apply_source_evidence(result, evidence, stale_files)
+        attach_dispatch(result, java_sites)
         # RFC-0044: certify only after freshness is known — a stale answer
         # never carries a proven certificate.
         certificate = absence_certificate(

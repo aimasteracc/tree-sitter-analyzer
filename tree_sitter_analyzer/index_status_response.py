@@ -199,9 +199,17 @@ def build_index_status_response(
         },
     )
     if snapshot.reason in CAPACITY_REASONS:
+        # 容量拒绝发生在发现数据库之后，无法从中推断索引为空或已过期。
+        result.update(
+            indexed=None,
+            index_state="snapshot_capacity_exceeded",
+            total_files=None,
+            total_symbols=None,
+            total_edges=None,
+        )
         result["agent_summary"][
             "summary_line"
-        ] = "codegraph_status: snapshot counts unavailable"
+        ] = "codegraph_status: index file detected, snapshot counts unavailable"
     result.update(_storage_fields(stats))
     if exclusions is not None:
         result["excluded_files"] = exclusions.payload()

@@ -20,32 +20,38 @@ P = "src/main/java/com/ex/"
 _FILES = {
     P
     + "Shape.java": "package com.ex;\n\npublic interface Shape {\n  double area();\n}\n",
-    P + "AbstractShape.java": (
+    P
+    + "AbstractShape.java": (
         "package com.ex;\n\npublic abstract class AbstractShape implements Shape {\n"
         "  public abstract double area();\n\n"
         '  public String describe() {\n    return "a" + area();\n  }\n}\n'
     ),
-    P + "Circle.java": (
+    P
+    + "Circle.java": (
         "package com.ex;\n\npublic class Circle extends AbstractShape {\n"
         "  @Override\n  public double area() {\n    return 3.14;\n  }\n}\n"
     ),
-    P + "Square.java": (
+    P
+    + "Square.java": (
         "package com.ex;\n\npublic class Square extends AbstractShape {\n"
         "  @Override\n  public double area() {\n    return 1;\n  }\n\n"
         "  public double side() {\n    return 1;\n  }\n}\n"
     ),
-    P + "Box.java": (
+    P
+    + "Box.java": (
         "package com.ex;\n\npublic class Box<T extends Shape> {\n  private final T item;\n\n"
         "  public Box(T item) {\n    this.item = item;\n  }\n\n"
         "  public T get() {\n    return item;\n  }\n\n"
         "  public double size() {\n    return item.area();\n  }\n}\n"
     ),
-    P + "Printer.java": (
+    P
+    + "Printer.java": (
         "package com.ex;\n\npublic class Printer {\n"
         "  public void print(int x) {}\n\n  public void print(String s) {}\n\n"
         "  public int size() {\n    return 0;\n  }\n}\n"
     ),
-    P + "Use.java": (
+    P
+    + "Use.java": (
         "package com.ex;\n\nimport java.util.List;\n\npublic class Use {\n"
         "  private AbstractShape field;\n  private Printer shadow;\n\n"
         "  double a(Shape s) {\n    return s.area();\n  }\n\n"
@@ -174,16 +180,19 @@ async def test_external_type_and_shadowed_field_are_not_bound(project) -> None:
 
 
 _ANON = {
-    P + "Adapter.java": (
+    P
+    + "Adapter.java": (
         "package com.ex;\n\npublic abstract class Adapter<T> {\n  abstract long[] values(T t);\n\n"
         "  public long first(T t) {\n    return values(t)[0];\n  }\n}\n"
     ),
-    P + "Adapters.java": (
+    P
+    + "Adapters.java": (
         "package com.ex;\n\npublic final class Adapters {\n"
         "  static final Adapter<String> STRING =\n      new Adapter<String>() {\n"
         "        @Override\n        long[] values(String s) {\n          return new long[] {s.length()};\n        }\n      };\n}\n"
     ),
-    P + "Client.java": (
+    P
+    + "Client.java": (
         'package com.ex;\n\npublic class Client {\n  long a(Adapter<String> ad) {\n    return ad.values("x")[0];\n  }\n}\n'
     ),
 }
@@ -214,3 +223,174 @@ async def test_anonymous_subclass_override_lists_base_class_dispatch(tmp_path) -
     # the anonymous ``new IntegerFieldsTypeAdapter<Period>() {...}`` override may run.
     assert {"first", "a"} <= _possible(result)
     assert result["completeness"] != "complete"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("one_hop", [False, True])
+async def test_dispatch_sites_distinguish_typed_overrides_from_names(
+    tmp_path, monkeypatch, one_hop
+):
+    from tree_sitter_analyzer import navigation_graph
+    from tree_sitter_analyzer.mcp.tools.callers_agent_fields import answer_etag
+
+    monkeypatch.setattr(navigation_graph, "MIN_INDEX_BYTES", 0 if one_hop else 10**12)
+    src = tmp_path / P
+    src.mkdir(parents=True)
+    (src / "Service.java").write_text(
+        "package com.ex;\npublic class Service {\n"
+        "  interface Port<T> { void send(T msg); }\n"
+        "  final Port<String> port;\n"
+        "  Service(Impl impl) { this.port = impl; }\n"
+        '  void invoke() { port.send("a"); }\n'
+        '  void direct(Impl impl) { impl.send("b"); }\n'
+        "}\n",
+        encoding="utf-8",
+    )
+    (src / "Impl.java").write_text(
+        "package com.ex;\npublic class Impl implements Service.Port<String> {\n"
+        "  public void send(String msg) {}\n}\n"
+        "class Other { public void send(String msg) {} }\n",
+        encoding="utf-8",
+    )
+    root = await _index(tmp_path)
+    tool = CodeGraphCallersTool(root)
+    result = await tool.execute({"function_name": "Impl.send", "output_format": "json"})
+    assert _callers(result) == {"direct"}
+    assert result["java_dispatch_sites"] == [
+        {
+            "file": P + "Service.java",
+            "line": 6,
+            "caller": "Service.invoke",
+            "static_target": "Port.send",
+            "declaration_file": P + "Service.java",
+            "declaration_line": 3,
+            "receiver_type": "Port",
+            "type_source": "field",
+        }
+    ]
+    assert result["java_dispatch_sites_total"] == 1
+    assert result["java_dispatch_sites_truncated"] is False
+    assert "possible Java dispatch" in result["agent_summary"]["summary_line"]
+    assert result["completeness"] != "complete"
+    old = dict(result)
+    del old["java_dispatch_sites"]
+    assert answer_etag(old) != result["answer_etag"]
+    other = await tool.execute({"function_name": "Other.send", "output_format": "json"})
+    assert "java_dispatch_sites" not in other
+    circle = await tool.execute(
+        {"function_name": "Circle.area", "output_format": "json"}
+    )
+    assert {"Use.a", "Use.d", "Use.f"} <= {
+        s["caller"] for s in circle["java_dispatch_sites"]
+    }
+    assert _callers(circle) == {"b"}
+
+
+@pytest.mark.asyncio
+async def test_override_blocks_exhaustive_bound_before_project_scan(
+    tmp_path, monkeypatch
+):
+    from tree_sitter_analyzer.mcp.tools import callers_absence
+
+    src = tmp_path / P
+    src.mkdir(parents=True)
+    (src / "Handler.java").write_text(
+        "package com.ex;\ninterface Handler { void runTask(); }\n"
+        "class Worker implements Handler {\n"
+        "  @Override public void runTask() {}\n}\n"
+        "class Job { void go(Handler h) { h.runTask(); } }\n",
+        encoding="utf-8",
+    )
+    (src / "Bare.java").write_text(
+        "package com.ex;\nclass Bare implements Handler { public void runTask() {} }\n",
+        encoding="utf-8",
+    )
+    root = await _index(tmp_path)
+    scans = []
+    scan = callers_absence._reference_scan
+
+    def measured(*args, **kwargs):
+        scans.append(args[2])
+        return scan(*args, **kwargs)
+
+    monkeypatch.setattr(callers_absence, "_reference_scan", measured)
+    tool = CodeGraphCallersTool(root)
+    answer = await tool.execute(
+        {"function_name": "Worker.runTask", "output_format": "json"}
+    )
+    assert answer["java_dispatch_sites"][0]["line"] == 6
+    assert answer["open_sites"] == {"enumerated": False, "reason": "NO_SITE_LIST"}
+    assert answer["verdict"] == "REVIEW"
+    assert answer["completeness"] == "unknown"
+    assert scans == []
+    await tool.execute({"function_name": "Printer.size", "output_format": "json"})
+    assert scans == ["size"]
+    bare = await tool.execute(
+        {"function_name": "Bare.runTask", "output_format": "json"}
+    )
+    assert bare["java_dispatch_sites"][0]["line"] == 6
+    assert scans == ["size", "runTask"]
+
+
+@pytest.mark.asyncio
+async def test_dispatch_evidence_fails_closed_on_ambiguous_paths(tmp_path):
+    from tree_sitter_analyzer.ast_cache import ASTCache
+    from tree_sitter_analyzer.mcp.tools.callers_java_dispatch import _ancestors
+
+    src = tmp_path / P
+    src.mkdir(parents=True)
+    (src / "Outside.java").write_text(
+        "package other; public interface Outside {}\n", encoding="utf-8"
+    )
+    (src / "Impl.java").write_text(
+        "package com.ex; class Impl implements Outside, Missing {}\n", encoding="utf-8"
+    )
+    classes = [f"class T{i} extends T{i+1} {{}}" for i in range(33)]
+    (src / "Chain.java").write_text(
+        "package com.ex;\n" + "\n".join(classes) + "\nclass T33 {}\n", encoding="utf-8"
+    )
+    cache = ASTCache(await _index(tmp_path))
+    try:
+        conn = cache.get_conn()
+        assert _ancestors(conn, (P + "Impl.java", "Impl"), "send") == set()
+        assert _ancestors(conn, (P + "Chain.java", "T0"), "run") == set()
+        assert _ancestors(conn, (P + "Printer.java", "Printer"), "print") == set()
+    finally:
+        cache.close()
+
+
+@pytest.mark.asyncio
+async def test_dispatch_only_reports_bound_sites_and_does_not_hide_staleness(project):
+    from tree_sitter_analyzer.ast_cache import ASTCache
+    from tree_sitter_analyzer.call_graph import CachedCallGraph
+    from tree_sitter_analyzer.mcp.tools.callers_agent_fields import (
+        callers_delta_response,
+    )
+    from tree_sitter_analyzer.mcp.tools.callers_java_dispatch import (
+        attach_dispatch,
+        dispatch_sites,
+    )
+
+    cache = ASTCache(project)
+    graph = CachedCallGraph(project, cache=cache, fallback=False)
+    try:
+        found = await CodeGraphCallersTool(project).execute(
+            {"function_name": "Circle.area", "output_format": "json"}
+        )
+        sites = found["java_dispatch_sites"]
+        assert callers_delta_response(found, found["callers"], "Circle.area") is None
+        assert dispatch_sites(graph, cache, "Circle.area", None, sites) == sites
+        wrong = [dict(sites[0], line=999)]
+        assert dispatch_sites(graph, cache, "Circle.area", None, wrong) == []
+        assert dispatch_sites(graph, cache, "Unknown.area", None, sites) == []
+        assert dispatch_sites(graph, None, "Circle.area", None, sites) == []
+        stale = {"stale": True}
+        attach_dispatch(stale, sites)
+        assert stale == {"stale": True}
+        many = {"agent_summary": {"summary_line": "test", "next_step": "test"}}
+        attach_dispatch(many, [dict(sites[0], line=i + 1) for i in range(21)])
+        assert many["java_dispatch_sites_total"] == 21
+        assert many["java_dispatch_sites_truncated"] is True
+        assert len(many["java_dispatch_sites"]) == 20
+    finally:
+        cache.close()

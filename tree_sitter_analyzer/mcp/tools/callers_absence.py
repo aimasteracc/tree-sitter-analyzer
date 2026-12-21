@@ -160,6 +160,8 @@ def assess_completeness(
     completeness: str,
     total_callers: int,
     evidence: dict[str, Any],
+    *,
+    dispatch_bound_only: bool = False,
 ) -> AbsenceVerdict:
     """在调用边已给出 ``complete`` 时，复核新鲜度与非调用引用两道门。"""
     if completeness != "complete":
@@ -186,7 +188,12 @@ def assess_completeness(
     # #1643：调用方列表同样须通过这些门才是普查——别名、回调、登记型装饰器、
     # 未入索引的新文件都可能是列表之外的调用方。有调用方时降级为 incomplete。
     verdict = _assess_absence(
-        cache, project_root, func_name, file_path, with_callers=bool(total_callers)
+        cache,
+        project_root,
+        func_name,
+        file_path,
+        with_callers=bool(total_callers),
+        dispatch_bound_only=dispatch_bound_only,
     )
     verdict = replace(verdict, checks=(("freshness", freshness), *verdict.checks))
     if total_callers and verdict.completeness != "complete":
@@ -248,6 +255,7 @@ def _assess_absence(
     file_path: str | None,
     *,
     with_callers: bool = False,
+    dispatch_bound_only: bool = False,
 ) -> AbsenceVerdict:
     """目标已定义、无新文件、访问器与非调用引用都不存在时才保留 complete。
 
@@ -304,6 +312,17 @@ def _assess_absence(
     checks.append(("unindexed_sources", unindexed))
     if new_files_verdict is not None:
         return replace(new_files_verdict, checks=tuple(checks))
+    # 只用于边层已判未知时的可选穷尽性复核。未封闭的 Java 覆写已经
+    # 排除穷尽列表，继续扫描非调用引用无法使它成立。常规缺席证明仍走全部门。
+    if dispatch_bound_only:
+        override = decorator_finding(project_root, declarations, cache=cache, bare=bare)
+        if override is not None and override.reason == OVERRIDE_REASON:
+            checks.append(
+                ("registering_decorator", _decorator_outcome(scope, override))
+            )
+            return verdict(
+                "unknown", OVERRIDE_REASON, override_hint(func_name, override.detail)
+            )
     scan = _reference_scan(
         cache,
         project_root,
