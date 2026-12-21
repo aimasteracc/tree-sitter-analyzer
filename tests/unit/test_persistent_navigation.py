@@ -305,9 +305,10 @@ def test_directory_writes_in_ordered_bounded_batches(tmp_path, monkeypatch):
         inserts = [
             s
             for s in statements
-            if s.startswith("INSERT INTO navigation_index(label,data)")
+            if s.startswith("INSERT INTO navigation_index(id,label,data)")
         ]
-        assert [sql.lower().count("x'") for sql in inserts] == [128, 128, 1]
+        # 最后一条写入文本表头，不含二进制数据片。
+        assert [sql.lower().count("x'") for sql in inserts] == [128, 128, 1, 0]
 
         def contents():
             return [
@@ -328,8 +329,101 @@ def test_directory_writes_in_ordered_bounded_batches(tmp_path, monkeypatch):
         assert contents() == original
         blocks.extend(original)
         blocks[0] = ("new", [99])
+        blocks[129] = ("f:129", [999])
         nav.navigation_index.prepare(conn, "candidate")
         assert contents() == original
         assert conn.execute(
             "SELECT label FROM navigation_index WHERE id=0"
         ).fetchone() == ("parent",)
+
+
+def _directory_db():
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(
+        """
+        CREATE TABLE ast_imports(is_star,alias_of,local_name,language,file_path);
+        CREATE TABLE ast_index(file_path,mtime_ns,file_size,content_hash);
+    """
+    )
+    return conn
+
+
+def _directory_rows(conn):
+    return conn.execute(
+        "SELECT id,label,data FROM navigation_index ORDER BY id"
+    ).fetchall()
+
+
+def test_directory_propagates_only_changed_chunks(monkeypatch):
+    """#2081：相同内容换代只写表头，跨批的变动按行传播。"""
+    directory = nav.navigation_index
+    monkeypatch.setattr(nav, "_has_projection", lambda _: True)
+    blocks = [(f"f:{i}", [i]) for i in range(260)]
+    monkeypatch.setattr(directory, "_blocks", lambda _: iter(blocks))
+    with closing(_directory_db()) as conn:
+        directory.prepare(conn, "parent")
+        parent = _directory_rows(conn)
+        assert len(parent) == 261
+        before = conn.total_changes
+        directory.prepare(conn, "next")
+        assert _directory_rows(conn) == [(0, "next", parent[0][2]), *parent[1:]]
+        assert conn.total_changes - before == 1
+        blocks[127] = ("f:renamed", [127])
+        blocks[128] = ("f:128", [999])
+        before = conn.total_changes
+        directory.prepare(conn, "edited")
+        with closing(_directory_db()) as clean:
+            directory.prepare(clean, "edited")
+            assert _directory_rows(conn) == _directory_rows(clean)
+        assert conn.total_changes - before == 3
+
+
+def test_directory_repairs_inherited_gaps_and_resized_chunks(monkeypatch):
+    """#2081：缺片、越界行和损坏的父代数据都不能沿用，即使表头摘要没变。"""
+    directory = nav.navigation_index
+    monkeypatch.setattr(nav, "_has_projection", lambda _: True)
+    monkeypatch.setattr(directory, "_CHUNK_BYTES", 4)
+    blocks = [("files", ["abcdefghijk"]), ("f:last", [7])]
+    monkeypatch.setattr(directory, "_blocks", lambda _: iter(blocks))
+    with closing(_directory_db()) as conn:
+        directory.prepare(conn, "base")
+        conn.executescript(
+            """
+            DELETE FROM navigation_index WHERE id=2;
+            INSERT INTO navigation_index VALUES(-1, 'bad', X'11');
+            UPDATE navigation_index SET data=NULL WHERE id=1;
+            UPDATE navigation_index SET label=NULL WHERE id=4;
+        """
+        )
+        for generation, value in (
+            ("repair", "abcdefghijk"),
+            ("short", "a"),
+            ("long", "x" * 35),
+        ):
+            blocks[0] = ("files", [value])
+            directory.prepare(conn, generation)
+            with closing(_directory_db()) as clean:
+                directory.prepare(clean, generation)
+                expected = _directory_rows(clean)
+                assert expected[0][1] == generation
+                assert expected[-1][1:] == ("f:last", b"[7]")
+                assert _directory_rows(conn) == expected
+
+
+def test_failed_header_restores_replaced_and_trimmed_chunks(monkeypatch):
+    """#2081：表头写入失败时，本轮覆盖与截尾都必须回滚。"""
+    directory = nav.navigation_index
+    monkeypatch.setattr(nav, "_has_projection", lambda _: True)
+    blocks = [("files", ["a"]), ("f:old", [1])]
+    monkeypatch.setattr(directory, "_blocks", lambda _: iter(blocks))
+    with closing(_directory_db()) as conn:
+        directory.prepare(conn, "parent")
+        expected = _directory_rows(conn)
+        assert [row[1] for row in expected] == ["parent", "files", "f:old"]
+        conn.execute(
+            "CREATE TRIGGER reject_header BEFORE INSERT ON navigation_index "
+            "WHEN NEW.id=0 BEGIN SELECT RAISE(ABORT,'stop'); END"
+        )
+        blocks[:] = [("files", ["b"])]
+        directory.prepare(conn, "failed")
+        assert _directory_rows(conn) == expected
