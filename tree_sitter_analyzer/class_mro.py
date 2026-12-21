@@ -168,7 +168,8 @@ def load_hierarchy(conn: sqlite3.Connection) -> Hierarchy:
     try:
         classes = conn.execute(_CLASS_ROWS_SQL).fetchall()
         method_rows = conn.execute(_METHOD_ROWS_SQL).fetchall()
-        extends = conn.execute(_EXTENDS_SQL).fetchall()
+        # 只有类行会消费继承边。方法表独立构建，不能因缺少类而直接返回。
+        extends = conn.execute(_EXTENDS_SQL).fetchall() if classes else []
     except sqlite3.Error:
         return Hierarchy()
     return _hierarchy_from_rows(classes, method_rows, _decode_extends(conn, extends))
@@ -193,9 +194,13 @@ def load_hierarchy_update(
             chunk = wanted[start : start + 500]
             marks = ",".join("?" * len(chunk))
             scope = f" AND ast_index.file_path IN ({marks})"
-            classes += conn.execute(_CLASS_ROWS_SQL + scope, chunk).fetchall()  # nosec B608
-            method_rows += conn.execute(_METHOD_ROWS_SQL + scope, chunk).fetchall()  # nosec B608
-        extends = conn.execute(_EXTENDS_SQL).fetchall()
+            classes += conn.execute(
+                _CLASS_ROWS_SQL + scope, chunk
+            ).fetchall()  # nosec B608
+            method_rows += conn.execute(
+                _METHOD_ROWS_SQL + scope, chunk
+            ).fetchall()  # nosec B608
+        extends = conn.execute(_EXTENDS_SQL).fetchall() if classes else []
     except sqlite3.Error:
         return load_hierarchy(conn)
     part = _hierarchy_from_rows(classes, method_rows, _decode_extends(conn, extends))

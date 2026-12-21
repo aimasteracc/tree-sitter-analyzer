@@ -126,11 +126,14 @@ def prepare_private(root: str, conn: sqlite3.Connection) -> None:
     prepare(conn, location.path.parent.name)
 
 
-def _insert_chunks(conn: sqlite3.Connection, values: list[str | bytes]) -> None:
-    """一次绑定一批有序切片，避免触发器对每一行重复开启语句事务。"""
-    placeholders = ",".join(["(?,?)"] * (len(values) // 2))
+def _insert_chunks(conn: sqlite3.Connection, values: list[int | str | bytes]) -> None:
+    """按序号对照本轮重算值。相同切片不写入，也不触发认证变更记录。"""
+    placeholders = ",".join(["(?,?,?)"] * (len(values) // 3))
     conn.execute(
-        "INSERT INTO navigation_index(label,data) VALUES " + placeholders,  # nosec B608
+        "INSERT INTO navigation_index(id,label,data) VALUES "  # nosec B608
+        + placeholders
+        + " ON CONFLICT(id) DO UPDATE SET label=excluded.label, data=excluded.data "
+        "WHERE label IS NOT excluded.label OR data IS NOT excluded.data",
         values,
     )
 
@@ -158,14 +161,14 @@ def prepare(conn: sqlite3.Connection, generation: str) -> None:
             "CREATE INDEX IF NOT EXISTS tsa_nav_stamps "
             "ON ast_index(file_path,mtime_ns,file_size,content_hash)"
         )
-        # 保留父代目录表的变更跟踪触发器，删除旧行和写入新行都必须纳入本次认证。
+        # 保留父代目录表和变更跟踪触发器，重算结果和本轮代号一起认证。
         conn.execute(
             "CREATE TABLE IF NOT EXISTS navigation_index("
             "id INTEGER PRIMARY KEY, label TEXT, data BLOB)"
         )
-        conn.execute("DELETE FROM navigation_index")
+        chunk_id = 0
         digest = hashlib.sha256()
-        values: list[str | bytes] = []
+        values: list[int | str | bytes] = []
         batch_bytes = 0
         for label, block in _blocks(conn):
             data = json.dumps(block, separators=(",", ":")).encode()
@@ -174,20 +177,23 @@ def prepare(conn: sqlite3.Connection, generation: str) -> None:
             for i in range(0, len(data), _CHUNK_BYTES):
                 chunk = data[i : i + _CHUNK_BYTES]
                 # 每批最多 128 行、两个完整切片的数据量。只拼接占位符。
-                if len(values) == 256 or batch_bytes + len(chunk) > 2 * _CHUNK_BYTES:
+                if (
+                    len(values) == 3 * 128
+                    or batch_bytes + len(chunk) > 2 * _CHUNK_BYTES
+                ):
                     _insert_chunks(conn, values)
                     values.clear()
                     batch_bytes = 0
-                values.extend((label, chunk))
+                chunk_id += 1
+                values.extend((chunk_id, label, chunk))
                 batch_bytes += len(chunk)
         if not values:
             # 即使没有符号也应有目录元数据。空生成器不能覆盖父代目录。
             raise ValueError("empty navigation directory")
         _insert_chunks(conn, values)
-        conn.execute(
-            "INSERT INTO navigation_index VALUES (0,?,?)",
-            (generation, json.dumps([_FORMAT, digest.hexdigest()])),
-        )
+        # 新目录可能更短。旧表头保留到所有切片都写入成功为止。
+        conn.execute("DELETE FROM navigation_index WHERE id<0 OR id>?", (chunk_id,))
+        _insert_chunks(conn, [0, generation, json.dumps([_FORMAT, digest.hexdigest()])])
     except (sqlite3.Error, ValueError, TypeError, KeyError) as exc:
         conn.execute("ROLLBACK TO tsa_navigation")
         logging.getLogger(__name__).warning("跳过可选导航目录 %s", exc)
