@@ -1101,6 +1101,12 @@ def _extract_one(
             if language == "kotlin" and recv in (None, "this"):
                 # #1926：裸调用 / this 调用可用的隐式接收者（lambda 接收者时不按 this 绑定）。
                 call_info[KOTLIN_SCOPE_KEY] = kotlin_call_scope(node, source)
+            elif language == "kotlin" and recv:
+                from .kotlin_receiver_hints import receiver_hint
+
+                kotlin_hint = receiver_hint(node, recv)
+                if kotlin_hint:
+                    call_info["receiver_hint"] = kotlin_hint
             if local_types and recv in local_types:
                 cls, bind_line = local_types[recv]
                 call_line = node.start_point[0] + 1

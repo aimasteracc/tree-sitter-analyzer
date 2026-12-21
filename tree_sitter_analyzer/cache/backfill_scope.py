@@ -363,6 +363,7 @@ def _surface(row: Any) -> _Surface:
             "js_exports",
             # #1743：Java 匿名子类的基类型与范围（this.m() 分派的覆写候选）。
             "java_anonymous",
+            "kotlin_types",
         )
     }
     for symbol in payload.get("symbols") or []:
@@ -626,7 +627,21 @@ def _dependent_files(
     found |= _importer_closure(cache, conn, names_by_file, typed_by_file, wide)
     found |= _js_importer_closure(cache, wide)
     found |= _java_typed_dependents(conn, class_names)
+    if any(path.endswith((".kt", ".kts")) for path in wide):
+        # 包、祖先或签名变化也会影响未显式导入的同包形参。
+        found.update(_kotlin_receiver_files(conn))
     return found
+
+
+def _kotlin_receiver_files(conn: sqlite3.Connection) -> set[str]:
+    return {
+        row[0]
+        for row in conn.execute(
+            "SELECT a.file_path FROM ast_index a WHERE a.language='kotlin' "
+            "AND EXISTS (SELECT 1 FROM edges e WHERE e.file_path=a.file_path "
+            "AND e.kind='calls' AND instr(e.metadata,'receiver_hint') > 0)"
+        )
+    }
 
 
 def _java_typed_dependents(conn: sqlite3.Connection, class_names: set[str]) -> set[str]:

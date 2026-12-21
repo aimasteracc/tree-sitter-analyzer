@@ -198,7 +198,7 @@ def test_extractor_version_is_bumped_for_module_attribute_aliases() -> None:
     assert (
         ast_cache._AST_CACHE_EXTRACTOR_VERSION,
         indexer._AST_CACHE_EXTRACTOR_VERSION,
-    ) == (60, 60)  # v60：Java 类型引用（#2002）叠在 Go/C# 的 v59 上
+    ) == (61, 61)  # v61：Kotlin 形参与 when 类型证据
 
 
 def _context(tmp_path: Path, imports: list, files: dict[str, str]):

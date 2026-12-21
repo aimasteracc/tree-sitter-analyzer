@@ -266,7 +266,7 @@ def _resolve_annotated(row: Any, ctx: Any) -> Any:
     #1743：Java 的线索是接收者的声明类型（形参 / 局部 / 字段）。
     """
     language = ctx.file_languages.get(row["caller_file"])
-    if language not in ("python", "java"):
+    if language not in ("python", "java", "kotlin"):
         return None
     from ..synapse_resolver._annotated import (
         receiver_hint_from_metadata,
@@ -276,6 +276,12 @@ def _resolve_annotated(row: Any, ctx: Any) -> Any:
     hint = receiver_hint_from_metadata(_row_value(row, "metadata"))
     if hint is None:
         return None
+    if language == "kotlin":
+        from ..synapse_resolver._kotlin_typed import resolve_kotlin_receiver
+
+        return resolve_kotlin_receiver(
+            hint, row["callee_name"], row["caller_file"], ctx
+        )
     if language == "java":
         from ..synapse_resolver._java_typed import resolve_java_typed_receiver
 
