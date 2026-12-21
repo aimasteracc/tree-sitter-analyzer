@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from bisect import bisect_left, bisect_right
 from collections import defaultdict, deque
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -344,6 +345,46 @@ def _surface_deltas(
     return deltas, classes, wide
 
 
+def _anonymous_membership(payload: dict[str, Any]) -> Any:
+    """#1743 按起行落入闭区间判定归属。保留符号顺序和重数，忽略整体平移。"""
+    spans = payload["java_anonymous"]
+    symbols = payload.get("symbols")
+    if not symbols or payload.get("syntax_error") or payload.get("truncated_depth"):
+        return spans
+    # 位置不完整时保留原始证据；结构损坏由上层退回全量回填。
+    if any(type(s.get("line")) is not int or s["line"] <= 0 for s in symbols):
+        return spans
+    for span in spans:
+        start, end = span.get("line"), span.get("end_line")
+        if type(start) is not int or type(end) is not int or not 0 < start <= end:
+            return spans
+    # 只比较至少被一个匿名类覆盖的符号。起点计入、终点计入，体外声明仍按名字失效。
+    opens = sorted(span["line"] for span in spans)
+    closes = sorted(span["end_line"] for span in spans)
+    ordered = sorted(
+        (
+            s
+            for s in symbols
+            if bisect_right(opens, s["line"]) > bisect_left(closes, s["line"])
+        ),
+        key=lambda s: s["line"],
+    )
+    starts = [s["line"] for s in ordered]
+    intervals = []
+    for span in spans:
+        start, end = span["line"], span["end_line"]
+        metadata = {k: v for k, v in span.items() if k not in ("line", "end_line")}
+        intervals.append(
+            (metadata, bisect_left(starts, start), bisect_right(starts, end))
+        )
+    # 序号相同但方法互换也要传播。每个符号只记录一次，嵌套类不重复扫描成员。
+    identities = [
+        {k: v for k, v in symbol.items() if k not in _POSITION_KEYS}
+        for symbol in ordered
+    ]
+    return {"intervals": intervals, "symbols": identities}
+
+
 def _surface(row: Any) -> _Surface:
     """``(language, symbols_json, imports_json)`` 的解析面；``None`` 为空解析面。"""
     if row is None:
@@ -366,6 +407,8 @@ def _surface(row: Any) -> _Surface:
             "kotlin_types",
         )
     }
+    if language == "java" and flags["java_anonymous"]:
+        flags["java_anonymous"] = _anonymous_membership(payload)
     for symbol in payload.get("symbols") or []:
         if symbol.get("kind") == "import":
             continue  # 导入按结构化条目比较（下面）。

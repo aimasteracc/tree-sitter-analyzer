@@ -353,3 +353,61 @@ def test_refresh_navigation_and_independent_rebuild(tmp_path, monkeypatch, edit)
     finally:
         cache.close()
         reference._cache.close()
+
+
+@pytest.mark.slow_ok
+def test_java_anonymous_shift_keeps_possible_override_at_new_line(
+    tmp_path, monkeypatch
+):
+    """匿名类整体下移时仍刷新候选位置，不向无关名字传播。"""
+    from tests.unit.test_java_virtual_dispatch_1743 import _ANON, P
+    from tree_sitter_analyzer import navigation_graph as nav
+    from tree_sitter_analyzer.ast_cache import ASTCache
+
+    root = tmp_path / "project"
+    clean = tmp_path / "clean"
+    for project in (root, clean):
+        for name, text in _ANON.items():
+            f = project / name
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text, encoding="utf-8")
+    _established(root)
+    path = P + "Adapters.java"
+    before = _graph(str(root))
+    try:
+        assert [
+            r.start_line
+            for r in before.resolve_targets("values")
+            if r.file_path == path
+        ] == [6]
+    finally:
+        before._cache.close()
+    for project in (root, clean):
+        (project / path).write_text("// shift\n" + _ANON[path], encoding="utf-8")
+    result = _sync(root)
+    from tree_sitter_analyzer import call_graph_warm
+
+    assert call_graph_warm.wait(str(root), timeout=60)
+    assert result.backfill_scope["wide_files"] == 0
+    assert result.backfill_scope["scope_names"] == 0
+    assert result.updated_files == 1
+    _sync(clean)
+    oracle = _graph(str(clean), persist=False)
+    live = _graph(str(root))
+    monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1)
+    cache = ASTCache(str(root))
+    try:
+        partial = nav.relation_graph(str(root), cache, "values")
+        assert partial is not None
+        expected = _relations(oracle, "values")
+        assert _relations(live, "values") == expected
+        assert _relations(partial, "values") == expected
+        ref = next(ref for ref in expected if ref.file_path == path)
+        # 声明起点包含 @Override 注解，原第 6 行随注释移至第 7 行。
+        assert ref.start_line == 7
+        assert "first" in {r.name for r in expected[ref][2]}
+        assert "first" not in {r.name for r in expected[ref][0]}
+    finally:
+        cache.close()
+        oracle._cache.close()
+        live._cache.close()
