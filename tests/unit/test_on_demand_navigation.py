@@ -648,3 +648,120 @@ def test_first_view_streams_symbol_payloads_in_file_order():
         assert not any("TEMP B-TREE" in step[3] for step in plan), plan
     finally:
         conn.close()
+
+
+@pytest.mark.asyncio
+async def test_repeat_copies_only_visible_exclusions(project, monkeypatch):
+    from tree_sitter_analyzer import navigation_graph as nav
+    from tree_sitter_analyzer.mcp.tools import callers_tool as tool
+
+    version = ["first"]
+    monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1)
+    monkeypatch.setattr(nav, "_identity", lambda _: version[0])
+    cap = tool._UNRESOLVED_SITES_CAP
+    copies = []
+    reads = []
+
+    class Binding(dict):
+        def __deepcopy__(self, memo):
+            copies.append(self["line"])
+            return Binding(self)
+
+    def exclusions(*args):
+        reads.append(version[0])
+        return [
+            {
+                "file": "lib.py",
+                "line": line,
+                "callee": "other",
+                "bound_to": Binding(line=line),
+                "reason_code": "visible" if line <= cap else "hidden",
+            }
+            for line in range(3 * cap, 0, -1)
+        ]
+
+    monkeypatch.setattr(tool, "_declaring_file_excluded", exclusions)
+    monkeypatch.setattr(tool, "_declaring_file_unresolved", lambda *_: [])
+    callers = CodeGraphCallersTool(project_root=project)
+    args = {"function_name": "target"}
+    first = await callers.execute(args)
+    etag = first["answer_etag"]
+    for _ in range(2):
+        first["excluded_sites"][0]["bound_to"]["line"] = -1
+        first["excluded_sites"][0]["reason_code"] = "changed"
+        copies.clear()
+        first = await callers.execute(args)
+        assert first["answer_etag"] == etag
+        assert first["excluded_sites_total"] == 3 * cap
+        assert first["excluded_by_reason"] == {"visible": cap, "hidden": 2 * cap}
+        assert [s["bound_to"]["line"] for s in first["excluded_sites"]] == list(
+            range(1, cap + 1)
+        )
+        assert reads == ["first"]
+        assert set(copies) <= set(range(1, cap + 1))
+    version[0] = "second"
+    assert await callers.execute(args) == first
+    assert reads == ["first", "second"]
+
+
+def test_rank_classifies_each_normalized_file_once(monkeypatch):
+    from tree_sitter_analyzer.mcp.tools import callers_site_rank as rank
+
+    paths = []
+    original = rank.is_test_path
+
+    def counted(path):
+        paths.append(path)
+        return original(path)
+
+    monkeypatch.setattr(rank, "is_test_path", counted)
+    sites = [
+        {"file": "test/lib.py", "line": 1},
+        {"file": "src/lib.py", "line": 3},
+        {"file": r"src\lib.py", "line": 2},
+    ]
+    assert rank.rank_sites(None, sites, "f", None) == [sites[2], sites[1], sites[0]]
+    assert sorted(paths) == ["src/lib.py", "test/lib.py"]
+
+
+@pytest.mark.asyncio
+async def test_warm_view_reuses_line_map_and_import_ranking(tmp_path, monkeypatch):
+    from tree_sitter_analyzer import navigation_graph as nav
+    from tree_sitter_analyzer.mcp.tools import callers_site_rank as rank
+    from tree_sitter_analyzer.mcp.tools import callers_tool as tool
+
+    (tmp_path / "Service.java").write_text(
+        "package api;\ninterface Service { void run(); }\n"
+        "class Task implements Service { public void run() {} }\n"
+    )
+    (tmp_path / "Use.java").write_text(
+        "package api;\nimport api.Task;\nclass Use {\n"
+        " void a(Service s) { s.run(); }\n void b(Service s) { s.run(); }\n}\n"
+    )
+    _index(tmp_path)
+    monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1)
+    version = ["v1"]
+    monkeypatch.setattr(nav, "_identity", lambda _: version[0])
+    reads = []
+    lines = tool.call_edge_lines
+    importers = rank._importers
+
+    def read_lines(*args):
+        reads.append("lines")
+        return lines(*args)
+
+    def read_importers(*args):
+        reads.append("imports")
+        return importers(*args)
+
+    monkeypatch.setattr(tool, "call_edge_lines", read_lines)
+    monkeypatch.setattr(rank, "_importers", read_importers)
+    callers = CodeGraphCallersTool(project_root=str(tmp_path))
+    args = {"function_name": "Task.run"}
+    first = await callers.execute(args)
+    assert first["java_dispatch_sites_total"] == 2
+    assert await callers.execute(args) == first
+    assert sorted(reads) == ["imports", "lines"]
+    version[0] = "v2"
+    assert await callers.execute(args) == first
+    assert sorted(reads) == ["imports", "imports", "lines", "lines"]

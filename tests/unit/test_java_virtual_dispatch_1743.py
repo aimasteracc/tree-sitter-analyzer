@@ -394,3 +394,133 @@ async def test_dispatch_only_reports_bound_sites_and_does_not_hide_staleness(pro
         assert len(many["java_dispatch_sites"]) == 20
     finally:
         cache.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parent", ["api.Port", "Port"])
+async def test_java_dispatch_resolves_package_before_ambiguity(tmp_path, parent):
+    src = tmp_path / P
+    src.mkdir(parents=True)
+    for package in ("api", "unrelated"):
+        folder = tmp_path / "src/main/java" / package
+        folder.mkdir()
+        (folder / "Port.java").write_text(
+            f"package {package};\npublic interface Port {{ void send(); }}\n"
+        )
+    imports = "import api.Port;\n" if parent == "Port" else ""
+    (src / "Impl.java").write_text(
+        f"package com.ex;\n{imports}class Impl implements {parent} {{\n"
+        "  public void send() {}\n}\n"
+    )
+    (src / "Client.java").write_text(
+        "package com.ex;\nimport api.Port;\nclass Client {\n"
+        " void forward(Port port) { port.send(); }\n}\n"
+    )
+    tool = CodeGraphCallersTool(await _index(tmp_path))
+    answer = await tool.execute({"function_name": "Impl.send"})
+    assert [s["declaration_file"] for s in answer.get("java_dispatch_sites", [])] == [
+        "src/main/java/api/Port.java"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_java_dispatch_inherited_declaration_excludes_sibling(tmp_path):
+    src = tmp_path / P
+    src.mkdir(parents=True)
+    (src / "Impl.java").write_text(
+        "package com.ex;\ninterface Base { void send(); }\n"
+        "interface Sub extends Base {}\ninterface Sibling extends Base {}\n"
+        "class Impl implements Sub { public void send() {} }\n"
+        "class Client {\n void forward(Sub port) { port.send(); }\n"
+        " void other(Sibling port) { port.send(); }\n}\n"
+    )
+    tool = CodeGraphCallersTool(await _index(tmp_path))
+    answer = await tool.execute({"function_name": "Impl.send"})
+    assert [
+        (s["caller"], s["receiver_type"], s["static_target"])
+        for s in answer.get("java_dispatch_sites", [])
+    ] == [("Client.forward", "Sub", "Base.send")]
+
+
+@pytest.mark.asyncio
+async def test_java_dispatch_never_promotes_static_hiding(tmp_path):
+    src = tmp_path / P
+    src.mkdir(parents=True)
+    (src / "Impl.java").write_text(
+        "package com.ex;\nclass Base { public static void send() {} }\n"
+        "class Impl extends Base { public static void send() {} }\n"
+        "class Client { void forward(Base b) { b.send(); } }\n"
+    )
+    tool = CodeGraphCallersTool(await _index(tmp_path))
+    answer = await tool.execute({"function_name": "Impl.send"})
+    assert "forward" in _possible(answer)
+    assert "java_dispatch_sites" not in answer
+
+
+@pytest.mark.asyncio
+async def test_dispatch_checks_live_modifiers_without_reparsing_unchanged_text(
+    project, monkeypatch
+):
+    from tree_sitter_analyzer import navigation_graph as nav
+    from tree_sitter_analyzer.ast_cache import ASTCache
+    from tree_sitter_analyzer.mcp.tools import callers_java_dispatch as dispatch
+    from tree_sitter_analyzer.mcp.tools import callers_java_overrides as overrides
+
+    cache = ASTCache(project)
+    monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1)
+    graph = nav.relation_graph(project, cache, "Circle.area")
+    assert graph is not None and graph._navigation_evidence is not None
+    count = []
+    parse = overrides._parse
+
+    def measured(text):
+        count.append(1)
+        return parse(text)
+
+    try:
+        answer = await CodeGraphCallersTool(project).execute(
+            {"function_name": "Circle.area"}
+        )
+        sites = [s for s in answer["java_dispatch_sites"] if s["caller"] == "Use.a"]
+        monkeypatch.setattr(overrides, "_parse", measured)
+
+        def query():
+            return dispatch.dispatch_sites(graph, cache, "Circle.area", None, sites)
+
+        assert query() == sites
+        count.clear()
+        assert query() == sites
+        assert count == []
+        base = Path(project) / P / "Shape.java"
+        base.write_text(
+            base.read_text().replace(
+                "double area();", "static double area() { return 0; }"
+            )
+        )
+        assert query() == []
+        assert count == [1]
+        base.unlink()
+        assert query() == []
+    finally:
+        cache.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [2, 33])
+async def test_dispatch_caps_duplicate_type_lookup(tmp_path, count):
+    from tree_sitter_analyzer.ast_cache import ASTCache
+    from tree_sitter_analyzer.mcp.tools.callers_java_dispatch import _ancestors
+
+    src = tmp_path / P
+    src.mkdir(parents=True)
+    (src / "Many.java").write_text("package com.ex;\nclass Many implements Shared {}\n")
+    for i in range(count):
+        package = "com.ex" if count == 2 else f"p{i}"
+        (src / f"Other{i}.java").write_text(
+            f"package {package};\ninterface Shared {{}}\n"
+        )
+    cache = ASTCache(await _index(tmp_path))
+    try:
+        assert _ancestors(cache.get_conn(), (P + "Many.java", "Many"), "run") == set()
+    finally:
+        cache.close()
