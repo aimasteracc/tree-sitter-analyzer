@@ -335,6 +335,12 @@ def relation_graph(
     if not root or cache is None or not name.isidentifier() or not large_index(root):
         return None
     with _LOCK, _cyclic_gc_paused():
+        # 这一跳可能跨数百个文件。限制已发布库的读连接，避免目录之外
+        # 再常驻 64 MiB 页缓存和至多 256 MiB 映射页。每次请求可能换连接。
+        if getattr(cache, "_read_only", False) is True:
+            conn = cache.get_conn()
+            conn.execute("PRAGMA mmap_size=0")
+            conn.execute("PRAGMA cache_size=-8192")
         identity = _identity(cache)
         key = (root, identity)
         if identity is not None and _current is not None and _current[0] == key:

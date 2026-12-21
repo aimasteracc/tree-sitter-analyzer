@@ -52,6 +52,10 @@ async def test_published_navigation(tmp_path, monkeypatch):
     cache = ASTCache(root)
     try:
         graph = nav.relation_graph(root, cache, "Base.target")
+        assert cache.get_conn().execute("PRAGMA cache_size").fetchone()[0] == -8192
+        mapped = cache.get_conn().execute("PRAGMA mmap_size").fetchone()
+        if mapped is not None:
+            assert mapped[0] == 0
         assert [(f.name, f.receiver) for f in graph._functions] == [
             ("target", "Base"),
             ("start", "Main"),
