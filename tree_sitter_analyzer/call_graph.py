@@ -1235,7 +1235,7 @@ class CachedCallGraph(CallGraph):
             else {path for path, refs in self._func_by_file.items() if refs}
         )
         module_to_file: dict[str, str] = {}
-        for rel in rel_files:
+        for rel in rel_files if imports_raw else ():
             p = Path(rel)
             stem = p.stem
             if stem == "__init__":
@@ -1246,6 +1246,9 @@ class CachedCallGraph(CallGraph):
 
         file_import_map: dict[str, dict[str, str]] = {}
         for file_path, import_texts in imports_raw.items():
+            # Java 的 import org.example.X 不会引入名为 org 的 Python 模块。
+            if file_path.endswith(".java"):
+                continue
             name_map: dict[str, str] = {}
             for imp in import_texts:
                 imp_text = imp["text"] if isinstance(imp, dict) else imp

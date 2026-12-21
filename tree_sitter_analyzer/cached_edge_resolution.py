@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -43,6 +44,7 @@ from .call_graph_self_dispatch import (
 from .call_graph_store import MIN_SHARED_TARGETS
 from .callee_resolution import CalleeResolver
 from .class_mro import ClassKey, Hierarchy
+from .languages.language_family import language_from_path, languages_compatible
 from .receiver_proof import receiver_type_name, split_receiver
 
 if TYPE_CHECKING:
@@ -563,6 +565,13 @@ class CachedEdgeResolver:
                     return constructed
         if resolution in _PROJECT_RESOLUTIONS:
             resolved_file = str(edge.get("callee_resolved_file") or "")
+            # 旧索引的 Java 裸调用可能误绑到唯一的外语同名定义。
+            if (
+                edge.get("language") == "java"
+                and not qualifier
+                and not languages_compatible("java", language_from_path(resolved_file))
+            ):
+                return self._inferred_targets(full_name, qualifier, caller_file)
             persisted = self._persisted_targets(
                 base_name, qualifier, resolved_file, caller_file
             )
@@ -572,7 +581,70 @@ class CachedEdgeResolver:
                 )
             if persisted is not None:
                 return persisted
+        if (
+            qualifier.startswith("new")
+            and edge.get("language") == "java"
+            and resolution in (None, "", "unknown")
+        ):
+            constructed_method = self._direct_new_method(
+                qualifier, base_name, caller_file
+            )
+            if constructed_method is not None:
+                return EdgeTargets(certain=[constructed_method])
         return self._inferred_targets(full_name, qualifier, caller_file)
+
+    def _direct_new_method(
+        self, qualifier: str, method: str, caller_file: str
+    ) -> FunctionRef | None:
+        """仅绑定直接构造的具体类自有方法。链式调用的中间返回值没有此证据。"""
+        match = re.fullmatch(r"new\s+([A-Za-z_]\w*)\(\s*\)", qualifier)
+        if not match:
+            return None
+        # 隐式 Object 不出现在项目继承表中，其方法也可能被重载。
+        if method in {
+            "equals",
+            "hashCode",
+            "toString",
+            "clone",
+            "finalize",
+            "getClass",
+            "notify",
+            "notifyAll",
+            "wait",
+        }:
+            return None
+        name = match[1]
+        bundle = self._java_resolution_context()
+        if bundle is None:
+            return None
+        index, ctx = bundle
+        if index.prepare_file is not None:
+            index.prepare_file(caller_file)
+        imported = ctx.simple_to_fqn_by_file.get(caller_file, {}).get(name)
+        package = ctx.file_package.get(caller_file)
+        fqn = imported or (f"{package}.{name}" if package else "")
+        path = ctx.fqn_to_file.get(fqn)
+        if (
+            not path
+            or fqn in ctx.ambiguous_types
+            or path.rsplit("/", 1)[-1] != f"{name}.java"
+            or (caller_file != path and name in index.classes.get(caller_file, {}))
+        ):
+            return None
+        from .synapse_resolver._java_typed import ancestor_may_declare
+
+        cls = (path, name)
+        positions = index.methods_for(cls).get(method, ())
+        if len(positions) != 1 or ancestor_may_declare(cls, method, ctx, index):
+            return None
+        matches = [
+            ref
+            for ref in self._functions_by_name.get(method, ())
+            if ref.receiver == name
+            and ref.file_path == path
+            and ref.start_line == positions[0][0]
+        ]
+        return matches[0] if len(matches) == 1 else None
 
     def _annotated_targets(
         self, edge: dict[str, Any], base_name: str, qualifier: str, caller_file: str

@@ -524,3 +524,145 @@ async def test_dispatch_caps_duplicate_type_lookup(tmp_path, count):
         assert _ancestors(cache.get_conn(), (P + "Many.java", "Many"), "run") == set()
     finally:
         cache.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("one_hop", [True, False])
+async def test_direct_new_receiver(tmp_path, monkeypatch, one_hop) -> None:
+    """直接构造有具体类型，工厂返回值、重载、外部类型不具有同等证据。"""
+    from tree_sitter_analyzer import navigation_graph as nav
+
+    monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1 if one_hop else 10**12)
+    (tmp_path / "Direct.java").write_text(
+        """package caller;
+import com.ex.Square;
+import com.ex.Printer;
+class Direct {
+  double exact() { return new Square().side(); }
+  double chain() { return new Factory().build().side(); }
+  void overloaded() { new Printer().print(1); }
+}
+""",
+        encoding="utf-8",
+    )
+    (tmp_path / "Other.java").write_text(
+        """package other;
+import external.Square;
+class Other {
+  double foreign() { return new Square().side(); }
+}
+""",
+        encoding="utf-8",
+    )
+    root = await _index(tmp_path)
+    for result in await _answers(root, "Square.side", "Square.java"):
+        assert _callers(result) == {"c", "exact"}
+        assert {"chain", "foreign"} <= _possible(result)
+    for result in await _answers(root, "Printer.print", "Printer.java"):
+        assert "overloaded" not in _callers(result)
+
+
+def test_direct_new_without_java_context_stays_unbound():
+    from tree_sitter_analyzer.cached_edge_resolution import CachedEdgeResolver
+
+    resolver = CachedEdgeResolver(
+        functions_by_name={}, functions_by_file={}, file_import_map={}
+    )
+    edge = {
+        "language": "java",
+        "callee_full": "new Square().side",
+        "callee_name": "side",
+    }
+    assert resolver.resolve(edge, "Use.java").certain == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("one_hop", [True, False])
+async def test_direct_new_rejects_duplicate_fqn(tmp_path, monkeypatch, one_hop):
+    from tree_sitter_analyzer import navigation_graph as nav
+
+    monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1 if one_hop else 10**12)
+    (tmp_path / "Square.java").write_text(
+        "package com.ex;\npublic class Square { public double side(){ return 2; } }\n"
+    )
+    (tmp_path / "Build.java").write_text(
+        "package com.ex;\nclass Build { double make(){ return new Square().side(); } }\n"
+    )
+    root = await _index(tmp_path)
+    for result in await _answers(root, "Square.side", "Square.java"):
+        assert "make" not in _callers(result)
+        assert "make" in _possible(result)
+
+
+def test_legacy_java_edge_cannot_bind_python_by_name():
+    from tree_sitter_analyzer.cached_edge_resolution import CachedEdgeResolver
+    from tree_sitter_analyzer.call_graph import FunctionRef
+
+    foreign = FunctionRef("lib.py", "target", 1, "python")
+    resolver = CachedEdgeResolver(
+        functions_by_name={"target": [foreign]},
+        functions_by_file={"lib.py": [foreign]},
+        file_import_map={},
+    )
+    edge = {
+        "language": "java",
+        "callee_full": "target",
+        "callee_name": "target",
+        "callee_resolution": "project",
+        "callee_resolved_file": "lib.py",
+    }
+    assert resolver.resolve(edge, "Use.java").certain == []
+
+
+def test_java_single_global_keeps_compatible_definition():
+    from tree_sitter_analyzer.synapse_resolver._java_context import JavaResolverContext
+    from tree_sitter_analyzer.synapse_resolver._java_resolution import (
+        resolve_java_callee,
+    )
+
+    ctx = JavaResolverContext(
+        file_languages={"Use.java": "java", "Lib.java": "java"},
+        global_name_table={"target": [("Lib.java", 42)]},
+    )
+    assert resolve_java_callee("target", "target", "Use.java", ctx) == (
+        42,
+        "project",
+        "Lib.java",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("one_hop", [True, False])
+async def test_direct_new_rejects_possible_inherited_overloads(
+    tmp_path, monkeypatch, one_hop
+):
+    """外部祖先、继承重载和隐式 Object 方法都可能改变被调用的声明。"""
+    from tree_sitter_analyzer import navigation_graph as nav
+
+    monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1 if one_hop else 10**12)
+    files = {
+        "Base": "class Base { public void choose() {} }",
+        "Middle": "class Middle extends Base {}",
+        "Foo": "class Foo extends Middle { public void choose(String s) {} }",
+        "Remote": "class Remote extends External { public void other(String s) {} }",
+        "Widget": "class Widget { public String toString(int n) { return null; } }",
+        "Check": """class Check {
+          void fromBase() { new Foo().choose(); }
+          void fromExternal() { new Remote().other(); }
+          void fromObject() { new Widget().toString(); }
+        }""",
+    }
+    for name, source in files.items():
+        path = tmp_path / P / (name + ".java")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("package com.ex;\n" + source + "\n", encoding="utf-8")
+    root = await _index(tmp_path)
+    for owner, method, caller in [
+        ("Foo", "choose", "fromBase"),
+        ("Base", "choose", "fromBase"),
+        ("Remote", "other", "fromExternal"),
+        ("Widget", "toString", "fromObject"),
+    ]:
+        for result in await _answers(root, f"{owner}.{method}", owner + ".java"):
+            assert caller not in _callers(result)
+            assert caller in _possible(result)

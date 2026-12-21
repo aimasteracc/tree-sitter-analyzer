@@ -425,17 +425,27 @@ def _call_info_rust(node: Any, source: str) -> dict[str, Any] | None:
     return None
 
 
-def _call_info_kotlin(node: Any, source: str) -> dict[str, Any] | None:
+def _call_info_kotlin(
+    node: Any, source: str, *, swift: bool = False
+) -> dict[str, Any] | None:
     """Kotlin: ``call_expression`` / ``constructor_invocation`` carry the callee
     (or constructed type) as the first child — an ``identifier`` (``foo()``), a
     ``navigation_expression`` (``x.foo()`` → ``x.foo``), or a ``user_type``
     (``Thing()``). Parse it into name + receiver."""
     if node.children:
         first = node.children[0]
+        # Kotlin 的 f(x) { ... } 外层只包装尾随 lambda。内层与 lambda 体仍由遍历器处理。
+        if (
+            not swift
+            and first.type == "call_expression"
+            and node.children[-1].type == "annotated_lambda"
+            and first.children[-1].type == "value_arguments"
+        ):
+            return None
         text = _node_text(first, source)
         # A generic ``user_type`` (``Result<Nothing>()``) carries type params the
         # callee name must not include — strip from the first ``<``.
-        if "<" in text:
+        if (swift or first.type == "user_type") and "<" in text:
             text = text.split("<", 1)[0]
         return _call_from_text(text, node)
     return None
@@ -515,7 +525,7 @@ _CALL_DISPATCH: dict[str, Callable] = {
     "lua": _call_info_lua,
     # Swift call_expression: callee is the first child (simple_identifier or
     # navigation_expression) — same shape as Kotlin.
-    "swift": _call_info_kotlin,
+    "swift": lambda node, source: _call_info_kotlin(node, source, swift=True),
 }
 
 

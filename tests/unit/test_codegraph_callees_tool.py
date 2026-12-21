@@ -595,6 +595,7 @@ async def test_callees_if_none_match_returns_a_minimal_unchanged_answer(
         (True, 0, 96),
         (True, 32, 128),
         (True, "pause", 4099),
+        (True, "local", 4099),
         (False, None, 0),
     ],
 )
@@ -611,7 +612,9 @@ def test_large_stamp_schedule_preserves_order_and_reads_once(
 
     def read(path):
         reads.append((path, threading.get_ident() == main))
-        if slow_after == "pause":
+        if slow_after == "local":
+            tick[0] += 16000
+        elif slow_after == "pause":
             tick[0] += 1000000 if len(reads) == 65 else 1000
         else:
             tick[0] += 1000 if slow_after is None or len(reads) <= slow_after else 50000
