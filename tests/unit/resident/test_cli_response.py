@@ -78,7 +78,7 @@ def test_fingerprint_keeps_posix_names_without_relativizing_each_file(
     assert sorted(actual) == expected
 
 
-@pytest.mark.skipif(os.name != "posix", reason="需要本机命名管道")
+@pytest.mark.skipif(os.name != "posix", reason="#2081 需要本机命名管道")
 @pytest.mark.asyncio
 async def test_cli_waits_for_its_own_completion(tmp_path, monkeypatch):
     """让两个请求都进入等待，再逐个应答，无需依赖耗时阈值。"""
@@ -120,7 +120,7 @@ async def test_cli_waits_for_its_own_completion(tmp_path, monkeypatch):
         host.close()
 
 
-@pytest.mark.skipif(os.name != "posix", reason="需要本机命名管道")
+@pytest.mark.skipif(os.name != "posix", reason="#2081 需要本机命名管道")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["missing", "regular"])
 async def test_lost_signal_preserves_the_published_answer(tmp_path, monkeypatch, kind):
