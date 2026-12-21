@@ -1,5 +1,26 @@
 # AI Lessons
 
+## 2026-12 — 增量同步在判空时统计了整个索引
+
+### Context
+
+#1993 在 Linux 上复测 Elasticsearch 的单文件修改。已发布库有 29,908 个文件，
+每 5 秒采样一次，新进程从第 5 秒到第 85 秒都在 `ensure_indexed` 的
+`get_stats` 中，尚未开始扫描本次编辑。小型 SQLite 夹具也能复现，
+只读入口为判断是否有文件执行了 6 条统计查询，其中包括符号和边的分组。
+
+### Lessons learned
+
+1. 先核对调用方真正需要的字段。判空只从当前连接取一条记录，显式请求统计时再做聚合。
+2. 文件存在、调用图标记有效和源码新鲜是三个独立条件。不能用前者推断后两者。
+3. 分开量探测与同步。单次请求的进程峰值和全程耗时不能归给一个阶段。
+
+### Required guardrail
+
+`tests/unit/test_auto_index_guard_convergence.py` 核对只读入口实际执行的 SQL，
+并在预热入口禁止完整统计，验证空库和读取失败时都释放连接。
+`tests/unit/test_ensure_indexed_admission.py` 保证首次建库失败仍返回原有准入错误。
+
 ## 2026-12 — 调用图构建耗尽内存后，同一查询又构建了一次
 
 ### Context
