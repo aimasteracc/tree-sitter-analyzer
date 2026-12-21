@@ -23,8 +23,10 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import sys
 import time
 from collections.abc import Iterable
+from time import perf_counter_ns
 from typing import Any
 
 #: 与 Pulse 相同的稳定过期原因（api/pulse_evidence.py 的 _STALE_REASONS）。
@@ -159,10 +161,14 @@ def _stamp(path: str) -> tuple[int, int] | None:
 _PARALLEL_STAT_MIN = 64
 #: 并行 stat 的线程数（``os.stat`` 释放 GIL）。
 _STAT_WORKERS = 8
+_LINUX = sys.platform == "linux"
+_LARGE_SCAN = 4096
+_STAT_BATCH = 32
+_FAST_STAT_NS = 8000
 
 
 def _prefetch_stamps(paths: list[str]) -> list[tuple[int, int] | None] | None:
-    """并行取得每个路径的 ``_stamp``；文件少时返回 None（调用方逐个 stat）。
+    """按顺序取得每个路径的 ``_stamp``；文件少时返回 None（调用方逐个 stat）。
 
     dogfood 第 7 轮：Windows 上逐个 ``os.stat`` 约 2,450 个已索引文件占单次
     ``nav callers`` 约 0.2–0.4 s。复核逻辑不变：每个文件仍在本次调用中重新
@@ -170,13 +176,31 @@ def _prefetch_stamps(paths: list[str]) -> list[tuple[int, int] | None] | None:
     """
     if len(paths) < _PARALLEL_STAT_MIN:
         return None
+    prefix: list[tuple[int, int] | None] = []
+    if _LINUX and len(paths) >= _LARGE_SCAN:
+        # 热目录中的 stat 很快，多线程争用反而昂贵。按批测量本次实际读取，
+        # 遇到慢盘则只把尚未检查的路径交给线程池，绝不跨请求复用戳记。
+        # 连续慢批次才切换，避免单次调度停顿改变整个查询的读取方式。
+        slow_batches = 0
+        for start in range(0, len(paths), _STAT_BATCH):
+            batch = paths[start : start + _STAT_BATCH]
+            begin = perf_counter_ns()
+            prefix.extend(_stamp(path) for path in batch)
+            slow = perf_counter_ns() - begin > len(batch) * _FAST_STAT_NS
+            slow_batches = slow_batches + 1 if slow else 0
+            if slow_batches == 3:
+                break
+        paths = paths[len(prefix) :]
+        if not paths:
+            return prefix
+
     from concurrent.futures import ThreadPoolExecutor
 
     chunk = -(-len(paths) // _STAT_WORKERS)
     parts = [paths[start : start + chunk] for start in range(0, len(paths), chunk)]
     with ThreadPoolExecutor(max_workers=len(parts)) as executor:
         results = list(executor.map(lambda part: [_stamp(p) for p in part], parts))
-    return [stamp for part in results for stamp in part]
+    return prefix + [stamp for part in results for stamp in part]
 
 
 def _scoped_stamps(paths: list[str]) -> list[tuple[int, int] | None] | None:

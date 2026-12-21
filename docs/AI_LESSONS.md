@@ -1466,6 +1466,10 @@ and was probably the same shape of measurement.
 无索引的剖析显示它为一条 `git diff --check` 建议扫描了 2988 个源码文件；
 建好索引后同一请求仍处理 228866 条调用边。这两项是不同缓存状态下的工作量，不是耗时。
 
+2026-12-21 自测。Linux x86_64、Python 3.12、Elasticsearch 12601b3c 的 29,908 个已索引文件。
+常驻工具查询 IndicesService.createShard 的复核曾用一次慢批次就切换到线程池，
+12 次热查询中位数仍有 580 毫秒，单次调度停顿足以影响其余文件。
+
 ### Lessons learned
 
 1. **State the cache state with any latency claim.** Cold and warm differ by an
@@ -1479,6 +1483,7 @@ and was probably the same shape of measurement.
 
 4. 在选择计算策略前先区分摘要与完整报告、纯文档与混合改动。限定为纯文档的工作区
    摘要可跳过两张图，必须明示跳过，仍保留热度、约束、范围与决策日志检查。
+5. 大批量文件复核应区分偶发停顿与持续慢读取。只改变调度，保留本次每个文件的实际读取。
 
 ### Required guardrail
 
@@ -1488,6 +1493,8 @@ warm numbers to be reported as a pair.
 
 `tests/unit/mcp/test_change_impact_tool_execute_and_mapping.py` 直接检查纯文档摘要不加载
 依赖图或调用图。混合改动、运行时文本配置和完整报告仍须执行原路径。
+
+用 `tests/unit/test_codegraph_callees_tool.py` 的模拟时钟检查快慢切换和逐路径读取次数。
 
 ## 2026-09 — A per-item guard does not guard a collection
 
