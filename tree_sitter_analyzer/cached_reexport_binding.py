@@ -94,11 +94,12 @@ def _load_index(
         )
     )
     for row in rows:
-        child, parent = (
-            _class_node(decode_node_id(conn, str(row[0]))),
-            _class_node(decode_node_id(conn, str(row[1]))),
-        )
-        if child is not None and parent is not None:
+        # 占位基类不能提供再导出证据，先排除它，避免逐条解码子类路径。
+        parent = _class_node(decode_node_id(conn, str(row[1])))
+        if parent is None:
+            continue
+        child = _class_node(decode_node_id(conn, str(row[0])))
+        if child is not None:
             bases.setdefault(child, []).append(parent)
     return _BindingIndex(_build_module_to_file(files), reexports, classes, bases)
 

@@ -23,8 +23,8 @@ from collections import OrderedDict
 
 #: mtime 与读取时刻相差不足此值的文件不缓存（覆盖 FAT 的 2 s 粒度并留余量）。
 RACY_WINDOW_NS = 5_000_000_000
-#: 缓存总字节上限。
-MAX_TOTAL_BYTES = 256 * 1024 * 1024
+#: 零调用方复核可能扫描整个仓库，为常驻图和词表保留空间。
+MAX_TOTAL_BYTES = 32 * 1024 * 1024
 #: 单文件字节上限；更大的文件每次都直接读取。
 MAX_FILE_BYTES = 8 * 1024 * 1024
 
