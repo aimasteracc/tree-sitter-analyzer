@@ -27,7 +27,7 @@ class CodeGraphStatusTool(BaseMCPTool):
             "name": "codegraph_status",
             "description": (
                 "INDEX HEALTH at-a-glance (CodeGraph parity). "
-                "One call returns: indexed yes/no, total files, total symbols, "
+                "Returns indexed and counts (null on snapshot capacity limits), "
                 "schema version, FTS5 availability, cache lag vs newest source. "
                 "Use BEFORE any codegraph_* navigation call to decide whether to "
                 "warm the cache first. Combines AST cache and auto-index diagnostics."

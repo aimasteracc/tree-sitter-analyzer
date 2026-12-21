@@ -63,6 +63,7 @@ from .callers_cross_file import cross_file_unresolved_sites
 from .callers_dispatch import narrow_to_target
 from .callers_external_producers import drop_external_producers
 from .callers_graph_bindings import drop_graph_bound, graph_bindings
+from .callers_java_dispatch import attach_dispatch, dispatch_sites
 from .callers_name_only import (
     name_only_fields,
     name_only_lines_exact,
@@ -351,7 +352,12 @@ def _describe_sites(sites: list[dict[str, Any]] | None) -> str:
 
 
 def _view_fact(
-    graph: Any, slot: str, key: tuple[Any, ...], read: Callable[[], Any]
+    graph: Any,
+    slot: str,
+    key: tuple[Any, ...],
+    read: Callable[[], Any],
+    *,
+    copy_hit: Callable[[Any], Any] = deepcopy,
 ) -> Any:
     """每个一跳视图按证据种类只留一组索引结果。读取失败和源码判断不进缓存。"""
     memo = getattr(graph, "_navigation_evidence", None)
@@ -359,7 +365,7 @@ def _view_fact(
         return read()
     saved = memo.get(slot)
     if saved is not None and saved[0] == key:
-        return deepcopy(saved[1])
+        return copy_hit(saved[1])
     value = read()
     if value is not None and not (isinstance(value, tuple) and None in value):
         memo[slot] = (key, deepcopy(value))
@@ -908,7 +914,9 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                 unresolved_list = unresolved_list + cross_file
                 unresolved_inbound = len(unresolved_list)
         if unresolved_list:
-            unresolved_list = rank_sites(cache, unresolved_list, func_name, file_path)
+            unresolved_list = rank_sites(
+                cache, unresolved_list, func_name, file_path, graph=graph
+            )
 
         # RFC-0028 §1.2 scope guard.  A computed dispatch site is recorded under
         # its source text (`HANDLERS[name]`, `getattr(self, name)`), so it names
@@ -939,7 +947,13 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             return remaining, excluded
 
         declaring_sites, excluded_sites = _view_fact(
-            graph, "declaring", scope_key, declaring_evidence
+            graph,
+            "declaring",
+            scope_key,
+            declaring_evidence,
+            # 后续筛选与 SCIP 只读已排除的行，合并时另建列表。
+            # 未决行仍深拷贝，排除行仅在公开样本时深拷贝。
+            copy_hit=lambda pair: (deepcopy(pair[0]), pair[1].copy()),
         )
         graph_bound_inbound: list[dict[str, Any]] = []
         if self.project_root:
@@ -979,13 +993,22 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         )
         # #1672：同名入边的证据——调用点取自调用边的行号，按调用方范围归属。
         name_only_lines = (
-            call_edge_lines(cache, count_name)
+            _view_fact(
+                graph,
+                "call_lines",
+                (count_name,),
+                lambda: call_edge_lines(cache, count_name),
+                # 文件路径和行号集合均不可变，只需隔离外层字典。
+                copy_hit=dict.copy,
+            )
             if possible_callers and cache is not None
             else None
         )
         name_only_list = name_only_sites(possible_callers, name_only_lines)
         # #1706：截断前先把声明文件与导入了目标的文件排在前面。
-        name_only_list = rank_sites(cache, name_only_list, func_name, file_path)
+        name_only_list = rank_sites(
+            cache, name_only_list, func_name, file_path, graph=graph
+        )
         # 可选的 SCIP 证据层（仅 TS/JS，需显式开启）：只为上面已列出的调用点分类。
         scip = (
             open_layer(
@@ -1025,6 +1048,7 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                 name_only_sites(possible_callers, name_only_lines),
                 func_name,
                 file_path,
+                graph=graph,
             )
             scip_callers = with_confidence(applied.callers)
             all_listed = all_listed + scip_callers
@@ -1159,7 +1183,7 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             # The negative space, auditable. `excluded_by_reason` is the summary a
             # caller reads to decide whether "not a census" is alarming; the list
             # is the detail behind it.
-            result["excluded_sites"] = excluded_sites[:_UNRESOLVED_SITES_CAP]
+            result["excluded_sites"] = deepcopy(excluded_sites[:_UNRESOLVED_SITES_CAP])
             result["excluded_sites_total"] = len(excluded_sites)
             by_reason: dict[str, int] = {}
             for site in excluded_sites:
@@ -1170,6 +1194,11 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             result["excluded_sites"] = None
             result["excluded_sites_total"] = None
             result["excluded_by_reason"] = None
+        java_sites = (
+            dispatch_sites(graph, cache, func_name, file_path, name_only_list)
+            if name_only_list and is_qualified
+            else []
+        )
         if completeness == "unknown":
             # PR-4：列出的调用点是否就是阻止 complete 的全部证据。调用边层先判定时
             # 复核门没有运行，界限只在它们也补跑过之后才算穷尽。
@@ -1190,6 +1219,7 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                         "complete",
                         0,
                         evidence,
+                        dispatch_bound_only=bool(java_sites),
                     )
                 ),
             )
@@ -1359,6 +1389,7 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             "next_step": as_next_step,
         }
         apply_source_evidence(result, evidence, stale_files)
+        attach_dispatch(result, java_sites)
         # RFC-0044: certify only after freshness is known — a stale answer
         # never carries a proven certificate.
         certificate = absence_certificate(

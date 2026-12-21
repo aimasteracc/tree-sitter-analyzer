@@ -380,6 +380,9 @@ def answer_etag(result: dict[str, Any]) -> str:
         "stale": bool(result.get("stale", False)),
         "absence": result.get("absence"),
     }
+    if "java_dispatch_sites" in result:
+        payload["java_dispatch_sites"] = result["java_dispatch_sites"]
+        payload["java_dispatch_sites_total"] = result["java_dispatch_sites_total"]
     payload.update({field: result.get(field) for field in _OPEN_SITE_FIELDS})
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return "sha256:" + hashlib.sha256(encoded.encode()).hexdigest()
@@ -428,6 +431,7 @@ def callers_delta_response(
     if (
         not isinstance(previous_entries, list)
         or not previous_entries
+        or result.get("java_dispatch_sites")
         or result.get("stale")
         or result.get("truncated")
     ):

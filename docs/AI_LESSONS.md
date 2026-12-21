@@ -2159,3 +2159,21 @@ MCP 客户端。此次依赖修复将 Swift 和 Lua 纳入核心安装，并将 
 
 `tree_sitter_analyzer/mcp/tools/dead_code_answer.py` 把零函数、空范围、仅测试、无索引和认证预算耗尽写成 `INSUFFICIENT_EVIDENCE`。
 `tests/unit/mcp/test_dead_code_evidence.py` 的 `test_none_found_names_counts` 钉住有证据的 `none_found`，零函数用例钉住 `NO_FUNCTIONS`。
+
+## 2026-12 — Java 接口调用与大索引容量拒绝
+
+### Context
+
+在 Elasticsearch 29,908 文件索引上，IndicesService.createShard 返回 0 个确定调用方与 6 个同名候选。第 900 行通过接口字段调用，第 991 行的接收者是不同的 IndexService。状态读取因容量受限返回 false 与零计数，而导航仍可读取已发布索引。
+
+### Lessons learned
+
+1. 逐条比对已绑定的接口声明、调用行和实现类祖先。只在候选中标注可能分派，不能冒充确定调用。
+2. 先判断可选穷尽列表是否已被覆写门排除。常规缺席证明仍须复核源码。
+3. 发现数据库和成功认证快照是不同事实。快照预算不足时，状态与计数应明确为未知。
+4. Java 方法修饰符须按当前源码复核。按文件取包标记并检查 SQLite 查询计划，避免一次祖先查询扫描全仓包标记。
+5. 排除列表可在内部只读共享，公开样本必须递归隔离。测试复用行为时使用真实的一跳视图，全图首次构建会重置视图缓存。
+
+### Required guardrail
+
+运行 `tests/unit/test_java_virtual_dispatch_1743.py` 和 `tests/unit/test_index_snapshot_limits.py`，用 `scripts/verify_elasticsearch_dispatch.py` 对照已标注的真实调用点。
