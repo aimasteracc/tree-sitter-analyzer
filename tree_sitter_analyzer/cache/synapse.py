@@ -396,26 +396,29 @@ def run_synapse_backfill(cache: Any, conn: sqlite3.Connection) -> dict[str, int]
         return None
     if not is_enabled():
         return empty_stats
+    from .backfill_scope import current, pending_edges
+
+    scope = current(conn)
     try:
         # Re-scan only edges that are still genuinely unresolved. ``external``
         # and ``stdlib`` are *terminal* resolutions (target lives outside the
         # project, no resolved_file by design) — re-selecting them on every
         # backfill is the unknown-> rescan loop B3 is meant to break.
         # 分批取出：冷索引上未解析边可能是全部调用边，一次 fetchall 会把父进程堆顶起来。
-        pending = conn.execute(
+        pending = pending_edges(
+            conn,
             "SELECT id, line, caller_name, caller_line, file_path AS caller_file, callee_name, "
             "callee_full, metadata FROM edges "
             "WHERE kind = 'calls' AND ("
             "callee_resolution = 'unknown' "
             "OR (callee_resolved_file = '' "
-            "    AND callee_resolution NOT IN ('external', 'stdlib')))"
+            "    AND callee_resolution NOT IN ('external', 'stdlib')))",
+            scope,
+            include_ids=False,
         )
     except sqlite3.OperationalError as exc:
         logger.debug("synapse backfill select failed: %s", exc)
         return None
-    from .backfill_scope import current
-
-    scope = current(conn)
     ctx: Any = None
     total = resolved = unchanged = errors = 0
     saw_row = False
