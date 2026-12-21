@@ -219,6 +219,17 @@ def _declares_anywhere(
         return True
     if method in index.methods_for(cls):
         return True
+    return ancestor_may_declare(cls, method, jctx, index, depth)
+
+
+def ancestor_may_declare(
+    cls: ClassKey,
+    method: str,
+    jctx: JavaResolverContext,
+    index: JavaTypeIndex,
+    depth: int = 0,
+) -> bool:
+    """本类成员已加载。任一祖先同名或证据不全时，不排除继承重载。"""
     for parent in index.classes.get(cls[0], {}).get(cls[1], []):
         resolved = resolve_type(parent, cls[0], jctx, index)
         if resolved is None or _declares_anywhere(

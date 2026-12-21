@@ -629,3 +629,40 @@ def test_java_single_global_keeps_compatible_definition():
         "project",
         "Lib.java",
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("one_hop", [True, False])
+async def test_direct_new_rejects_possible_inherited_overloads(
+    tmp_path, monkeypatch, one_hop
+):
+    """外部祖先、继承重载和隐式 Object 方法都可能改变被调用的声明。"""
+    from tree_sitter_analyzer import navigation_graph as nav
+
+    monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1 if one_hop else 10**12)
+    files = {
+        "Base": "class Base { public void choose() {} }",
+        "Middle": "class Middle extends Base {}",
+        "Foo": "class Foo extends Middle { public void choose(String s) {} }",
+        "Remote": "class Remote extends External { public void other(String s) {} }",
+        "Widget": "class Widget { public String toString(int n) { return null; } }",
+        "Check": """class Check {
+          void fromBase() { new Foo().choose(); }
+          void fromExternal() { new Remote().other(); }
+          void fromObject() { new Widget().toString(); }
+        }""",
+    }
+    for name, source in files.items():
+        path = tmp_path / P / (name + ".java")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("package com.ex;\n" + source + "\n", encoding="utf-8")
+    root = await _index(tmp_path)
+    for owner, method, caller in [
+        ("Foo", "choose", "fromBase"),
+        ("Base", "choose", "fromBase"),
+        ("Remote", "other", "fromExternal"),
+        ("Widget", "toString", "fromObject"),
+    ]:
+        for result in await _answers(root, f"{owner}.{method}", owner + ".java"):
+            assert caller not in _callers(result)
+            assert caller in _possible(result)

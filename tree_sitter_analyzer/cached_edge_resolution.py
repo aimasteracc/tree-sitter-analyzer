@@ -600,6 +600,19 @@ class CachedEdgeResolver:
         match = re.fullmatch(r"new\s+([A-Za-z_]\w*)\(\s*\)", qualifier)
         if not match:
             return None
+        # 隐式 Object 不出现在项目继承表中，其方法也可能被重载。
+        if method in {
+            "equals",
+            "hashCode",
+            "toString",
+            "clone",
+            "finalize",
+            "getClass",
+            "notify",
+            "notifyAll",
+            "wait",
+        }:
+            return None
         name = match[1]
         bundle = self._java_resolution_context()
         if bundle is None:
@@ -618,8 +631,11 @@ class CachedEdgeResolver:
             or (caller_file != path and name in index.classes.get(caller_file, {}))
         ):
             return None
-        positions = index.methods_for((path, name)).get(method, ())
-        if len(positions) != 1:
+        from .synapse_resolver._java_typed import ancestor_may_declare
+
+        cls = (path, name)
+        positions = index.methods_for(cls).get(method, ())
+        if len(positions) != 1 or ancestor_may_declare(cls, method, ctx, index):
             return None
         matches = [
             ref
