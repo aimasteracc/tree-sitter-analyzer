@@ -1,6 +1,6 @@
 """大索引的一跳调用关系视图（#2081）。
 
-保留全局定义，只解析能进入或离开查询名称的边。局部视图不进全图缓存，也不落盘。
+按名称登记定义，只解析能进入或离开查询名称的边。局部视图不进全图缓存，也不落盘。
 """
 
 from __future__ import annotations
@@ -9,6 +9,7 @@ import json
 import sqlite3
 import threading
 from collections import OrderedDict, defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from . import call_graph_snapshot_inputs
 from .cache import graph_input_rows
 from .cache.generation_routing import resolve_index_location
 from .cache.helpers import _build_function_entry
+from .cached_edge_resolution import _split_qualifier
 from .cached_reexport_binding import PackageReexportBinder
 from .call_graph import (
     CachedCallGraph,
@@ -24,6 +26,7 @@ from .call_graph import (
     _resolve_edge,
 )
 from .call_graph_self_dispatch import SubclassIndex
+from .graph.edge_store import NAVIGATION_FILTER
 from .navigation_java import JavaNavigation
 from .overload_stubs import drop_overload_stubs
 
@@ -41,7 +44,11 @@ def large_index(root: str | None) -> bool:
         return False
 
 
-def _extra_names(conn: sqlite3.Connection) -> dict[str, list[int]]:
+def _extra_names(
+    conn: sqlite3.Connection,
+    relations: list[tuple[str, str]],
+    extends: list[tuple[str, str]],
+) -> dict[str, list[int]]:
     """一次找出仅凭被调名索引会遗漏的行，无需展开全部调用边。
 
     改名导入按原名绑定，完整调用的末段也可能与记录的名字不同。
@@ -50,18 +57,18 @@ def _extra_names(conn: sqlite3.Connection) -> dict[str, list[int]]:
     rows = conn.execute(
         """SELECT id, callee_name, callee_full,
            CASE WHEN callee_resolution = 'project' AND instr(metadata, 'import_alias') > 0
-                THEN json_extract(metadata, '$.import_alias.name') END AS renamed
-           FROM edges WHERE +kind = 'calls' AND (
-              (callee_resolution = 'project' AND instr(metadata, 'import_alias') > 0)
-              OR instr(callee_name, '.') > 0
-              OR (callee_full LIKE 'new %' AND trim(callee_name) <> callee_name)
-              OR (callee_full <> '' AND callee_full IS NOT callee_name
-                  AND substr(callee_full, -length(callee_name)-1) IS NOT '.' || callee_name
-                  AND callee_full IS NOT 'new ' || callee_name)
-           )"""
+                THEN json_extract(metadata, '$.import_alias.name') END AS renamed, kind, source_node_id, target_node_id
+           FROM edges WHERE """
+        + NAVIGATION_FILTER
+        + " ORDER BY rowid"  # nosec B608 — 仅拼接固定索引谓词。
     )
     result: dict[str, list[int]] = defaultdict(list)
-    for row_id, name, full, alias in rows:
+    for row_id, name, full, alias, kind, source, target in rows:
+        if kind != "calls":
+            relations.append((source, target))
+            if kind == "extends":
+                extends.append(relations[-1])
+            continue
         for other in {
             alias,
             (full or name or "").rsplit(".", 1)[-1],
@@ -72,27 +79,129 @@ def _extra_names(conn: sqlite3.Connection) -> dict[str, list[int]]:
     return result
 
 
+def _names(edges: list[dict[str, Any]], name: str) -> set[str] | None:
+    """Java 一跳解析可能访问的名字。其他语言仍保留跨名扫描和嵌套定义。"""
+    names = {name}
+    for edge in edges:
+        if edge["language"] != "java" or not edge["caller_file"].endswith(".java"):
+            return None
+        short = edge["callee_name"] or ""
+        full = edge["callee_full"] or short
+        names.update(
+            (
+                edge["caller_name"],
+                short,
+                short.strip(),
+                full.rsplit(".", 1)[-1],
+                _split_qualifier(full)[1],
+                edge["import_alias_name"],
+            )
+        )
+    return {n for n in names if n}
+
+
+def _has_projection(conn: sqlite3.Connection) -> bool:
+    """只有文件投影与已登记版本及行数相符才用名称索引。旧库保留原路径。"""
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='ast_symbol_projection_state'"
+    ).fetchone():
+        return False
+    return (
+        conn.execute(
+            """SELECT 1 FROM ast_index a LEFT JOIN ast_symbol_projection_state s
+           ON s.file_path=a.file_path WHERE s.content_hash IS NOT a.content_hash
+           OR s.symbol_count IS NOT (SELECT count(*) FROM ast_symbol_rows r
+           WHERE r.file_path=a.file_path) LIMIT 1"""
+        ).fetchone()
+        is None
+    )
+
+
+def _definition_rows(
+    conn: sqlite3.Connection, names: set[str], files: dict[str, int]
+) -> Iterator[Any]:
+    """由名称索引定位文件，按原始文件顺序逐个解码，保持同名候选优先级。"""
+    paths: set[str] = set()
+    keys = list(names)
+    for start in range(0, len(keys), 500):
+        chunk = keys[start : start + 500]
+        marks = ",".join("?" * len(chunk))
+        paths.update(
+            row[0]
+            for row in conn.execute(
+                "SELECT file_path FROM ast_symbol_rows WHERE kind IN ('function','method') "  # nosec B608
+                f"AND name IN ({marks})",
+                chunk,
+            )
+            if row[0] in files
+        )
+    for path in sorted(paths, key=files.__getitem__):
+        yield conn.execute(
+            graph_input_rows.FUNCTION_ROWS_SQL + " WHERE file_path = ?", (path,)
+        ).fetchone()
+
+
 class _Index:
-    """共享定义及有数量上限的已解析视图，不持有数据库连接。"""
+    """共享类型与文件目录，各视图单独保留实际访问的定义。"""
 
     def __init__(self, root: str, cache: Any) -> None:
         self.definitions = CachedCallGraph(root)
-        conn = cache.get_conn()
-        # 重载按文件分组，可以逐文件解码。
         self.java = JavaNavigation()
-        for path, raw, language in conn.execute(graph_input_rows.FUNCTION_ROWS_SQL):
+        self.relations: list[tuple[str, str]] = []
+        self.extends: list[tuple[str, str]] = []
+        self.extras = _extra_names(cache.get_conn(), self.relations, self.extends)
+        self.views: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self.files: dict[str, int] = {}
+        self.projected: bool | None = None
+        self.full = False
+        self.anonymous_ready = False
+        self.children: dict[str, set[str]] | None = None
+        self.binding: Any = None
+
+    def _register(
+        self, graph: CachedCallGraph, conn: sqlite3.Connection, names: set[str] | None
+    ) -> None:
+        if self.full and names is None:
+            graph._functions = self.definitions._functions
+            graph._func_by_file = self.definitions._func_by_file
+            graph._func_by_name = self.definitions._func_by_name
+            graph._func_by_qualified = self.definitions._func_by_qualified
+            return
+        if names is not None:
+            if not self.files:
+                self.files = {
+                    row[0]: i
+                    for i, row in enumerate(
+                        conn.execute(
+                            "SELECT a.file_path FROM ast_index a WHERE EXISTS (SELECT 1 "
+                            "FROM ast_symbol_rows r WHERE r.file_path=a.file_path AND "
+                            "r.kind IN ('method','function')) ORDER BY a.rowid"
+                        )
+                    )
+                }
+                self.java.directory(conn)
+            rows = _definition_rows(conn, names, self.files)
+        else:
+            self.java = JavaNavigation()
+            rows = iter(conn.execute(graph_input_rows.FUNCTION_ROWS_SQL))
+        for path, raw, language in rows:
             payload = json.loads(raw)
-            if language == "java":
+            if names is None and language == "java":
                 self.java.register(path, payload)
             entries = [
                 _build_function_entry(symbol, path, language)
                 for symbol in payload.get("symbols", [])
                 if symbol.get("kind") in graph_input_rows._FUNCTION_KINDS
+                and (names is None or symbol["name"] in names)
             ]
-            self.definitions._index_function_entries(drop_overload_stubs(entries))
-        self.imports = cache.get_imports()
-        self.extras = _extra_names(conn)
-        self.views: OrderedDict[str, dict[str, Any]] = OrderedDict()
+            if entries:
+                graph._index_function_entries(drop_overload_stubs(entries))
+        if names is None:
+            self.full = True
+            self.definitions._functions = graph._functions
+            self.definitions._func_by_file = graph._func_by_file
+            self.definitions._func_by_name = graph._func_by_name
+            self.definitions._func_by_qualified = graph._func_by_qualified
 
     def view(self, root: str, cache: Any, name: str) -> CachedCallGraph:
         graph = CachedCallGraph(root, fallback=False)
@@ -100,39 +209,68 @@ class _Index:
             self.views.move_to_end(name)
             graph._adopt_state(self.views[name])
             return graph
-        graph._functions = self.definitions._functions
-        graph._func_by_file = self.definitions._func_by_file
-        graph._func_by_name = self.definitions._func_by_name
-        graph._func_by_qualified = self.definitions._func_by_qualified
-        rows = graph_input_rows.read_call_edge_rows_matching(
-            cache.get_conn(),
-            [
-                ("caller_name", [name]),
-                ("callee_name", [name]),
-                ("id", self.extras.get(name, [])),
-            ],
-        )
+        conn = cache.get_conn()
+        columns: list[tuple[str, list[Any]]] = [
+            ("caller_name", [name]),
+            ("callee_name", [name]),
+        ]
+        columns.append(("id", list(self.extras.get(name, ()))))
+        rows = graph_input_rows.read_call_edge_rows_matching(conn, columns)
+        edges = list(graph_input_rows.iter_edges(rows))
+        names = _names(edges, name)
+        if names is not None:
+            if self.projected is None:
+                self.projected = _has_projection(conn)
+            if not self.projected or self.full:
+                names = None
+        self._register(graph, conn, names)
+        if names is None:
+            imports = cache.get_imports()
+        else:
+            imports = {}
+            for path in {edge["caller_file"] for edge in edges}:
+                row = conn.execute(
+                    "SELECT imports_json FROM ast_index WHERE file_path = ?", (path,)
+                ).fetchone()
+                if row:
+                    imports[path] = json.loads(row[0])
         # 连接归调用方所有，返回的图不保留连接。
         graph._cache = cache
         try:
             subclasses = SubclassIndex(cache)
-            subclasses._anonymous = self.java.anonymous
+            if self.full or self.anonymous_ready:
+                subclasses._anonymous = self.java.anonymous
+            subclasses.relations = self.relations
+            subclasses._children = self.children
+            binder = PackageReexportBinder(cache)
+            binder.extends = self.extends
+            if self.binding is not None:
+                binder._index = self.binding
+                binder._loaded = True
             resolver = graph._make_edge_resolver(
-                self.imports, PackageReexportBinder(cache), subclasses
+                imports,
+                binder,
+                subclasses,
+                definition_files=set(self.files) if names is not None else None,
             )
             resolver.java_context_loader = lambda: self.java.bind(
-                cache.get_conn(), graph._func_by_file
+                conn, graph._func_by_file if names is None else None
             )
             records = [
-                _resolve_edge(graph._func_by_name, resolver, edge)
-                for edge in graph_input_rows.iter_edges(rows)
+                _resolve_edge(graph._func_by_name, resolver, edge) for edge in edges
             ]
+            if subclasses._anonymous is not None:
+                self.java.anonymous = subclasses._anonymous
+                self.anonymous_ready = True
+            self.children = subclasses._children
+            self.binding = binder._index
             resolver.release_memos()
         finally:
             graph._cache = None
             graph._hierarchy_loader = None
         graph._apply_edge_records(records)
         graph._built = True
+        graph._navigation_evidence = {}
         self.views[name] = graph._export_state()
         if len(self.views) > _MAX_VIEWS:
             self.views.popitem(last=False)
@@ -163,9 +301,21 @@ def relation_graph(
             _current = None
             index = _Index(root, cache)
         # 名称本身带点的定义也能命中限定名，此时交由全图处理。
-        if name != function and function in index.definitions._func_by_name:
-            return None
         graph = index.view(root, cache, name)
+        if name != function and (
+            function in graph._func_by_name
+            or (
+                not index.full
+                and cache.get_conn()
+                .execute(
+                    "SELECT 1 FROM ast_symbol_rows WHERE name=? AND kind IN ('function','method') LIMIT 1",
+                    (function,),
+                )
+                .fetchone()
+                is not None
+            )
+        ):
+            return None
         if identity is not None:
             if _identity(cache) != identity:
                 _current = None
