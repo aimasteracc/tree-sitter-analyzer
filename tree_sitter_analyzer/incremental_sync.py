@@ -5,6 +5,7 @@ import logging
 import os
 import sqlite3
 import time
+from pathlib import Path
 from typing import Any
 
 from .ast_cache import _EXT_TO_LANG, _walk_source_files
@@ -457,9 +458,20 @@ class IncrementalSync:
             and indexed_paths == expected_paths
             and certify_manifest
         ):
+            from . import navigation_index
+            from .cache.generation_routing import private_index
             from .index_snapshot_schema import stamp_full_index_manifest
 
             try:
+                # #2081：私有库从父代复制，旧目录即使内容未变也不属于新版本。
+                # 在清单认证前按新事实重建，不能只改代号。
+                if getattr(self._cache, "_publishes_project_index", False) is True:
+                    with private_index(
+                        self._cache.project_root,
+                        Path(self._cache.db_path),
+                        verify=self._cache._generation_guard,
+                    ):
+                        navigation_index.prepare_private(self._cache.project_root, conn)
                 stamp_full_index_manifest(
                     conn,
                     self._cache.project_root,
