@@ -91,12 +91,15 @@ def _project_files(
         walk_candidate_entries,
     )
     from .absence_text_kinds import wanted_as
+    from .relation_freshness import cached_index_paths
 
     try:
         conn = cache.get_conn()
-        indexed = {
-            str(row[0]) for row in conn.execute("SELECT file_path FROM ast_index")
-        }
+        indexed = cached_index_paths(cache, conn, project_root)
+        if indexed is None:
+            indexed = {
+                str(row[0]) for row in conn.execute("SELECT file_path FROM ast_index")
+            }
     except (sqlite3.Error, AttributeError):
         return None
     try:

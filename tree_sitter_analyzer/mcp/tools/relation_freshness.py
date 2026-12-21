@@ -327,6 +327,21 @@ def _scan_inputs(cache: Any, conn: Any, root: str) -> _ScanInputs | list[_Row]:
     return result
 
 
+def cached_index_paths(cache: Any, conn: Any, root: str) -> set[str] | None:
+    """从已核验的只读输入提取路径。未命中时由调用方只读路径列。"""
+    from ...cache import index_file_facts as facts
+
+    prior = _last_inputs
+    if prior is None or getattr(cache, "_read_only", False) is not True:
+        return None
+    database = facts.database_of(conn)
+    stamp = facts.evidence(database)
+    if stamp is None or prior[0] != (root, stamp):
+        return None
+    paths = {row[0] for row in prior[1].rows}
+    return paths if facts.evidence(database) == stamp else None
+
+
 def _changed_files(
     project_root: str,
     rows: list[_Row] | _ScanInputs,

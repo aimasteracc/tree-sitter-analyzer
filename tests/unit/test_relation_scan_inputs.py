@@ -98,3 +98,95 @@ def test_no_reuse_when_evidence_or_size_is_unsuitable(
     for _ in range(2):
         assert _query(published, tmp_path) == (fresh.SCOPED_REASON, [])
     assert len(reads) == 2
+
+
+def _new_files(cache, root: Path):
+    from tree_sitter_analyzer.mcp.tools.unindexed_sources import unindexed_source_files
+
+    return unindexed_source_files(cache, str(root), frozenset({"python"}))
+
+
+def _path_queries(cache):
+    queries = []
+    cache.get_conn().set_trace_callback(queries.append)
+    return queries
+
+
+def test_share_paths_with_new_file_check_and_recheck_directory(published, tmp_path):
+    queries = _path_queries(published)
+    assert _query(published, tmp_path) == (fresh.SCOPED_REASON, [])
+    assert _new_files(published, tmp_path) == []
+    extra = tmp_path / "extra.py"
+    extra.write_text("from a import a\na()\n")
+    assert _new_files(published, tmp_path) == ["extra.py"]
+    extra.unlink()
+    assert _new_files(published, tmp_path) == []
+    assert queries.count("SELECT file_path FROM ast_index") == 0
+    assert (
+        queries.count(
+            "SELECT file_path, mtime_ns, file_size, content_hash FROM ast_index"
+        )
+        == 1
+    )
+
+
+def test_republished_paths_do_not_hide_new_sources(published, tmp_path):
+    assert _query(published, tmp_path) == (fresh.SCOPED_REASON, [])
+    extra = tmp_path / "new.py"
+    extra.write_text("def new(): pass\n")
+    assert _new_files(published, tmp_path) == ["new.py"]
+    published.index_project(workers=0)
+    queries = _path_queries(published)
+    assert _new_files(published, tmp_path) == []
+    assert queries.count("SELECT file_path FROM ast_index") == 1
+    assert _query(published, tmp_path) == (fresh.SCOPED_REASON, [])
+    assert _new_files(published, tmp_path) == []
+    assert queries.count("SELECT file_path FROM ast_index") == 1
+
+
+@pytest.mark.parametrize("mode", ["cold", "disabled", "writable", "race", "other_root"])
+def test_new_files_fall_back_to_paths_only(published, tmp_path, monkeypatch, mode):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(fresh, "_last_inputs", None)
+    if mode != "cold":
+        assert _query(published, tmp_path) == (fresh.SCOPED_REASON, [])
+    if mode == "disabled":
+        monkeypatch.setenv("TSA_EVIDENCE_STORE", "off")
+    elif mode == "writable":
+        published = SimpleNamespace(get_conn=published.get_conn, _read_only=False)
+    elif mode == "race":
+        stamp = facts.evidence(facts.database_of(published.get_conn()))
+        stamps = iter([stamp, None])
+        monkeypatch.setattr(facts, "evidence", lambda _: next(stamps))
+    elif mode == "other_root":
+        tmp_path = tmp_path / "sub"
+        tmp_path.mkdir()
+    queries = _path_queries(published)
+    (tmp_path / "added.py").write_text("a()\n")
+    assert _new_files(published, tmp_path) == ["added.py"]
+    assert queries.count("SELECT file_path FROM ast_index") == 1
+    assert (
+        queries.count(
+            "SELECT file_path, mtime_ns, file_size, content_hash FROM ast_index"
+        )
+        == 0
+    )
+
+
+def test_path_read_failure_is_not_an_empty_project(published, tmp_path, monkeypatch):
+    import sqlite3
+
+    monkeypatch.setattr(fresh, "_last_inputs", None)
+    conn = published.get_conn()
+
+    def deny_paths(action, table, column, database, origin):
+        if action == sqlite3.SQLITE_READ and table == "ast_index":
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    conn.set_authorizer(deny_paths)
+    try:
+        assert _new_files(published, tmp_path) is None
+    finally:
+        conn.set_authorizer(lambda *_: sqlite3.SQLITE_OK)
