@@ -253,9 +253,7 @@ def load_java_call_context(
         for path, names in declarations.classes.items():
             package = ctx.file_package.get(path, "")
             for name in names:
-                ctx.fqn_to_file.setdefault(
-                    f"{package}.{name}" if package else name, path
-                )
+                ctx.register_type(f"{package}.{name}" if package else name, path)
         return declarations, ctx
 
     index = JavaTypeIndex()

@@ -268,16 +268,9 @@ class _Index:
         callers = {edge["caller_file"] for edge in edges}
         pending: dict[str, list[dict[str, Any]]] = {}
         self._register(graph, conn, names, callers, pending)
-        if names is None:
-            imports = cache.get_imports()
-        else:
-            imports = {}
-            for path in callers:
-                row = conn.execute(
-                    "SELECT imports_json FROM ast_index WHERE file_path = ?", (path,)
-                ).fetchone()
-                if row:
-                    imports[path] = json.loads(row[0])
+        # _names 仅对纯 Java 边返回集合。其包和类型导入由 JavaNavigation 按需读取。
+        # 混合语言仍需全量导入，供模块与别名解析。
+        imports = cache.get_imports() if names is None else {}
         # 连接归调用方所有，返回的图不保留连接。
         graph._cache = cache
         try:

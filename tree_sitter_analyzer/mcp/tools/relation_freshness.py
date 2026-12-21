@@ -164,7 +164,8 @@ _STAT_WORKERS = 8
 _LINUX = sys.platform == "linux"
 _LARGE_SCAN = 4096
 _STAT_BATCH = 32
-_FAST_STAT_NS = 8000
+# Elasticsearch 热目录短时可达 16 微秒，过早切到八线程反而放大尾延迟。
+_FAST_STAT_NS = 24_000
 
 
 def _prefetch_stamps(paths: list[str]) -> list[tuple[int, int] | None] | None:
