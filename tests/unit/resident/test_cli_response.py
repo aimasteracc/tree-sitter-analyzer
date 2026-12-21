@@ -243,6 +243,7 @@ def test_simple_client_defers_to_parser(tmp_path, monkeypatch):
 def test_cli_main_dispatches_exactly_once(monkeypatch, capsys):
     from tree_sitter_analyzer import cli_main
 
+    monkeypatch.setenv("LOG_LEVEL", "WARNING")
     monkeypatch.setattr(sys, "argv", ["tsa", "--callers", "foo", "--format", "json"])
     monkeypatch.setattr(navigation, "query", lambda *_: {"success": True})
     with pytest.raises(SystemExit) as done:

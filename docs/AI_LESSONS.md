@@ -2262,3 +2262,21 @@ Elasticsearch 的 29,908 文件索引副本首次查询时还没有遍历记录�
 按 `docs/specs/navigation-query-dependencies.md` 记录首次与复测条件，
 用 `scripts/verify_elasticsearch_dispatch.py` 对照源码真值。
 `tests/unit/test_walk_notifications.py` 约束首次落盘复核与后续订阅时机。
+
+## 2026-12 — CLI 运行后验证 LSP 警告要指定记录器
+
+### Context
+
+按变更影响分组执行 CLI 和 LSP 测试，两次都出现 699 项通过、1 项失败和 8 项跳过。
+只读缓存正确保留旧定义，但上一个 CLI 命令把父记录器级别设成 ERROR，
+导致警告断言没有拿到日志。单独先调用 `cli_main._configure_logging` 也复现了失败。
+
+### Lessons learned
+
+1. 日志测试应明确订阅目标模块和级别，避免依赖同一工作进程的执行顺序。
+2. 保留原始值断言和完整警告文本断言。两者分别验证状态和可观测性。
+
+### Required guardrail
+
+`tests/unit/lsp/test_client.py::test_read_only_lsp_cache_keeps_original_resolution`
+通过 `caplog.set_level` 局部订阅目标模块的 WARNING，测试结束时恢复。
