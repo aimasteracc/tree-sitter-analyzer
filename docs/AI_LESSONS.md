@@ -2184,7 +2184,8 @@ MCP 客户端。此次依赖修复将 Swift 和 Lua 纳入核心安装，并将 
 7. 修改提取器后用 `--full-index --full-index-mode full` 重建再回放。默认增量模式会复用内容未变的文件，可能把“没有执行新逻辑”误判为“没有效果”。
 8. Kotlin 的同名成员即使实参数量吻合，也可能由扩展函数接收。用同类、祖先、Any、泛型扩展与包迁移做反例。增量查受影响的文件时从语言索引出发，按文件探测调用边，避免遍历整个 edges 表。
 9. 绝对否定检查可以复用只读库中的索引基线和路径。用真实改动、删除、恢复、发布新版本的测试验证，磁盘文件状态必须逐请求读取。
+10. Elasticsearch 29,908 文件单行刷新后，独立同步发布成功但目录仍指向父代，首查超过 120 秒。分别测试两个增量入口，确认目录来自新事实，重写时保留变更跟踪触发器。
 
 ### Required guardrail
 
-运行 `tests/unit/test_java_virtual_dispatch_1743.py` 和 `tests/unit/test_index_snapshot_limits.py`，用 `scripts/verify_elasticsearch_dispatch.py` 对照已标注的真实调用点。
+运行 `tests/unit/test_persistent_navigation.py`、`tests/unit/test_java_virtual_dispatch_1743.py` 和 `tests/unit/test_index_snapshot_limits.py`，用 `scripts/verify_elasticsearch_dispatch.py` 对照已标注的真实调用点。

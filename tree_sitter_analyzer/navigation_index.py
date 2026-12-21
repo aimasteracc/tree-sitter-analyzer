@@ -109,7 +109,7 @@ def _update(digest: Any, label: str, data: bytes) -> None:
 
 
 def prepare_private(root: str, conn: sqlite3.Connection) -> None:
-    """完整索引仅在已绑定的私有版本中生成目录，随后由主索引一并认证。"""
+    """完整索引与独立增量同步仅在已绑定的私有版本中生成目录，随后由主索引一并认证。"""
     from .navigation_graph import MIN_INDEX_BYTES
 
     location = resolve_index_location(root)
@@ -149,10 +149,12 @@ def prepare(conn: sqlite3.Connection, generation: str) -> None:
             "CREATE INDEX IF NOT EXISTS tsa_nav_stamps "
             "ON ast_index(file_path,mtime_ns,file_size,content_hash)"
         )
-        conn.execute("DROP TABLE IF EXISTS navigation_index")
+        # 保留父代目录表的变更跟踪触发器，删除旧行和写入新行都必须纳入本次认证。
         conn.execute(
-            "CREATE TABLE navigation_index(id INTEGER PRIMARY KEY, label TEXT, data BLOB)"
+            "CREATE TABLE IF NOT EXISTS navigation_index("
+            "id INTEGER PRIMARY KEY, label TEXT, data BLOB)"
         )
+        conn.execute("DELETE FROM navigation_index")
         digest = hashlib.sha256()
         for label, block in _blocks(conn):
             data = json.dumps(block, separators=(",", ":")).encode()

@@ -12,6 +12,9 @@ from tree_sitter_analyzer.ast_cache import ASTCache
 from tree_sitter_analyzer.mcp.tools.callees_tool import CodeGraphCalleesTool
 from tree_sitter_analyzer.mcp.tools.callers_tool import CodeGraphCallersTool
 from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
+from tree_sitter_analyzer.mcp.tools.incremental_sync_tool import (
+    CodeGraphIncrementalSyncTool,
+)
 
 
 @pytest.mark.asyncio
@@ -164,7 +167,10 @@ async def test_anonymous_and_mixed_views(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_directory_is_covered_by_manifest_after_refresh(tmp_path, monkeypatch):
+@pytest.mark.parametrize("refresh", ["incremental", "sync"])
+async def test_directory_is_covered_by_manifest_after_refresh(
+    tmp_path, monkeypatch, refresh
+):
     import time
 
     from tree_sitter_analyzer.index_certification_tree import certification_root
@@ -172,10 +178,18 @@ async def test_directory_is_covered_by_manifest_after_refresh(tmp_path, monkeypa
     root = str(tmp_path.resolve())
     monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1)
     monkeypatch.setattr(nav.navigation_index, "_CHUNK_BYTES", 16)
-    for mode in ("full", "incremental"):
+
+    for mode in ("full", refresh):
         (tmp_path / "X.java").write_text("class X { void method_" + mode + "() {} }")
-        result = await CodeGraphFullIndexTool(root).execute({"mode": mode})
-        assert result["scope_complete"], result
+        tool = (
+            CodeGraphIncrementalSyncTool if mode == "sync" else CodeGraphFullIndexTool
+        )
+        result = await tool(root).execute({"mode": mode})
+        if mode == "sync":
+            assert result["published"] is True, result
+            assert result["completeness"] == "complete"
+        else:
+            assert result["scope_complete"], result
         location = nav.resolve_index_location(root)
         with closing(
             sqlite3.connect(location.path.as_uri() + "?mode=ro", uri=True)
@@ -191,10 +205,54 @@ async def test_directory_is_covered_by_manifest_after_refresh(tmp_path, monkeypa
                 "SELECT max(length(data)) FROM navigation_index WHERE id>0"
             ).fetchone() == (16,)
             index = nav.navigation_index.read(root, conn)
+            assert index is not None
             assert [
                 ref.name
-                for ref in index.definitions({"method_full", "method_incremental"})
+                for ref in index.definitions(
+                    {"method_full", "method_incremental", "method_sync"}
+                )
             ] == ["method_" + mode]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail", [False, True])
+async def test_sync_directory_unchanged_or_rolled_back(tmp_path, monkeypatch, fail):
+    """独立同步换代时旧表不能冒充新目录，保存点回滚后照常使用主库。"""
+    root = str(tmp_path.resolve())
+    path = tmp_path / "X.java"
+    path.write_text("class X { void oldName() {} }")
+    monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1)
+    assert (await CodeGraphFullIndexTool(root).execute({"mode": "full"}))["success"]
+    parent = nav.resolve_index_location(root).selector.generation_id
+    if fail:
+        path.write_text("class X { void newName() {} }")
+
+        def interrupted(_):
+            yield "files", []
+            raise sqlite3.OperationalError("interrupted")
+
+        monkeypatch.setattr(nav.navigation_index, "_blocks", interrupted)
+    result = await CodeGraphIncrementalSyncTool(root).execute({"mode": "sync"})
+    assert result["published"] is True, result
+    assert result["updated_files"] == int(fail)
+    current = nav.resolve_index_location(root)
+    assert current.selector.generation_id != parent
+    with closing(sqlite3.connect(current.path.as_uri() + "?mode=ro", uri=True)) as conn:
+        header = conn.execute(
+            "SELECT label FROM navigation_index WHERE id=0"
+        ).fetchone()
+        directory = nav.navigation_index.read(root, conn)
+        if fail:
+            assert header == (parent,)
+            assert directory is None
+            assert conn.execute(
+                "SELECT name FROM ast_symbol_rows WHERE name IN ('oldName', 'newName')"
+            ).fetchall() == [("newName",)]
+        else:
+            assert header == (current.selector.generation_id,)
+            assert [ref.name for ref in directory.definitions({"oldName"})] == [
+                "oldName"
+            ]
 
 
 @pytest.mark.asyncio
