@@ -363,4 +363,6 @@ def relation_graph(
                 _current = None
                 return None
             _current = (key, index)
+        if index.directory is not None and getattr(cache, "_read_only", False) is True:
+            graph._navigation_calls = index.directory.call_inputs
         return graph

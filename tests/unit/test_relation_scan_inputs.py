@@ -190,3 +190,80 @@ def test_path_read_failure_is_not_an_empty_project(published, tmp_path, monkeypa
         assert _new_files(published, tmp_path) is None
     finally:
         conn.set_authorizer(lambda *_: sqlite3.SQLITE_OK)
+
+
+def test_clean_scan_compares_fresh_stamps_without_rebuilding_baseline(
+    published, tmp_path, monkeypatch
+):
+    root = str(tmp_path)
+    conn = published.get_conn()
+    rows = fresh._scan_inputs(published, conn, root)
+    first = fresh.cached_index_paths(published, conn, root)
+    assert first == {"a.py", "b.py"}
+    assert fresh.cached_index_paths(published, conn, root) is first
+    assert isinstance(first, frozenset)
+    monkeypatch.setattr(fresh, "_PARALLEL_STAT_MIN", 1)
+    from tree_sitter_analyzer.cache import stat_evidence
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            stat_evidence, "load", lambda root: pytest.fail("未变的文件无需核对摘要")
+        )
+        assert fresh._changed_files(root, rows, None) == []
+        assert fresh._changed_files(root, rows, 0.0) is None
+    path = tmp_path / "a.py"
+    path.write_text("def c(): pass\n")
+    assert fresh._changed_files(root, rows, None) == ["a.py"]
+
+
+def test_selection_tracks_language_walk_and_index_but_rechecks_json(
+    tmp_path, monkeypatch
+):
+    from tree_sitter_analyzer.mcp.tools import unindexed_sources as sources
+    from tree_sitter_analyzer.mcp.tools.absence_text_kinds import JSON_MAX_BYTES
+
+    name = tmp_path / "x.json"
+    name.write_text("{}")
+    rows = (
+        (str(name), "x.json", None, "json"),
+        (str(tmp_path / "a.py"), "a.py", "python", None),
+        (str(tmp_path / "b.py"), "b.py", "python", None),
+        (str(tmp_path / "other.java"), "other.java", "java", None),
+    )
+    py = frozenset({"python"})
+    indexed = frozenset({"a.py"})
+    selected = sources._candidates(rows, indexed, py)
+    assert selected == (rows[0], rows[2])
+    assert sources._candidates(rows, indexed, py) is selected
+    assert sources._candidates(rows, frozenset(), py) == rows[:3]
+    assert sources._candidates(rows, indexed, frozenset({"java"})) == (rows[0], rows[3])
+    assert sources._candidates(rows[:2], indexed, py) == rows[:1]
+    assert sources._candidates(rows, {"a.py"}, py) == selected
+
+    class Cache:
+        def get_conn(self):
+            return None
+
+    monkeypatch.setattr(sources, "_classified", lambda *_: rows)
+    monkeypatch.setattr(sources, "effective_excludes", lambda *_: frozenset())
+    monkeypatch.setattr(sources.WALK_CACHE, "walk", lambda *_: ())
+    monkeypatch.setattr(fresh, "cached_index_paths", lambda *_: indexed)
+    assert sources.project_files(Cache(), str(tmp_path), py) == sources.ProjectFiles(
+        ["b.py"], ["x.json"]
+    )
+    name.write_text(" " * (JSON_MAX_BYTES + 1))
+    assert sources.project_files(Cache(), str(tmp_path), py) == sources.ProjectFiles(
+        ["b.py"], []
+    )
+
+
+def test_extra_root_stays_out_of_unindexed_but_in_config(published, tmp_path):
+    from tree_sitter_analyzer.mcp.tools.unindexed_sources import project_files
+
+    assert _query(published, tmp_path) == (fresh.SCOPED_REASON, [])
+    hidden = tmp_path / ".github"
+    hidden.mkdir()
+    (hidden / "job.py").write_text("a()\n")
+    result = project_files(published, str(tmp_path), frozenset({"python"}))
+    assert result.unindexed == []
+    assert ".github/job.py" in result.config

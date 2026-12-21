@@ -888,6 +888,7 @@ class CachedCallGraph(CallGraph):
         # #1675：为真时把边解析结果落盘，供冷进程复用（只读 / 零写入路由保持 False）。
         self._persist = persist
         self._navigation_evidence: dict[str, Any] | None = None
+        self._navigation_calls: dict[str, tuple[int, str]] | None = None
         self._input_digest: str | None = None
         # #1723：增量更新的对齐依据与上次增量的统计（`call_graph_incremental`）。
         self._incremental: dict[str, Any] | None = None

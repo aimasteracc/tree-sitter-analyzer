@@ -251,7 +251,7 @@ def _declaring_file_excluded(
 
 
 def _declaring_site_pair(
-    cache: Any, name: str, file_path: str | None
+    cache: Any, name: str, file_path: str | None, graph: Any = None
 ) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None]:
     """两种分类在同一个查询作用域内读取同一份调用点。"""
     from contextlib import nullcontext
@@ -259,6 +259,13 @@ def _declaring_site_pair(
     from ...query_scope import in_scope, query_scope
 
     with nullcontext() if in_scope() else query_scope():
+        manifest = getattr(graph, "_navigation_calls", None)
+        if isinstance(manifest, dict) and manifest:
+            from ...graph.edge_store import call_site_reader
+            from ...navigation_call_inputs import read
+
+            conn = cache.get_conn()
+            call_site_reader(conn, lambda path: read(conn, path, manifest.get(path)))
         return (
             _declaring_file_unresolved(cache, name, file_path),
             _declaring_file_excluded(cache, name, file_path),
@@ -954,7 +961,9 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         def declaring_evidence() -> (
             tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None]
         ):
-            unresolved, excluded = _declaring_site_pair(cache, count_name, file_path)
+            unresolved, excluded = _declaring_site_pair(
+                cache, count_name, file_path, graph
+            )
             remaining = drop_bound_sites(unresolved, bound_targets)
             if self.project_root:
                 return narrow_to_target(remaining, excluded, count_name)

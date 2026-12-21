@@ -296,6 +296,8 @@ class _ScanInputs(NamedTuple):
 
     rows: tuple[_Row, ...]
     paths: tuple[str, ...]
+    indexed: frozenset[str]
+    expected: tuple[tuple[int, int], ...]
 
 
 # 只保留最近的一份。并发未命中可以重复准备，键与完整不可变值一起替换。
@@ -324,13 +326,18 @@ def _scan_inputs(cache: Any, conn: Any, root: str) -> _ScanInputs | list[_Row]:
         return rows
     rows.sort()
     paths = tuple(os.path.join(root, row[0]) for row in rows)
-    result = _ScanInputs(tuple(rows), paths)
+    result = _ScanInputs(
+        tuple(rows),
+        paths,
+        frozenset(row[0] for row in rows),
+        tuple((mtime, size) for _, mtime, size, _ in rows),
+    )
     if sum(map(len, paths)) <= _MAX_PATH_CHARS:
         _last_inputs = (key, result)
     return result
 
 
-def cached_index_paths(cache: Any, conn: Any, root: str) -> set[str] | None:
+def cached_index_paths(cache: Any, conn: Any, root: str) -> frozenset[str] | None:
     """从已核验的只读输入提取路径。未命中时由调用方只读路径列。"""
     from ...cache import index_file_facts as facts
 
@@ -341,7 +348,7 @@ def cached_index_paths(cache: Any, conn: Any, root: str) -> set[str] | None:
     stamp = facts.evidence(database)
     if stamp is None or prior[0] != (root, stamp):
         return None
-    paths = {row[0] for row in prior[1].rows}
+    paths = prior[1].indexed
     return paths if facts.evidence(database) == stamp else None
 
 
@@ -361,11 +368,20 @@ def _changed_files(
     ordered: Sequence[_Row]
     paths: Sequence[str]
     if isinstance(rows, _ScanInputs):
-        ordered, paths = rows
+        ordered, paths = rows.rows, rows.paths
     else:
         ordered = sorted(rows)
         paths = [os.path.join(project_root, row[0]) for row in ordered]
     stamps = _scoped_stamps(paths)
+    # 每次仍逐文件取新戳记。全部等于索引基线时无需载入旁证或逐项读取时钟。
+    if (
+        isinstance(rows, _ScanInputs)
+        and stamps is not None
+        and tuple(stamps) == rows.expected
+    ):
+        if deadline is not None and time.monotonic() > deadline:
+            return None
+        return []
     # #1707：只有 mtime 变化、已在刷新时核对过内容的文件，由 stat 证据作证。
     evidence = stat_evidence.load(project_root)
     changed: list[str] = []

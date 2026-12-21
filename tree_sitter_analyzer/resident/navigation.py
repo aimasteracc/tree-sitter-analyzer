@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..source_fingerprint import source_fingerprint
-from . import loader
+from .settings import mode
 
 if TYPE_CHECKING:
     import asyncio
@@ -96,7 +96,7 @@ def _publish(path: Path, data: bytes) -> None:
 
 def query(root: str, action: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
     """仅在提交前可回退到本地工具。服务繁忙时不能另起一份构建。"""
-    if os.name != "posix" or action not in _ACTIONS or loader.mode() == "off":
+    if os.name != "posix" or action not in _ACTIONS or mode() == "off":
         return None
     try:
         directory = _directory(root)
@@ -160,6 +160,8 @@ async def _execute(root: str, request: Path) -> bytes:
     action, args = json.loads(data)
     if action not in _ACTIONS or not isinstance(args, dict) or args.keys() - _FIELDS:
         raise ValueError("RESIDENT_INVALID_REQUEST")
+    from . import loader
+
     loader.touch(root)
     cls = CodeGraphCallersTool if action == "callers" else CodeGraphCalleesTool
     result = await cls(project_root=root).execute(args)
@@ -180,6 +182,8 @@ def _respond(ticket: Path, answer: bytes) -> None:
 async def _serve(root: str, session: Path, ready: asyncio.Event) -> None:
     """与 MCP 在同一事件循环串行消费队列，共用现有图和索引新鲜度检查。"""
     import asyncio
+
+    from . import loader
 
     while True:
         await ready.wait()
@@ -208,7 +212,7 @@ class Host:
         if root == self._root:
             return
         self.close()
-        if not root or os.name != "posix" or loader.mode() == "off":
+        if not root or os.name != "posix" or mode() == "off":
             return
         # 文件系统不支持锁或命名管道时，MCP 的普通请求和预热仍正常进行。
         with contextlib.suppress(OSError, NotImplementedError):
