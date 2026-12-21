@@ -24,7 +24,7 @@ def _evidence(paths):
     for path in paths:
         os.utime(path, ns=(old, old))
     evidence = walks.ProjectWalkCache._collect(str(paths[0]), "", ["", "src"], now)
-    assert evidence is not None
+    assert evidence == tuple((str(path), walks._lstat_key(str(path))) for path in paths)
     return evidence
 
 
