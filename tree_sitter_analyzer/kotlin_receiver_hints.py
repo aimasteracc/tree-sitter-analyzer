@@ -35,7 +35,10 @@ def _declared_type(call: Any, receiver: str) -> tuple[str, str] | None:
             return None
         narrowed = _text(parts[0].named_children[0])
         node = node.parent.parent
-    while node.type in {"block", "return_expression", "if_expression"}:
+    # if 分支、提前退出和 as 转换都可能使子类重载可见。没有完整流分析时宁可少绑定。
+    while node.type in {"block", "return_expression"}:
+        if not narrowed and re.search(rb"\b(?:is|as)\b", node.text):
+            return None
         # 同一块出现局部声明时不跨过遮蔽推断。
         if _children(node, "property_declaration") or _children(
             node, "function_declaration"
@@ -165,4 +168,8 @@ def type_evidence(root: Any) -> dict[str, Any]:
         "blocked": blocked,
         "types": types,
         "extensions": extensions,
+        "aliases": [
+            _text(alias.child_by_field_name("type"))
+            for alias in _children(root, "type_alias")
+        ],
     }

@@ -303,3 +303,47 @@ async def test_same_signature_stops_kotlin_propagation(
     await _index(tmp_path, "incremental")
     assert visits == [{"Caller.kt"}]
     assert (await _answer(tmp_path, "A.emit"))["caller_count"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("alias", ["together", "separate", "smart_cast"])
+async def test_no_false_caller_after_alias_or_cast(tmp_path: Path, alias: str) -> None:
+    (tmp_path / "Types.kt").write_text(
+        """package p
+open class A {
+    fun emit(n: Int) {}
+}
+class B : A() {
+    fun emit(s: String) {}
+}
+"""
+    )
+    if alias == "smart_cast":
+        calls = """package p
+fun send(x: A) { if (x is B) x.emit("text") }
+fun guard(x: A) {
+    if (x !is B) return
+    x.emit("text")
+}
+fun convert(x: A) {
+    x as B
+    x.emit("text")
+}
+fun checkType(x: A) {
+    require(x is B)
+    x.emit("text")
+}
+"""
+    else:
+        calls = 'package p\nfun send(x: A) { x.emit("text") }\n'
+        declaration = "package p\ntypealias Alias = A\n"
+        extension = "fun Alias.emit(n: String) {}\n"
+        if alias == "separate":
+            (tmp_path / "Extension.kt").write_text("package p\n" + extension)
+        else:
+            declaration += extension
+        (tmp_path / "Alias.kt").write_text(declaration)
+    (tmp_path / "Caller.kt").write_text(calls)
+    await _index(tmp_path)
+    result = await _answer(tmp_path, "A.emit")
+    assert result["caller_count"] == 0, result["callers"]

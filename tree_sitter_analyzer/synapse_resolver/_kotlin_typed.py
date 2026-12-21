@@ -11,6 +11,7 @@ from ..cached_annotated_binding import ANNOTATED_RECEIVER
 
 class _Types:
     def __init__(self, conn: Any) -> None:
+        aliases: set[str] = set()
         self.files: dict[str, Any] = {}
         self.extensions: set[tuple[str, str]] = set()
         self.owners: dict[str, list[str]] = defaultdict(list)
@@ -21,10 +22,14 @@ class _Types:
             info = payload.get("kotlin_types")
             if info:
                 self.files[path] = info
+                aliases.update(info.get("aliases", ()))
                 self.extensions.update((m, t) for m, t in info["extensions"])
             for sym in payload["symbols"]:
                 if sym["kind"] == "class":
                     self.owners[sym["name"]].append(path)
+
+        # 别名和扩展可能不在同一文件。未展开的别名不能用来排除竞争目标。
+        self.extensions |= {(m, "Any") for m, t in self.extensions if t in aliases}
 
     def owner(self, path: str, name: str) -> str | None:
         info = self.files.get(path)
