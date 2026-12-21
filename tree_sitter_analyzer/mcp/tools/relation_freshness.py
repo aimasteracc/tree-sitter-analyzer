@@ -168,7 +168,9 @@ _STAT_BATCH = 32
 _FAST_STAT_NS = 24_000
 
 
-def _prefetch_stamps(paths: Sequence[str]) -> list[tuple[int, int] | None] | None:
+def _prefetch_stamps(
+    paths: Sequence[str], expected: Sequence[tuple[int, int]] | None = None
+) -> list[tuple[int, int] | None] | None:
     """按顺序取得每个路径的 ``_stamp``；文件少时返回 None（调用方逐个 stat）。
 
     dogfood 第 7 轮：Windows 上逐个 ``os.stat`` 约 2,450 个已索引文件占单次
@@ -186,7 +188,22 @@ def _prefetch_stamps(paths: Sequence[str]) -> list[tuple[int, int] | None] | Non
         for start in range(0, len(paths), _STAT_BATCH):
             batch = paths[start : start + _STAT_BATCH]
             begin = perf_counter_ns()
-            prefix.extend(_stamp(path) for path in batch)
+            if expected is None:
+                prefix.extend(_stamp(path) for path in batch)
+            else:
+                # 逐项读取后只为实际变化分配新元组，减轻大仓热查询的垃圾回收负担。
+                for path, prior in zip(
+                    batch, expected[start : start + len(batch)], strict=True
+                ):
+                    try:
+                        info = os.stat(path)
+                    except OSError:
+                        prefix.append(None)
+                        continue
+                    if info.st_mtime_ns == prior[0] and info.st_size == prior[1]:
+                        prefix.append(prior)
+                    else:
+                        prefix.append((info.st_mtime_ns, info.st_size))
             duration = perf_counter_ns() - begin
             elapsed += duration
             slow = duration > len(batch) * _FAST_STAT_NS
@@ -207,7 +224,9 @@ def _prefetch_stamps(paths: Sequence[str]) -> list[tuple[int, int] | None] | Non
     return prefix + [stamp for part in results for stamp in part]
 
 
-def _scoped_stamps(paths: Sequence[str]) -> list[tuple[int, int] | None] | None:
+def _scoped_stamps(
+    paths: Sequence[str], expected: Sequence[tuple[int, int]] | None = None
+) -> list[tuple[int, int] | None] | None:
     """``_prefetch_stamps``；RFC-0041 查询作用域内每个路径只 stat 一次。
 
     一次统一查询对许多 0 调用方的名字各做一次全量复核，同一批已索引文件被逐一
@@ -218,7 +237,7 @@ def _scoped_stamps(paths: Sequence[str]) -> list[tuple[int, int] | None] | None:
     from ...query_scope import in_scope, scoped_stats
 
     if not in_scope():
-        return _prefetch_stamps(paths)
+        return _prefetch_stamps(paths, expected)
     return [
         None if info is None else (info.st_mtime_ns, info.st_size)
         for info in scoped_stats(paths)
@@ -372,7 +391,9 @@ def _changed_files(
     else:
         ordered = sorted(rows)
         paths = [os.path.join(project_root, row[0]) for row in ordered]
-    stamps = _scoped_stamps(paths)
+    stamps = _scoped_stamps(
+        paths, rows.expected if isinstance(rows, _ScanInputs) else None
+    )
     # 每次仍逐文件取新戳记。全部等于索引基线时无需载入旁证或逐项读取时钟。
     if (
         isinstance(rows, _ScanInputs)
