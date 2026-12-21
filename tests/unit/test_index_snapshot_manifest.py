@@ -443,10 +443,6 @@ def test_manifest_writer_uses_portable_source_certifier(
         "stamp_commitment",
         lambda *_args, **_kwargs: ("merkle:" + "a" * 64, CertificationTree(())),
     )
-    monkeypatch.setattr(
-        schema, "source_fingerprint", lambda *_args: "sha256:" + "b" * 64
-    )
-    monkeypatch.setattr(schema, "recorded_source_rows", lambda _conn: expected_rows)
     observed: list[tuple[str, object]] = []
     import tree_sitter_analyzer.portable_source_snapshot as portable
 
@@ -489,7 +485,10 @@ def test_manifest_writer_uses_portable_source_certifier(
     conn.close()
 
 
-def test_manifest_writer_shares_one_stamp_deadline(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("expired", [False, True])
+def test_manifest_writer_shares_one_stamp_deadline(
+    tmp_path, monkeypatch, expired
+) -> None:
     # Issue #1561：旧的 5 秒指纹上限使 ~700 文件以上的索引永远无法盖戳认证；
     # 索引指纹与源码捕获共用一个绝对期限，不得各自续借预算。
     import time
@@ -521,10 +520,21 @@ def test_manifest_writer_shares_one_stamp_deadline(tmp_path, monkeypatch) -> Non
             deadlines.append(deadline) or ("merkle:" + "a" * 64, CertificationTree(()))
         ),
     )
-    monkeypatch.setattr(
-        schema, "source_fingerprint", lambda *_args: "sha256:" + "b" * 64
-    )
-    monkeypatch.setattr(schema, "recorded_source_rows", lambda _conn: rows)
+    real_read = schema.recorded_source_rows
+    real_hash = schema.inventory_fingerprint
+
+    def capture_rows(connection, *, deadline=None):
+        deadlines.append(deadline)
+        if expired:
+            raise TimeoutError
+        return real_read(connection, deadline=deadline)
+
+    def capture_fingerprint(inventory, *, deadline=None):
+        deadlines.append(deadline)
+        return real_hash(inventory, deadline=deadline)
+
+    monkeypatch.setattr(schema, "recorded_source_rows", capture_rows)
+    monkeypatch.setattr(schema, "inventory_fingerprint", capture_fingerprint)
     monkeypatch.setattr(
         portable,
         "capture_portable_source_snapshot",
@@ -535,8 +545,28 @@ def test_manifest_writer_shares_one_stamp_deadline(tmp_path, monkeypatch) -> Non
     )
     started = time.monotonic()
 
+    if expired:
+        conn.execute(
+            "INSERT INTO ast_index_snapshot_manifest VALUES (1, 'root', 'old', 'index', 1, '{}', 3)"
+        )
+        with pytest.raises(RuntimeError, match="INDEX_FINGERPRINT_DEADLINE"):
+            schema.stamp_full_index_manifest(conn, str(tmp_path))
+        assert conn.in_transaction is False
+        assert (
+            conn.execute(
+                "SELECT source_fingerprint FROM ast_index_snapshot_manifest"
+            ).fetchone()[0]
+            == "old"
+        )
+        conn.close()
+        return
+
     schema.stamp_full_index_manifest(conn, str(tmp_path))
 
-    assert (len(deadlines), deadlines[0] == deadlines[1]) == (2, True)
+    assert deadlines == [deadlines[0]] * 4
+    stored = conn.execute(
+        "SELECT source_fingerprint FROM ast_index_snapshot_manifest"
+    ).fetchone()[0]
+    assert stored == real_hash(rows)
     assert round(deadlines[0] - started) == 120
     conn.close()

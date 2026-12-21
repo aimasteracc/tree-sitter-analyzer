@@ -390,6 +390,10 @@ WHERE 项能蕴含整个索引 WHERE 时才可用。
 对本 PR 5.9-6.5 GB，追了四个对照实验（develop 加索引、推迟建索引、真实回填重放、安静机器
 上重测 develop）才确认是测量时段不同：同时段 develop 5.97 GB，本 PR 5.9-6.0 GB。
 
+#1993 复测还发现，写入清单时源码记录用了独立的 5 秒读取期限，随后又读取一次。
+在 29,908 文件的 Elasticsearch 副本上，回填结束后出现清单认证失败，旧版本继续有效。
+原测试替换了两次读取，因而只看得到认证树与源码捕获使用的两个期限。
+
 ### Lessons learned
 
 1. 删除“低选择性、没人用”的索引之前，找出所有只靠这一列过滤的查询，逐条看执行计划。
@@ -410,6 +414,9 @@ WHERE 项能蕴含整个索引 WHERE 时才可用。
 8. “首次”要说清页缓存的状态。索引刚建好的首次（1.5-2.2 秒）与索引页已被逐出的首次（一次实测
    8.5 秒）相差数倍；写“冷启动 X 秒”之前先说明是哪一种。
 
+9. 核对整个认证事务的绝对期限时，记录实际清单读取和指纹计算的参数。
+   写入方不能意外套用查询方的短期限，同一事务也不能重复读取相同的清单。
+
 ### Required guardrail
 
 `tree_sitter_analyzer/cache/callgraph_state.py` 的 `_DANGLING_RESOLVED_FILE_SQL` 与
@@ -418,6 +425,9 @@ WHERE 项能蕴含整个索引 WHERE 时才可用。
 `test_consistency_checks_read_covering_indexes_only` 锁定两条核验只读覆盖索引、不经
 `idx_edges_kind`、不建临时 B 树；`test_existing_cache_gets_the_covering_indexes_on_open`
 锁定旧缓存打开时补建索引且不改版本记录。
+
+`tests/unit/test_index_snapshot_manifest.py` 记录写入流程四个步骤的期限，核对实际指纹，
+并验证超时回滚。`tests/unit/test_index_source_snapshot_rows.py` 保留独立读取的期限检查。
 
 ## 2026-12 — 自调用守卫看不见互相递归
 
