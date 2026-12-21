@@ -1,6 +1,8 @@
 """目录通知只加速成员检查，通知不可用时必须完整复核。"""
 
+import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -16,7 +18,22 @@ def _paths(root: Path):
 
 
 def _evidence(paths):
-    return tuple((str(path), walks._lstat_key(str(path))) for path in paths)
+    # 与实际缓存一样，旧目录须在竞争窗口之外。Windows 连续两次写入可落在同一时钟刻度。
+    now = time.time_ns()
+    old = now - walks.RACY_WINDOW_NS * 2
+    for path in paths:
+        os.utime(path, ns=(old, old))
+    evidence = walks.ProjectWalkCache._collect(str(paths[0]), "", ["", "src"], now)
+    assert evidence is not None
+    return evidence
+
+
+def test_fresh_directories_do_not_supply_fallback_evidence(tmp_path):
+    paths = _paths(tmp_path)
+    started = paths[1].stat().st_mtime_ns
+    assert (
+        walks.ProjectWalkCache._collect(str(tmp_path), "", ["", "src"], started) is None
+    )
 
 
 @pytest.mark.skipif(
@@ -95,7 +112,6 @@ def test_watch_requires_unambiguous_local_mount(monkeypatch):
 
 def test_install_failure_falls_back_to_full_checks(tmp_path, monkeypatch):
     import ctypes
-    import os
     from unittest.mock import Mock
 
     evidence = _evidence(_paths(tmp_path))

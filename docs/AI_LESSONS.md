@@ -2280,3 +2280,20 @@ Elasticsearch 的 29,908 文件索引副本首次查询时还没有遍历记录�
 
 `tests/unit/lsp/test_client.py::test_read_only_lsp_cache_keeps_original_resolution`
 局部订阅目标模块的 WARNING，测试结束时恢复。
+
+## 2026-12 — 目录失效测试要经过真实的竞争窗口检查
+
+### Context
+
+Windows 上 29,521 项通过，1 项失败。测试直接记录刚创建的目录；
+新增文件时目录时间仍可能处在同一刻度。真实缓存会拒绝这份过新的证据。
+
+### Lessons learned
+
+1. 先验证新目录不能提供可复用证据，再从稳定目录出发测试下一次变更。
+2. 在变更前设置固定的历史时间，避免依赖调度速度或额外等待。
+
+### Required guardrail
+
+`tests/unit/test_walk_notifications.py` 使用生产逻辑收集证据，
+覆盖过新的目录、无通知时新文件失效，以及真实的新增、删除和改名。
