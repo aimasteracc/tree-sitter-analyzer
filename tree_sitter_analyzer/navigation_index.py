@@ -134,6 +134,21 @@ def prepare(conn: sqlite3.Connection, generation: str) -> None:
         return
     conn.execute("SAVEPOINT tsa_navigation")
     try:
+        # 一跳查询还要查找改名导入的调用。只索引有来源的别名和 ES 模块，
+        # 避免 Java 项目为稀疏的跨语言证据反复扫描所有导入。
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS tsa_nav_alias ON ast_imports(is_star,alias_of,local_name) "
+            "WHERE is_star=0 AND alias_of <> ''"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS tsa_nav_es ON ast_imports(language,local_name,file_path) "
+            "WHERE language IN ('javascript','jsx','typescript','tsx')"
+        )
+        # 零调用方答复需要限时复核全部文件，读取戳记时避免遍历带大段 AST 的数据页。
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS tsa_nav_stamps "
+            "ON ast_index(file_path,mtime_ns,file_size,content_hash)"
+        )
         conn.execute("DROP TABLE IF EXISTS navigation_index")
         conn.execute(
             "CREATE TABLE navigation_index(id INTEGER PRIMARY KEY, label TEXT, data BLOB)"

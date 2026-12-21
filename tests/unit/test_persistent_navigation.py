@@ -91,6 +91,12 @@ def test_invalid_directory_is_ignored(tmp_path, monkeypatch):
         monkeypatch.setattr(
             directory, "_blocks", lambda _: [("files", []), ("types", {})]
         )
+        conn.execute(
+            "CREATE TABLE ast_imports(is_star, alias_of, local_name, language, file_path)"
+        )
+        conn.execute(
+            "CREATE TABLE ast_index(file_path, mtime_ns, file_size, content_hash)"
+        )
         directory.prepare(conn, "other")
         assert directory.read(root, conn) is None
         directory.prepare(conn, "one")
@@ -185,3 +191,32 @@ async def test_directory_is_covered_by_manifest_after_refresh(tmp_path, monkeypa
                 ref.name
                 for ref in index.definitions({"method_full", "method_incremental"})
             ] == ["method_" + mode]
+
+
+@pytest.mark.asyncio
+async def test_sparse_alias_indexes_preserve_real_aliases(tmp_path, monkeypatch):
+    from tree_sitter_analyzer.graph import alias_edges
+
+    root = str(tmp_path)
+    (tmp_path / "a.py").write_text("def target(): pass\n")
+    (tmp_path / "b.py").write_text("from a import target as run\ndef start(): run()\n")
+    (tmp_path / "Main.java").write_text("import java.util.List; class Main {}")
+    monkeypatch.setattr(nav, "MIN_INDEX_BYTES", 1)
+    result = await CodeGraphFullIndexTool(root).execute({"mode": "full"})
+    assert result["scope_complete"], result
+    location = nav.resolve_index_location(root)
+    with closing(
+        sqlite3.connect(location.path.as_uri() + "?mode=ro", uri=True)
+    ) as conn:
+        assert alias_edges._alias_local_names(conn, "target") == ["run"]
+        assert alias_edges._compute_alias_import_buckets(conn) == {"target": ["run"]}
+        for sql, index in [
+            (alias_edges._ALIAS_IMPORTS_ALL_SQL, "tsa_nav_alias"),
+            (alias_edges._ES_FANOUT_SQL, "tsa_nav_es"),
+            (
+                "SELECT file_path, mtime_ns, file_size, content_hash FROM ast_index",
+                "tsa_nav_stamps",
+            ),
+        ]:
+            plan = [r[3] for r in conn.execute("EXPLAIN QUERY PLAN " + sql)]
+            assert any(index in step for step in plan), plan
