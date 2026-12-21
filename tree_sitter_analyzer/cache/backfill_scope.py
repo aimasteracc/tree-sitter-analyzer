@@ -982,6 +982,37 @@ _SCOPE_SETS = (
 )
 
 
+# 与范围计数共用固定列名。限制绑定参数和排序规模，大范围仍分批扫描。
+_MAX_PENDING_KEYS = 500
+_MAX_PENDING_EDGES = 8192
+
+
+def pending_edges(
+    conn: sqlite3.Connection,
+    sql: str,
+    scope: BackfillScope | None,
+    *,
+    include_ids: bool,
+) -> sqlite3.Cursor:
+    """#1696 在 SQLite 中先缩小候选集，调用方仍用原 covers 判定。"""
+    if scope is None or scope.edge_count > _MAX_PENDING_EDGES or "" in scope.names:
+        return conn.execute(sql)
+    columns = _SCOPE_SETS if include_ids else _SCOPE_SETS[:2]
+    if sum(len(getattr(scope, key)) for _, _, key in columns) > _MAX_PENDING_KEYS:
+        return conn.execute(sql)
+    clauses = []
+    params: list[str | int] = []
+    for _, column, key in columns:
+        values = getattr(scope, key)
+        if values:
+            marks = ",".join("?" * len(values))
+            clauses.append(f"{column} IN ({marks})")  # nosec B608
+            params.extend(sorted(values))
+    # 一条边可以同时命中多个条件。按原表的主键顺序解析，避免多次写入。
+    where = " OR ".join(clauses) or "0"
+    return conn.execute(sql + " AND (" + where + ") ORDER BY id", params)
+
+
 def _edge_counts(conn: sqlite3.Connection, scope: BackfillScope) -> tuple[int, int]:
     """调用边总数与范围内的条数，都在 SQL 里数。
 
