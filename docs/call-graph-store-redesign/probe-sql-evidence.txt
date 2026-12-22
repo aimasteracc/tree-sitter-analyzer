@@ -1,0 +1,101 @@
+-- 复测库 generation 35d9290d770a4966b0f5e306aa7c84f1
+-- 第二轮库 9e62a0f8320d40eeb10086877f79f443 已不在磁盘上。
+-- 下面先列语句，再附当时的原始输出。
+
+-- Q1
+SELECT kind, COUNT(*) AS n FROM edges GROUP BY kind ORDER BY kind;
+-- Q2
+SELECT COUNT(*) AS total_edges FROM edges;
+-- Q3
+SELECT COUNT(*) AS implements_rows FROM edges WHERE kind='implements';
+-- Q4
+SELECT COUNT(*) AS calls_target_has_colon_colon FROM edges WHERE kind='calls' AND target_node_id LIKE '%::%';
+SELECT COUNT(DISTINCT file_path) AS files FROM edges WHERE kind='calls' AND target_node_id LIKE '%::%';
+SELECT COUNT(*) AS turbofish_like FROM edges WHERE kind='calls' AND target_node_id LIKE '%::%<%';
+SELECT COUNT(*) AS colon_colon_without_angle FROM edges WHERE kind='calls' AND target_node_id LIKE '%::%' AND target_node_id NOT LIKE '%::%<%';
+-- Q5
+SELECT callee_name, callee_line, caller_line, line, callee_resolution, callee_resolved_file, substr(callee_full,1,80)
+FROM edges WHERE kind='calls'
+  AND file_path LIKE '%StatelessIndexBalanceAllocationDeciderIT.java'
+  AND caller_name='createAllocationDeciders';
+-- Q6
+SELECT COUNT(*) AS rows,
+       SUM(CASE WHEN callee_resolved_file!='' THEN 1 ELSE 0 END) AS nonempty_resolved,
+       SUM(CASE WHEN callee_resolution!='unknown' THEN 1 ELSE 0 END) AS non_unknown
+FROM edges WHERE kind='calls' AND callee_name='AllocationDecider' AND callee_full='new AllocationDecider';
+-- Q7
+SELECT COUNT(*) AS collision_groups FROM (
+  SELECT 1 FROM edges WHERE kind='calls'
+  GROUP BY file_path, caller_line, caller_name, callee_line
+  HAVING COUNT(DISTINCT callee_name) > 1);
+-- Q8
+SELECT COUNT(*) AS rows_in_collision_groups FROM edges WHERE kind='calls'
+  AND (file_path, caller_line, caller_name, callee_line) IN (
+    SELECT file_path, caller_line, caller_name, callee_line FROM edges WHERE kind='calls'
+    GROUP BY file_path, caller_line, caller_name, callee_line
+    HAVING COUNT(DISTINCT callee_name) > 1);
+-- Q10  unknown 且解析文件非空（先前只写了 1,379，没有留下查询）
+SELECT COUNT(*) AS unknown_nonempty_resolved_file FROM edges
+WHERE kind='calls' AND callee_resolution='unknown' AND callee_resolved_file!='';
+-- Q9
+SELECT COUNT(*) AS unknown_file_equals_different_callee_sibling FROM edges e
+WHERE e.kind='calls' AND e.callee_resolution='unknown' AND e.callee_resolved_file!=''
+  AND EXISTS (
+    SELECT 1 FROM edges o
+    WHERE o.kind='calls' AND o.file_path=e.file_path AND o.caller_line=e.caller_line
+      AND o.caller_name=e.caller_name AND o.callee_line=e.callee_line
+      AND o.callee_name!=e.callee_name AND o.callee_resolved_file=e.callee_resolved_file);
+
+===== raw output =====
+-- generation 35d9290d770a4966b0f5e306aa7c84f1
+-- database /tmp/elasticsearch/.ast-cache/index-generations/generations/35d9290d770a4966b0f5e306aa7c84f1/index.db
+
+-- Q1 kind counts
+kind|n
+calls|2916044
+contains|324367
+extends|38537
+imports|511860
+references|1812663
+
+-- Q2 total
+total_edges
+5603471
+
+-- Q3 implements
+implements_rows
+0
+
+-- Q4 turbofish scale
+calls_target_has_colon_colon
+597
+files
+29
+turbofish_like
+71
+colon_colon_without_angle
+526
+
+-- Q5 AllocationDecider rows at the IT method
+callee_name|callee_line|caller_line|line|callee_resolution|callee_resolved_file|substr(callee_full,1,80)
+appendToCopy|308|306|308|project|server/src/main/java/org/elasticsearch/common/util/CollectionUtils.java|CollectionUtils.appendToCopy
+createAllocationDeciders|308|306|308|local|x-pack/plugin/stateless/src/internalClusterTest/java/org/elasticsearch/xpack/stateless/allocation/StatelessIndexBalanceAllocationDeciderIT.java|super.createAllocationDeciders
+AllocationDecider|308|306|308|unknown|x-pack/plugin/stateless/src/internalClusterTest/java/org/elasticsearch/xpack/stateless/allocation/StatelessIndexBalanceAllocationDeciderIT.java|new AllocationDecider
+
+-- Q6 new AllocationDecider resolved-file counts
+rows|nonempty_resolved|non_unknown
+56|1|0
+
+-- Q7 collision groups (same file, caller_line, caller_name, callee_line, distinct callee_name)
+collision_groups
+669817
+-- Q8 rows in those groups
+rows_in_collision_groups
+1866113
+-- Q9 unknown nonempty resolved file equal to a different-name sibling
+unknown_file_equals_different_callee_sibling
+1334
+
+-- Q10 raw output
+unknown_nonempty_resolved_file
+1379

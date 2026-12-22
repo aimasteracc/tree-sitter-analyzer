@@ -1,0 +1,21 @@
+{
+  "label": "segment",
+  "exit": 0,
+  "wall_seconds": 313.256,
+  "parent_peak_rss_kib": 3559792,
+  "family_peak_rss_kib": 3564884,
+  "ast_cache_bytes": 1756913216,
+  "segment_bytes": 198933869,
+  "success": true,
+  "published": true,
+  "scope_complete": true,
+  "certification_errors": 0,
+  "stable_failures_only": false,
+  "total_files": 29908,
+  "errors": 0,
+  "backfill_errors": null,
+  "ast_cache_seconds": 264.256,
+  "elapsed_seconds": 311.19,
+  "indexed": null
+}
+DONE:0

@@ -1,0 +1,141 @@
+{
+  "success": true,
+  "verdict": "INFO",
+  "summary_line": "codegraph_full_index: completed with info",
+  "agent_summary": {
+    "verdict": "INFO",
+    "summary_line": "codegraph_full_index: completed with info",
+    "next_step": null
+  },
+  "mode": "full",
+  "elapsed_seconds": 311.19,
+  "phases": {
+    "ast_cache": {
+      "status": "ok",
+      "abort_remaining_phases": false,
+      "elapsed_seconds": 264.256,
+      "files_indexed": 29908,
+      "files_cached": 0,
+      "errors": 0,
+      "backfill_errors": 0,
+      "processed": 29908,
+      "changed_during_run": 0,
+      "changed_during_run_files": [],
+      "changed_during_run_details": [],
+      "mode_used": "full",
+      "activation_enabled": false,
+      "truncated_by_max_files": false,
+      "maintenance": {
+        "action": "skipped",
+        "freed_pages": 0
+      },
+      "cross_file_backfill": {
+        "total": 3016229,
+        "resolved": 8509,
+        "unchanged": 3007720,
+        "errors": 0
+      },
+      "synapse_backfill": {
+        "total": 3007720,
+        "resolved": 1381049,
+        "unchanged": 1626671,
+        "errors": 0
+      },
+      "unresolved_refs_backfill": {
+        "total": 0,
+        "resolved": 0,
+        "unchanged": 0,
+        "errors": 0
+      },
+      "error_details": [],
+      "error_details_total": 0,
+      "error_details_listed": 0,
+      "error_details_cap": 20,
+      "error_details_truncated": false,
+      "unattributed_errors": 0
+    },
+    "incremental_sync": {
+      "status": "ok",
+      "elapsed_seconds": 8.235,
+      "scanned": 29908,
+      "new_files": 0,
+      "updated_files": 0,
+      "deleted_files": 0,
+      "unchanged_files": 29908,
+      "errors": 0,
+      "backfill_errors": 0,
+      "completeness": "complete",
+      "manifest_certification_failed": false,
+      "processed": 29908,
+      "changed_during_run": 0,
+      "changed_during_run_files": [],
+      "changed_during_run_details": [],
+      "truncated_by_max_files": false,
+      "error_details": [],
+      "error_details_total": 0,
+      "error_details_listed": 0,
+      "error_details_cap": 20,
+      "error_details_truncated": false,
+      "unattributed_errors": 0
+    },
+    "fts5": {
+      "status": "ok",
+      "fts5_available": true,
+      "fts_indexed_symbols": 1007825
+    },
+    "synapse_resolution": {
+      "status": "ok",
+      "elapsed_seconds": 0.0,
+      "resolved_edges": 1381049,
+      "backfill_errors": 0,
+      "note": "resolved during ast_cache phase (single-pass backfill)"
+    },
+    "call_edges": {
+      "status": "ok",
+      "has_call_edges": true,
+      "total_files": 29908,
+      "total_symbols": 1007825
+    }
+  },
+  "candidate_snapshot": {
+    "discovered": 42658,
+    "selected": 29908,
+    "excluded": 0,
+    "skipped": 12750,
+    "errors": 0,
+    "limited_by_max_files": 0,
+    "truncated_by_max_files": false,
+    "discovery_reconciled": true,
+    "discovery_complete": true,
+    "truncated_by_discovery_error": false,
+    "max_files": 40000,
+    "processed": 29908,
+    "changed_during_run": 0,
+    "changed_during_run_files": [],
+    "changed_during_run_details": [],
+    "changed_during_run_details_total": 0,
+    "changed_during_run_details_truncated": false,
+    "selection_reconciled": true,
+    "phase_totals_reconciled": true
+  },
+  "manifest_certification_failed": false,
+  "certification_errors": 0,
+  "scope_complete": true,
+  "total_files": 29908,
+  "total_symbols": 1007825,
+  "by_language": {
+    "java": 29833,
+    "cpp": 28,
+    "bash": 24,
+    "rust": 13,
+    "c": 6,
+    "javascript": 2,
+    "python": 2
+  },
+  "fts5_available": true,
+  "fts_indexed_symbols": 1007825,
+  "stable_failures_only": false,
+  "certification_deadline_only": false,
+  "published": true,
+  "generation_id": "fe46553de9144857bd7876a9e8647f8d"
+}
