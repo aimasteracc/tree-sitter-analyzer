@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -47,6 +48,20 @@ class JavaTypeIndex:
     )
     #: (文件, 类) -> ``extends`` 的类名（#1880：只有类有；旧索引没有此证据）。
     superclasses: dict[ClassKey, str] = field(default_factory=dict)
+    # 仅一跳视图绑定本次请求的文件读取器，全图已经加载全部证据。
+    prepare_file: Callable[[str], None] | None = None
+
+    def register_class(self, file_path: str, name: str, symbol: dict[str, Any]) -> None:
+        self.classes.setdefault(file_path, {})[name] = [
+            str(parent) for parent in symbol.get("parents") or []
+        ]
+        if symbol.get("superclass"):
+            self.superclasses[(file_path, name)] = str(symbol["superclass"])
+
+    def methods_for(self, cls: ClassKey) -> dict[str, list[tuple[int, int]]]:
+        if self.prepare_file is not None:
+            self.prepare_file(cls[0])
+        return self.methods.get(cls, {})
 
 
 def java_type_index(ctx: ResolverContext) -> JavaTypeIndex:
@@ -81,11 +96,7 @@ def _load(conn: Any, index: JavaTypeIndex) -> None:
             kind = symbol.get("kind")
             name = str(symbol.get("name") or "")
             if kind == "class" and name:
-                index.classes.setdefault(file_path, {})[name] = [
-                    str(parent) for parent in symbol.get("parents") or []
-                ]
-                if symbol.get("superclass"):
-                    index.superclasses[(file_path, name)] = str(symbol["superclass"])
+                index.register_class(file_path, name, symbol)
             elif kind in ("method", "function") and name and symbol.get("class"):
                 line = int(symbol.get("line") or 0)
                 sym_id = by_position.get((file_path, name, line))
@@ -148,7 +159,7 @@ def find_method(
     """``(定义文件, 符号 id, 所属类, 定义行)``；无法唯一确定时为 None。"""
     if depth > _MAX_DEPTH:
         return None
-    own = index.methods.get(cls, {}).get(method)
+    own = index.methods_for(cls).get(method)
     if own is not None:
         if len(own) != 1:
             return None  # 重载：调用的是哪一个取决于实参类型
@@ -189,12 +200,22 @@ def _superclass_hit(
         resolved = resolve_type(superclass, current[0], jctx, index)
         if resolved is None:
             return None
-        own = index.methods.get(resolved, {}).get(method)
+        own = index.methods_for(resolved).get(method)
         if own is not None:
             return (resolved[0], own[0][1]) if len(own) == 1 else None
         current = resolved
         depth += 1
     return None
+
+
+def ancestor_may_declare(
+    cls: ClassKey,
+    method: str,
+    jctx: JavaResolverContext,
+    index: JavaTypeIndex,
+) -> bool:
+    """本类成员已加载。任一祖先同名或证据不全时，不排除继承重载。"""
+    return _declares_anywhere(cls, method, jctx, index, 0, include_self=False)
 
 
 def _declares_anywhere(
@@ -203,10 +224,12 @@ def _declares_anywhere(
     jctx: JavaResolverContext,
     index: JavaTypeIndex,
     depth: int,
+    *,
+    include_self: bool = True,
 ) -> bool:
     if depth > _MAX_DEPTH:
         return True
-    if method in index.methods.get(cls, {}):
+    if include_self and method in index.methods_for(cls):
         return True
     for parent in index.classes.get(cls[0], {}).get(cls[1], []):
         resolved = resolve_type(parent, cls[0], jctx, index)
@@ -217,10 +240,33 @@ def _declares_anywhere(
     return False
 
 
-def load_java_call_context(conn: Any) -> tuple[JavaTypeIndex, JavaResolverContext]:
+def load_java_call_context(
+    conn: Any,
+    *,
+    declarations: JavaTypeIndex | None = None,
+    packages: dict[str, str] | None = None,
+) -> tuple[JavaTypeIndex, JavaResolverContext]:
     """从索引连接构建 Java 类型索引与解析上下文（一次构图共用）。"""
     from ._imports import ImportEntry
-    from ._java_context import build_java_context
+    from ._java_context import JavaResolverContext, build_java_context
+    from ._java_imports import _PACKAGE_MARKER
+
+    if declarations is not None:
+        ctx = JavaResolverContext()
+        ctx.file_package.update(
+            packages
+            if packages is not None
+            else conn.execute(
+                "SELECT file_path, module_path FROM ast_imports "
+                "WHERE local_name = ? AND language = 'java' ORDER BY id",
+                (_PACKAGE_MARKER,),
+            )
+        )
+        for path, names in declarations.classes.items():
+            package = ctx.file_package.get(path, "")
+            for name in names:
+                ctx.register_type(f"{package}.{name}" if package else name, path)
+        return declarations, ctx
 
     index = JavaTypeIndex()
     _load(conn, index)
@@ -266,6 +312,8 @@ def java_inherited_method(
 
     外围类自己的方法、重载、静态导入的同名方法都返回 None，留给既有绑定。
     """
+    if index.prepare_file is not None:
+        index.prepare_file(caller_file)
     if jctx.static_imports_by_file.get(caller_file, {}).get(method):
         return None
     hit = find_method((caller_file, caller_class), method, jctx, index)

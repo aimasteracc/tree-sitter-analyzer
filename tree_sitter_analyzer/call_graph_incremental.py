@@ -32,6 +32,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .call_graph_possible import CandidateSites
+
 if TYPE_CHECKING:
     from .cached_reexport_binding import PackageReexportBinder
     from .call_graph import CachedCallGraph, FunctionRef
@@ -606,10 +608,14 @@ def _callers_into(previous: dict[str, Any], changed: frozenset[str]) -> set[Any]
     callers = previous.get("_callers", {})
     possible = previous.get("_possible_callers", {})
     found: set[Any] = set()
+    visited: set[int] = set()
     for path in changed:
         for ref in by_file.get(path, ()):
             found.update(callers.get(ref, ()))
-            found.update(possible.get(ref, ()))
+            if isinstance(possible, CandidateSites):
+                possible.collect_callers(ref, found, visited)
+            else:
+                found.update(possible.get(ref, ()))
     return found
 
 

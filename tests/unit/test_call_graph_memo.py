@@ -525,3 +525,66 @@ def test_build_releases_its_resolution_memos(indexed: Path) -> None:
     assert resolver is not None
     assert resolver._global_memo is None
     assert [c["name"] for c in graph.callers_of("Widget.used")] == ["run"]
+
+
+def test_build_never_materializes_all_call_dictionaries(indexed, monkeypatch):
+    """#2081: 逐行解析时保持边顺序和绑定证据。"""
+    from tree_sitter_analyzer.cache.graph_input_rows import CallEdgeRows
+
+    expected = _view(_fresh(indexed))
+
+    def forbidden(*args):
+        pytest.fail("the cold reader must not allocate a second full edge table")
+
+    monkeypatch.setattr(CallEdgeRows, "to_dicts", forbidden)
+    assert _view(_fresh(indexed)) == expected
+
+
+def test_raw_edges_share_repeated_path_text_without_changing_rows(indexed):
+    """#2081: 批内共享字符串时保留每个字段值和行号。"""
+    from tree_sitter_analyzer.cache import graph_input_rows as inputs
+
+    conn = _Conn(indexed).get_conn()
+    try:
+        original = conn.execute(inputs.CALL_EDGE_ID_SQL).fetchall()
+        edges = inputs.read_call_edge_rows(conn)
+    finally:
+        conn.close()
+    assert edges.ids == [row[0] for row in original]
+    assert edges.rows == [row[1:] for row in original]
+    columns = [edges.names.index(name) for name in ("caller_file", "file_path")]
+    paths = [row[c] for row in edges.rows for c in columns]
+    assert "main.py" in paths
+    assert len(set(map(id, paths))) == len(set(paths))
+
+
+def test_empty_call_input_remains_empty_before_iteration():
+    """#2081：空的原始行不能变成恒为真的生成器，触发空图构建。"""
+    from tree_sitter_analyzer.cache.graph_input_rows import CallEdgeRows, iter_edges
+
+    assert iter_edges(CallEdgeRows((), [])) == []
+
+
+@pytest.mark.parametrize("stage", ["rows", "functions", "memo_miss"])
+def test_input_memory_failure_never_falls_back_to_parse(indexed, monkeypatch, stage):
+    """#2081：读行和展开函数时耗尽内存必须中止，不得退回源码解析。"""
+    from tree_sitter_analyzer import call_graph
+
+    def fail(*args):
+        raise MemoryError(stage)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("内存耗尽后不应再解析整个仓库")
+
+    monkeypatch.setattr(call_graph.CallGraph, "build", forbidden)
+    known = ("digest", 1) if stage == "memo_miss" else None
+    monkeypatch.setattr(call_graph, "_known_graph_input", lambda stamp: known)
+    reader = "materialize_functions" if stage == "functions" else "read_edge_source"
+    monkeypatch.setattr(call_graph.graph_input_rows, reader, fail)
+    graph = CachedCallGraph(str(indexed), cache=ASTCache(str(indexed)), fallback=True)
+    try:
+        with pytest.raises(MemoryError, match=stage):
+            graph.build()
+        assert not graph._built
+    finally:
+        graph.close()

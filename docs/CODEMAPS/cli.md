@@ -3,6 +3,11 @@
 
 Six installed console-script entry points; the main analyzer and its aliases dispatch through `cli_main.py`.
 
+本机 POSIX 上，MCP 完成初始化后，同一用户、项目根和分析器源码指纹的
+`--callers`、`--callees` 自动交给该进程执行。每次请求仍检查索引版本。
+没有可用服务时照常在 CLI 进程内执行。可用 `TSA_RESIDENT=off` 显式关闭，
+或用 `TSA_RESIDENT=first-use` 延后预热。详见[共享常驻调用图](../specs/shared-resident-navigation.md)。
+
 ## Task → Command（先看这张表）
 
 | 任务 | 命令（`--format json` 可加在任意一条上） |
@@ -60,11 +65,11 @@ agent 可以按 etag 判断「上一轮的答案还能不能用」，避免重�
 
 | Command | Handler | Purpose |
 |---|---|---|
-| `tree-sitter-analyzer` | `cli_main:main` | Main analysis CLI |
+| `tree-sitter-analyzer` | `resident.client:main` | Main analysis CLI |
 | `tree-sitter-analyzer-mcp` | `mcp.server:main_sync` | MCP stdio server |
 | `tree-sitter-analyzer-doctor` | `cli_main:main_doctor` | Main CLI with `--doctor` |
-| `code-analyzer` | `cli_main:main` | Main CLI alias |
-| `java-analyzer` | `cli_main:main` | Main CLI alias |
+| `code-analyzer` | `resident.client:main` | Main CLI alias |
+| `java-analyzer` | `resident.client:main` | Main CLI alias |
 | `miswire-audit` | `miswire_audit:main` | Standalone terminal audit; optional Markdown card |
 
 The main analysis CLI and MCP use JSON; TOON has been removed. The standalone `miswire-audit` report is human-readable.

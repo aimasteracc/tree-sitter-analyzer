@@ -12,16 +12,134 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections.abc import Iterator, Mapping, Sequence
+from heapq import merge
+from operator import is_, itemgetter
 from typing import TYPE_CHECKING, Any
 
 from .call_graph_binding import ref_identity
 
 if TYPE_CHECKING:
     from .call_graph import FunctionRef
+    from .call_graph_store import EdgeRecord
 
 #: 仅凭同名匹配得到的调用方 / 被调用方在输出中的标记值。
 NAME_ONLY_MATCH = "name_only"
+
+
+class CandidateKey:
+    """按引用身份和顺序比较，不保留随候选宽度增长的 id 元组。"""
+
+    __slots__ = ("refs",)
+
+    def __init__(self, refs: Sequence[FunctionRef]) -> None:
+        self.refs = refs
+
+    def __hash__(self) -> int:
+        return hash(tuple(map(id, self.refs)))
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, CandidateKey)
+            and len(self.refs) == len(other.refs)
+            and all(map(is_, self.refs, other.refs))
+        )
+
+
+def share_wide_candidates(records: list[EdgeRecord], minimum: int) -> bool:
+    """只改本次构图的记录槽位，旧快照和原候选序列都不写入。
+
+    按实际重复槽位计数，首个列表不算节省。构图期间保留每组的首个序列，
+    跨文件相隔很远的重复也能命中。已共享的序列不必逐个检查候选。
+    """
+    groups: dict[CandidateKey, Sequence[FunctionRef]] = {}
+    known: set[int] = set()
+    slots = repeated = 0
+    for ordinal, record in enumerate(records):
+        if record is None:
+            continue
+        caller, certain, candidates, binding, line = record
+        width = len(candidates)
+        slots += width
+        if width < minimum:
+            continue
+        if id(candidates) not in known:
+            shared = groups.setdefault(CandidateKey(candidates), candidates)
+            if shared is candidates:
+                known.add(id(candidates))
+                continue
+            records[ordinal] = (caller, certain, shared, binding, line)
+        repeated += width
+    return repeated > 0 and 4 * repeated >= slots
+
+
+class CandidateLists(Mapping["FunctionRef", list["FunctionRef"]]):
+    """前向查询按原顺序保留各调用点的候选列表。"""
+
+    def __init__(self) -> None:
+        self.sites: dict[FunctionRef, list[Sequence[FunctionRef]]] = {}
+
+    def retained_elements(self) -> int:
+        """按调用方、调用点引用及每组候选的容器和内容计数。"""
+        count = len(self.sites)
+        seen: set[int] = set()
+        for groups in self.sites.values():
+            count += len(groups)
+            for group in groups:
+                if id(group) not in seen:
+                    seen.add(id(group))
+                    count += 1 + len(group)
+        return count
+
+    def __iter__(self) -> Iterator[FunctionRef]:
+        return iter(self.sites)
+
+    def __len__(self) -> int:
+        return len(self.sites)
+
+    def __getitem__(self, key: FunctionRef) -> list[FunctionRef]:
+        return [target for candidates in self.sites[key] for target in candidates]
+
+
+class CandidateSites(Mapping["FunctionRef", list["FunctionRef"]]):
+    """反向查询为每组候选保留一个有序的调用点序列。"""
+
+    def __init__(self) -> None:
+        self.streams: dict[FunctionRef, list[list[tuple[int, FunctionRef]]]] = {}
+
+    def retained_elements(self) -> int:
+        """反向键和索引项各算一项，每个序列只算一次，每个调用点含元组和两个字段。"""
+        count = len(self.streams)
+        seen: set[int] = set()
+        for streams in self.streams.values():
+            count += len(streams)
+            for stream in streams:
+                if id(stream) not in seen:
+                    seen.add(id(stream))
+                    count += 1 + 3 * len(stream)
+        return count
+
+    def collect_callers(
+        self, target: FunctionRef, found: set[FunctionRef], visited: set[int]
+    ) -> None:
+        """增量失效只需要集合，多个变更目标共享的调用点流只访问一次。"""
+        for stream in self.streams.get(target, ()):
+            if id(stream) not in visited:
+                visited.add(id(stream))
+                found.update(caller for _, caller in stream)
+
+    def __iter__(self) -> Iterator[FunctionRef]:
+        return iter(self.streams)
+
+    def __len__(self) -> int:
+        return len(self.streams)
+
+    def __getitem__(self, key: FunctionRef) -> list[FunctionRef]:
+        streams = self.streams[key]
+        if len(streams) == 1:
+            return [caller for _, caller in streams[0]]
+        # 候选列表里的重复目标也要保留对应次数的调用。
+        return [caller for _, caller in merge(*streams, key=itemgetter(0))]
 
 
 class PossibleEdgesMixin:
@@ -38,18 +156,26 @@ class PossibleEdgesMixin:
         ) -> list[FunctionRef]: ...
 
     def _init_possible_edges(self) -> None:
-        self._possible_callees: dict[FunctionRef, list[FunctionRef]] = defaultdict(list)
-        self._possible_callers: dict[FunctionRef, list[FunctionRef]] = defaultdict(list)
+        self._possible_callees: Mapping[FunctionRef, list[FunctionRef]] = {}
+        self._possible_callers: Mapping[FunctionRef, list[FunctionRef]] = {}
 
-    def _add_possible_edges(
-        self, caller: FunctionRef, candidates: list[FunctionRef]
-    ) -> None:
-        """记录 ``caller`` 可能调用的模糊候选（双向）。"""
-        if not candidates:
-            return
-        self._possible_callees[caller].extend(candidates)
-        for candidate in candidates:
-            self._possible_callers[candidate].append(caller)
+    def _group_possible_edges(self, records: list[EdgeRecord]) -> None:
+        """只在本次构图内共享有序候选，避免在不同快照间复用引用。"""
+        forward, reverse = CandidateLists(), CandidateSites()
+        streams: dict[int, list[tuple[int, FunctionRef]]] = {}
+        for ordinal, record in enumerate(records):
+            if record is None or not record[2]:
+                continue
+            caller, _, candidates, _, _ = record
+            stream = streams.get(id(candidates))
+            if stream is None:
+                stream = streams[id(candidates)] = []
+                for target in candidates:
+                    reverse.streams.setdefault(target, []).append(stream)
+            stream.append((ordinal, caller))
+            forward.sites.setdefault(caller, []).append(candidates)
+        self._possible_callees = forward
+        self._possible_callers = reverse
 
     def reachable_callee_refs_of(self, func: FunctionRef) -> list[FunctionRef]:
         """确定的被调用方加上模糊候选；供死代码 / 爆炸半径过近似使用。"""

@@ -79,6 +79,11 @@ class ASTCacheQueryMixin(ASTCacheSurface):
     ) -> list[dict[str, Any]]:
         return _search_symbols_linear(self._get_conn(), query, language)
 
+    def has_indexed_files(self) -> bool:
+        """#1993 在当前连接上判空，不读取符号或边，也不推断索引是否完整。"""
+        row = self._get_conn().execute("SELECT 1 FROM ast_index LIMIT 1").fetchone()
+        return row is not None
+
     def get_stats(self) -> dict[str, Any]:
         return _get_stats(self._get_conn(), self._fts5_available, self.db_path)
 

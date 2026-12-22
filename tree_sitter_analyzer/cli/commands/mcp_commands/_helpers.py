@@ -126,5 +126,5 @@ def _run_tool(
             return _verdict_exit_code(result, fail_on_verdict_worse_than)
         return 0
     except Exception as e:
-        output_error_fn(f"{label} failed: {e}")
+        output_error_fn(f"{label} failed: {str(e) or type(e).__name__}")
         return 1
