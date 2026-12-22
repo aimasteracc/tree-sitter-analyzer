@@ -97,8 +97,7 @@ equal references with different receivers, mixed precise and possible
 targets, corrupt indices and incremental refresh. Compare cold and resident
 queries on a pinned repository before making any end-to-end latency claim.
 
-The existing test modules listed above are extension points, not evidence
-that the grouped representation already passes. Cover each lifetime separately:
+The automated checks below exercise each lifetime separately.
 
 | Path | Required negative case and oracle |
 | --- | --- |
@@ -160,10 +159,89 @@ uv run pytest -q -m "not network and not benchmark and not e2e" \
   tests/known_answer/test_callers_known_answer.py
 ```
 
-The two open measurements need the same pinned corpus and a low-reuse control.
-[PR #2140](https://github.com/aimasteracc/tree-sitter-analyzer/pull/2140)
-measured indexed one-hop navigation. That route can avoid building the full
-graph, so those results cannot establish the cost of constructing this memo.
+## Measurements on develop, 2026-12-22
+
+TSA `65e62b6f`, CPython 3.12.16, Linux x86-64, Xeon Platinum 8573C,
+nine shared virtual CPUs. Both datasets used the full-index flags in the
+Spring recipe below. The published Spring index covered 9,713 files and
+240,740 symbols in 201.635 s. The control covered 17 files in 1.392 s.
+Both had zero certification errors. Exclude indexing time from all rows.
+
+For the low-reuse control, create `c0.py` through `c15.py`. In each file
+define class `C<i>` with 256 methods `def route<j>(self): pass` for j from
+0 through 255. In `sites.py`, define 256 functions `invoke<j>(obj)`, each
+containing one `obj.route<j>()`. All 256 wide lists are distinct. Query
+`route0` here and `doDispatch` on Spring at `fd5db19a18adc89b37b1c0be89d0167698660b5b`.
+
+### Full graph
+
+For each pair, set `call_graph_store.DIR_NAME` to an empty slot for the
+first process and reuse it in a second process. Construct
+`CachedCallGraph(root, cache=ASTCache(root), fallback=False, persist=True)`.
+Time `build()` separately. First answer measures from the beginning of the
+Python script, including imports, through `callers_of` and
+`possible_callers_of`. It excludes interpreter startup. Require a miss and
+save in the first process and a disk hit and decode in the second. OS page
+cache was uncontrolled. Run Spring A, control A, Spring B, control B.
+
+After garbage collection, read VmRSS and time 20 more queries per process.
+Each opens a fresh cache and graph on the same root. Require identical
+answers and identity of the in-memory reverse adjacency. Use the 19th
+ordered duration for P95. Peak is process `ru_maxrss` through those queries.
+
+| Corpus and phase | Build (s) | First answer (s) | Peak (KiB) | RSS after GC (KiB) | Warm P95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Spring A build | 28.011 | 28.276 | 1,227,516 | 978,208 | 319.33 |
+| Spring A replay | 4.303 | 4.513 | 994,000 | 790,108 | 309.32 |
+| Spring B build | 25.314 | 25.507 | 1,202,668 | 973,864 | 396.10 |
+| Spring B replay | 4.725 | 4.937 | 992,944 | 788,200 | 314.87 |
+| Control A build | 0.062 | 0.240 | 39,140 | 36,916 | 1.92 |
+| Control A replay | 0.024 | 0.198 | 37,448 | 35,580 | 1.98 |
+| Control B build | 0.071 | 0.286 | 39,088 | 36,864 | 2.54 |
+| Control B replay | 0.026 | 0.209 | 37,452 | 35,580 | 1.87 |
+
+Spring used `CandidateSites`, returned `DispatcherServlet.doService` and
+wrote 27,768,530 bytes per memo. The control kept eager adjacency, returned
+one name-only caller and wrote 25,685 bytes. Replaying the full Spring graph
+still retained over 750 MiB. A fast in-process lookup alone cannot justify
+retaining this graph in a host with a 512 MiB target.
+
+### Indexed one-hop queries
+
+Use the host and evidence comparisons in
+`scripts/benchmark_elasticsearch_navigation.py` with the corpus and
+expected answers above. Pass `DispatcherServlet.doDispatch` or `C0.route0`
+directly to both surfaces. Before each round, request database page eviction
+with `POSIX_FADV_DONTNEED`. This is advisory. Keep the same index and
+evidence files across rounds. Time one new CLI process with the resident
+service disabled, then start a host, warm up once and alternate 20 pairs.
+Every CLI request after warm-up must reach that host. MCP measures tool
+execution in-process. The CLI includes interpreter startup and IPC.
+
+| Dataset | New CLI (s) | Warm CLI P95 (ms) | Warm MCP P95 (ms) | Host peak (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Spring 1 | 26.045 | 584.96 | 353.76 | 118.98 |
+| Spring 2 | 2.560 | 583.32 | 373.75 | 118.86 |
+| Spring 3 | 1.973 | 461.68 | 336.69 | 118.89 |
+| Control | 0.651 | 89.06 | 19.59 | 45.83 |
+
+All pairs agreed on evidence, including the Spring override uncertainty.
+Across 60 warm Spring pairs, CLI P95 was 583.32 ms and MCP P95 was
+361.96 ms. Six CLI requests exceeded 500 ms. Retain the slow first round.
+The measurements complete the data collection for this RFC. The cold and
+warm CLI targets remain open under #2081, whose reference corpus is
+Elasticsearch. These single-symbol observations cannot establish a speedup.
+
+To isolate file evidence, repeat just the new CLI process with the same
+Spring index. Save the original evidence directory and restore it after the
+experiment. Before each trial, start from an empty directory and copy back
+the named subset of the same `vocab-*.bin` and `walk-*.bin` files. Keep
+all other caches and request database page eviction as above. In order,
+the results in seconds were both 2.112, walk only 5.241, vocabulary only
+2.679, neither 6.160, neither 5.350, vocabulary only 2.569, walk only 5.337
+and both 2.048. All eight retained identical callers, answer ETag and
+completeness reasons. The vocabulary explains part of the startup cost.
+These trials did not reproduce the full 26-second first request.
 
 ## Exploratory replay on Spring Framework
 
@@ -298,9 +376,9 @@ respectively. Both answers matched the baseline and the memo stayed at
       publication. A new reader observes the new identity and source state.
 - [x] Incremental rebuild, cold replay and resident snapshot tests pass.
 - [x] CLI↔MCP parity and completeness tests pass.
-- [ ] Record memo bytes, construction time, peak memory and cold query time
+- [x] Record memo bytes, construction time, peak memory and cold query time
       on the same pinned corpus, including a low-reuse control.
-- [ ] Separate first memo construction, fresh-process replay and resident
+- [x] Separate first memo construction, fresh-process replay and resident
       query measurements. Record hardware, versions and cache conditions.
 - [x] Update the affected code map with the final representation.
 
