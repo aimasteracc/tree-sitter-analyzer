@@ -40,12 +40,14 @@ Usage::
 from __future__ import annotations
 
 import ast
+import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+CATALOGUE_PATH = PROJECT_ROOT / "tree_sitter_analyzer" / "_capability_catalogue.json"
 DOC_PATH = PROJECT_ROOT / "docs" / "api" / "facade-actions.md"
 CONTRACTS_TEST_PATH = (
     PROJECT_ROOT / "tests" / "contracts" / "test_mcp_cli_parity_contract.py"
@@ -446,8 +448,28 @@ def generate_markdown() -> str:
     return markdown
 
 
+def generate_catalogue() -> str:
+    """只存门面静态说明和动作顺序。项目状态由预检实时读取。"""
+    from tree_sitter_analyzer.mcp._tool_registry import create_tool_registry
+
+    result = {}
+    for name, tool in create_tool_registry(str(PROJECT_ROOT))[0]:
+        definition = tool.get_tool_definition()
+        schema = definition.get("inputSchema") or definition
+        result[name] = {
+            "purpose": definition.get("description", ""),
+            "actions": schema["properties"]["action"]["enum"],
+        }
+    content = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
+    if str(PROJECT_ROOT) in content:
+        raise SystemExit("能力清单包含本地路径")
+    return content
+
+
 def main() -> int:
     markdown = generate_markdown()
+    catalogue = generate_catalogue()
+    CATALOGUE_PATH.write_text(catalogue, encoding="utf-8", newline="\n")
     DOC_PATH.parent.mkdir(parents=True, exist_ok=True)
     DOC_PATH.write_text(markdown, encoding="utf-8", newline="\n")
     print(f"wrote {DOC_PATH.relative_to(PROJECT_ROOT)} ({len(markdown)} bytes)")
