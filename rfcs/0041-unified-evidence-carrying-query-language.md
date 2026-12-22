@@ -150,7 +150,16 @@ next_cursor}`, and — only for inputs whose coverage was not `complete` — up 
 three `evidence[]` handles: the exact `nav` request that was sent, so the full
 producer evidence (unresolved sites, excluded sites, ...) is one call away.
 `detail="full"` returns structured rows with `depth` / `via` provenance and
-every examined input.
+every examined input. For an unresolved input the full response points to
+`stages[].inputs[].nav` so the caller can replay that lookup.
+
+**Conditional rechecks.** `if_none_match` may return `unchanged` only for a
+successful answer with the same index generation and the same projected
+content. Requesting the evidence behind an `unknown` test association with
+`detail="full"` must return that evidence even with the compact answer's
+ETag. A new page, different rows, changed completeness, reasons or evidence
+must also invalidate the tag at a constant row count. Elapsed time has no
+effect. Query errors retain their typed error payload on a retry.
 
 Paging is across groups in output order (`limit` 1..500, default 50 — owner
 decision 2026-10-24); every response reports `page.total` and `page.next_cursor`

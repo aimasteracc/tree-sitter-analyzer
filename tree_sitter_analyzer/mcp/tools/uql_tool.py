@@ -136,7 +136,7 @@ class UqlTool(BaseMCPTool):
         generation = backends.generation()
         result["answer_etag"] = answer_etag(result, generation)
         requested = str(arguments.get("if_none_match") or "").strip()
-        if requested and requested == result["answer_etag"]:
+        if result.get("success") and requested and requested == result["answer_etag"]:
             # 世代已参与指纹：能命中就说明同一世代下答案内容一致。
             return {
                 "success": True,

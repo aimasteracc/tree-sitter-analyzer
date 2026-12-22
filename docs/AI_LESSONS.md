@@ -1,5 +1,25 @@
 # AI Lessons
 
+## 2026-12 — 同样的总行数不能证明 UQL 的证据没变
+
+### Context
+
+在 Apple M5、macOS 26.6.2、Python 3.12.13 的两文件 Python 临时项目里，
+`symbol('target').callers().tests()` 共 4 行，因 `wrapper` 被当作值引用而报告
+`tests:NON_CALL_REFERENCES`。同一代索引下，简版、详版和每页 1 行的第一页
+共用了一个 ETag。带前一次指纹取详版或第二页，两次都只收到 `unchanged`。
+指纹函数读取了实际投影没有的 `groups` 和 `gaps`，旧测试也构造了相同的假字段。
+
+### Lessons learned
+
+1. 从真实投影生成测试输入，在相同世代和总行数下分别改变返回行、证明、状态和分页。
+2. 同时验证原样重问、切换视图和错误重试。错误必须带回诊断，不能变成成功命中。
+
+### Required guardrail
+
+`tests/unit/uql/test_uql_output.py` 用实际投影和工具入口验证条件请求。
+`tree_sitter_analyzer/uql/output.py` 以返回内容及索引世代为准，排除耗时和指纹本身。
+
 ## 2026-12 — UQL 已到达的测试入口不需要再找调用方
 
 ### Context

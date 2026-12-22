@@ -322,18 +322,105 @@ def test_answer_etag_is_stable_across_volatile_fields() -> None:
     """§12.1 的 UQL 半边：指纹只认内容与世代，不认耗时等易变字段。"""
     from tree_sitter_analyzer.uql.output import answer_etag
 
-    base = {
-        "query": "symbol('a').callers()",
-        "groups": [{"stage": "callers", "rows": [{"name": "b"}], "count": 1}],
-        "gaps": [],
-        "page": {"total": 1},
-    }
+    base = _answer({"query": Q}, _five_callers())
     noisy = {**base, "elapsed_ms": 12}
 
     assert (
         answer_etag(base, "gen-1") == answer_etag(noisy, "gen-1"),
         answer_etag(base, "gen-1") != answer_etag(base, "gen-2"),
     ) == (True, True)
+
+
+def _uncertain_tests() -> FakeBackends:
+    return FakeBackends(
+        {"t": [sym("t")]},
+        {
+            "t": callers_payload(
+                ("wrap", "src/w.py", 1), ("test_t", "tests/test_t.py", 2)
+            ),
+            "wrap": callers_payload(
+                completeness="unknown", reasons=("NON_CALL_REFERENCES",)
+            ),
+        },
+    )
+
+
+def _test_query_tool():
+    from tree_sitter_analyzer.mcp.tools.uql_tool import UqlTool
+
+    tool = UqlTool(None)
+    tool._backends = _uncertain_tests()
+    return tool
+
+
+def test_compact_etag_does_not_hide_full_test_evidence() -> None:
+    # 2026-12-22：总行数未变时，简版指纹曾让追查 unknown 的详细请求只收到 unchanged。
+    tool = _test_query_tool()
+    args = {"query": Q + ".tests()"}
+    compact = asyncio.run(tool.execute(args))
+    full = asyncio.run(
+        tool.execute(
+            {**args, "detail": "full", "if_none_match": compact["answer_etag"]}
+        )
+    )
+
+    assert full.get("unchanged", False) is False
+    assert full["completeness_reasons"] == ["tests:NON_CALL_REFERENCES"]
+    assert full["stages"][-1]["inputs"][0]["nav"] == compact["evidence"][0]["nav"]
+
+
+def test_full_test_gap_points_to_the_available_navigation_request() -> None:
+    out = _answer({"query": Q + ".tests()", "detail": "full"}, _uncertain_tests())
+    assert "stages[].inputs[].nav" in out["agent_summary"]["next_step"]
+
+
+def test_page_etag_does_not_hide_the_next_page() -> None:
+    tool = _test_query_tool()
+    args = {"query": Q + ".tests()", "limit": 2}
+    first = asyncio.run(tool.execute(args))
+    second = asyncio.run(
+        tool.execute(
+            {
+                **args,
+                "cursor": first["page"]["next_cursor"],
+                "if_none_match": first["answer_etag"],
+            }
+        )
+    )
+    assert second.get("results", {}).get("tests") == ["tests/test_t.py:2 test_t"]
+
+
+@pytest.mark.parametrize("change", ["row", "status", "reason", "proof"])
+def test_equal_totals_do_not_mask_a_changed_test_answer(change: str) -> None:
+    from tree_sitter_analyzer.uql.output import answer_etag
+
+    fb = _uncertain_tests()
+    args = {"query": Q + ".tests()", "detail": "full"}
+    before = _answer(args, fb)
+    if change == "row":
+        fb.callers_map["t"]["callers"][1]["name"] = "test_other"
+    elif change == "status":
+        fb.callers_map["wrap"] = callers_payload()
+    elif change == "reason":
+        fb.callers_map["wrap"]["completeness_reasons"] = [
+            "UNRESOLVED_IN_DECLARING_FILE"
+        ]
+    else:
+        fb.callers_map["wrap"]["completeness_checks"] = {"required": 13, "checked": 11}
+    after = _answer(args, fb)
+    assert before["page"]["total"] == after["page"]["total"] == 4
+    assert answer_etag(before, "gen-1") != answer_etag(after, "gen-1")
+
+
+def test_repeated_invalid_cursor_still_returns_the_typed_error() -> None:
+    tool = _test_query_tool()
+    args = {"query": Q + ".tests()", "cursor": "broken"}
+    error = asyncio.run(tool.execute(args))
+    retried = asyncio.run(tool.execute({**args, "if_none_match": error["answer_etag"]}))
+    assert (retried["success"], retried.get("error_code")) == (
+        False,
+        "UQL_INVALID_CURSOR",
+    )
 
 
 def test_uql_if_none_match_returns_a_minimal_unchanged_answer(tmp_path) -> None:
