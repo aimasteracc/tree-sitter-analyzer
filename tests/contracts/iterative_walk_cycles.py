@@ -90,21 +90,34 @@ _MUTUAL: dict[frozenset[tuple[str, str]], str] = {
 def _index_file(relative: str, tree: ast.AST) -> dict[tuple[str, str], tuple[ast.AST, bool, str | None]]:
     found: dict[tuple[str, str], tuple[ast.AST, bool, str | None]] = {}
 
-    def walk(node: ast.AST, prefix: list[str], parent_is_class: bool, class_qual: str | None) -> None:
+    def walk(
+        node: ast.AST,
+        prefix: list[str],
+        parent_is_class: bool,
+        class_qual: str | None,
+        output: dict[tuple[str, str], tuple[ast.AST, bool, str | None]],
+    ) -> None:
         body = node.body if isinstance(getattr(node, "body", None), list) else []
         for child in body:
             if isinstance(child, ast.ClassDef):
-                walk(child, [*prefix, child.name], True, ".".join([*prefix, child.name]))
+                walk(
+                    child,
+                    [*prefix, child.name],
+                    True,
+                    ".".join([*prefix, child.name]),
+                    output,
+                )
                 continue
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 qual = ".".join([*prefix, child.name])
                 owner = class_qual if parent_is_class else None
-                found[(relative, qual)] = (child, parent_is_class, owner)
-                walk(child, [*prefix, child.name], False, owner)
+                output[(relative, qual)] = (child, parent_is_class, owner)
+                walk(child, [*prefix, child.name], False, owner, output)
                 continue
-            _index_nested(child, prefix, relative, found)
+            _index_nested(child, prefix, relative, output)
 
-    walk(tree, [], False, None)
+    # 递归闭包不捕获含有整棵语法树的字典。
+    walk(tree, [], False, None, found)
     return found
 
 
@@ -131,7 +144,7 @@ def _index_file_body(fn: ast.AST, prefix: list[str], relative: str, found: dict)
             _index_nested(child, prefix, relative, found)
 
 
-def _assigned_names(fn: ast.AST) -> set[str]:
+def _function_facts(fn: ast.AST) -> tuple[set[str], list[ast.Call]]:
     names: set[str] = set()
     args = fn.args  # type: ignore[attr-defined]
     for group in (args.posonlyargs, args.args, args.kwonlyargs):
@@ -141,49 +154,36 @@ def _assigned_names(fn: ast.AST) -> set[str]:
     if args.kwarg:
         names.add(args.kwarg.arg)
 
-    class _Scan(ast.NodeVisitor):
-        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-            if node is fn:
-                self.generic_visit(node)
-
-        visit_AsyncFunctionDef = visit_FunctionDef  # type: ignore[assignment]
-
-        def visit_Lambda(self, node: ast.Lambda) -> None:
-            return
-
-        def visit_ClassDef(self, node: ast.ClassDef) -> None:
-            return
-
-        def visit_Name(self, node: ast.Name) -> None:
-            if isinstance(node.ctx, ast.Store):
-                names.add(node.id)
-
-    _Scan().visit(fn)
-    return names
-
-
-def _calls(fn: ast.AST) -> list[ast.Call]:
-    found: list[ast.Call] = []
-
-    def walk(node: ast.AST) -> None:
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
-                if child is fn:
-                    walk(child)
-                continue
-            if isinstance(child, ast.Call):
-                found.append(child)
-            walk(child)
-
-    walk(fn)
-    return found
+    # 先收齐整个作用域的绑定，再解析调用，后置赋值同样会遮蔽模块名。
+    calls: list[ast.Call] = []
+    pending = list(ast.iter_child_nodes(fn))
+    while pending:
+        node = pending.pop()
+        if isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
+        ):
+            continue
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            names.add(node.id)
+        elif isinstance(node, ast.Call):
+            calls.append(node)
+        pending.extend(ast.iter_child_nodes(node))
+    return names, calls
 
 
 def _mutual_components() -> list[frozenset[tuple[str, str]]]:
-    functions: dict[tuple[str, str], tuple[ast.AST, bool, str | None]] = {}
+    # _call_target 只解析同一文件的调用，因此互调环也只可能在文件内。
+    found: list[frozenset[tuple[str, str]]] = []
     for file_path in PACKAGE.rglob("*.py"):
         relative = file_path.relative_to(PROJECT_ROOT).as_posix()
-        functions.update(_index_file(relative, ast.parse(file_path.read_text(encoding="utf-8"))))
+        found.extend(
+            _file_components(relative, ast.parse(file_path.read_text(encoding="utf-8")))
+        )
+    return found
+
+
+def _file_components(relative: str, tree: ast.Module) -> list[frozenset[tuple[str, str]]]:
+    functions = _index_file(relative, tree)
     modules: dict[str, dict[str, str]] = {}
     methods: dict[tuple[str, str], dict[str, str]] = {}
     for (relative, qual), (fn, is_method, class_qual) in functions.items():
@@ -194,13 +194,13 @@ def _mutual_components() -> list[frozenset[tuple[str, str]]]:
     edges: dict[tuple[str, str], set[tuple[str, str]]] = {}
     for key, (fn, is_method, class_qual) in functions.items():
         relative = key[0]
-        bound = _assigned_names(fn)
+        bound, calls = _function_facts(fn)
         nested = {
             child.name: f"{key[1]}.{child.name}"
             for child in fn.body  # type: ignore[attr-defined]
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
         }
-        for call in _calls(fn):
+        for call in calls:
             target = _call_target(
                 call, relative, bound, nested, is_method, class_qual, modules, methods
             )
@@ -281,5 +281,3 @@ def _components(
         if node not in indexes:
             visit(node)
     return found
-
-
