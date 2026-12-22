@@ -1,5 +1,31 @@
 # AI Lessons
 
+## 2026-12 — 能力预检必须指向所问的动作
+
+### Context
+
+在 Apple M5、macOS 26.6.2、Python 3.12.13 上对 TSA `f5c19802d` 运行
+`--capabilities --format json`，94 个条目中有 86 个示例指向同门面下的其他动作。
+旧测试只检查动作名是否属于门面，所以 `nav.callees` 给出 `callers` 也会通过。
+对本机已发布的 2,925 文件索引跟踪 `nav.callees` 预检，同进程首次和重复调用
+各执行 6 条计数或分组查询。空项目中预检会创建缓存目录。仅改成 SQLite
+`mode=ro` 后，在已关闭的 WAL 旧库旁仍多出 2 个文件。
+
+### Lessons learned
+
+1. 逐项核对动作名，按门面和动作选择参数。JSON Schema 之外还要验证按模式生效的必填项。
+   例如 #2146 的 `edit.pr` 在执行时才设置 PR 模式，通用校验器接受只有动作名的示例，
+   因此还需单独检查 `pr_url`。
+2. 预检只需判断是否有文件记录。读库时还要检查目录变化，静止的旧库与仍有已提交
+   WAL 记录的库需要分别验证。
+
+### Required guardrail
+
+`tests/unit/test_capabilities.py` 对照门面帮助和参数校验器，固定定制路由的示例，
+并用 SQLite 跟踪断言只读一条文件记录。空目录、关闭和活动的 WAL 库、损坏的选择器
+都有独立用例。验收条件见 `docs/specs/action-preflight.md`。新增经验条目时同步
+`tests/contracts/test_agent_docs_contract.py` 的精确条目数，本次从 79 更新至 80。
+
 ## 2026-12 — 发布租约必须在关闭连接前结束事务
 
 ### Context
