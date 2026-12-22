@@ -28,6 +28,10 @@ Six installed console-script entry points; the main analyzer and its aliases dis
 | 编辑前风险评估 | `--safe-to-edit <file>` |
 | 首次接入（暖索引 + 写 agent 配置） | `--setup` |
 
+`--capabilities search.uql` 返回该动作的 MCP 参数模板。将 `example.query` 中的
+`<symbol>` 替换为目标符号，再交给 `search` 或作为 CLI 的 `--uql` 参数。
+`index_present` 只表示能读到文件记录。要确认索引是否完整，请用 `--codegraph-status`。
+
 两类答案的前置条件不同，选命令前先看这一行：
 
 - **instant tier**（`--text-search` / `--outline` / `--structure`）：零索引，冷仓库也能立刻作答。

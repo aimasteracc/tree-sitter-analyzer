@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+from contextlib import closing
+
+import pytest
 
 from tree_sitter_analyzer.capabilities import build_capability_manifest
 
@@ -24,8 +28,8 @@ def test_manifest_covers_every_registered_action() -> None:
                 else []
             )
             assert entry["preconditions"] == expected
-            # example 是该 facade 的最小调用（不要求与遍历到的 action 同名）
-            assert entry["example"]["action"] in tool["actions"]
+            # 2026-12-22：同门面的反向查询也能通过仅检查成员资格的旧断言。
+            assert entry["example"]["action"] == action
             assert entry["self_describing"] is (action == "help")
 
 
@@ -38,17 +42,86 @@ def test_known_actions_land_in_the_expected_tier() -> None:
     assert manifest["tools"]["index"]["actions"]["help"]["self_describing"] is True
 
 
-def test_manifest_is_serialisable_for_planning(monkeypatch) -> None:
-    """缺示例的 facade 退化为 {action}，清单仍然可 JSON 序列化。"""
-    import tree_sitter_analyzer.capabilities as capabilities
-
-    monkeypatch.setattr(capabilities, "_EXAMPLES", {})
-    manifest = capabilities.build_capability_manifest(".")
-
-    assert manifest["tools"]["nav"]["actions"]["callers"]["example"] == {
-        "action": "callers"
+def test_manifest_is_serialisable_for_planning() -> None:
+    """无附加参数的动作只需选择器，整个清单可无损往返。"""
+    manifest = build_capability_manifest(".")
+    assert manifest["tools"]["index"]["actions"]["status"]["example"] == {
+        "action": "status"
     }
-    assert json.loads(json.dumps(manifest))["tiers"]["instant"]
+    assert json.loads(json.dumps(manifest)) == manifest
+
+
+@pytest.mark.slow_ok
+@pytest.mark.asyncio
+async def test_examples_match_live_action_schemas(tmp_path) -> None:
+    """2026-12-22：只调用帮助，逐项校验示例，不能在测试中执行写操作。"""
+    from jsonschema import Draft202012Validator
+
+    from tree_sitter_analyzer.mcp._tool_registry import create_tool_registry
+
+    tools = build_capability_manifest(".")["tools"]
+    bespoke = {}
+    for name, facade in create_tool_registry(str(tmp_path))[0]:
+        entries = tools[name]["actions"]
+        assert entries["help"]["example"] == {"action": "help"}
+        for action in sorted(set(facade.action_map) | set(facade.bespoke_map)):
+            example = entries[action]["example"]
+            help_result = await facade.execute(
+                {"action": "help", "target_action": action}
+            )
+            if help_result.get("error_code") == "ACTION_SCHEMA_UNAVAILABLE":
+                bespoke[f"{name}.{action}"] = example
+                continue
+            Draft202012Validator(help_result["action_schema"]).validate(example)
+            # 仅有 JSON Schema 看不到按模式生效的必填项，如 ast_path 的行号。
+            if action in facade.action_map:
+                inner = facade.action_map[action]
+                args = json.loads(
+                    json.dumps(example)
+                    .replace("<symbol>", "target")
+                    .replace("<new_name>", "renamed")
+                    .replace("<file>", "sample.py")
+                )
+                assert (
+                    inner.validate_arguments(facade._project_args(inner, args)) is True
+                )
+
+    assert bespoke == {
+        "nav.test_map": {"action": "test_map", "symbol": "<symbol>"},
+        "nav.co_change": {"action": "co_change", "symbol": "<symbol>"},
+        "structure.read": {"action": "read", "file_path": "<file>", "start_line": 1},
+        "structure.signatures": {"action": "signatures", "file_path": "<file>"},
+        "structure.class_detail": {"action": "class_detail", "class_name": "<class>"},
+        "edit.release_snapshot": {
+            "action": "release_snapshot",
+            "diff_snapshot_id": "<diff_snapshot_id>",
+            "route_lease_id": "<route_lease_id>",
+        },
+    }
+
+
+def test_preflight_uses_the_requested_action_template(monkeypatch) -> None:
+    """2026-12-22：裸名、限定名和清单应指导同一次多跳查询。"""
+    from tree_sitter_analyzer import capabilities
+
+    monkeypatch.setattr(capabilities, "_index_present", lambda root: True)
+    expected = {"action": "uql", "query": "symbol('<symbol>').callers().tests()"}
+    entries = build_capability_manifest(".")["tools"]["search"]["actions"]
+    assert entries["uql"]["example"] == expected
+    for name in ("uql", "search.uql"):
+        assert capabilities.preflight_action(name, ".")["example"] == expected
+
+
+def test_nested_examples_are_isolated_between_requests() -> None:
+    """替换批量目标中的占位符不能污染下一位调用者的示例。"""
+
+    def batch():
+        return build_capability_manifest(".")["tools"]["nav"]["actions"]["pulse_batch"][
+            "example"
+        ]
+
+    batch()["targets"][0]["file"] = "local.py"
+    assert batch()["targets"] == [{"file": "<file>", "symbol": "<symbol>"}]
 
 
 def test_cli_capabilities_flag_emits_the_manifest() -> None:
@@ -142,8 +215,6 @@ def test_cli_capabilities_preflights_one_action() -> None:
 
 def test_cli_preflight_dispatch_is_in_process_safe(monkeypatch) -> None:
     """进程内覆盖 dispatch 的两条分支（子进程测试不计覆盖率）。"""
-    import pytest
-
     import tree_sitter_analyzer.cli_main as cli_main
     import tree_sitter_analyzer.output_manager as output_manager
 
@@ -175,17 +246,116 @@ def test_preflight_resolves_a_unique_bare_action_name() -> None:
     )
 
 
-def test_index_presence_is_false_when_the_cache_cannot_open(monkeypatch) -> None:
-    """读不到缓存时预检说「没有索引」，而不是抛异常。"""
-    import tree_sitter_analyzer.ast_cache as ast_cache
-    import tree_sitter_analyzer.capabilities as capabilities
+def test_index_presence_is_false_when_the_cache_cannot_open(tmp_path) -> None:
+    """读不到缓存时保守返回，不能修复或替换原库。"""
+    from tree_sitter_analyzer.capabilities import preflight_action
 
-    def _explode(*args, **kwargs):
-        raise RuntimeError("cache unavailable")
+    db = tmp_path / ".ast-cache" / "index.db"
+    db.parent.mkdir()
+    db.write_bytes(b"broken database")
+    assert preflight_action("nav.callers", str(tmp_path))["index_present"] is False
+    assert db.read_bytes() == b"broken database"
 
-    monkeypatch.setattr(ast_cache, "ASTCache", _explode)
 
-    assert capabilities._index_present(".") is False
+def test_preflight_leaves_unindexed_project_untouched(tmp_path) -> None:
+    """2026-12-22：询问索引前置条件不能创建缓存或修改 Git 排除项。"""
+    from tree_sitter_analyzer.capabilities import preflight_action
+
+    exclude = tmp_path / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(parents=True)
+    exclude.write_bytes(b"local\n")
+    result = preflight_action("nav.callees", str(tmp_path))
+    assert (result["index_present"], result["precondition_met"]) == (False, False)
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".git"]
+    assert exclude.read_bytes() == b"local\n"
+
+
+@pytest.mark.parametrize("populated", [False, True])
+def test_preflight_reads_at_most_one_file_row(tmp_path, monkeypatch, populated) -> None:
+    """2026-12-22：只用文件表判空，旧库也不能触发建表、迁移或整库统计。"""
+    from tree_sitter_analyzer.capabilities import preflight_action
+
+    db = tmp_path / ".ast-cache" / "index.db"
+    db.parent.mkdir()
+    connect = sqlite3.connect
+    with closing(connect(db)) as conn, conn:
+        conn.execute("CREATE TABLE ast_index (file_path TEXT)")
+        if populated:
+            conn.execute("INSERT INTO ast_index VALUES ('one.py'), ('two.py')")
+    statements = []
+    opened = []
+
+    def traced(*args, **kwargs):
+        connection = connect(*args, **kwargs)
+        connection.set_trace_callback(statements.append)
+        opened.append(connection)
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", traced)
+    assert preflight_action("nav.callers", str(tmp_path))["index_present"] is populated
+    assert statements == ["SELECT 1 FROM ast_index LIMIT 1"]
+    (reader,) = opened
+    with pytest.raises(sqlite3.ProgrammingError):
+        reader.execute("SELECT 1")
+
+
+def test_preflight_does_not_recreate_wal_sidecars(tmp_path) -> None:
+    """2026-12-22：只读连接也可能在关闭后的旧库旁新建共享内存和日志。"""
+    from tree_sitter_analyzer.capabilities import preflight_action
+
+    db = tmp_path / ".ast-cache" / "index.db"
+    db.parent.mkdir()
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("CREATE TABLE ast_index (file_path TEXT)")
+        conn.execute("INSERT INTO ast_index VALUES ('one.py')")
+    assert preflight_action("nav.callers", str(tmp_path))["index_present"] is True
+    assert list(db.parent.iterdir()) == [db]
+
+
+def test_preflight_sees_committed_wal_rows(tmp_path) -> None:
+    """只读旧库时，不能跳过未合并进主文件的已提交记录。"""
+    from tree_sitter_analyzer.capabilities import preflight_action
+
+    db = tmp_path / ".ast-cache" / "index.db"
+    db.parent.mkdir()
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("CREATE TABLE ast_index (file_path TEXT)")
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("INSERT INTO ast_index VALUES ('one.py')")
+        conn.commit()
+        assert preflight_action("nav.callers", str(tmp_path))["index_present"] is True
+
+
+@pytest.mark.parametrize("suffix", ["-wal", "-journal"])
+def test_preflight_does_not_recover_legacy_database(tmp_path, suffix) -> None:
+    """缺失共享内存的日志或待恢复事务不能按静止的主文件判定。"""
+    from tree_sitter_analyzer.capabilities import preflight_action
+
+    db = tmp_path / ".ast-cache" / "index.db"
+    db.parent.mkdir()
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("CREATE TABLE ast_index (file_path TEXT)")
+        conn.execute("INSERT INTO ast_index VALUES ('one.py')")
+    log = db.with_name(db.name + suffix)
+    log.write_bytes(b"pending")
+    assert preflight_action("nav.callers", str(tmp_path))["index_present"] is False
+    assert set(db.parent.iterdir()) == {db, log}
+
+
+def test_preflight_follows_publication_and_rejects_broken_selector(tmp_path) -> None:
+    """同一项目发布后立即可见，选择器损坏时不可继续沿用旧结论。"""
+    from tree_sitter_analyzer.ast_cache import ASTCache
+    from tree_sitter_analyzer.capabilities import preflight_action
+
+    root = str(tmp_path)
+    (tmp_path / "sample.py").write_text("value = 1\n", encoding="utf-8")
+    with closing(ASTCache(root)) as cache:
+        cache.index_project(max_files=10, workers=0)
+    assert preflight_action("nav.callees", root)["index_present"] is True
+    selector = tmp_path / ".ast-cache" / "index-generations" / "active.json"
+    selector.write_bytes(b"{}")
+    assert preflight_action("nav.callees", root)["index_present"] is False
 
 
 def test_preflight_rejects_an_unknown_bare_action_name() -> None:
