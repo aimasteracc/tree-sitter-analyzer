@@ -33,7 +33,7 @@ from .cache import graph_input_rows, index_file_facts
 from .cached_edge_resolution import CachedEdgeResolver
 from .cached_reexport_binding import PackageReexportBinder
 from .call_graph_binding import RefIdentity, pick_caller_ref, ref_identity
-from .call_graph_possible import PossibleEdgesMixin
+from .call_graph_possible import PossibleEdgesMixin, share_wide_candidates
 from .call_graph_self_dispatch import SubclassIndex
 from .callee_resolution import CalleeResolver
 from .class_mro import Hierarchy, load_hierarchy, load_hierarchy_update
@@ -887,6 +887,8 @@ class CachedCallGraph(CallGraph):
         self._fallback = fallback
         # #1675：为真时把边解析结果落盘，供冷进程复用（只读 / 零写入路由保持 False）。
         self._persist = persist
+        self._navigation_evidence: dict[str, Any] | None = None
+        self._navigation_calls: dict[str, tuple[int, str]] | None = None
         self._input_digest: str | None = None
         # #1723：增量更新的对齐依据与上次增量的统计（`call_graph_incremental`）。
         self._incremental: dict[str, Any] | None = None
@@ -985,6 +987,8 @@ class CachedCallGraph(CallGraph):
             if getattr(self._cache, "strict_sql_errors", False):
                 raise
             return
+        except MemoryError:
+            raise
         except Exception:
             return
 
@@ -1008,27 +1012,19 @@ class CachedCallGraph(CallGraph):
                 )
         self._input_digest = digest
         call_graph_snapshot_inputs.remember(snapshot, digest)
-        owned = False
+        # 同一摘要只允许拥有者构建。等待周期结束并不表示拥有者已退出。
         if digest is not None:
-            state = call_graph_memo.lookup(root, digest)
-            if state is not None:
-                self._adopt_state(state)
-                return
-            # #1708：同一输入的构建已在进行（发布后的后台预构图）时等它完成并复用，
-            # 不并行构建第二份；输入不同（另一个版本）的构建互不等待。
-            pending = call_graph_memo.claim(root, digest)
-            if pending is not None:
+            while (pending := call_graph_memo.claim(root, digest)) is not None:
                 pending.wait(_INFLIGHT_WAIT_SECONDS)
+        try:
+            # 认领后再查一次，覆盖前一个拥有者刚发布并释放的窗口。
+            if digest is not None:
                 state = call_graph_memo.lookup(root, digest)
                 if state is not None:
                     self._adopt_state(state)
                     return
-                pending = call_graph_memo.claim(root, digest)
-            owned = pending is None
-        # 原始行交给构图后由它释放（构图期间不在本帧多持有一份）。
-        sources = [edge_source, function_source]
-        del edge_source, function_source
-        try:
+            sources = [edge_source, function_source]
+            del edge_source, function_source
             self._build_after_miss(
                 root,
                 digest,
@@ -1039,7 +1035,7 @@ class CachedCallGraph(CallGraph):
                 subclasses,
             )
         finally:
-            if owned and digest is not None:
+            if digest is not None:
                 call_graph_memo.release(root, digest)
 
     def _adopt_snapshot_graph(self, snapshot: tuple[str, ...] | None) -> bool:
@@ -1096,6 +1092,8 @@ class CachedCallGraph(CallGraph):
             functions = drop_overload_stubs(
                 graph_input_rows.materialize_functions(function_source)
             )
+        except MemoryError:
+            raise
         except Exception:
             return
         # #1675：冷进程先找同代码、同输入摘要下已存的边解析结果。
@@ -1126,10 +1124,12 @@ class CachedCallGraph(CallGraph):
                 if edge_source is None:
                     # 摘要已知但没有可用的落盘结果：照常读边并现场解析。
                     edge_source = graph_input_rows.read_edge_source(self._cache)
-                edges = graph_input_rows.materialize_edges(edge_source)
+                edges = graph_input_rows.iter_edges(edge_source)
+            except MemoryError:
+                raise
             except Exception:
                 return
-            # 原始行已转换完毕：构图期间不再同时持有两份边数据。
+            # 迭代器在解析期间持有原始行，耗尽后即可释放。
             del edge_source, function_source
             records = self._build_from_inputs(
                 edges, functions, imports_raw, reexport_binder, subclasses
@@ -1161,7 +1161,7 @@ class CachedCallGraph(CallGraph):
 
     def _build_from_inputs(
         self,
-        edges: list[dict[str, Any]],
+        edges: Iterable[dict[str, Any]],
         functions: list[dict[str, Any]],
         imports_raw: dict[str, Any],
         reexport_binder: PackageReexportBinder,
@@ -1176,17 +1176,7 @@ class CachedCallGraph(CallGraph):
         if not functions and not edges and stored is None:
             return None
 
-        self._index_function_refs(
-            FunctionRef(
-                file_path=func["file"],
-                name=func["name"],
-                start_line=func["line"],
-                language=func["language"],
-                end_line=func.get("end_line", func["line"]),
-                receiver=func.get("class"),
-            )
-            for func in functions
-        )
+        self._index_function_entries(functions)
         edge_resolver = self._make_edge_resolver(
             imports_raw, reexport_binder, subclasses
         )
@@ -1199,13 +1189,25 @@ class CachedCallGraph(CallGraph):
             records = [
                 _resolve_edge(self._func_by_name, edge_resolver, e) for e in edges
             ]
-        # 现场解析与已存结果走同一个应用函数，两条路径构出的图状态相同。
-        self._apply_edge_records(records)
-
-        # #1657：构图内记忆只服务这一次构建；保留下来的裸名解析器不再带着它。
+        # 解析已完成，先释放解析缓存再分配双向索引。
         edge_resolver.release_memos()
+        self._apply_edge_records(records)
         self._built = True
         return records
+
+    def _index_function_entries(self, functions: Iterable[dict[str, Any]]) -> None:
+        """全量图和一跳查询以相同的字段与顺序登记定义。"""
+        self._index_function_refs(
+            FunctionRef(
+                file_path=func["file"],
+                name=func["name"],
+                start_line=func["line"],
+                language=func["language"],
+                end_line=func.get("end_line", func["line"]),
+                receiver=func.get("class"),
+            )
+            for func in functions
+        )
 
     def _index_function_refs(self, refs: Iterable[FunctionRef]) -> None:
         """按读取顺序登记函数定义（#1723：增量更新复用同一登记）。"""
@@ -1222,14 +1224,19 @@ class CachedCallGraph(CallGraph):
         subclasses: SubclassIndex,
         hierarchy_base: Hierarchy | None = None,
         hierarchy_files: Collection[str] = (),
+        definition_files: set[str] | None = None,
     ) -> CachedEdgeResolver:
         """函数索引登记完毕后，构造本次构图的边解析器（全量与增量共用）。"""
         self._hierarchy_loader = _LazyHierarchy(
             self._cache, hierarchy_base, hierarchy_files
         )
-        rel_files = {path for path, refs in self._func_by_file.items() if refs}
+        rel_files = (
+            definition_files
+            if definition_files is not None
+            else {path for path, refs in self._func_by_file.items() if refs}
+        )
         module_to_file: dict[str, str] = {}
-        for rel in rel_files:
+        for rel in rel_files if imports_raw else ():
             p = Path(rel)
             stem = p.stem
             if stem == "__init__":
@@ -1240,6 +1247,9 @@ class CachedCallGraph(CallGraph):
 
         file_import_map: dict[str, dict[str, str]] = {}
         for file_path, import_texts in imports_raw.items():
+            # Java 的 import org.example.X 不会引入名为 org 的 Python 模块。
+            if file_path.endswith(".java"):
+                continue
             name_map: dict[str, str] = {}
             for imp in import_texts:
                 imp_text = imp["text"] if isinstance(imp, dict) else imp
@@ -1281,23 +1291,26 @@ class CachedCallGraph(CallGraph):
     def _apply_edge_records(self, records: list[call_graph_store.EdgeRecord]) -> None:
         """按边的读取顺序把解析结果写入调用图（#1675：现场与已存结果共用）。
 
-        #1723：增量更新每次都重放全部结果，这里把属性查找提到循环之外（效果与逐条
-        调用 ``_add_possible_edges`` 相同）。
+        #2081：按引用对象的顺序和身份分组。FunctionRef 的相等判断忽略接收者
+        和结束行，前向查询仍须保留这两项。
         """
         callees, callers, call_edges = self._callees, self._callers, self._call_edges
-        possible_callees, possible_callers = (
-            self._possible_callees,
-            self._possible_callers,
-        )
+        compact = share_wide_candidates(records, call_graph_store.MIN_SHARED_TARGETS)
+        if compact:
+            self._group_possible_edges(records)
+        forward: dict[FunctionRef, list[FunctionRef]] = defaultdict(list)
+        reverse: dict[FunctionRef, list[FunctionRef]] = defaultdict(list)
+        if not compact:
+            self._possible_callees, self._possible_callers = forward, reverse
         record_binding = self._record_edge_binding
         for record in records:
             if record is None:
                 continue
             caller_ref, certain, possible, binding, line = record
-            if possible:
-                possible_callees[caller_ref].extend(possible)
-                for candidate in possible:
-                    possible_callers[candidate].append(caller_ref)
+            if possible and not compact:
+                forward[caller_ref].extend(possible)
+                for target in possible:
+                    reverse[target].append(caller_ref)
             for callee_ref in certain:
                 callees[caller_ref].append(callee_ref)
                 callers[callee_ref].append(caller_ref)
@@ -1309,7 +1322,7 @@ class CachedCallGraph(CallGraph):
         CallGraph.__init__(self, str(self.project_root))
 
 
-#: #1708：等待同一输入的在途构建（发布后的后台预构图）的上限；超时后自行构建。
+#: #1708：等待同一输入的在途构建（发布后的后台预构图）的单次等待周期。
 _INFLIGHT_WAIT_SECONDS = 600.0
 #: 不随复用的图状态共享的属性：缓存句柄属于各自的图对象，项目根由构造参数给出。
 _UNSHARED_STATE = frozenset(

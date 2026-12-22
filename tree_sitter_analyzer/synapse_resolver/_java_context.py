@@ -24,6 +24,12 @@ class JavaResolverContext:
     file_symbols: dict[str, list[tuple[str, str, int]]] = field(default_factory=dict)
     global_name_table: dict[str, list[tuple[str, int]]] = field(default_factory=dict)
     file_languages: dict[str, str] = field(default_factory=dict)
+    ambiguous_types: set[str] = field(default_factory=set)
+
+    def register_type(self, fqn: str, path: str) -> None:
+        """保留旧解析顺序，另记跨文件冲突供需要唯一性证据的绑定使用。"""
+        if self.fqn_to_file.setdefault(fqn, path) != path:
+            self.ambiguous_types.add(fqn)
 
 
 def _collect_import_maps(
@@ -65,7 +71,7 @@ def _register_types(
         for name, kind, _symbol_id in symbols:
             if kind == "class":
                 fqn = f"{package}.{name}" if package else name
-                ctx.fqn_to_file.setdefault(fqn, file_path)
+                ctx.register_type(fqn, file_path)
 
 
 def build_java_context(

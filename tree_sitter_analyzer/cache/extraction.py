@@ -312,6 +312,10 @@ def _extract_call_edges(
         shape = export_shape(source_code)
         if shape is not None:
             symbols["js_exports"] = shape
+    if tree is not None and language == "kotlin":
+        from ..kotlin_receiver_hints import type_evidence
+
+        symbols["kotlin_types"] = type_evidence(tree.root_node)
     if tree is not None and language == "java":
         # #1743：匿名子类（`new T() {...}`）的基类型与类体范围，供 this.m() 分派使用。
         from ..java_receiver_hints import anonymous_subclasses

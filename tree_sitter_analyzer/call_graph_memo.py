@@ -32,6 +32,8 @@ import threading
 from collections import OrderedDict
 from typing import Any
 
+from .call_graph_possible import CandidateLists, CandidateSites
+
 #: marshal 格式版本：0 不含引用 / 驻留标记（版本 ≥3 会按引用计数写引用标记）。
 _MARSHAL_VERSION = 0
 #: 大列表每块的行数（调用边约 18.7 万行，分块后每块的字节副本只有数 MB）。
@@ -42,7 +44,7 @@ _MAX_ROOTS = 4
 GRAPH_MB_ENV = "TSA_RESIDENT_GRAPH_MB"
 DEFAULT_GRAPH_MB = 256
 #: 估算用：图状态中每个元素（容器条目）的字节数。7 个基准仓库实测保留内存为
-#: 每元素 54–155 字节（RFC-0043 §4），取上界之上的 200，估算只会偏大。
+#: 每元素 54–155 字节（RFC-0043 §4），取 200 作为预算权重。不同容器的实际占用需单独测量。
 BYTES_PER_ELEMENT = 200
 
 _LOCK = threading.Lock()
@@ -70,12 +72,17 @@ def estimate_state_bytes(state: dict[str, Any]) -> int:
     """图状态的估算字节数：容器条目数（嵌套一层）乘以 :data:`BYTES_PER_ELEMENT`。
 
     构图状态由按名分组的字典与列表组成；条目数与保留内存近似成正比。只数到
-    第二层，估算本身为线性时间且不复制数据。
+    第二层。共享候选按实际存储的索引、组和调用点计数，不展开邻接表。
     """
     elements = 0
+    counted: set[int] = set()
     for value in state.values():
         elements += 1
-        if isinstance(value, dict):
+        if isinstance(value, CandidateLists | CandidateSites):
+            if id(value) not in counted:
+                counted.add(id(value))
+                elements += value.retained_elements()
+        elif isinstance(value, dict):
             elements += len(value)
             for inner in value.values():
                 if isinstance(inner, list | tuple | set | frozenset | dict):

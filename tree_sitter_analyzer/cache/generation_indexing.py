@@ -302,6 +302,8 @@ def run_incremental_sync(
         with store.abandoning(selector):  # #1595：未发布即回收
             writable = ASTCache(cache.project_root, str(store.database(selector)))
             writable._publishes_project_index = True
+            # 显式路径不经过默认路由，仍须核验本次私有构建的目录身份。
+            writable._generation_guard = store._verify_directories
             # #1673：本次捕获绑定的内容摘要交给同步本身（不为比较重读每个文件）。
             writable._bound_source_digests = bound_digests(candidate)
             # #1737：本路由在发布租约内复核源码，盖章可与候选行比较。

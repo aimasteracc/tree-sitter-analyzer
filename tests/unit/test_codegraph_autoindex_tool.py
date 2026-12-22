@@ -190,8 +190,8 @@ def test_external_marker_clear_cycles_do_not_accumulate_open_resources(
             resources["opened"] += 1
             resources["active"] += 1
 
-        def get_stats(self) -> dict[str, int]:
-            return {"total_files": 1}
+        def has_indexed_files(self) -> bool:
+            return True
 
         def index_project(self, **_kwargs: Any) -> None:
             marker["current"] = True
