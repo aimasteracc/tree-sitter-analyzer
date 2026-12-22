@@ -138,6 +138,140 @@ def test_tests_relation_walks_one_test_helper() -> None:
     ]
 
 
+def test_test_caller_is_already_an_entry_and_needs_no_lookup() -> None:
+    # 2026-12-22：preflight_action 的五个测试入口曾被反查，全部返回 unknown。
+    fb = _backends(
+        target=callers_payload(("test_direct", "tests/test_a.py", 5)),
+        test_direct=callers_payload(
+            completeness="unknown", reasons=("UNRESOLVED_IN_DECLARING_FILE",)
+        ),
+    )
+    ex = _run("symbol('target').callers().tests()", fb)
+    assert (_stages(ex), fb.calls, ex.stages[-1].evidence) == (
+        [
+            ("symbol", 1, "complete"),
+            ("callers", 1, "complete"),
+            ("tests", 1, "complete"),
+        ],
+        [("callers", "target", "src/a.py")],
+        [],
+    )
+
+
+def test_direct_entry_wins_over_duplicate_path_via_helper() -> None:
+    entry = ("test_shared", "tests/test_a.py", 7)
+    fb = _backends(
+        target=callers_payload(("_helper", "tests/test_a.py", 2), entry),
+        _helper=callers_payload(entry),
+    )
+    ex = _run("symbol('target').callers().tests()", fb)
+    assert [(r.name, r.role, r.depth, r.via) for r in ex.groups[-1].rows] == [
+        ("test_shared", "test", 0, "src/a.py:1:target")
+    ]
+
+
+@pytest.mark.parametrize("upstream", ["unknown", "incomplete"])
+def test_retained_entry_inherits_the_original_gap(upstream: str) -> None:
+    fb = _backends(
+        target=callers_payload(
+            ("test_one", "tests/test_a.py", 3),
+            completeness=upstream,
+            reasons=("UNRESOLVED_INBOUND",),
+        )
+    )
+    ex = _run("symbol('target').callers().filter(test=true).tests()", fb)
+    assert (
+        ex.stages[-1].own,
+        ex.total.status,
+        [r.name for r in ex.groups[-1].rows],
+    ) == (
+        C.COMPLETE_COVERAGE,
+        upstream,
+        ["test_one"],
+    )
+
+
+def test_test_like_production_caller_still_needs_evidence() -> None:
+    fb = _backends(
+        target=callers_payload(
+            ("test_real", "tests/test_a.py", 3), ("test_connection", "src/db.py", 7)
+        ),
+        test_connection=callers_payload(
+            completeness="unknown", reasons=("NON_CALL_REFERENCES",)
+        ),
+    )
+    ex = _run("symbol('target').callers().tests()", fb)
+    assert ([r.name for r in ex.groups[-1].rows], ex.stages[-1].own) == (
+        ["test_real"],
+        C.Coverage("unknown", ("NON_CALL_REFERENCES",)),
+    )
+
+
+def test_named_test_as_source_still_looks_up_its_callers() -> None:
+    fb = FakeBackends(
+        {"test_one": [sym("test_one", "tests/test_a.py", 1)]},
+        {"test_one": callers_payload(("test_other", "tests/test_a.py", 7))},
+    )
+    ex = _run("symbol('test_one').tests()", fb)
+    assert [r.name for r in ex.groups[-1].rows] == ["test_other"]
+
+
+@pytest.mark.parametrize(
+    ("stage", "names"),
+    [
+        ("tests", ["test_direct", "test_wrap"]),
+        ("tested", ["test_direct", "wrap"]),
+        ("untested", []),
+    ],
+)
+def test_entry_does_not_spend_the_only_lookup_or_prefetch_slot(
+    monkeypatch, stage: str, names: list[str]
+) -> None:
+    import tree_sitter_analyzer.uql.relations as relations
+
+    monkeypatch.setattr(relations, "NODE_BUDGET", 1)
+    fb = _backends(
+        target=callers_payload(
+            ("test_direct", "tests/test_a.py", 2), ("wrap", "utils/w.py", 3)
+        ),
+        wrap=callers_payload(("test_wrap", "tests/test_a.py", 8)),
+    )
+    batches = []
+
+    async def many(pairs):
+        batches.append(pairs)
+        return [await fb.callers(*pair) for pair in pairs]
+
+    monkeypatch.setattr(fb, "callers_many", many, raising=False)
+    ex = _run(f"symbol('target').callers().{stage}()", fb)
+    assert ([r.name for r in ex.groups[-1].rows], ex.total, batches) == (
+        names,
+        C.COMPLETE_COVERAGE,
+        [[("target", "src/a.py")], [("wrap", "utils/w.py")]],
+    )
+
+
+@pytest.mark.parametrize(
+    ("depth", "expected"),
+    [
+        (1, ("TestTwo", 1, "pkg/a_test.go:7:setup")),
+        (3, ("TestTwo", 0, "pkg/a_test.go:7:setup")),
+    ],
+)
+def test_impact_retains_go_test_and_walks_its_helper(depth, expected) -> None:
+    fb = _backends(
+        target=callers_payload(
+            ("TestOne", "pkg/a_test.go", 4), ("setup", "pkg/a_test.go", 7)
+        ),
+        setup=callers_payload(("TestTwo", "pkg/a_test.go", 9)),
+    )
+    ex = _run(f"symbol('target').impact(depth={depth}).tests()", fb)
+    assert [(r.name, r.depth, r.via) for r in ex.groups[-1].rows] == [
+        ("TestOne", 0, "src/a.py:1:target"),
+        expected,
+    ]
+
+
 def test_nested_test_helper_is_flagged_not_dropped_silently() -> None:
     fb = _backends(
         target=callers_payload(("_helper", "tests/test_a.py", 9)),

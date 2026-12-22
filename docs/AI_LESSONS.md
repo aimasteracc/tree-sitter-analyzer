@@ -1,5 +1,48 @@
 # AI Lessons
 
+## 2026-12 — 同样的总行数不能证明 UQL 的证据没变
+
+### Context
+
+在 Apple M5、macOS 26.6.2、Python 3.12.13 的两文件 Python 临时项目里，
+`symbol('target').callers().tests()` 共 4 行，因 `wrapper` 被当作值引用而报告
+`tests:NON_CALL_REFERENCES`。同一代索引下，简版、详版和每页 1 行的第一页
+共用了一个 ETag。带前一次指纹取详版或第二页，两次都只收到 `unchanged`。
+指纹函数读取了实际投影没有的 `groups` 和 `gaps`，旧测试也构造了相同的假字段。
+
+### Lessons learned
+
+1. 从真实投影生成测试输入，在相同世代和总行数下分别改变返回行、证明、状态和分页。
+2. 同时验证原样重问、切换视图和错误重试。错误必须带回诊断，不能变成成功命中。
+
+### Required guardrail
+
+`tests/unit/uql/test_uql_output.py` 用实际投影和工具入口验证条件请求。
+`tree_sitter_analyzer/uql/output.py` 以返回内容及索引世代为准，排除耗时和指纹本身。
+
+## 2026-12 — UQL 已到达的测试入口不需要再找调用方
+
+### Context
+
+在 Apple M5、macOS 26.6.2、Python 3.12.13 上，对 TSA `f5c19802d` 的 3,056 文件
+索引运行 `symbol('preflight_action').callers().tests()`。前两阶段均为 `complete`，
+6 个调用方中有 5 个是测试入口。末阶段反查它们的调用方，得到 5 个
+`UNRESOLVED_IN_DECLARING_FILE`，只保留经另一个调用方找到的 1 个测试，整体为
+`unknown`。重建索引消除了换分支引入的 `SOURCE_INDEX_MISMATCH`，这个问题仍在。
+
+### Lessons learned
+
+1. 用 `--uql-detail full` 分清上游证据缺口和当前阶段多问的问题。测试运行器能直接
+   启动测试，静态调用图里无需存在指向该入口的另一条边。
+2. 仅复用从调用关系到达、且符合测试路径与入口判定的行。先筛选再划分，批量预取
+   和节点预算都只处理剩余行。保留真正的未知原因，静态关联不能证明执行覆盖率。
+
+### Required guardrail
+
+`tests/unit/uql/test_uql_engine.py` 固定零跳入口、重复路径、预取预算和上游缺口。
+`tests/unit/mcp/tools/test_uql_tool.py` 验证真实索引中的直接测试和辅助路径同时可见。
+语义见 `rfcs/0041-unified-evidence-carrying-query-language.md` 第 3 节。
+
 ## 2026-12 — 两个分支对条目总数的相同修改会被 Git 合并为一次
 
 ### Context

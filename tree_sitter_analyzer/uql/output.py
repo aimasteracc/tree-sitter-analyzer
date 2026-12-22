@@ -152,34 +152,14 @@ def _reasons(execution: Execution) -> list[str]:
 
 
 def answer_etag(result: dict[str, Any], generation: str | None) -> str:
-    """UQL 答案的内容指纹（RFC-0041 × §12.1 的重问原语）。
-
-    指纹覆盖「同一查询 + 同一索引世代」下的答案内容：分组行、每阶段的计数与完整性、
-    gaps 和分页总量。``generation`` 参与计算，因此索引重建后指纹必然改变——不会出现
-    跨世代误判「没变」。
-    """
-    import hashlib
-    import json
-
+    """按索引世代和实际返回的这一页计算指纹，包括阶段证据，排除计时与指纹本身。"""
     payload = {
-        "query": result.get("query"),
-        "detail": result.get("detail"),
         "generation": generation,
-        "page_total": (result.get("page") or {}).get("total"),
-        "groups": [
-            {
-                "stage": group.get("stage"),
-                "rows": group.get("rows"),
-                "count": (
-                    group.get("count")
-                    if isinstance(group.get("count"), int)
-                    else len(group.get("rows") or [])
-                ),
-            }
-            for group in (result.get("groups") or [])
-            if isinstance(group, dict)
-        ],
-        "gaps": result.get("gaps") or [],
+        "answer": {
+            key: value
+            for key, value in result.items()
+            if key not in ("answer_etag", "elapsed_ms", "elapsed_seconds")
+        },
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
@@ -240,7 +220,7 @@ def project(
     if detail == "full":
         payload["indexed_files"] = execution.indexed_files
     payload["agent_summary"] = _summary(
-        execution, coverage, total, next_cursor, handles
+        execution, coverage, total, next_cursor, handles, detail
     )
     return payload
 
@@ -316,6 +296,7 @@ def _summary(
     total: int,
     next_cursor: str | None,
     handles: list[dict[str, Any]],
+    detail: str,
 ) -> dict[str, Any]:
     parts = [
         f"{r.op} {r.count}" for r in execution.stages if r.op not in ("take", "sort")
@@ -346,7 +327,9 @@ def _summary(
             )
             if handles:
                 step += (
-                    " Drill in with the nav request under evidence[], or detail='full'."
+                    " Replay the lookup in stages[].inputs[].nav for the unresolved input."
+                    if detail == "full"
+                    else " Replay the lookup in evidence[].nav or request detail='full'."
                 )
     if next_cursor:
         step += " More rows: resend the same query with cursor=page.next_cursor."
