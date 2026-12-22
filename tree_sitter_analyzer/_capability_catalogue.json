@@ -1,0 +1,136 @@
+{
+  "search": {
+    "purpose": "Code-intelligence (codegraph-compatible) search facade; multi-hop graph questions (callers then tests, untested callers, impact, depth/path filters) take ONE action=uql call with completeness. Actions: chain, query, select, semantic, subscribe, symbol, text, tql_execute, tql_schema, unsubscribe, uql. Pass action=help with target_action for an exact action schema.",
+    "actions": [
+      "chain",
+      "help",
+      "query",
+      "select",
+      "semantic",
+      "subscribe",
+      "symbol",
+      "text",
+      "tql_execute",
+      "tql_schema",
+      "unsubscribe",
+      "uql"
+    ]
+  },
+  "nav": {
+    "purpose": "Code-intelligence (codegraph-compatible) navigation facade (multi-hop: search action=uql). Actions: call_path, callee_tree, callees, caller_tree, callers, co_change, context, impact, lineage, navigate, pulse, pulse_batch, resolve, test_map, trace, xref. Pass action=help with target_action for an exact action schema. Cost: action=callers is slow (prefer nav action=context (1-hop, warm)).",
+    "actions": [
+      "call_path",
+      "callee_tree",
+      "callees",
+      "caller_tree",
+      "callers",
+      "co_change",
+      "context",
+      "help",
+      "impact",
+      "lineage",
+      "navigate",
+      "pulse",
+      "pulse_batch",
+      "resolve",
+      "test_map",
+      "trace",
+      "xref"
+    ]
+  },
+  "structure": {
+    "purpose": "Code-intelligence (codegraph-compatible) structural analysis facade. Actions: analyze, ast_path, class_detail, class_tree, explore, outline, read, signatures, sitemap. Pass action=help with target_action for an exact action schema.",
+    "actions": [
+      "analyze",
+      "ast_path",
+      "class_detail",
+      "class_tree",
+      "explore",
+      "help",
+      "outline",
+      "read",
+      "signatures",
+      "sitemap"
+    ]
+  },
+  "health": {
+    "purpose": "Code-intelligence (codegraph-compatible) health and analysis facade. Actions: dead, deps, file, heatmap, imports, matrix, middleware, overview, patterns, project, refactor_queue, routes, scale, self, test_gap, unreachable. Pass action=help with target_action for an exact action schema. Cost: action=project is slow (prefer health action=file (one file, warm)).",
+    "actions": [
+      "dead",
+      "deps",
+      "file",
+      "heatmap",
+      "help",
+      "imports",
+      "matrix",
+      "middleware",
+      "overview",
+      "patterns",
+      "project",
+      "refactor_queue",
+      "routes",
+      "scale",
+      "self",
+      "test_gap",
+      "unreachable"
+    ]
+  },
+  "edit": {
+    "purpose": "Code-intelligence (codegraph-compatible) safety and change-management facade. Actions: ast_diff, classify, constraints, guard, impact, mutation_probe, plan_rename, pr, refactor, release_snapshot, rename, safe, verify. Pass action=help with target_action for an exact action schema. Cost: action=safe is slow.",
+    "actions": [
+      "ast_diff",
+      "classify",
+      "constraints",
+      "guard",
+      "help",
+      "impact",
+      "mutation_probe",
+      "plan_rename",
+      "pr",
+      "refactor",
+      "release_snapshot",
+      "rename",
+      "safe",
+      "verify"
+    ]
+  },
+  "project": {
+    "purpose": "Code-intelligence (codegraph-compatible) project-intelligence hub. Actions: card, doc_sync, journal, metrics, overview, parser, skills, smart, workflow. Pass action=help with target_action for an exact action schema.",
+    "actions": [
+      "card",
+      "doc_sync",
+      "help",
+      "journal",
+      "metrics",
+      "overview",
+      "parser",
+      "skills",
+      "smart",
+      "workflow"
+    ]
+  },
+  "index": {
+    "purpose": "Code-intelligence (codegraph-compatible) index lifecycle hub. Actions: auto, build, cache, full, knowledge, schema, status, sync. Pass action=help with target_action for an exact action schema.",
+    "actions": [
+      "auto",
+      "build",
+      "cache",
+      "full",
+      "help",
+      "knowledge",
+      "schema",
+      "status",
+      "sync"
+    ]
+  },
+  "viz": {
+    "purpose": "Code-intelligence (codegraph-compatible) visualization and similarity facade. Actions: graph, knowledge, similarity, uml. Pass action=help with target_action for an exact action schema.",
+    "actions": [
+      "graph",
+      "help",
+      "knowledge",
+      "similarity",
+      "uml"
+    ]
+  }
+}
