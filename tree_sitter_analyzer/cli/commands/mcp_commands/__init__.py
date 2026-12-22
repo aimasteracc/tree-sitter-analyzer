@@ -18,6 +18,7 @@ Public API (unchanged from the former single-file module):
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from importlib import import_module
 from typing import Any
@@ -146,6 +147,21 @@ def handle_mcp_commands(
     # non-zero exit code as runtime errors from execute().
     try:
         tool_args = build_mcp_tool_args(args, spec, output_format)
+        if spec.flag_name in {"callers", "callees"}:
+            from ....resident.navigation import query
+            from ._helpers import _verdict_exit_code
+
+            root = getattr(args, "project_root", None) or os.getcwd()
+            result = query(root, spec.flag_name, dict(tool_args))
+            if result is not None:
+                output_json_fn(result)
+                if not result.get("success", False):
+                    return 1
+                return (
+                    _verdict_exit_code(result, fail_on_verdict)
+                    if fail_on_verdict
+                    else 0
+                )
     except Exception as exc:  # noqa: BLE001 — any builder error → envelope
         return _emit_builder_error(
             spec, exc, output_format, output_json_fn, output_error_fn

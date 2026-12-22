@@ -20,11 +20,14 @@ import os
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 #: mtime 与读取时刻相差不足此值的文件不缓存（覆盖 FAT 的 2 s 粒度并留余量）。
 RACY_WINDOW_NS = 5_000_000_000
-#: 缓存总字节上限。
-MAX_TOTAL_BYTES = 256 * 1024 * 1024
+#: 零调用方复核可能扫描整个仓库，为常驻图和词表保留空间。
+MAX_TOTAL_BYTES = 32 * 1024 * 1024
 #: 单文件字节上限；更大的文件每次都直接读取。
 MAX_FILE_BYTES = 8 * 1024 * 1024
 
@@ -41,6 +44,53 @@ def _stat_key(info: os.stat_result) -> _Key:
         int(info.st_ino),
         int(info.st_dev),
     )
+
+
+class SourceReads:
+    """一次推导中实际读取的文件。读不全、同一文件变化或超限都不复用。"""
+
+    def __init__(self) -> None:
+        self.inputs: dict[str, StatKey] = {}
+        self.complete = True
+
+    def record(self, path: str, stamp: StatKey | None) -> None:
+        if (
+            stamp is None
+            or len(self.inputs) >= 128
+            or self.inputs.setdefault(path, stamp) != stamp
+        ):
+            self.complete = False
+
+    def unchanged(self) -> bool:
+        if not self.complete or not self.inputs:
+            return False
+        try:
+            for path, stamp in self.inputs.items():
+                info = os.stat(path)
+                if _stat_key(info) != stamp or FILE_CACHE._racy(info):
+                    return False
+        except OSError:
+            return False
+        return True
+
+
+_READS: ContextVar[SourceReads | None] = ContextVar("source_reads", default=None)
+
+
+@contextmanager
+def trace_sources() -> Iterator[SourceReads]:
+    """嵌套调用也属于外层推导。异常退出时恢复原作用域。"""
+    current = SourceReads()
+    outer = _READS.get()
+    token = _READS.set(current)
+    try:
+        yield current
+    finally:
+        _READS.reset(token)
+        if outer is not None:
+            outer.complete &= current.complete
+            for path, stamp in current.inputs.items():
+                outer.record(path, stamp)
 
 
 class EvidenceFileCache:
@@ -113,6 +163,9 @@ class EvidenceFileCache:
         文本模式的通用换行：``\\r\\n`` 与单独的 ``\\r`` 都转换为 ``\\n``。
         """
         found = self.read_stamped(path)
+        reads = _READS.get()
+        if reads is not None:
+            reads.record(path, found[1] if found else None)
         if found is None:
             return None
         data, key = found

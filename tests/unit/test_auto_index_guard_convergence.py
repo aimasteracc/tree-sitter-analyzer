@@ -246,8 +246,8 @@ def test_legacy_call_graph_marker_runs_full_cached_warmup(
     class Cache:
         calls: list[dict[str, Any]] = []
 
-        def get_stats(self) -> dict[str, int]:
-            return {"total_files": 2}
+        def has_indexed_files(self) -> bool:
+            return True
 
         def index_project(self, **kwargs: Any) -> None:
             self.calls.append(kwargs)
@@ -275,8 +275,8 @@ def test_failed_marker_repair_does_not_enable_fast_path(
 ) -> None:
     # PR #1253 review 3757950794: a failed repair remains fallback-only.
     class Cache:
-        def get_stats(self) -> dict[str, int]:
-            return {"total_files": 1}
+        def has_indexed_files(self) -> bool:
+            return True
 
         def index_project(self, **_kwargs: Any) -> None:
             raise RuntimeError("repair failed")
@@ -300,8 +300,8 @@ def test_read_only_populated_cache_never_repairs_marker(
 ) -> None:
     # PR #1253 review 3757950794: auto_build=False must not mutate legacy state.
     class Cache:
-        def get_stats(self) -> dict[str, int]:
-            return {"total_files": 1}
+        def has_indexed_files(self) -> bool:
+            return True
 
         def index_project(self, **_kwargs: Any) -> None:
             raise AssertionError("read-only lookup attempted a write")
@@ -339,8 +339,8 @@ def test_stale_process_fast_path_runs_warmup_repair(
             self.calls: list[dict[str, Any]] = []
             self.close_calls = 0
 
-        def get_stats(self) -> dict[str, int]:
-            return {"total_files": 1}
+        def has_indexed_files(self) -> bool:
+            return True
 
         def index_project(self, **kwargs: Any) -> None:
             self.calls.append(kwargs)
@@ -408,8 +408,8 @@ def test_lock_recheck_discards_stale_marker_before_warmup(
             self.calls: list[dict[str, Any]] = []
             self.close_calls = 0
 
-        def get_stats(self) -> dict[str, int]:
-            return {"total_files": 1}
+        def has_indexed_files(self) -> bool:
+            return True
 
         def index_project(self, **kwargs: Any) -> None:
             self.calls.append(kwargs)
@@ -461,8 +461,8 @@ def test_successful_warmup_without_current_marker_remains_uncertified(
     )
 
     class Cache:
-        def get_stats(self) -> dict[str, int]:
-            return {"total_files": 0}
+        def has_indexed_files(self) -> bool:
+            return False
 
         def index_project(self, **_kwargs: Any) -> None:
             return None
@@ -488,3 +488,81 @@ def test_call_graph_marker_probe_failure_is_not_current() -> None:
             raise RuntimeError("database unavailable")
 
     assert auto_index_guard._call_graph_marker_is_current(BrokenCache()) is False
+
+
+@pytest.mark.parametrize("populated", [False, True])
+def test_read_only_presence_is_one_bounded_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, populated: bool
+) -> None:
+    """#1993 只探测一行，不能为判断空库聚合全部符号和边。"""
+    cache = engine_cache(tmp_path)
+    if populated:
+        _project(tmp_path)
+        cache.index_project(max_files=10, workers=0)
+    statements: list[str] = []
+    conn = cache.get_conn()
+    conn.set_trace_callback(statements.append)
+    monkeypatch.setattr(auto_index_guard, "_open_cache", lambda _root: cache)
+    try:
+        result = auto_index_guard.ensure_indexed(str(tmp_path), auto_build=False)
+        assert result is (cache if populated else None)
+        assert [s for s in statements if s.startswith("SELECT")] == [
+            "SELECT 1 FROM ast_index LIMIT 1"
+        ]
+        if populated:
+            assert conn.execute("SELECT 1").fetchone()[0] == 1
+        else:
+            with pytest.raises(sqlite3.ProgrammingError):
+                conn.execute("SELECT 1")
+    finally:
+        cache.close()
+
+
+def test_warm_guard_does_not_collect_statistics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1993 新进程同步前仍核验已发布的调用图。"""
+    _project(tmp_path)
+    root = str(tmp_path)
+    initial = ASTCache(root)
+    try:
+        initial.index_project(max_files=10, workers=0)
+    finally:
+        initial.close()
+
+    def forbidden(_cache: ASTCache) -> None:
+        pytest.fail("不应为判断是否已有文件而读取完整统计")
+
+    monkeypatch.setattr(ASTCache, "get_stats", forbidden)
+    auto_index_guard.mark_dirty(root)
+    try:
+        opened = auto_index_guard.ensure_indexed(root)
+        try:
+            assert auto_index_guard.is_indexed(root) is True
+            assert (
+                opened.get_conn()
+                .execute("SELECT count(*) FROM ast_index")
+                .fetchone()[0]
+                == 3
+            )
+        finally:
+            opened.close()
+    finally:
+        auto_index_guard.mark_dirty(root)
+
+
+def test_presence_read_failure_does_not_bootstrap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1993 探测失败时释放连接，保留原错误。"""
+    cache = engine_cache(tmp_path)
+    conn = cache.get_conn()
+    conn.execute("DROP TABLE ast_index")
+    monkeypatch.setattr(auto_index_guard, "_open_cache", lambda _root: cache)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="no such table: ast_index"):
+            auto_index_guard.ensure_indexed(str(tmp_path))
+        with pytest.raises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
+    finally:
+        cache.close()

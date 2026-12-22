@@ -55,11 +55,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from .settings import DEFAULT_MODE as DEFAULT_MODE
+from .settings import ENV_VAR as ENV_VAR
+from .settings import mode as mode
+
 logger = logging.getLogger(__name__)
 
 #: Environment switch: ``off`` | ``first-use`` | ``background`` (default).
-ENV_VAR = "TSA_RESIDENT"
-DEFAULT_MODE = "background"
 #: Upper bound to wait for in-flight loads at server shutdown (seconds).
 SHUTDOWN_SECONDS = 5.0
 #: Name of the loader thread (tests and logs recognise it).
@@ -91,6 +93,7 @@ _DEPENDENCIES: tuple[str, ...] = (
     "tree_sitter_analyzer.ast_cache",
     "tree_sitter_analyzer.call_graph",
     "tree_sitter_analyzer.call_graph_warm",
+    "tree_sitter_analyzer.navigation_graph",
     "tree_sitter_analyzer.resident.handle",
     "tree_sitter_analyzer.cache.query_cost",
     # Imported lazily inside functions on the capture and graph paths
@@ -120,8 +123,6 @@ _DEPENDENCIES: tuple[str, ...] = (
     *PRELOAD_MODULES,
 )
 
-_OFF_VALUES = frozenset({"off", "0", "false", "no"})
-_MODES = frozenset({"off", "first-use", "background"})
 
 _lock = threading.Lock()
 _enabled = False
@@ -138,16 +139,6 @@ _status: dict[str, dict[str, Any]] = {}
 _capturing: dict[str, tuple[threading.Event, threading.Thread]] = {}
 #: Project root key -> ``time.monotonic()`` of the last request (P1b).
 _activity: dict[str, float] = {}
-
-
-def mode() -> str:
-    """The resident mode from ``TSA_RESIDENT``; unknown values mean the default."""
-    value = os.environ.get(ENV_VAR, "").strip().lower()
-    if value in _OFF_VALUES:
-        return "off"
-    if value in _MODES:
-        return value
-    return DEFAULT_MODE
 
 
 def enable() -> None:
@@ -275,10 +266,13 @@ def load(project_root: str) -> dict[str, Any]:
     started = time.perf_counter()
     outcome: dict[str, Any] = {"state": "ready", "certified": _lease(project_root)}
     outcome["lease_seconds"] = round(time.perf_counter() - started, 3)
-    from .. import call_graph_warm
+    from .. import call_graph_warm, navigation_graph
 
-    outcome["graph"] = call_graph_warm.warm_now(project_root)
-    if outcome["certified"] is None:
+    deferred = navigation_graph.large_index(project_root)
+    outcome["graph"] = (
+        {"deferred": True} if deferred else call_graph_warm.warm_now(project_root)
+    )
+    if not deferred and outcome["certified"] is None:
         outcome["snapshot_graph"] = _bind_snapshot_graph(project_root)
     outcome["preloaded"] = _preload()
     outcome["handle"] = _publish_handle(project_root)
