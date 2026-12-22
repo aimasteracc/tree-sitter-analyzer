@@ -58,15 +58,16 @@ def build_capability_manifest(project_root: str) -> dict[str, Any]:
     - ``example``：该 facade 的最小可用调用（占位符 ``<...>``）；
     - ``self_describing``：``action=help`` 恒为真，其余为假。
     """
-    from .mcp._tool_registry import create_tool_registry
+    import json
+    from importlib.resources import files
 
+    # scripts/generate_facade_actions_doc.py 从真实注册表生成，契约测试逐字核对。
+    # 清单不依赖项目目录，保留 project_root 参数以兼容现有调用方。
+    resource = files("tree_sitter_analyzer").joinpath("_capability_catalogue.json")
+    catalogue = json.loads(resource.read_text(encoding="utf-8"))
     tools: dict[str, Any] = {}
-    for name, tool in create_tool_registry(project_root)[0]:
-        definition = tool.get_tool_definition()
-        schema = definition.get("inputSchema") or definition
-        actions = list(
-            (schema.get("properties") or {}).get("action", {}).get("enum", ())
-        )
+    for name, definition in catalogue.items():
+        actions = definition["actions"]
         entries: dict[str, Any] = {}
         for action in actions:
             tier = "instant" if action in _INSTANT_ACTIONS else "indexed"
@@ -79,7 +80,7 @@ def build_capability_manifest(project_root: str) -> dict[str, Any]:
                 "self_describing": action == "help",
             }
         tools[name] = {
-            "purpose": definition.get("description", ""),
+            "purpose": definition["purpose"],
             "actions": entries,
         }
     return {

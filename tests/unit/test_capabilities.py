@@ -195,3 +195,27 @@ def test_preflight_rejects_an_unknown_bare_action_name() -> None:
     result = preflight_action("zzz_no_such_action", ".")
 
     assert (result["success"], result["error_code"]) == (False, "UNKNOWN_ACTION")
+
+
+def test_planning_uses_catalogue_but_reads_index_state_live(monkeypatch, tmp_path):
+    """规划不实例化工具，预检仍对当前项目读取实时索引状态。"""
+    from tree_sitter_analyzer import capabilities
+    from tree_sitter_analyzer.mcp import _tool_registry
+
+    def unavailable(*args, **kwargs):
+        raise AssertionError("规划时不应构造工具注册表")
+
+    root = str(tmp_path)
+    checks = []
+
+    def present(path):
+        checks.append(path)
+        return len(checks) == 2
+
+    monkeypatch.setattr(_tool_registry, "create_tool_registry", unavailable)
+    monkeypatch.setattr(capabilities, "_index_present", present)
+    assert len(build_capability_manifest(root)["tools"]) == 8
+    assert capabilities.preflight_action("nav.callers", root)["index_present"] is False
+    assert capabilities.preflight_action("search.text", root)["index_present"] is None
+    assert capabilities.preflight_action("nav.callers", root)["index_present"] is True
+    assert checks == [root, root]

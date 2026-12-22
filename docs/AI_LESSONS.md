@@ -1,5 +1,25 @@
 # AI Lessons
 
+## 2026-12 — 发布租约必须在关闭连接前结束事务
+
+### Context
+
+#2086 的 macOS、Python 3.11 分片在同一用例先捕获候选、再申请发布租约时
+等锁 30 秒。日志无法确定持锁者。Linux、CPython 3.12 和 3.13 上保留一条
+未完成的常量查询时，关闭连接后另一个写者仍得到 `database is locked`。
+先回滚租约事务，第二个写者在零等待下就能获得锁。
+
+### Lessons learned
+
+1. Python 连接已拒绝新查询，SQLite 仍可能因语句存活而延迟释放底层句柄。
+2. 只承担互斥的事务应在退出临界区时显式回滚，正常和异常路径都要覆盖。
+
+### Required guardrail
+
+`tests/unit/test_generation_store.py` 保留未完成语句，用另一条真实连接验证
+临界区内互斥、退出后立即可写。`tests/unit/test_lease_wait_bound.py` 固定
+正常竞争时的 30 秒等待上限。
+
 ## 2026-12 — 根目录首次读取元数据失败时也要关闭描述符
 
 ### Context
@@ -35,6 +55,10 @@ Linux、CPython 3.13.5 上，给 `_revalidate_source_rows` 的第一次 `fstat` 
 2. 常驻端与 CLI 依据安装源码的路径、大小和时间戳选择同一服务。先完成格式化，
    再启动跨进程测试。重建大型索引时的资源竞争也会影响测试时限。
 3. 入口变更时从安装配置解析实际入口，固定版本命令的完整模块集合。
+4. #2086 排查中，两个能力清单子进程在四进程快速测试里分别用了 6.06 秒和 5.10 秒。
+   规划只需要门面说明和动作名。生成文档时一起导出这两项，保留索引状态的实时检查。
+   `tests/unit/docs/test_facade_actions_doc_drift.py` 对照真实注册表，
+   `tests/unit/test_capabilities.py` 禁止规划时再次构造注册表。
 
 ### Required guardrail
 
@@ -2127,6 +2151,9 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
 `class DispatcherServlet extends` 时，扫描 11,378 个文件、57,759,602 字节。
 同一台 Linux 主机的读取实验中，8 线程耗时 16.71 秒，顺序读耗时 4.04–4.34 秒。
 
+保留异常回溯时，字节超限、命中超限、回调异常、暂存失败这 4 条路径都未在
+读者退出前关闭预读线程池。这能复现延迟释放，尚不能证明它是 macOS 超时的唯一原因。
+
 ### Lessons learned
 
 1. **由安装环境决定的对象是进程级的。** 插件注册表、语法加载器、entry point 扫描不随
@@ -2140,6 +2167,8 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
    POSIX 后续在调用线程读取，连续慢读则恢复并发。调度不改变文件核验、顺序或预算。
    在 Spring 上为三次读取各注入 5 ms 延迟后，余下 11,409 次读取全部落入线程池。
    限制每次恢复并发的窗口为 256 个文件，之后重新测量，持续慢读仍可再次并发。
+5. 预读生成器由消费方显式关闭。异常回溯能保留暂停的生成器，依靠垃圾回收会把
+   线程池的关闭推迟到目录句柄释放之后，还可能换到其他线程执行。
 
 ### Required guardrail
 
@@ -2150,6 +2179,8 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
 
 `tests/unit/test_text_search.py` 检查快慢路径、输出顺序和错误传播，
 `tests/unit/test_text_search_budget.py` 继续检查并发、预算和目录复核。
+其中的 `test_aborted_scan_releases_pool_before_traceback_is_dropped` 在异常仍有回溯时，
+断言预读池先于读者退出，且两次清理都发生在消费线程。
 
 ## 2026-10 — 保留上限必须在真实长驻读者存在时测量
 

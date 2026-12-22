@@ -353,8 +353,12 @@ class GenerationStore:
                 if _lease_busy(exc):
                     raise IndexWriterBusy() from exc
                 raise
-            self._verify_directories()
-            yield
+            try:
+                self._verify_directories()
+                yield
+            finally:
+                # 该事务仅用于互斥。残留语句可能推迟物理关闭，先显式释放写锁。
+                connection.rollback()
         finally:
             connection.close()
 
