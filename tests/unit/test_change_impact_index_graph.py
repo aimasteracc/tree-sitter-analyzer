@@ -315,9 +315,16 @@ def test_query_helper_includes_only_importing_parent_test(tmp_path):
     graph.add_edge("tests/test_index_snap.py", partial)
 
     path = source.replace("/", "\\")
-    mapping, tests = analysis._build_test_plan([path], graph, True)
+    reasons = {}
+    mapping, tests = analysis._build_test_plan([path], graph, True, reasons=reasons)
     assert tests == [direct, exact]
     assert mapping[path] == [analysis.AUTO_DISCOVER_TEST_HINT, direct, exact]
+    assert reasons == {
+        path: {
+            direct: {"reason": "direct_import"},
+            exact: {"reason": "indirect_import", "via": parent},
+        }
+    }
 
 
 @pytest.mark.parametrize("suffix", ["py", "ts"])
@@ -364,7 +371,10 @@ def test_scoped_suite_separates_shared_word_from_real_imports(tmp_path, indexed)
     else:
         graph = DependencyGraph(str(tmp_path))
     assert graph is not None
-    mapping, selected = analysis._build_test_plan([_OUTPUT], graph, True)
+    reasons = {}
+    mapping, selected = analysis._build_test_plan(
+        [_OUTPUT], graph, True, reasons=reasons
+    )
     expected = [
         "tests/integration/test_output_cost.py",
         "tests/test_render_api.py",
@@ -373,6 +383,21 @@ def test_scoped_suite_separates_shared_word_from_real_imports(tmp_path, indexed)
     ]
     assert mapping == {_OUTPUT: expected}
     assert selected == expected
+    assert analysis._build_test_plan([_OUTPUT], graph, True) == (mapping, selected)
+    assert reasons == {
+        _OUTPUT: {
+            "tests/integration/test_output_cost.py": {
+                "reason": "indirect_import",
+                "via": "pkg/render/__init__.py",
+            },
+            "tests/test_render_api.py": {
+                "reason": "indirect_import",
+                "via": "pkg/render_api.py",
+            },
+            "tests/test_surface.py": {"reason": "direct_import"},
+            _SUITE: {"reason": "direct_import"},
+        }
+    }
 
 
 def test_scoped_selection_keeps_exact_plural_local_and_changed_tests(tmp_path):
@@ -385,10 +410,23 @@ def test_scoped_selection_keeps_exact_plural_local_and_changed_tests(tmp_path):
     graph.add_edge(_SUITE, _OUTPUT)
     graph.add_edge(importer, _OUTPUT)
     source = _OUTPUT.replace("/", "\\")
-    mapping, selected = analysis._build_test_plan([source, _OTHER], graph, True)
+    reasons = {}
+    mapping, selected = analysis._build_test_plan(
+        [source, _OTHER], graph, True, reasons=reasons
+    )
     assert mapping[source] == sorted([_SUITE, local, exact, plural, importer])
     assert mapping[_OTHER] == [_OTHER]
     assert selected == sorted(nodes - {_OUTPUT})
+    assert reasons == {
+        source: {
+            _SUITE: {"reason": "direct_import"},
+            importer: {"reason": "direct_import"},
+            local: {"reason": "subsystem"},
+            exact: {"reason": "exact_name"},
+            plural: {"reason": "plural_name"},
+        },
+        _OTHER: {_OTHER: {"reason": "changed_test"}},
+    }
 
 
 @pytest.mark.parametrize(
@@ -451,6 +489,110 @@ def test_qualified_suite_does_not_drop_explicit_module_family(tmp_path):
     source = "tree_sitter_analyzer/cache/output.py"
     suite = "tests/unit/cache/test_cache_output.py"
     family = "tests/test_ast_cache.py"
-    graph = CachedDependencyGraph(str(tmp_path), {source, suite, family, _OTHER})
+    variant = "tests/test_ast_cache_output.py"
+    graph = CachedDependencyGraph(
+        str(tmp_path), {source, suite, family, variant, _OTHER}
+    )
     graph.add_edge(suite, source)
-    assert analysis._build_test_plan([source], graph, True)[1] == [family, suite]
+    reasons = {}
+    assert analysis._build_test_plan([source], graph, True, reasons=reasons)[1] == [
+        family,
+        variant,
+        suite,
+    ]
+    assert reasons[source] == {
+        family: {"reason": "module_family"},
+        variant: {"reason": "module_family"},
+        suite: {"reason": "direct_import"},
+    }
+
+
+def test_reasons_are_per_source_and_skip_hints(tmp_path):
+    """2026-12-23：合并测试列表时保留每个改动的独立理由，不能为提示编造测试。"""
+    graph = CachedDependencyGraph(str(tmp_path), {_OUTPUT, _OTHER})
+    reasons = {}
+    sources = [_OUTPUT, _OTHER, "docs/guide.md", "pkg/absent.py"]
+    mapping, selected = analysis._build_test_plan(sources, graph, True, reasons=reasons)
+    assert selected == [_OTHER]
+    assert mapping["docs/guide.md"] == [analysis.DOCS_ONLY_TEST_HINT]
+    assert mapping["pkg/absent.py"] == [analysis.AUTO_DISCOVER_TEST_HINT]
+    assert reasons == {
+        _OUTPUT: {_OTHER: {"reason": "name_variant"}},
+        _OTHER: {_OTHER: {"reason": "changed_test"}},
+    }
+
+
+def test_indirect_reason_uses_stable_path_without_extra_walk(tmp_path, monkeypatch):
+    """同一测试有两个中间入口时，复用筛选时查到的边并按路径破除平局。"""
+    a, z = "pkg/a.py", "pkg/z.py"
+    graph = CachedDependencyGraph(str(tmp_path), {_OUTPUT, _SUITE, _OTHER, a, z})
+    for module in (_SUITE, z, a):
+        graph.add_edge(module, _OUTPUT)
+    queries = []
+
+    def dependencies(test):
+        queries.append(test)
+        return [z, a]
+
+    monkeypatch.setattr(graph, "dependencies_of", dependencies)
+    reasons = {}
+    analysis._build_test_plan([_OUTPUT], graph, True, reasons=reasons)
+    assert queries == [_OTHER]
+    assert reasons[_OUTPUT][_OTHER] == {"reason": "indirect_import", "via": a}
+
+
+def test_direct_import_takes_priority_over_a_matching_facade(tmp_path):
+    """同名入口和直接边都成立时，不把绕路说明成推荐的必要条件。"""
+    api = "pkg/render_api.py"
+    test = "tests/test_render_api.py"
+    graph = CachedDependencyGraph(str(tmp_path), {_OUTPUT, _SUITE, api, test})
+    for module in (_SUITE, api, test):
+        graph.add_edge(module, _OUTPUT)
+    graph.add_edge(test, api)
+    reasons = {}
+    analysis._build_test_plan([_OUTPUT], graph, True, reasons=reasons)
+    assert reasons[_OUTPUT][test] == {"reason": "direct_import"}
+
+
+@pytest.mark.parametrize("mode", ["diff", "pr"])
+def test_detailed_impact_explains_selection_without_changing_commands(
+    git_indexed_edited, monkeypatch, mode
+):
+    """明细沿用真实映射与命令，只有显式开启的响应才携带依据。"""
+    from tree_sitter_analyzer.mcp.tools import change_impact_tool as tool
+
+    monkeypatch.setattr(analysis, "_ensure_ast_cache", lambda *_args: None)
+    args = {"mode": mode, "output_format": "json"}
+    if mode == "pr":
+        monkeypatch.setattr(tool, "check_gh_available", lambda: True)
+        monkeypatch.setattr(tool, "fetch_pr_changed_files", lambda _: [_EDITED])
+        monkeypatch.setattr(tool, "fetch_pr_diff_stat", lambda _: "")
+        args["pr_url"] = "https://github.com/o/r/pull/1"
+    impact = tool.ChangeImpactTool(str(git_indexed_edited))
+    regular = asyncio.run(impact.execute(args))
+    details = asyncio.run(impact.execute({**args, "include_details": True}))
+    assert "test_reasons" not in regular
+    assert details["test_reasons"] == {
+        _EDITED: {"tests/test_b.py": {"reason": "direct_import"}}
+    }
+    for key in ("test_mapping", "tests_to_run", "verification_command"):
+        assert details[key] == regular[key]
+    for flag in ({"agent_summary_only": True}, {"include_tests": False}):
+        result = asyncio.run(impact.execute({**args, "include_details": True, **flag}))
+        assert result["success"] is True
+        assert "test_reasons" not in result
+
+
+def test_detailed_test_only_reasons_need_no_graph(tmp_path):
+    """直接改动的测试本身就是依据，保持快路径。"""
+    request = analysis.ChangeImpactRequest(
+        mode="diff",
+        changed_files=[_SUITE],
+        diff_stat="",
+        project_root=str(tmp_path),
+        include_tests=True,
+        include_details=True,
+    )
+    result = analysis._build_change_impact_result(request)
+    assert result["analysis_fast_path"] == "test_only"
+    assert result["test_reasons"] == {_SUITE: {_SUITE: {"reason": "changed_test"}}}

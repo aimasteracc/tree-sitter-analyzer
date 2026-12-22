@@ -24,3 +24,24 @@
 4. 用 `--change-impact-full --change-impact-include-details` 同时核对每个文件的
    `test_mapping`、完整的 `tests_to_run` 和实际验证命令。回放 UQL 改动时，对照
    原候选的 pytest 运行上下文，核实保留执行到目标模块的测试。静态推荐不承诺运行覆盖率。
+
+## 解释每一条测试推荐
+
+在 `23348e2a1` 上回放 `tree_sitter_analyzer/uql/output.py`，完整明细给出
+5 个文件，却无法区分直接导入和通过工具入口入选的测试。调用方需要知道
+每个改动为什么关联到某个测试，才能判断一个看似无关的推荐是否值得执行。
+
+1. MCP `edit.impact` 的 `include_details=true` 和 CLI
+   `--change-impact-include-details` 在有可运行推荐时返回
+   `test_reasons[改动路径][测试路径]`。路径键与 `test_mapping` 逐项一致。
+   同一个测试可以因不同改动而有不同理由。纯文档和自动发现提示不属于测试。
+2. 每对路径只显示一项主要依据。优先级依次为 `changed_test`（改动的测试本身）、
+   `direct_import`（测试直接导入源码）、`indirect_import`（通过一个中间文件）。
+   间接导入须同时具备两条边，`via` 给出实际中间路径，多条已知路径取字典序最小者。
+   例如 `{"reason":"indirect_import","via":"pkg/render_api.py"}` 表示
+   测试导入该入口，入口再导入改动文件。只解释已用于选择的证据，不另做依赖遍历。
+3. 文件名和路径启发式分别标为 `exact_name`、`plural_name`、`subsystem`
+   （限定范围内保留的同子系统变体）、`name_variant` 或 `module_family`。
+   这些理由和导入关系均不能证明运行覆盖率。
+4. 不改变测试选择、排序、验证命令或测试文件快路径。默认摘要、未开启明细、
+   禁用测试、无图且无映射及冻结快照不输出该字段。用索引图和源码图验证相同结果。
