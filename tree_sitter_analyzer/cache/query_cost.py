@@ -136,12 +136,12 @@ def _compute_index_holds_rows(project_root: str) -> bool:
 
         cache = ASTCache(project_root)
         try:
-            stats = cache.get_stats()
+            row = cache.get_conn().execute("SELECT 1 FROM ast_index LIMIT 1").fetchone()
         finally:
             cache.close()
     except Exception:
         return False
-    return bool(stats and stats.get("total_files", 0) > 0)
+    return row is not None
 
 
 def query_cost(

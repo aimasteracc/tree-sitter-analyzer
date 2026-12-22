@@ -25,7 +25,7 @@ from .read_interrupt import raise_if_interrupted
 #: ``ast_imports`` 中把 ``name`` 改名导入的行（星号导入与模块别名除外）。
 _ALIAS_IMPORTS_SQL = (
     "SELECT DISTINCT file_path, local_name FROM ast_imports "
-    "WHERE alias_of = ? AND local_name <> ? AND is_star = 0"
+    "WHERE alias_of = ? AND alias_of <> '' AND local_name <> ? AND is_star = 0"
 )
 #: 以本地名为被调方的 CALLS 边（走 ``idx_edges_callee_name``）。
 _ALIAS_EDGES_SQL = (
@@ -67,7 +67,7 @@ def alias_call_rows(conn: sqlite3.Connection, callee_name: str) -> list[sqlite3.
 #: 全部改名导入行 ``(alias_of, local_name)``（星号导入除外），供查询作用域内分桶。
 _ALIAS_IMPORTS_ALL_SQL = (
     "SELECT DISTINCT alias_of, local_name FROM ast_imports "
-    "WHERE alias_of IS NOT NULL AND alias_of <> local_name AND is_star = 0"
+    "WHERE alias_of IS NOT NULL AND alias_of <> '' AND alias_of <> local_name AND is_star = 0"
 )
 
 

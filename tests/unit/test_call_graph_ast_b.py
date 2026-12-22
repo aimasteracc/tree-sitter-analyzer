@@ -237,3 +237,39 @@ class TestFindParentClassJava:
             method_node = result[0]
             found = _find_parent_class_java(method_node)
             assert found == "Outer" or found is None
+
+
+def test_kotlin_trailing_lambda_and_generic_receiver_preserve_calls():
+    """尾随 lambda 不产生第二条边，接收者内的小于号不截断调用。"""
+    source = '''fun demo() {
+  require(ok()) { detail() }
+  factory()()
+  make<String>().finish()
+  """class A<T>""".trimMargin()
+  run { init() }.done()
+}'''
+    root, _ = _parse_source(source, "kotlin")
+    calls = []
+    _collect_nodes(root, "call_expression", calls)
+    edges = [_extract_call(n, source, "kotlin") for n in calls]
+    assert [e["full_name"] for e in edges if e] == [
+        "require",
+        "ok",
+        "detail",
+        "factory()",
+        "factory",
+        "make<String>().finish",
+        "make",
+        '"""class A<T>""".trimMargin',
+        "run { init() }.done",
+        "run",
+        "init",
+    ]
+
+
+def test_kotlin_generic_super_constructor_strips_type_arguments():
+    source = "class Child : Parent<String>()"
+    root, _ = _parse_source(source, "kotlin")
+    nodes = []
+    _collect_nodes(root, "constructor_invocation", nodes)
+    assert [_extract_call(n, source, "kotlin")["name"] for n in nodes] == ["Parent"]

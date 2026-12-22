@@ -6,23 +6,26 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import contextvars
 import hashlib
 import json
 import os
+import selectors
 import shutil
 import stat
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..source_fingerprint import source_fingerprint
-from . import loader
+from .settings import mode
 
-_POLL = 0.01
+if TYPE_CHECKING:
+    import asyncio
+
+_LIVENESS_INTERVAL = 0.25
 _TIMEOUT = 1800.0
 _MAX_REQUEST = 1024 * 1024
 _ACTIONS = {"callers", "callees"}
@@ -93,7 +96,7 @@ def _publish(path: Path, data: bytes) -> None:
 
 def query(root: str, action: str, arguments: dict[str, Any]) -> dict[str, Any] | None:
     """仅在提交前可回退到本地工具。服务繁忙时不能另起一份构建。"""
-    if os.name != "posix" or action not in _ACTIONS or loader.mode() == "off":
+    if os.name != "posix" or action not in _ACTIONS or mode() == "off":
         return None
     try:
         directory = _directory(root)
@@ -109,6 +112,13 @@ def query(root: str, action: str, arguments: dict[str, Any]) -> dict[str, Any] |
     try:
         with contextlib.ExitStack() as channel:
             try:
+                # 先订阅本请求的答复，避免快速请求在客户端开始等待前就完成。
+                done = ticket / "done"
+                os.mkfifo(done, 0o600)
+                signal = os.open(done, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
+                channel.callback(os.close, signal)
+                selector = channel.enter_context(selectors.DefaultSelector())
+                selector.register(signal, selectors.EVENT_READ)
                 fd = os.open(
                     session / "notify", os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW
                 )
@@ -119,16 +129,17 @@ def query(root: str, action: str, arguments: dict[str, Any]) -> dict[str, Any] |
             # 原子发布后，其他请求也可能已经唤醒消费者。此时不能再本地重试。
             with contextlib.suppress(BlockingIOError):
                 os.write(fd, b".")
-        delay = _POLL
-        deadline = time.monotonic() + _TIMEOUT
-        response = ticket / "response"
-        while not response.exists():
-            if not session.is_dir() or not _live(directory):
-                raise RuntimeError("RESIDENT_DISCONNECTED")
-            if time.monotonic() >= deadline:
-                raise TimeoutError("RESIDENT_TIMEOUT")
-            time.sleep(delay)
-            delay = min(0.25, delay * 2)
+            deadline = time.monotonic() + _TIMEOUT
+            response = ticket / "response"
+            while not response.exists():
+                if not session.is_dir() or not _live(directory):
+                    raise RuntimeError("RESIDENT_DISCONNECTED")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("RESIDENT_TIMEOUT")
+                # 通知只负责唤醒。通知丢失时仍能看到答复，或发现服务已退出。
+                if selector.select(min(_LIVENESS_INTERVAL, remaining)):
+                    os.read(signal, 1)
         result = json.loads(response.read_bytes())
         if not isinstance(result, dict):
             raise RuntimeError("RESIDENT_QUERY_FAILED")
@@ -149,14 +160,31 @@ async def _execute(root: str, request: Path) -> bytes:
     action, args = json.loads(data)
     if action not in _ACTIONS or not isinstance(args, dict) or args.keys() - _FIELDS:
         raise ValueError("RESIDENT_INVALID_REQUEST")
+    from . import loader
+
     loader.touch(root)
     cls = CodeGraphCallersTool if action == "callers" else CodeGraphCalleesTool
     result = await cls(project_root=root).execute(args)
     return json.dumps(result).encode()
 
 
+def _respond(ticket: Path, answer: bytes) -> None:
+    """先发布答复，再唤醒此请求的客户端。客户端可能已经退出。"""
+    _publish(ticket / "response", answer)
+    fd = os.open(ticket / "done", os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    try:
+        if stat.S_ISFIFO(os.fstat(fd).st_mode):
+            os.write(fd, b".")
+    finally:
+        os.close(fd)
+
+
 async def _serve(root: str, session: Path, ready: asyncio.Event) -> None:
     """与 MCP 在同一事件循环串行消费队列，共用现有图和索引新鲜度检查。"""
+    import asyncio
+
+    from . import loader
+
     while True:
         await ready.wait()
         ready.clear()
@@ -170,7 +198,7 @@ async def _serve(root: str, session: Path, ready: asyncio.Event) -> None:
             except Exception:
                 answer = b"null"
             with contextlib.suppress(OSError):
-                _publish(request.parent / "response", answer)
+                _respond(request.parent, answer)
 
 
 class Host:
@@ -184,13 +212,15 @@ class Host:
         if root == self._root:
             return
         self.close()
-        if not root or os.name != "posix" or loader.mode() == "off":
+        if not root or os.name != "posix" or mode() == "off":
             return
         # 文件系统不支持锁或命名管道时，MCP 的普通请求和预热仍正常进行。
         with contextlib.suppress(OSError, NotImplementedError):
             self._listen(root)
 
     def _listen(self, root: str) -> None:
+        import asyncio
+
         loop = asyncio.get_running_loop()
         directory = _directory(root)
         directory.mkdir(mode=0o700, exist_ok=True)

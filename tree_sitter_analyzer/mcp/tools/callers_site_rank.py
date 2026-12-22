@@ -19,6 +19,7 @@ dogfood 第 9 轮：``NativeFiles.open`` 有 108 个同名调用点，``name_onl
 from __future__ import annotations
 
 import sqlite3
+from contextlib import ExitStack
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -38,17 +39,32 @@ def rank_sites(
     sites: list[dict[str, Any]],
     func_name: str,
     file_path: str | None,
+    *,
+    graph: Any = None,
 ) -> list[dict[str, Any]]:
     """按接近程度排序（稳定、确定）；读不到导入表时只按声明文件与生产 / 测试排序。"""
     if len(sites) < 2:
         return sites
     declaring = {_norm(path) for path in declaring_files(cache, func_name, file_path)}
-    importers = _importers(cache, func_name, declaring)
+    memo = getattr(graph, "_navigation_evidence", None)
+    scope = (func_name, file_path, frozenset(declaring))
+    saved = memo.get("rank_importers") if isinstance(memo, dict) else None
+    if saved and saved[0] == scope:
+        importers = saved[1]
+    else:
+        importers = _importers(cache, func_name, declaring)
+        # 读表异常也返回空集，只复用明确成功的非空结果。
+        if importers and isinstance(memo, dict):
+            memo["rank_importers"] = (scope, importers)
+
+    priorities: dict[str, tuple[int, int]] = {}
 
     def key(site: dict[str, Any]) -> tuple[int, int, str, int]:
         path = _norm(str(site.get("file") or ""))
-        tier = 0 if path in declaring else 1 if path in importers else 2
-        return (tier, int(is_test_path(path)), path, int(site.get("line") or 0))
+        if path not in priorities:
+            tier = 0 if path in declaring else 1 if path in importers else 2
+            priorities[path] = (tier, int(is_test_path(path)))
+        return (*priorities[path], path, int(site.get("line") or 0))
 
     return sorted(sites, key=key)
 
@@ -85,11 +101,16 @@ def _importers(cache: Any, func_name: str, declaring: set[str]) -> frozenset[str
     owner, _, bare = func_name.rpartition(".")
     names = {owner.rpartition(".")[2] if owner else bare}
     names.update(_module_name(path) for path in declaring)
+    from ... import navigation_read_ahead
+
+    ordered = sorted(names)
+    with ExitStack() as stack:
+        navigation_read_ahead.submit(stack, cache, ordered)
     marks = ",".join("?" * len(names))
     try:
         rows = (
             cache.get_conn()
-            .execute(_IMPORTERS_SQL.format(marks=marks), sorted(names))
+            .execute(_IMPORTERS_SQL.format(marks=marks), ordered)
             .fetchall()
         )
     except (sqlite3.Error, AttributeError):

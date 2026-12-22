@@ -887,6 +887,8 @@ class CachedCallGraph(CallGraph):
         self._fallback = fallback
         # #1675：为真时把边解析结果落盘，供冷进程复用（只读 / 零写入路由保持 False）。
         self._persist = persist
+        self._navigation_evidence: dict[str, Any] | None = None
+        self._navigation_calls: dict[str, tuple[int, str]] | None = None
         self._input_digest: str | None = None
         # #1723：增量更新的对齐依据与上次增量的统计（`call_graph_incremental`）。
         self._incremental: dict[str, Any] | None = None
@@ -1222,14 +1224,19 @@ class CachedCallGraph(CallGraph):
         subclasses: SubclassIndex,
         hierarchy_base: Hierarchy | None = None,
         hierarchy_files: Collection[str] = (),
+        definition_files: set[str] | None = None,
     ) -> CachedEdgeResolver:
         """函数索引登记完毕后，构造本次构图的边解析器（全量与增量共用）。"""
         self._hierarchy_loader = _LazyHierarchy(
             self._cache, hierarchy_base, hierarchy_files
         )
-        rel_files = {path for path, refs in self._func_by_file.items() if refs}
+        rel_files = (
+            definition_files
+            if definition_files is not None
+            else {path for path, refs in self._func_by_file.items() if refs}
+        )
         module_to_file: dict[str, str] = {}
-        for rel in rel_files:
+        for rel in rel_files if imports_raw else ():
             p = Path(rel)
             stem = p.stem
             if stem == "__init__":
@@ -1240,6 +1247,9 @@ class CachedCallGraph(CallGraph):
 
         file_import_map: dict[str, dict[str, str]] = {}
         for file_path, import_texts in imports_raw.items():
+            # Java 的 import org.example.X 不会引入名为 org 的 Python 模块。
+            if file_path.endswith(".java"):
+                continue
             name_map: dict[str, str] = {}
             for imp in import_texts:
                 imp_text = imp["text"] if isinstance(imp, dict) else imp

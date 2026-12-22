@@ -150,7 +150,8 @@ _warned_extensions: set[str] = set()
 # v58：C# new 记下类型路径和实参个数，用来选择构造函数（#2030）。
 # v59：上面两条 v58 来自不同分支。合并后的索引同时包含两边，58 号缓存必须重抽。
 # v60：Java 类型引用、对象创建、类字面量写入 references 边（#2002）。v59 已用于 Go/C#，两边同时进索引时必须再升一版。
-_AST_CACHE_EXTRACTOR_VERSION = 60
+# v61：Kotlin 调用点记录形参与 when 类型证据。
+_AST_CACHE_EXTRACTOR_VERSION = 61
 # #1673：写入方核验符号投影的期限（秒）。未核完会被当作不精确并重写全部投影，
 # 因此写入方不使用读者的 5 秒期限；与认证盖戳的期限（120 秒）一致。
 _WRITER_PROJECTION_SECONDS = 120.0

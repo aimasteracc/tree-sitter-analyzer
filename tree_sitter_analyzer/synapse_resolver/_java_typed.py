@@ -208,16 +208,28 @@ def _superclass_hit(
     return None
 
 
+def ancestor_may_declare(
+    cls: ClassKey,
+    method: str,
+    jctx: JavaResolverContext,
+    index: JavaTypeIndex,
+) -> bool:
+    """本类成员已加载。任一祖先同名或证据不全时，不排除继承重载。"""
+    return _declares_anywhere(cls, method, jctx, index, 0, include_self=False)
+
+
 def _declares_anywhere(
     cls: ClassKey,
     method: str,
     jctx: JavaResolverContext,
     index: JavaTypeIndex,
     depth: int,
+    *,
+    include_self: bool = True,
 ) -> bool:
     if depth > _MAX_DEPTH:
         return True
-    if method in index.methods_for(cls):
+    if include_self and method in index.methods_for(cls):
         return True
     for parent in index.classes.get(cls[0], {}).get(cls[1], []):
         resolved = resolve_type(parent, cls[0], jctx, index)
@@ -229,7 +241,10 @@ def _declares_anywhere(
 
 
 def load_java_call_context(
-    conn: Any, *, declarations: JavaTypeIndex | None = None
+    conn: Any,
+    *,
+    declarations: JavaTypeIndex | None = None,
+    packages: dict[str, str] | None = None,
 ) -> tuple[JavaTypeIndex, JavaResolverContext]:
     """从索引连接构建 Java 类型索引与解析上下文（一次构图共用）。"""
     from ._imports import ImportEntry
@@ -239,7 +254,9 @@ def load_java_call_context(
     if declarations is not None:
         ctx = JavaResolverContext()
         ctx.file_package.update(
-            conn.execute(
+            packages
+            if packages is not None
+            else conn.execute(
                 "SELECT file_path, module_path FROM ast_imports "
                 "WHERE local_name = ? AND language = 'java' ORDER BY id",
                 (_PACKAGE_MARKER,),
@@ -248,9 +265,7 @@ def load_java_call_context(
         for path, names in declarations.classes.items():
             package = ctx.file_package.get(path, "")
             for name in names:
-                ctx.fqn_to_file.setdefault(
-                    f"{package}.{name}" if package else name, path
-                )
+                ctx.register_type(f"{package}.{name}" if package else name, path)
         return declarations, ctx
 
     index = JavaTypeIndex()

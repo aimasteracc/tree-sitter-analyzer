@@ -154,9 +154,9 @@ def run_index_project(
     if source_scope is None:
         source_scope = make_source_scope_descriptor(
             no_default_excludes=exclude_patterns is not None,
-            exclude_patterns=tuple(sorted(effective_exclude))
-            if exclude_patterns is not None
-            else (),
+            exclude_patterns=(
+                tuple(sorted(effective_exclude)) if exclude_patterns is not None else ()
+            ),
             certification_max_files=max_files,
         )
     else:
@@ -393,6 +393,7 @@ def run_index_project(
             else None
         )
         from ..graph.edge_store import (
+            NAVIGATION_FILTER,
             drop_secondary_edge_indexes,
             ensure_secondary_edge_indexes,
         )
@@ -518,6 +519,12 @@ def run_index_project(
             # 没有打开的事务时 commit 是空操作。
             conn.commit()
             ensure_secondary_edge_indexes(conn)
+        # 强制重建不走空表批量装载分支，也必须在发布前补齐导航索引。
+        if cold_commit or force:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_edges_navigation ON edges(id) WHERE "
+                + NAVIGATION_FILTER
+            )
             conn.commit()
         if write_progress is not None:
             # 有候选没有产出结果时最后一行也要出现，数字是实际写入数。
