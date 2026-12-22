@@ -13,6 +13,7 @@ import os
 import re
 import stat
 import threading
+import time
 from typing import cast
 
 import pathspec
@@ -156,6 +157,25 @@ class SnapshotIgnoreRules:
         self.remaining = byte_budget
         self._lock = threading.Lock()
         self._directories: dict[str, IgnoreRules] = {}
+        self._files: list[tuple[str, os.stat_result]] = []
+
+    def revalidate(self) -> bool:
+        """扫描结束后复核已读取的规则，原地写入不会改变目录时间。"""
+        for path, before in self._files:
+            if time.monotonic() > self.deadline:
+                raise TimeoutError
+            after = os.stat(path, follow_symlinks=False)
+            if (
+                before.st_dev != after.st_dev
+                or before.st_ino != after.st_ino
+                or before.st_mode != after.st_mode
+                or before.st_size != after.st_size
+                or before.st_mtime_ns != after.st_mtime_ns
+                or before.st_ctime_ns != after.st_ctime_ns
+                or getattr(after, "st_file_attributes", 0) & 0x400
+            ):
+                return False
+        return True
 
     def for_directory(
         self, relative: str, *, has_rules: bool = True
@@ -199,6 +219,7 @@ class SnapshotIgnoreRules:
                 self.remaining -= info.st_size
                 if self.remaining < 0:
                     raise OverflowError
+                self._files.append((path, info))
             try:
                 captured = safe_index_source_path(
                     self.root, relative, deadline=self.deadline, limit=info.st_size

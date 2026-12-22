@@ -346,6 +346,32 @@ def test_ignore_change_between_inventory_passes_is_unsafe(
     assert capture().state == "unsafe"
 
 
+def test_ignore_rewrite_after_second_read_invalidates_snapshot(
+    tmp_path, capture, monkeypatch
+):
+    """#2147：第二遍读取规则后原地改写不会改变父目录身份。"""
+    from tree_sitter_analyzer import source_oracle
+
+    _write(tmp_path, "main.py", "x = 1\n")
+    _write(tmp_path, "generated.py", "x = 2\n")
+    _write(tmp_path, ".ignore", "generated.py\n")
+    read = source_oracle.safe_index_source_path
+    reads = 0
+
+    def rewrite_after_read(root, path, **kwargs):
+        nonlocal reads
+        result = read(root, path, **kwargs)
+        if path == ".ignore":
+            reads += 1
+            if reads == 2:
+                _write(tmp_path, ".ignore", "")
+        return result
+
+    monkeypatch.setattr(source_oracle, "safe_index_source_path", rewrite_after_read)
+    assert (capture().state, reads) == ("unsafe", 2)
+    assert sorted(path for path, _, _ in capture().rows) == ["generated.py", "main.py"]
+
+
 @_posix_only
 def test_snapshot_skips_symlinked_ignore_file(tmp_path, capture):
     """规则文件不得借链接隐藏应当认证的源码。"""
@@ -374,6 +400,18 @@ def test_rule_read_expires_with_the_snapshot(tmp_path):
     _write(tmp_path, ".ignore", "*.js\n")
     with pytest.raises(TimeoutError):
         SnapshotIgnoreRules(str(tmp_path), -1, 100).for_directory("")
+
+
+def test_rule_revalidation_respects_scan_deadline(tmp_path):
+    """#2147：复核规则不能重置认证的时间预算。"""
+    from tree_sitter_analyzer.ignore_rules import SnapshotIgnoreRules
+
+    _write(tmp_path, ".ignore", "*.py\n")
+    rules = SnapshotIgnoreRules(str(tmp_path), float("inf"), 100)
+    rules.for_directory("")
+    rules.deadline = -1
+    with pytest.raises(TimeoutError):
+        rules.revalidate()
 
 
 def test_rule_disappearing_after_admission_is_not_an_empty_rule(tmp_path, monkeypatch):

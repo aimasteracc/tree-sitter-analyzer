@@ -181,8 +181,12 @@ def _scan_source_scope(
     """Walk the scope with content, walk it again by metadata, then revalidate."""
     root_before = os.stat(root, follow_symlinks=False)
     first, unsafe = _inventory(root, deadline, scope, with_content=True)
-    second, unsafe_second = _inventory(root, deadline, scope, with_content=False)
+    rules = SnapshotIgnoreRules(root, deadline, _SOURCE_BYTE_BUDGET)
+    second, unsafe_second = _inventory(
+        root, deadline, scope, with_content=False, rules=rules
+    )
     revalidated = _revalidate_source_rows(root, second, deadline)
+    revalidated = revalidated and rules.revalidate()
     root_current = _reopened_root_matches(root, root_before)
     return _SourceScan(first, unsafe, second, unsafe_second, revalidated, root_current)
 
@@ -426,6 +430,7 @@ def _inventory(
     scope: SourceScopeDescriptor | None = None,
     *,
     with_content: bool,
+    rules: SnapshotIgnoreRules | None = None,
 ) -> tuple[frozenset[tuple[str, str, str]], bool]:
     """Walk supported sources through pinned directory descriptors on POSIX."""
     scope = scope or make_source_scope_descriptor()
@@ -437,7 +442,12 @@ def _inventory(
         # Portable pathname traversal cannot close descendant-reparse and path-swap
         # TOCTOU windows, so certification is deliberately unavailable.
         return frozenset(), True
-    walk = _InventoryWalk(root, deadline, scope, with_content)
+    walk = _InventoryWalk(
+        rules or SnapshotIgnoreRules(root, deadline, _SOURCE_BYTE_BUDGET),
+        deadline,
+        scope,
+        with_content,
+    )
     root_before = os.stat(root, follow_symlinks=False)
     root_fd = os.open(root, _directory_open_flags())
     try:
@@ -462,12 +472,12 @@ class _InventoryWalk:
 
     def __init__(
         self,
-        root: str,
+        rules: SnapshotIgnoreRules,
         deadline: float,
         scope: SourceScopeDescriptor,
         with_content: bool,
     ) -> None:
-        self.ignore = SnapshotIgnoreRules(root, deadline, _SOURCE_BYTE_BUDGET)
+        self.ignore = rules
         self.deadline = deadline
         self.scope = scope
         self.with_content = with_content

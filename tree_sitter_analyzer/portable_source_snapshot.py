@@ -389,6 +389,8 @@ def _portable_inventory(
             _flag("scope_root_identity_changed")
     if _identity(os.lstat(project)) != _identity(root_before):
         _flag("project_root_identity_changed")
+    if not walk.ignore.revalidate():
+        _flag("ignore_rule_changed")
     return frozenset(rows), unsafe_reason
 
 
