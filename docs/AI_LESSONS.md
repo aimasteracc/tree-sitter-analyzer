@@ -1,5 +1,656 @@
 # AI Lessons
 
+## 2026-12 — 文本检索只展示一行，未展示的命中却耗尽了响应预算
+
+### Context
+
+#2092 在 Linux、Python 3.12.16 上用 5 个无索引的文本文件复现。每个文件有 8192 行，
+每行由 `needle`、1017 个 ASCII 字符 x 和一个 LF 组成，共 40 MiB。
+在 `35089591` 上运行 `--text-search needle --text-search-limit 1 --format json`，
+子进程先将全部 40960 条命中编码成 JSON，超过 32 MiB 响应预算，返回
+`SOURCE_RESPONSE_BUDGET_EXCEEDED`。父进程根本没有机会截取第一行。
+修复后 CLI 和 MCP 都返回第一行全文，匹配行数为 40960，匹配文件数为 5，扫描完成。
+
+### Lessons learned
+
+1. 展示上限要在子进程序列化前生效。只在父进程切片，无法限制跨进程传输量。
+2. 按文件、行、列保留全局排序的前 K 条。发现顺序可能与排序不同，收够 K 行就停止
+   会漏掉排在前面的文件，也会跳过后续预算检查和目录复核。
+3. 对每个命中行计数，对每个匹配文件计数一次。只有完整扫描成功后才返回计数。
+   若展示行本身超出响应预算，仍要整次报错，不能裁剪行或返回部分成功。
+
+### Required guardrail
+
+`tests/unit/test_text_search_budget.py` 中的 `test_hidden_lines_do_not_exhaust_worker_response`
+和 `test_visible_line_still_exhausts_response_budget` 分别检查隐藏行和展示行的预算；
+`test_limit_selects_sorted_prefix_even_for_late_files` 与 `test_worker_prefix_keeps_global_counts`
+固定乱序输入下的排序和跨进程完整计数。
+`tests/unit/mcp/tools/test_text_search_tool.py` 中的
+`test_display_limit_reaches_worker_before_serialization` 检查父进程实际收到的行数。
+
+## 2026-12 — “到下一条语句为止”的计时把文件系统的工作算到了 SQL 头上
+
+### Context
+
+#1993 上记过一张“空操作增量同步剩余 46–58 秒”的分解表，用 ``set_trace_callback`` 量出
+“``UPDATE ast_index SET certified_at`` 7.9 秒”“``BEGIN IMMEDIATE`` 之后约 10 秒”，并把它们列为
+同步流程的固定成本。那个口径是错的：追踪回调只在语句**开始**时触发，一条语句的“耗时”其实是
+到下一条语句开始为止的全部时间，包括其间 Python 与文件系统做的一切。
+
+在连接子类上按语句精确计时（``execute`` 内的时间 + 游标被消费的时间）并配上 cProfile 之后，
+同一流程的真实情况是：58 秒的空操作同步里 **SQL 语句的真实耗时不到 0.1 秒**，约三分之二
+（带剖析器 100 秒里的 66.6 秒）在 ``_capture_candidate_fingerprint → safe_workspace_path``：
+同一批 29,907 个文件被校验了 5 遍，每个文件都从根目录逐级重新打开整条祖先链，
+共 191 万次 ``posix.open``、30 万次 ``posix.read``。改一个文件的增量运行里是 7 遍，55 秒。
+
+同一轮测量还找到一处真正在 SQL 之外白烧时间的循环：``backfill_scope._edge_counts`` 把
+290 万条调用边逐行取回 Python 只为数个数，24–27 秒；改成 SQL 计数后 0.45–0.77 秒。
+
+### Lessons learned
+
+1. ``set_trace_callback`` 只能告诉你语句**何时开始**。要量 SQL 的耗时，在连接子类上包住
+   ``execute`` 与游标的取数，或者直接看 cProfile 里 ``sqlite3`` 内建方法的自身耗时。
+2. “这一步慢”先分成“数据库慢”与“数据库之外慢”，再决定改 SQL 还是改代码。这次两者都慢过，
+   但完全是不同的地方：认证是取回 1,470 万行后在 Python 里逐行定型，范围计数是逐行判断。
+3. 同一份工作在一次运行里按“文件 × 遍数 × 深度”重复时，先数遍数。``safe_workspace_path``
+   每个文件都重走整条祖先链，这个成本在 Windows 上早已用固定目录句柄解决（#1783），POSIX 上
+   还留着“openat 代价很低”的假设。
+
+### Required guardrail
+
+`tests/unit/test_backfill_edge_counts.py`：SQL 计数与逐行定义逐项相同，临时表用完即删。
+`tests/unit/test_backfill_scope_units_1696.py` 与
+`tests/unit/test_scoped_backfill_stable_failures_1735.py` 覆盖范围回填的决定与退回原因。
+
+## 2026-12 — 用平方的旧实现做对照，等价性测试自己成了热点
+
+### Context
+
+#2085 把调用点分支上下文从“每个调用点向上走到根”改成自顶向下推导，并保留旧实现
+``extract_branch_context`` 作对照。新增的 ``test_deeply_nested_calls_get_the_same_branch_context``
+对 600 层嵌套调用里的**每一个**调用点都调用了一遍旧实现：600 × 1200 步，正是刚修掉的平方热点。
+本机 3.3 秒看不出问题；CI 的 macOS runner 上 17.7 秒，自动重试 8.6 秒（CPU 8.3 秒），
+越过单测 8 秒预算，#2071 的必需检查因此变红。
+
+改成全部调用点与字面期望比较、对照实现只核对最外层与最内层两处后，同一个测试 0.02 秒；
+另加一个 80 层的用例，在便宜的深度上对每个调用点都与对照实现核对。
+
+### Lessons learned
+
+1. 对照实现有多贵，测试就有多贵。用 O(n²) 的旧实现做等价性对照时，只在几个有代表性的点上调用它，
+   或者把“逐点对照”放在便宜的规模上。
+2. “本机 3.3 秒”在 CI 的 macOS runner 上是 8–18 秒。本机超过 2 秒的单元测试就该当成会越线的信号
+   （同上一条教训），新增测试要看 ``--durations``。
+3. 修掉一个热点之后，检查为它写的测试有没有把热点原样复制进来。
+
+### Required guardrail
+
+`tests/unit/test_branch_context_state.py` 的
+`test_deeply_nested_calls_get_the_same_branch_context`（600 层，对照实现只调用两次）与
+`test_shallow_nesting_is_checked_against_the_reference_for_every_call`（80 层，逐点对照）。
+
+## 2026-12 — 测试里按循环做完整回收，成本随 worker 的堆增长
+
+### Context
+
+`tests/integration/formatters/performance_tests_helpers.py` 的 `PerformanceProfiler.start_profiling`
+每轮测量前都做一次完整的 ``gc.collect()``，一次性能测试要跑十轮。本机单独跑每次 3 毫秒；
+堆里有 600 万个被跟踪的对象时，十次要 1282 毫秒。CI 的 macOS runner 上，长跑到六成时的
+worker 堆更大、机器内存吃紧（同一分片里另有 3 个测试墙钟 8–11 秒而 CPU 几乎为 0），
+这个用例越过 30 秒超时，连带必需的 Quality Gate 失败：develop 的 head 与 #2071 各一次。
+只回收年轻代（``gc.collect(1)``）后同样的堆下是 0.5 毫秒，结果不变。
+
+### Lessons learned
+
+1. 完整回收要把整个堆摸一遍。放在循环里的回收，成本不随这个测试的工作量走，而随
+   worker 当时的堆走——本机的新进程里量不出来。
+2. “测量前清理”只需要清掉上一轮留下的循环垃圾，它们都在年轻代里。
+3. 同一分片里成批出现“墙钟长、CPU 短”的测试，是 runner 在停顿而不是代码变慢；
+   这时任何按堆大小付成本的测试都会被拖过线。
+
+### Required guardrail
+
+`tests/integration/formatters/performance_tests_helpers.py` 的 `start_profiling` 只回收年轻代
+（回收函数的参数为 1）；`tests/integration/formatters/test_format_validation_extra.py` 的
+`test_performance_testing_framework` 必须留在 30 秒的超时之内。
+
+## 2026-12 — 重写让旧的未覆盖行变成了“新增的未覆盖行”
+
+### Context
+
+#2071 的失败测试全部转绿之后，`scripts/check_patch_coverage.py --base origin/develop` 仍报
+56 行：`graph/path_ids.py` 的边角分支（不是中断的读库错误、空值与已是 token 的输入、并发登记
+撞上唯一约束、写入被中断），流式回填的错误分支（上下文建不起来、单行解析失败、整批更新失败），
+冷索引分批回填的中途失败，以及两处从来没有任何测试的代码：`backfill_edge_name_columns`
+（旧库三列为空的行从节点 id 回填）和按限定名取被调方时跳过另一个类的同名方法。闸门按整份
+PR 的 diff 算，重写过的行都是“新增”，哪怕它在 develop 上本来就没人测。另有两处防御分支只可能
+走一边（`get_edges` 按 id 去重、冷提交前的 ``if conn.in_transaction``）。
+
+### Lessons learned
+
+1. 提交前用**全量套件**的覆盖率跑补丁闸门。只拿聚焦测试的覆盖数据去跑，会把自己没改的行也
+   报出来；闸门按已提交的 diff 映射行号，工作区里没提交的改动还会让行号错位。
+2. 闸门报“分支部分覆盖”时先问这一边是否可达。不可达的防御分支删掉，或改成不需要分支的
+   写法，不要为它造畸形输入。
+3. 重写一段代码就等于替它原来的未覆盖行背书：顺手把错误分支补上测试，否则它们从
+   “历史欠账”变成“本次新增”。
+
+### Required guardrail
+
+`scripts/check_patch_coverage.py`（``--base origin/develop``，配合全量套件的 ``--cov``）。
+`tests/unit/test_path_ids.py`、`tests/unit/test_backfill_failure_paths.py`，以及
+`tests/unit/test_edge_store.py` 的 `test_backfill_edge_name_columns_decodes_path_tokens` 与
+`test_qualified_callees_skip_the_same_bare_name_in_another_class`。
+
+## 2026-12 — 为冷启动跳过一段工作，把增量运行需要的登记一起跳过了
+
+### Context
+
+`cache/write.py` 的 ``_reset_incoming_edge_resolutions`` 在库里还没有带解析的边时整段提前返回，
+想省掉冷启动里会退化成全表扫描的范围扫描。被跳过的代码块里有一句
+``record_file_write``：把改动文件登记给回填范围。库里有 80 个没有调用边的文件时改动其中一个，
+登记数是 0、改动数是 1，``decide`` 报 ``CHANGED_FILE_NOT_RECORDED``，回填从 ``scoped`` 退回
+``full``——每个增量修改都要付一次全量回填。函数文档本来就写着“改动文件仍照常登记”。
+
+### Lessons learned
+
+1. 提前返回的优化要逐项核对被跳过代码块里的副作用：登记、记录、通知可能服务于另一条路径。
+   “冷启动用不上”不等于“没人用”。
+2. 退回全量在功能上看不出错，只会变慢。锁住 ``mode`` 字符串的测试是这类回退唯一的声音，
+   不能因为它“只是性能”而放松。
+
+### Required guardrail
+
+`tests/unit/mcp/test_output_cost_invariants.py` 的
+`test_index_one_file_incremental_size_independent_of_file_count` 钉住 ``backfill == "scoped"``；
+`tests/unit/test_backfill_scope_units_1696.py` 与 `tests/unit/test_scoped_backfill_stable_failures_1735.py`
+覆盖范围回填的决定与退回原因。
+
+## 2026-12 — 新增一种代理键，却没有把它加进等价门的规范化转储
+
+### Context
+
+#2071 把节点 id 里的路径换成 ``path_ids`` 表里的整数（``#12:helper:3``）。刷新等价门
+（`test_refresh_equivalence_1671` 等三个文件）随即在 10 个用例上失败，报的是
+``edges`` 多出一行，样本是 ``('#2:Engine:1', '#2:run:2', 'contains', …)``。转储模块的文档
+写着“``path_ids`` 不参与比较，节点 id 里的 ``#id`` 能换回路径”，于是只把登记表排除；
+但 ``edges`` 仍按原始的 ``#id`` 比较。增量刷新与全新重建给路径分配整数的顺序不同
+（新增、删除、重命名文件的场景才会不同），同一份逻辑内容就被判成不等价。把 ``#id`` 按同一
+份库的登记表换回路径再比较后，44 个用例全部通过；并没有陈旧的边。
+
+同一类遗漏还有一处读者：`class_hierarchy.py` 直接解析原始的 ``source_node_id``，
+拿到的文件是 ``#4`` 而不是路径，同名类消歧（#659）于是把经别名继承的 ``AliasPlugin``
+从 ``LanguagePlugin`` 的子类里丢了。第三处是 `knowledge_graph/builder.py`：边的端点原样使用，
+一个 9 个源文件的项目里图谱多出 9 个 ``#id`` 占位节点（``#3:PythonPlugin:3``、标签是 ``#1`` 的
+``file:#1``），按节点 id 取关联边的 ``IN (…)`` 查询一条也查不到；现有测试只断言节点存在，
+没有断言边的两端连到哪些节点。
+
+### Lessons learned
+
+1. 等价门比较的是逻辑内容。存储里每新增一种代理键（自增 id、路径整数、哈希指针），
+   规范化转储都要把它映射成自然键再比较；只排除登记表不够，引用它的列也要换。
+2. 引入一种盘上编码时，列出所有直接读这两列的读者（``grep source_node_id``），逐个确认
+   它们拿到的是逻辑值；只改写路径和等价门不够。
+3. 代理键的分配顺序只在改变文件集合的场景下才分叉。只有 ``noop`` / ``edit`` 通过、
+   ``add_delete`` / ``rename`` / 删除失败时，先怀疑比较口径，再怀疑写路径。
+4. “刷新后留下陈旧的边”是在看到转储样本后下的结论，没有展开 ``#id`` 去核对。
+   在别处（PR 评论）写下根因之前，先做一个能证实它的最小实验。
+
+### Required guardrail
+
+`tests/unit/_index_canonical_dump.py` 的 `_expand_node_id`：转储 ``edges`` 之前把
+``#id`` 换回路径，没登记的 id 原样保留。`tests/unit/test_refresh_equivalence_1671.py`、
+`tests/unit/test_refresh_equivalence_removals_1673.py` 与
+`tests/unit/test_refresh_equivalence_edit_kinds_1737.py` 的等价用例覆盖新增、删除、重命名。
+`tests/unit/test_unresolved_refs.py` 的 `test_class_hierarchy_cli_reads_resolved_cross_file_edge`
+与 `tests/unit/test_codegraph_class_hierarchy_tool.py` 锁定经别名继承的子类仍被列出。
+`tests/unit/test_knowledge_graph.py` 的 `test_builder_edges_join_index_nodes_instead_of_placeholders`
+锁定边的端点连到 ``ast_index`` 登记的节点上，图谱里没有 ``#id`` 节点。
+
+## 2026-12 — 新的读路径把期限中断吞成“没登记”，答案仍是 complete
+
+### Context
+
+#1873 之后，`nav callers` 的认证答案里每条语句都会被测试逐个中断
+（`test_callers_read_interrupt_1873`）。#2071 把节点 id 里的路径换成 ``#id``，
+`graph/path_ids.py` 的 `path_for_token` / `token_for` / `_file_key` 用
+``except sqlite3.OperationalError: return None`` 兜底。数过一次认证答案：共 43 条语句，
+第 20–27 条是 `edge_store._edge_from_row` 逐行翻译节点 id 时发出的（每行一条
+`PRAGMA database_list` 加一条 `SELECT path_ids`）。中断其中任何一条，翻译都返回“没登记”，
+``#id`` 被当成路径继续用，答案仍然是 ``complete``。
+
+### Lessons learned
+
+1. ``except sqlite3.OperationalError`` 会把期限中断（``interrupted``）一起吞掉。只捕获自己要处理的
+   错误（例如“没有这张表”），其余原样抛出。
+2. 新增一条读路径，就新增一条可能被中断的语句。读路径的兜底返回值必须是“这次没读到”，
+   而不是“没有这一行”。
+3. 逐行翻译节点 id 让语句数随结果行数增长（每行两条）。能在一条语句里读完的数据不要逐行读。
+
+### Required guardrail
+
+`tests/integration/test_callers_read_interrupt_1873.py` 的
+`test_any_interrupted_read_leaves_the_answer_unproven`：逐条中断认证答案里的每条语句。
+`tests/unit/test_path_ids_interrupt.py`：`path_ids` 被中断时抛出，没有这张表时才算没登记。
+
+## 2026-12 — 5.44 GiB 是整表调用边，不是那 500 个文件的 JSON
+
+### Context
+
+冷建 elastic/elasticsearch（29,907 个已索引文件）时，父进程 `VmHWM` 是 5.44 GiB。
+流式提交已经把解析 JSON 限制在一批里，所以这不是“3 万份 JSON 同时活着”。
+同一台 4 核虚拟机上，2,500 个真实 Java 副本（含 `EsqlBaseLexer.java`）在回填阶段
+匿名 RSS 到 1,628,148 KiB。当时 `gc` 里有 149,980 个 `ResolvedEdge`，
+旁边还有整表调用边字典。全量路径是 `get_call_edges()` 把约 291 万条调用边
+一次做成元组、字典和 `ResolvedEdge`，Synapse 再 `fetchall` 未解析边。
+按 8192 条一批之后，同一份 2,500 文件的峰值降到 610,376 KiB。
+全量语料的峰值从 5.44 GiB 降到 2.66 GiB（VmHWM 2,786,752 KiB）。
+tracemalloc 的快照本身会把 RSS 撑过产品堆，这次的对象名单来自 `gc`，不是 tracemalloc。
+
+### Lessons learned
+
+1. 父进程峰值要和阶段对齐。写库阶段的一批 JSON 解释不了回填阶段才出现的那一块。
+2. `fetchall` 再转字典再转对象，是三份同时活着的边。批的大小决定峰值，文件总数不决定。
+3. 不要用 tracemalloc 的快照去读 `VmHWM`。跟踪结构会成为峰值本身。
+
+### Required guardrail
+
+`docs/full-index-cold-cost.md` 记下 2,500 文件的前后峰值和全量的 2.66 GiB。
+`tree_sitter_analyzer/cache/graph_input_rows.py` 的 `iter_call_edge_dict_batches` 按批产出调用边。
+`tree_sitter_analyzer/cache/query.py` 的 `backfill_cross_file_edges` 全量路径走这个迭代器。
+`tree_sitter_analyzer/cache/synapse.py` 的 `run_synapse_backfill` 用 `fetchmany`，不再 `fetchall` 未解析边。
+
+## 2026-12 — 低选择性索引不是那 4.3 GB
+
+### Context
+
+#1993 的冷建里，`edges` 的七个索引合计 4.3 GB，和表本身 4.4 GB 几乎一样大。
+容易当成“删掉没人用的 kind 索引”。本机对 20 万条合成边做 `dbstat`
+（路径长度接近真实工程）：完整布局 265.9 MiB，其中 `idx_edges_kind` 只有 2.71 MiB；
+唯一索引加 source/target/file 三条路径索引合计 119.1 MiB。
+去掉重复 JSON 和 kind 索引之后，合计仍有 209.7 MiB，路径索引一行没少。
+把文件路径收成整数文件号之后，同一批边降到 108.6 MiB。
+
+### Lessons learned
+
+1. 选择性低是规划器会选错索引的问题，字节数要按 `dbstat` 的每个索引单独看。kind 索引两边都小。
+2. 路径文本键和唯一约束的自动索引才是边索引的体积。删索引之前先确认删除语句是不是靠它避免全表扫描。
+3. 探针上的倍数不能乘到另一台机器的 10 GB 上。比例只在测过的那份库里成立。
+4. 从 JSON 里拿 `callee_name` 的读者，在压缩后的新行上会拿到空。列上仍有名字；
+   要在读入内存时补回，不能为了图的标签把字段写回数据库。
+
+### Required guardrail
+
+`docs/full-index-cold-cost.md` 记录探针的分项字节和因此没有删掉的路径索引。
+`tree_sitter_analyzer/graph/edge_metadata.py` 的 `compact_metadata` 只去掉列上已有的默认值。
+`tests/unit/test_edge_store.py` 锁定新库不建 `idx_edges_kind`，并且默认调用边的 JSON 是 `{}`、列上仍有名字。
+`tree_sitter_analyzer/knowledge_graph/builder.py` 构图时从 `callee_name` 列补回时序图用的名字。
+`tests/unit/test_knowledge_graph.py` 锁定压缩后的调用边在时序图里仍标出被调用方。
+
+## 2026-12 — 递归改成显式栈之后，向上找的那一段仍在逐点重走
+
+### Context
+
+#2077 让按节点递归的遍历不再在深语法树上溢出，但每个调用点的分支上下文
+（`extract_branch_context`）仍然从父节点一路走到根。600 层嵌套调用的生成文件
+（#2075 的 EsqlBaseLexer 这种形状，1.8 KB）要 73.7 万次 ``getattr``：本机 3.3 秒，
+GitHub 的 macOS runner 上 8.7–16.6 秒，越过单测 8 秒预算。develop 的 head 与 #2071 的 PR 运行
+各红了一次（后者自动重试仍超时）。本机的 3.3 秒离预算很远，所以在本地一直看不出来。
+状态改为随遍历自顶向下推出后，同一个测试 0.08 秒。
+
+### Lessons learned
+
+1. 把递归改成显式栈时，凡是“从某个节点向上或向外找东西”的辅助函数也要一起看：它对每个
+   节点都是 O(深度)，在它为之而改的深树上恰恰最贵。能自顶向下携带的状态（最近的分支、
+   所在的类、局部类型）随遍历推导，每个节点只算一次。
+2. 本机远低于预算的测试在 CI 上可能越线：单测预算 8 秒，GitHub 的 macOS runner 慢 3–5 倍。
+   本机超过 2 秒的单元测试就是一个信号，先量再决定。
+3. 等价性靠对照实现逐点核对：保留旧算法，遍历时对每个调用点断言新旧结果相同。只靠几条
+   手写的期望不够——这次手写的期望错了两处，对照实现一次就指了出来。
+
+### Required guardrail
+
+`tests/unit/test_branch_context_state.py`：多种语言逐调用点核对新旧一致，并禁止构图再调用
+逐点向上的 `extract_branch_context`。
+`tests/unit/test_nested_function_call_edges.py` 的
+`test_deeply_nested_generated_java_extracts_every_call` 必须留在单测预算内。
+
+## 2026-12 — 一个通过的测试把 output.txt 写进了仓库根目录
+
+### Context
+
+`tests/integration/mcp/test_mcp_integration.py` 的 `test_file_output_manager_tool` 给
+`read_partial_tool` 传了临时目录下的绝对路径作为 ``output_file``。
+``FileOutputManager`` 只把它当文件名用（取 stem、按内容类型补扩展名），写进自己的输出目录，
+而默认输出目录是当前工作目录。于是每跑一次全量套件，仓库根目录多一个未跟踪的
+``output.txt``；测试本身通过，没有任何门报告它。靠 ``git status`` 里反复出现这个文件才注意到，
+再用 ``-k`` 逐文件二分找到来源（循环变量在 zsh 里不分词，二分脚本要用 bash 跑）。
+
+### Lessons learned
+
+1. 工具的 ``output_file`` 是文件名，不是路径。文件落在 ``FileOutputManager`` 的输出目录：
+   ``TREE_SITTER_OUTPUT_PATH``，否则项目根，否则当前工作目录。
+2. 测试里调用会写文件的工具之前，先 ``monkeypatch.chdir(tmp_path)``，并断言返回的路径就在
+   ``tmp_path`` 里；“只断言 success”等于没检查文件写到了哪里。
+
+### Required guardrail
+
+`tests/integration/mcp/test_mcp_integration.py` 的 `test_file_output_manager_tool` 断言
+``file_saved`` 为真且 ``output_file_path`` 位于 ``tmp_path``。
+
+## 2026-12 — 带期限的核验在大库上超时，已建成的调用图被报告成“未建成”
+
+### Context
+
+`call_graph_edges_are_consistent` 用两条 ``SELECT 1 FROM edges … NOT EXISTS`` 逐行
+核验悬空解析。本仓库 23 万条边时每次不到 5 秒；#2071 为了省空间删掉了低选择性的
+``idx_edges_kind``（提交说明写的是“kind 总是和名字或端点一起过滤”），而这两条核验
+恰恰只靠 ``kind = 'calls'`` 过滤。同机两轮冷启动全量建库（Apple Silicon，3 万文件的
+elasticsearch ``12601b3c``，560 万条边）：develop 的 ``incremental_sync`` 阶段
+71.5 / 102.4 秒，#2071 是 234.0 / 235.0 秒，其余阶段 #2071 都不慢。同一份索引上
+去掉 ``idx_edges_kind``，两条核验各慢 10-12 秒；每次同步要跑 4-6 次。
+
+更大的问题是读者。读侧只有 5 秒期限，超时与“确有悬空解析”返回同一个 ``False``。
+在同一份已发布、已认证的 elasticsearch 索引上，``cache.call_graph_built()``
+（``--callers`` 等工具实际调用的判断）两次都返回 ``False``，各 5.0 秒；给足时间是
+``True``，43 秒。写入方的 ``writer_marker_is_current`` 是 31 秒（页缓存暖后 13 秒），
+空操作的增量同步 100 秒。没有任何门在大库上跑过读者。
+
+修法：两条核验改成“覆盖索引取 DISTINCT 解析目标，再做反连接”，配两个单项条件的
+部分覆盖索引（各约 93 MiB，打开库时幂等补建）。同一份索引的克隆上，单次核验从
+22-27 秒降到暖态 0.04-0.09 秒（索引刚建好时首次 1.5-2.2 秒；索引页被逐出后一次实测
+8.5 秒 + 0.8 秒，仍会超过读者的 5 秒期限）；读者 0.18 秒返回 ``True``，空操作同步
+100 秒降到 58 秒。第一版把部分索引的 WHERE 写成 ``kind = 'calls' AND …`` 两项，
+``EXPLAIN QUERY PLAN`` 断言当场发现规划器根本不选它——部分索引只在查询里的**单个**
+WHERE 项能蕴含整个索引 WHERE 时才可用。
+
+冷启动总耗时的数字先后给出过三版：先测得 develop 839 / 861 秒对本 PR 585 / 608 秒，
+随后同一时间窗交替重测是 684 / 919 秒对 679 / 722 秒。峰值内存先看到 develop 4.6-4.8 GB
+对本 PR 5.9-6.5 GB，追了四个对照实验（develop 加索引、推迟建索引、真实回填重放、安静机器
+上重测 develop）才确认是测量时段不同：同时段 develop 5.97 GB，本 PR 5.9-6.0 GB。
+
+### Lessons learned
+
+1. 删除“低选择性、没人用”的索引之前，找出所有只靠这一列过滤的查询，逐条看执行计划。
+   “总是和别的列一起过滤”是假设，不是证据。
+2. 带期限的判定必须区分“超时”与“否定”。期限远小于实测耗时的规模上，读者给出的是
+   错误答案，而且没有任何报错。
+3. 只在本仓库上量过的耗时不等于大库上的耗时。发布“每次核验不到 5 秒”这类数字前，
+   先在一个 10 倍规模的语料上跑读者。
+4. 查询改写的收益取决于执行计划。无统计信息时规划器把 ``kind = 'calls'`` 估成约
+   10 行，总会改选低选择性的 ``idx_edges_kind``；要让它走覆盖索引，用 ``+kind``
+   禁止该项走索引，并把残余过滤用到的列放进索引。
+5. 先写 ``EXPLAIN QUERY PLAN`` 断言，再做大规模测量。计划不对的改法，测得再准也是 0。
+6. 不同时间窗的两次测量不能相减。同一台机器上 develop 的冷启动在 5 小时内从 839-861 秒
+   变成 684-919 秒，峰值内存从 4.6-4.8 GB 变成 5.97 GB。对比必须同一时间窗交替进行，
+   并且把随页缓存冷热波动的阶段（认证的源码与全库哈希、旧核验本身）与稳定的阶段分开报告。
+7. 峰值内存是进程的高水位，受同时段负载与系统内存状态影响；看到“内存涨了 30%”先在同一
+   时间窗重测对照，再去找机制。
+8. “首次”要说清页缓存的状态。索引刚建好的首次（1.5-2.2 秒）与索引页已被逐出的首次（一次实测
+   8.5 秒）相差数倍；写“冷启动 X 秒”之前先说明是哪一种。
+
+### Required guardrail
+
+`tree_sitter_analyzer/cache/callgraph_state.py` 的 `_DANGLING_RESOLVED_FILE_SQL` 与
+`_DANGLING_SYMBOL_ROW_SQL`，`tree_sitter_analyzer/cache/schema.py` 的
+`LARGE_REPO_INDEXES`。`tests/unit/test_incremental_sync_callgraph.py` 的
+`test_consistency_checks_read_covering_indexes_only` 锁定两条核验只读覆盖索引、不经
+`idx_edges_kind`、不建临时 B 树；`test_existing_cache_gets_the_covering_indexes_on_open`
+锁定旧缓存打开时补建索引且不改版本记录。
+
+## 2026-12 — 自调用守卫看不见互相递归
+
+### Context
+
+`tests/contracts/test_iterative_tree_walk.py` 的自调用检查通过之后，
+`unreachable_code.py` 里 `_analyze_block_unreachable`、`_analyze_if_statement`、
+`_analyze_try_statement` 仍然组成环。没有一个函数调用自己的名字。
+`develop` 上分析 5000 层 Java `if (true) { ... }` 抛 `RecursionError`。
+显式栈之后同一文件 `errors=0`、`functions_analyzed=1`、`unreachable_blocks=[]`，
+耗时 0.07 秒。Python 语法在大约 63 层缩进就解析失败，所以样本是 Java。
+
+### Lessons learned
+
+1. 函数 A 调用函数 B、B 再调用 A，深度一样跟输入走。只查「调用自己的名字」会放行。
+2. 深嵌套回归要用这份语法真能解析的形状。Python 的 if 缩进大约 63 层就不再是合法树。
+3. 返回值没人用，不代表这条路径可以留着。调用方忽略返回值时，栈只要保留最外层的结果。
+
+### Required guardrail
+
+`tests/contracts/test_iterative_tree_walk.py` 的
+test_unreachable_5000_nested_if_stays_under_recursion_limit 在默认递归上限下
+分析 5000 层 Java if。`tree_sitter_analyzer/unreachable_code.py` 的
+`_drive_unreachable` 用显式栈走块、if 和 try。同一个文件里的
+test_tree_walks_do_not_recurse_through_each_other 会失败，只要包里还有
+没有硬顶的互调环。`tree_sitter_analyzer/ast_diff.py`、
+`tree_sitter_analyzer/uml_activity_walk.py`、
+`tree_sitter_analyzer/hyphae/parser.py` 和
+`tree_sitter_analyzer/hyphae/evaluator.py` 的深嵌套回归走的是显式栈。
+
+## 2026-12 — 深语法树不能靠提高递归上限
+
+### Context
+
+elastic/elasticsearch `12601b3ce75eb0533b61f739c003a8cbd6ac2991` 的
+`EsqlBaseLexer.java` 能解析，树深 1697，默认递归上限 1000。注释遍历和调用提取
+抛 `RecursionError`，单文件索引不能认证。生成的 600 层 `a(a(...))` 树深 1207，
+同样溢出。#2071 已经在性能分支里改成显式栈；把上限调高会把同一棵树的失败推迟
+到下一层生成文件。
+
+### Lessons learned
+
+1. 生成语法的嵌套深度不是业务代码的深度。递归遍历碰到它就会在认证阶段整文件失败。
+2. 修复是显式栈，并且保持原来的先序、从左到右。`sys.setrecursionlimit` 不是修复。
+3. 这条遍历和冷建的堆、路径 id 无关，要单独进 `develop`，否则认证一直被一个未合并的性能分支挡住。
+
+### Required guardrail
+
+`tests/unit/test_nested_function_call_edges.py` 的
+test_deeply_nested_generated_java_extracts_every_call 锁定 600 层调用全部抽出，
+并且树深大于进程的默认递归上限。
+`tests/contracts/test_iterative_tree_walk.py` 锁定两件事：包内自调用必须落在
+有硬顶的允许名单里，以及每个语言插件在默认递归上限下分析 5000 层嵌套。
+`tree_sitter_analyzer/tree_walk.py` 的先序遍历和节点计数，
+`tree_sitter_analyzer/function_extraction.py` 的注释遍历与调用提取，
+以及 `tree_sitter_analyzer/java_receiver_hints.py` 的局部变量收集，都用显式栈。
+
+## 2026-12 — 沿 parent 逐节点爬深树是深度的三次方
+
+### Context
+
+5000 层 JSON 数组能在 0.00 秒解析完，语法树大约 1.5 万个节点。抽取时每个
+数组再沿 `node.parent` 数一层。tree-sitter 的单次 `parent` 在 2000 层上要
+0.047 秒，5000 层对每个节点各爬一次大约是几百秒。pytest-timeout 打在
+`json_plugin.py` 的 parent 循环和 `yaml_helpers.py` 的
+`_find_parent_mapping_pair` 上。先序显式栈本身不是热点。
+
+### Lessons learned
+
+1. `node.parent` 不是 O(1)。深树上对每个节点各爬一次，代价按深度的三次方涨。
+2. 层数、document 序号、最近的 mapping pair 都要在一次向下遍历里记下，键用
+   `node.id`。跨两次 `children` 访问不能用 Python 对象的 `id()`。
+3. 没有索引时仍保留原来的 parent 循环，浅树和旧测试的结果不变。
+
+### Required guardrail
+
+`tests/contracts/test_iterative_tree_walk.py` 的
+test_plugin_analyzes_5000_deep_nesting 覆盖 JSON 和 YAML 的 5000 层样本。
+`tree_sitter_analyzer/languages/json_plugin.py` 在抽取时把层数随子节点往下传。
+`tree_sitter_analyzer/languages/yaml_helpers.py` 的 `index_yaml_ancestors`
+在一次向下遍历里记下层数、document 序号和 mapping pair。
+
+## 2026-12 — 节点 id 不能从右边按冒号拆
+
+### Context
+
+符号节点是 ``路径:名字:行``。`parse_node_id` 用 `rsplit(":", 2)` 时，名字里的
+`::`（Rust 路径、C++ 限定名）会把路径和名字都拆错。develop `2af72a68` 上
+`src/main.rs:Foo::bar:10` 读成路径 `src/main.rs:Foo:`、名字 `bar`。边表的
+`callee_name` 由这次解析写入。BurntSushi/ripgrep `16.0.0`
+（`669cb4c755db20b26c3af3d923c042ae224c7496`）17869 条调用：修复前
+`callee_resolved_file` 空 13841、非空 4028，节点 id 含 `::` 的 2358 条里
+`callee_name` 含冒号的是 0。修复后空 14078、非空 3791，`callee_name` 含
+`::` 的是 2358。这 2358 条里 170 条原先靠截断后的裸名对上了文件，修复后变空；
+0 条从空变成有文件。另有 67 条裸名调用不再命中被截成同名的定义。fmt `12.2.1`
+（`208219daff58f2a7438f6931cc2ddc358acf33ef`）17968 条调用：修复前空 12917、
+非空 5051，id 含 `::` 的 3590 条、`callee_name` 含冒号的 0 条。修复后空
+14805、非空 3163，`callee_name` 含冒号 3594 条（其中 `::` 3590）。限定名里
+979 条失去原先的解析文件，0 条新增；另有 909 条裸名调用不再命中被截成同名的
+定义。两次旧解析全量索引的空行数相同、逐行解析文件无差异，所以上面的差额来自
+名字拆分，不是索引抖动。空行变多，是因为截断的裸名不再冒充定义。
+接着按限定名对定义（类型、命名空间、Rust 模块、`use` 别名、被 include
+且路径含该命名空间的头文件）。同一行的回填带上 `callee_name`，不再把一个文件
+涂到同行的另一个调用上。2026-12-05 再索引：ripgrep 空 14635、非空 3234
+（其中 `::` 非空 970）；fmt 空 14480、非空 3488（其中 `::` 非空 965）。
+非空没有回到 4028 / 5051：差出来的是截断裸名和同行涂写，不是漏掉的正确定义。
+两个仓库各抽 50 条非空行（种子 2076），解析文件的源码里都有这个被调名。
+再导出是另一类空行。`grep::printer::default_color_specs` 经
+`pub extern crate grep_printer as printer` 和
+`pub use crate::color::default_color_specs` 定义在 `color.rs`。限定名停在
+再导出模块上时，解析文件是空的。2026-12-05 顺着公开再导出追到定义文件之后，
+同一台 Linux 云主机、同一份语料缓存：ripgrep 110 个文件、17879 条调用，空
+14626、非空 3253，`::` 非空 987。其中 17 条调用（12 个名字）原先为空，现在落到
+定义文件，包括 `default_color_specs` → `crates/printer/src/color.rs`。种子
+2076 的 50 条非空行仍全部在解析文件里有这个名字。fmt `12.2.1` 这次索引 82 个
+文件、19821 条调用：空 15968、非空 3853，`::` 非空 1098，精度同样 50/50。
+fmt 没有这类 Rust 再导出，找回条数是 0。这次调用总数和先前记录的 17968 不同，
+所以非空 3853 不能直接减 3488 当成找回。
+
+补测时，根模块的 `super::go` 错连到本地函数，残缺的分组导入产生了不存在的别名。
+模块、类和独立名字里的字面量 `%3A` 还会被误解码。
+
+与 #2071 联测时，3 个回归用例发现文件节点和符号节点可能登记成不同的路径，
+或者把限定名的一部分登记为路径。另一个用例发现已转义的路径让非法行号通过检查。
+
+### Lessons learned
+
+1. 分隔符出现在名字里时，从右边数固定个数的冒号没有唯一拆法。
+2. 写入时转义名字和路径里的 `:`（Windows 盘符除外），读取时从左按路径和行号拆，并仍能读旧的未转义 id。
+3. 同一套拆分要走所有手写的 `rsplit(":", 2)`，不能只改 `parse_node_id`。
+4. 限定名对不上项目里的类型、命名空间或模块时留空。退回“全项目唯一的同名函数”会把 `grep::cli::resolve_binary` 接到另一个 crate。`std::` 保持为空。
+5. 模块上的 `pub use` 和 `pub extern crate` 不是定义。限定名要追到写出函数的文件。`grep::cli::resolve_binary` 经再导出落到 `decompress.rs`，这是定义，不是另一个 crate 的同名函数。
+6. 只对写入时转义过的字段解码。限定名越过 crate 根或泛型未闭合时，不推断定义文件。
+7. 文件号只登记原始路径。只有符号节点编码了路径和名字，其他前缀后的正文原样读取。无行号时只检查名字中的原始分隔符。
+
+### Required guardrail
+
+`tree_sitter_analyzer/graph/edge_store.py` 的 `symbol_node` 与 `split_node_id`。
+`tree_sitter_analyzer/qualified_callee.py` 的 `resolve_qualified_file`。
+`tests/unit/test_edge_store.py` 锁定 `Foo::bar`、非 ASCII、名字中的 `:`、
+路径中的 `:`、转义后的继承查询，以及调用边列上的完整 `callee_name`。
+`tests/unit/test_path_ids.py` 检查路径号的读写往返、无行号限定名及非法行号。
+`tests/unit/test_qualified_callee.py` 锁定类型、命名空间、`crate::`、
+`use` 别名、有歧义的同名、`std::`，以及另一个 crate 里的同名函数不得接上。
+`tree_sitter_analyzer/qualified_reexport.py` 的 `reexported_rust_file`
+把 printer 的 default_color_specs 追到定义所在的 color 模块文件。
+`tests/unit/test_qualified_callee.py` 的
+`test_reexport_chain_resolves_to_the_defining_file` 锁定这条链。
+`tree_sitter_analyzer/cache/node_taxonomy.py` 把 `extern_crate_declaration`
+收进 Rust 导入。
+
+## 2026-12 — 记分卡把一次回答的字节摊到了别的查询上
+
+### Context
+
+`benchmarks/multilang_eval` 第一次提交的 Python 行：`response_bytes` 是 warm 的
+`helper` 回答，4867 字节，里面 5 个真阳性。`bytes_per_correct_caller` 用的分母是
+全部静态查询的真阳性之和 9，写成 540.8。C# 同样被写成 422.6。缺测的
+`warm_p50_seconds` 在 Markdown 里被 `or 0` 收成 0.0 毫秒，php-monolog 和标记语言
+看起来比每一次测到的查询都快。
+
+### Lessons learned
+
+1. 一个比值的分子和分母必须是同一次测量。字节数来自 helper，分母就只能是 helper 的真阳性。
+2. 缺测是 None。渲染时用 `or 0` 会把没跑的格子写成测到了 0。
+3. 搜索命中不能在整段 JSON 里找请求字符串：`query` 字段会把请求原样回显，包括 NOT_FOUND。
+
+### Required guardrail
+
+`benchmarks/multilang_eval/score.py` 的 `bytes_per_correct_caller` 与 `search_hit`。
+`benchmarks/multilang_eval/report.py` 的 `_scaled`。
+`tests/benchmarks/claims/test_multilang_eval_inventory.py` 锁定：10 字节 / 2 个真阳性等于 5，
+缺测延迟保持空白，回显的 `query` 不算搜索命中。
+
+## 2026-12 — “No dead code found” 出现在一个候选都没被认证的时候
+
+### Context
+
+Java 与 C# 的死代码探测：`health action=dead` 的 `verdict` 是 INFO，`status` 是
+`none_found`，`dead_functions` 是空列表。同一份答案的 `possibly_dead_functions`
+列出 `unused`、`caller`、`same`、`use_box`、`测量`。统计是
+`candidates_after_filters=6`、`dead_functions_not_certified=6`、
+`dead_functions_listed=0`。`next_step` 的第一句是
+“No dead code found among 11 function(s) in 2 file(s) in scope.”，后面才补
+“6 candidate(s) are not certified dead”。非 Python 的带接收者方法被
+`OVERRIDE_UNCHECKED` 挡住，认证永远失败，于是一个真正无人调用的 `unused`
+也被这句首句盖掉。#1958 要求这种答案保持 `none_found`，原因留在
+`possibly_dead`，不改成 `unknown`。
+
+### Lessons learned
+
+1. 代理读第一句。后面补的限定句救不了已经写成“没有死代码”的开头。
+2. `status=none_found` 的意思是“没有已认证的死代码”，不是“证明没有死代码”。
+   有未认证候选时，首句必须说成未认证，而不是没有。
+3. 不要为了这句话把答案改成 `INSUFFICIENT_EVIDENCE`。锁定的测试要求每个候选都
+   问过且无一认证时，原因在 `possibly_dead`。
+
+### Required guardrail
+
+`tree_sitter_analyzer/mcp/tools/dead_code_answer.py` 的 `no_dead_code_step`。
+`tests/unit/mcp/test_dead_code_evidence.py` 的
+`test_uncertified_candidates_are_not_announced_as_no_dead_code` 锁定：
+候选全部未认证时 `status` 仍是 `none_found`，`next_step` 不含
+“No dead code found”，并写明这不是证明。
+
+## 2026-12 — 指针返回值的 C 函数在调用图里是 `<module>`
+
+### Context
+
+redis `modules/vector-sets/expr.c:630` 的 `exprTokenRetain(token)` 在
+`exprCompile`（593–680 行，`exprstate *exprCompile(...)`）体内。语言插件能抽出
+`exprCompile`，`walk_tree` 抽不出：名字在 `pointer_declarator` 里，
+`_func_name_c` 只看直接子节点。调用图把这一行记成 `<module>`，`nav action=callers`
+对 `exprTokenRetain` 给出 `completeness=complete`、`caller_count=3`，其中一个调用者是
+`<module>`。重建索引后同一条边的调用者是 `exprCompile`。
+
+### Lessons learned
+
+1. 插件抽取和调用图抽取是两套遍历。插件测试全绿不证明调用者名字对。
+2. `completeness=complete` 只说明收集过程没有中途放弃，不说明包住调用的函数被命名了。
+3. C/C++ 的函数名可能穿过 `pointer_declarator`、`reference_declarator`、
+   `parenthesized_declarator`。只看 `function_declarator` 的直接子节点会漏。
+
+### Required guardrail
+
+`tree_sitter_analyzer/function_extraction.py` 的 `_func_name_c` 与 `_declarator_name`。
+`tests/unit/test_multilang_extraction_activation.py` 的
+`test_c_pointer_return_name_is_the_enclosing_function` 锁定 typedef 指针返回值的
+函数名，以及体内调用落在该函数的行范围内。
+
+## 2026-12 — 冷库上的逐文件重置是空操作，却让建库二次增长
+
+### Context
+
+#1993：29,907 个 Java 文件冷建索引 70 分钟。按阶段计时（Apple M 系列 10 核，
+elasticsearch 的 esql 子目录 5,131 个文件）：并行提取 7.8 秒，串行提交 154 秒。
+提交时间里几乎全是 `_reset_incoming_edge_resolutions`：每个文件提交时取回
+“调用了本文件所定义名字”的全部边，再逐行 JSON 解码、发现已是未解析形态后跳过。
+`assertEquals`、`get` 这类名字有上千条调用边、又被上千个文件定义，取回次数是二者之积。
+#1562 把查询改成走索引的 UNION，#1696 省掉了 UPDATE，访问次数没有变。
+
+### Lessons learned
+
+1. 空操作省掉写，不等于省掉成本：取回、解码、逐行判断都是成本，要在 SQL 里就把空操作的行排除。
+2. 依赖“循环期间不会出现 X”的跳过，先证明前提：提交循环只写未解析的边（解析在循环之后），并用测试钉住。
+3. 计时按阶段拆到函数级，再看规模翻倍后的曲线；只看小项目的总耗时看不出二次增长。
+
+### Required guardrail
+
+`tree_sitter_analyzer/cache/write.py` 的 `CARRIES_RESOLUTION_SQL` 与 `any_resolved_call_edges`。
+`tests/unit/test_reset_call_edge_rows.py` 锁定按名字的分支只取带解析结果的边；
+`tests/unit/test_ast_cache_index_project.py` 锁定冷库整轮跳过、提交循环不产生解析边、
+热路径仍重置。
+
 ## 2026-11 — 门面未声明的整数上限会以字符串进入切片
 
 ### Context
@@ -68,11 +719,16 @@ content 动作后来删了，同一类缺陷留在 `health action=overview`：
 又能被数到。同一张名片的 `next_step` 写 `get_code_outline`，这是 #440 清掉的旧工具名，
 门面上的动作是 `structure action=outline`。
 
+2026-12-20 自测中间件检测。独立 CLI 在 TSA 仓库上查 Flask 摘要耗时 15.2 秒，
+即使没有命中也解析了所有 Python 文件。长期存活的检测器又会一直返回首次扫描的列表。
+
 ### Lessons learned
 
 1. 深度上限如果会漏掉某一种布局，计数就不能再叫「整个项目」。要么把默认深度放到能覆盖 `src/main/java/<包>`，要么给截断结果标 `scan_scope=depth_limited`。
 2. 入口不能只认 `main.py` 这类文件名。Java 的入口是 `public static void main`，框架标记看根目录 `pom.xml` / `build.gradle` 里的 `spring-boot`、`spring`、`junit` 即可。
 3. 名片的 `next_step` 只能写门面动作。旧工具名修过一次还会从文案里长回来。
+4. 中间件检测先排除不可能命中的源码，再对同一份文本做语法分析。避免复用跨请求的
+   全仓结果列表。框架过滤应覆盖明细、摘要和 URL 查询。
 
 ### Required guardrail
 
@@ -80,6 +736,9 @@ content 动作后来删了，同一类缺陷留在 `health action=overview`：
 深度判断在 `tree_sitter_analyzer/mcp/tools/project_overview_tool.py` 的 `_DEFAULT_MAX_DEPTH`。
 `tests/unit/mcp/test_get_project_summary_tool.py` 的 `test_java_main_is_card_entry_point`、`test_pom_spring_boot_is_detected`、`test_gradle_detects_spring_and_junit` 与 `test_critical_node_next_step_names_structure_outline` 钉住入口、框架和 `next_step`。
 入口与框架识别在 `tree_sitter_analyzer/mcp/utils/project_index/_filesystem.py`，下一步文案在 `tree_sitter_analyzer/mcp/tools/get_project_summary_tool.py`。
+
+`tests/unit/test_middleware_detector.py` 固定解析次数、跨请求源码变更和混合框架过滤。
+
 ## 2026-11 — 同文件能解析，不代表语料里的调用边已经接上
 
 ### Context
@@ -90,11 +749,17 @@ content 动作后来删了，同一类缺陷留在 `health action=overview`：
 `context_test.go`。`make real-world-corpus` 的 `gin-callers-next` 仍是
 `verdict=REVIEW`、`caller_count=0`（#2029）。同文件的测试碰不到这条边。
 
+2026-12-20 用 Spring Framework 的 Git 清单核对索引，9,303 个 Java 文件缺 60 个。
+它们都位于合法的 Java 包中，32 个在 `target`、20 个在 `build`、8 个在 `vendor`。
+写入和认证都剪掉相同的目录，因此仅看认证状态发现不了漏检。
+
 ### Lessons learned
 
 1. 调用边的修复要用触发它的文件布局做回归，不能把定义和调用并进一个测试文件。
 2. 接收者类型已经写在边上时，解析不能只查调用方自己的文件。Go 的方法定义通常在另一个文件。
 3. 语料门禁报的失败是产品行为。同文件测试变绿不等于这条语料检查会过。
+4. 用独立清单验证实际覆盖范围。在标准 Java 源码树里按路径区分包和构建目录，
+   保持文本检索、索引枚举、认证、依赖图和轮询的包名处理一致。
 
 ### Required guardrail
 
@@ -102,6 +767,8 @@ content 动作后来删了，同一类缺陷留在 `health action=overview`：
 用三个文件索引 `CreateTestContext` 的返回值，并断言 `Next` 解析到定义它的文件。
 跨文件的工厂名写在 `tree_sitter_analyzer/cache/call_edges.py`，
 解析在 `tree_sitter_analyzer/cache/synapse.py`。
+
+`tests/unit/test_java_source_discovery.py` 固定多模块布局和产物排除边界。
 
 ## 2026-11 — construction 排除不能吞掉构造函数自己的调用者
 
@@ -308,6 +975,10 @@ NO1-006B 回执把采集时的 uv 记成 `uv 0.12.3`。
 修法：从答案里**已经存在**的 `source_evidence.source_generation` 取值，不碰文件系统；
 读不到就 `null`（诚实：agent 仍可依赖 `files`）。
 
+2026-12-20 自测。在新 Python 进程中只加载 CLI 命令表，原入口就从 59 个实现模块导入了
+63 个工具类。即使只查文本也会初始化无关的调用树和可视化工具。
+反过来，原白名单中的 `ConstraintCheckTool` 没有对应类绑定，单比名称集合发现不了。
+
 ### Lessons learned
 
 1. **行为测试证明功能存在，不变量测试证明它没在别处收税。** 只写前者，就会像这次一样：
@@ -320,6 +991,9 @@ NO1-006B 回执把采集时的 uv 记成 `uv 0.12.3`。
    时答案就**不能**免问复用（`reusable_without_reask: false`）。省掉一次探测可以，
    但不能把省下的证据当成还在。
 
+4. 注册表只保留模块路径和类名。默认值从轻量模块读取，按需解析选中的类。
+   既要检查冷进程没有导入无关工具，又要逐一解析注册项，不能只检查字符串。
+
 ### Required guardrail
 
 `tree_sitter_analyzer/mcp/tools/callers_agent_fields.py` 的 `expires_when()` 只读响应内已有字段（`source_evidence` 的 `source_generation`），
@@ -328,6 +1002,10 @@ NO1-006B 回执把采集时的 uv 记成 `uv 0.12.3`。
 并由既有的 `tests/integration/test_resident_handle.py::test_warm_requests_probe_nothing`
 与 `tests/integration/test_resident_snapshot_memo.py::test_requests_racing_a_republish_never_mix_snapshots`
 守住「热路径零探测」这条预算。
+
+`tests/unit/cli/test_mcp_commands.py` 在新进程中验证命令表和文本搜索的导入边界，
+并验证所有允许的类均能解析、未知名称仍被拒绝、替换的工具类优先。
+
 ## 2026-11 — 门禁看不见自己要看的输入
 
 ### Context
@@ -504,6 +1182,11 @@ Issue #1402 的一次完整 macOS 验证全部通过，但 `gw1` 在测试边界
 测试结果为绿色，只能证明垃圾回收在低文件描述符用例运行前恰好发生，不能证明
 连接所有权正确。
 
+2026-12-20 自测。在 TSA 仓库上运行一次有索引的 MCP 会话，连续查符号和调用者各三次。
+6 次请求都返回成功，标准错误却有两条来自 `CachedCallGraph.__del__` 的异常。
+认证缓存的连接归快照所有，适配器清理时仍要求快照存活，分别触发了
+`INDEX_SNAPSHOT_DEADLINE` 和 `INDEX_SNAPSHOT_CLOSED`。
+
 ### Lessons learned
 
 1. 持有 SQLite、文件或线程句柄的对象必须提供幂等的显式关闭接口；垃圾回收不是生命周期协议。
@@ -511,11 +1194,17 @@ Issue #1402 的一次完整 macOS 验证全部通过，但 `gw1` 在测试边界
 3. 长生命周期工具在项目根切换时必须先释放旧项目资源；一次性采集器要在成功和异常路径都关闭请求拥有的对象。
 4. 全套测试通过不能抵消资源高水位证据；应同时验证旧句柄已经不可用，而不只验证返回值。
 
+5. 借用连接的适配器在关闭时不访问所有者。无论所有者仍有效、已过期或已关闭，
+   重复清理都应安全，实际读操作仍须检查生命周期。
+
 ### Required guardrail
 
 `tests/unit/test_route_detector_cache.py` 验证当前线程和工作线程的连接都会被关闭，
 并验证项目根切换立即释放旧缓存；`tests/unit/test_codegraph_metrics_tool.py` 验证
 一次性路由指标采集在成功和异常路径都调用关闭接口。
+
+`tests/unit/test_index_snapshot.py` 的 `test_borrowed_graph_cache_cleanup` 在过期和已关闭
+两种状态下重复释放调用图，再验证缓存拒绝读取。真实 MCP 复测还要检查标准错误。
 
 ## 2026-09 — A gate must observe every route around the invariant
 
@@ -752,6 +1441,10 @@ real but incomplete: it described a cold run and was presented as the steady
 cost. The same issue's older 202,470 ms figure carried no cache state either,
 and was probably the same shape of measurement.
 
+2026-12-20 自测。在 TSA 自身的 Linux 工作树中只改一行 Markdown，CLI 请求默认变更摘要。
+无索引的剖析显示它为一条 `git diff --check` 建议扫描了 2988 个源码文件；
+建好索引后同一请求仍处理 228866 条调用边。这两项是不同缓存状态下的工作量，不是耗时。
+
 ### Lessons learned
 
 1. **State the cache state with any latency claim.** Cold and warm differ by an
@@ -763,11 +1456,17 @@ and was probably the same shape of measurement.
    same issue, and the title changed to the part that is still true, because a
    stale issue title keeps misinforming readers who never open the comments.
 
+4. 在选择计算策略前先区分摘要与完整报告、纯文档与混合改动。限定为纯文档的工作区
+   摘要可跳过两张图，必须明示跳过，仍保留热度、约束、范围与决策日志检查。
+
 ### Required guardrail
 
 The Measurement And Claim Rules in `AGENTS.md` require the cache/index state,
 the machine, and the corpus with every published figure, and require cold and
 warm numbers to be reported as a pair.
+
+`tests/unit/mcp/test_change_impact_tool_execute_and_mapping.py` 直接检查纯文档摘要不加载
+依赖图或调用图。混合改动、运行时文本配置和完整报告仍须执行原路径。
 
 ## 2026-09 — A per-item guard does not guard a collection
 
@@ -1138,6 +1837,10 @@ and required structure.
 `CONSTRAINT_EVALUATION_CAPACITY` 失败。首次修复把容量移到近似 SQL 候选上，又暴露了
 无字面前缀 glob、重复边与缺少导入表三条边界。
 
+2026-12-20 自测。在已建立索引的 TSA 仓库中用新 CLI 进程查找 `search_text_bounded`，返回
+1 个函数和 3 条导入。性能剖析发现，缺失结束行的 3 条导入分别触发一次
+`_build_def_index_scan`，把整条导入语句当作函数名，扫描了三遍全库符号 JSON。
+
 ### Lessons learned
 
 1. **容量边界必须跟用户请求的相关集合对齐。** 全局支持表可以很大；只有通过规则 glob、
@@ -1148,6 +1851,8 @@ and required structure.
    大量重复行；需要流式读取并在 Python 去重，才能持续执行 deadline callback。
 4. **兼容回退不能支付无用预扫描。** `ast_imports` 不存在时不会使用候选调用方集合，必须先
    检查证据表，再决定是否进行第二次边扫描。
+5. 用候选记录的类型限制定义回退。没有完整范围的导入只保留坐标与导入信息，
+   不能因为名字相同就附上另一处函数的正文。已有完整范围的记录仍按原坐标读取。
 
 ### Required guardrail
 
@@ -1155,6 +1860,10 @@ and required structure.
 精确候选、重复候选持续检查 deadline，以及缺少导入表时只扫描一次 edge；约束求值的
 focused patch-coverage gate 必须覆盖这些边界。真实全量索引 dogfood 还必须返回三条规则、
 零违规和非零 evaluated-edge 计数，不能用空索引的 SAFE 替代。
+
+`tests/unit/mcp/tools/test_symbol_body_inline.py` 验证导入记录不触发定义查询，
+同名函数仍会解析，显式导入范围仍可读取。
+
 ## 2026-09 — 验证命令必须能选中它声称验证的目标
 
 ### Context
@@ -1162,6 +1871,10 @@ focused patch-coverage gate 必须覆盖这些边界。真实全量索引 dogfoo
 `change-impact` 为 benchmark claim 文件生成了精确测试路径，却同时保留默认的
 `-m 'not network and not benchmark'`。目标文件带 `benchmark` marker，命令因此成功启动
 pytest 但选中零项，给 agent 一个看似可执行、实际永远无法验证改动的建议。
+
+2026-12-20 自测。单独修改 `index_snapshot_query.py` 后，无索引的 TSA 推荐了 5 个测试模块，
+却漏掉能直接复现关闭异常的 `tests/unit/test_index_snapshot.py`。检查实际导入边发现，
+该测试导入 `index_snapshot.py`，后者在 `query_cache()` 中导入同目录的查询实现。
 
 ### Lessons learned
 
@@ -1174,11 +1887,17 @@ pytest 但选中零项，给 agent 一个看似可执行、实际永远无法验
 4. **路径表示法属于契约。** POSIX、Windows 分隔符和 pytest nodeid 后缀必须得到同一修正，
    普通 benchmark 目录仍应保持默认排除。
 
+3. 拆分实现后，测试可能只导入公开模块。对同目录且具有明确名称前缀的 Python 模块，
+   要求两条真实导入边和精确匹配的测试文件名，仅追加这一层证据。保留自动发现提示。
+
 ### Required guardrail
 
 `tests/unit/mcp/test_verification_command.py` 固定 benchmark claim 的 POSIX、Windows 和 nodeid
 路径会删除且只删除 `not benchmark`，并固定普通 benchmark 路径仍受默认 marker 排除；
 生成命令的测试必须断言最终 marker 与目标可达性，不能只比较字符串片段。
+
+`tests/unit/test_change_impact_index_graph.py` 固定两跳导入、同目录、
+精确文件名和原有自动发现提示，避免用宽泛的后缀规则纳入所有查询测试。
 
 ## 2026-10 — 只读连接不等于只读文件
 
@@ -1247,6 +1966,10 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
 `idx_edges_kind`，每个文件扫描全部调用边：62,263 条边时每次查询 252 ms，改为 UNION
 两支各走专用索引后为 0.55 ms。两处修复后同一顺序索引降到 178 s（CPU 352 s → 147 s）。
 
+2026-12-20 在 Spring Framework 的 9,303 个 Java 文件上自测。查找
+`class DispatcherServlet extends` 时，扫描 11,378 个文件、57,759,602 字节。
+同一台 Linux 主机的读取实验中，8 线程耗时 16.71 秒，顺序读耗时 4.04–4.34 秒。
+
 ### Lessons learned
 
 1. **由安装环境决定的对象是进程级的。** 插件注册表、语法加载器、entry point 扫描不随
@@ -1256,6 +1979,10 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
    每文件循环里。
 3. **`OR` 连接的不同列条件会让 SQLite 放弃两条索引。** 每文件执行的查询必须用
    `EXPLAIN QUERY PLAN` 固定，否则随边表增长退化为二次复杂度，而功能测试全绿。
+4. 本地快速读取时，线程切换成本会高于文件读取本身。保留首批并发和 Windows 预读，
+   POSIX 后续在调用线程读取，连续慢读则恢复并发。调度不改变文件核验、顺序或预算。
+   在 Spring 上为三次读取各注入 5 ms 延迟后，余下 11,409 次读取全部落入线程池。
+   限制每次恢复并发的窗口为 256 个文件，之后重新测量，持续慢读仍可再次并发。
 
 ### Required guardrail
 
@@ -1263,6 +1990,9 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
 固定多次标注只构造一个 `PluginManager`；`tests/unit/test_cache_write.py` 的
 `test_incoming_resolution_lookup_uses_both_edge_indexes` 固定查询计划只走
 `idx_edges_resolved` 与 `idx_edges_callee_name`。
+
+`tests/unit/test_text_search.py` 检查快慢路径、输出顺序和错误传播，
+`tests/unit/test_text_search_budget.py` 继续检查并发、预算和目录复核。
 
 ## 2026-10 — 保留上限必须在真实长驻读者存在时测量
 
@@ -1276,6 +2006,10 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
 永远不能回收，保留数因此变成 active + 2 + 空闲读者数。40 文件夹具实测：无变化刷新 5 次
 由 3 份降到 1 份；空闲 impact 读者 + 3 次变化刷新由 4 份降到 3 份。
 
+2026-12-20 Spring Framework 自测。写者发布 9,653 个文件和 239,665 个符号，
+但 2,161,336,320 字节的数据库超过读取端 512 MiB 的进程预算。状态显示 0 个文件，
+搜索仅给坐标，原因是 `INDEX_SNAPSHOT_CAPACITY`。
+
 ### Lessons learned
 
 1. **保留上限是对“整个进程”的承诺。** 只用短命读者或无读者测出的上限，不能代表长驻
@@ -1284,12 +2018,17 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
    提前释放与换绑语义相同，但必须排除仍在进行中的调用所绑定的版本。
 3. **“刷新”不等于“发布”。** 运行结果为零变化、且认证清单（覆盖全部查询可见行的
    `index_fingerprint`）与父版本逐行相同时，发布新版本只是复制磁盘。
+4. 发布成功之后要用新进程读取并核验。快照与备份共享显式配置的容量，默认仍为
+   512 MiB。整仓认证默认 60 秒。启动时可分别选择 512–4096 MiB 和 60–300 秒；
+   非十进制或越界值回落默认值。任何配置都必须经过原有的准入和一致性校验。
 
 ### Required guardrail
 
 `tests/unit/test_generation_retirement.py` 经公共路由 `index action=cache mode=index`
 固定：5 次无变化刷新后仍只有 1 个版本且 `publication_reason == "INDEX_UNCHANGED"`；
 空闲的长驻 nav 实例不再钉住旧版本；进行中的读者所用版本绝不被回收。
+
+`tests/unit/test_index_snapshot_limits.py` 固定启动预算和容量不足的操作提示。
 
 ## 2026-10 — 死代码的“根”与“边”必须覆盖非调用的使用
 

@@ -406,7 +406,7 @@ def test_rfc_reproduction_command_uses_external_interpreter() -> None:
 
 def test_collector_tool_group_has_exact_independent_pins() -> None:
     groups=tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["dependency-groups"]
-    assert groups[collector.TOOL_GROUP] == ["hatchling==1.32.4","jsonschema==4.26.0","packaging==25.0"]
+    assert groups[collector.TOOL_GROUP] == ["hatchling==1.32.4","jsonschema==4.26.0","packaging==26.4"]
 
 def test_project_build_backend_pins_metadata_2_4_compatible_hatchling() -> None:
     project=tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
@@ -442,7 +442,7 @@ def test_uv_export_ignores_hostile_config_file(monkeypatch: pytest.MonkeyPatch, 
     monkeypatch.setenv("UV_CONFIG_FILE",str(hostile))
     command=["uv","export","--no-config","--frozen","--offline","--only-group",collector.TOOL_GROUP,"--no-emit-project","--format","requirements-txt"]
     result=collector.run(command,cwd=REPO)
-    assert b"packaging==25.0" in result.stdout
+    assert b"packaging==26.4" in result.stdout
 
 @pytest.mark.skipif(os.name == "nt", reason="tracked: NO1-006B collector currently emits macOS-only E0 receipts")
 def test_source_archive_ignores_hostile_local_and_global_tar_umask(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

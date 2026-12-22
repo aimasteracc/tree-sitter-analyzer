@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import quote
 
+from . import index_snapshot_limits as limits
 from .index_certification_tree import certification_root
 from .index_fingerprint_memo import (
     memo_compute_deadline,
@@ -54,6 +55,7 @@ from .index_snapshot_schema import (
     MANIFEST_VERSIONS,
     _fingerprint_deadline_seconds,
     index_fingerprint,
+    indexed_file_count,
     validate_snapshot_schema,
 )
 from .index_snapshot_schema import (
@@ -87,10 +89,9 @@ def _close_pinned_descriptor(fd: int) -> None:
 
 
 _MAX_SNAPSHOTS = 16
-_MAX_CHARGED_BYTES = 512 * 1024 * 1024
+_MAX_CHARGED_BYTES = limits.SNAPSHOT_MIB * 1024 * 1024
 _TTL_SECONDS = 35.0
 # TD-003: alias for _WAL_CONNECTION_OVERHEAD_BYTES in index_snapshot_registry.py.
-# Both represent the same ~2 MB process-local overhead per open WAL connection.
 # (import direction: index_snapshot.py → index_snapshot_registry.py avoids circular import)
 _SNAPSHOT_OVERHEAD_BYTES = _WAL_CONNECTION_OVERHEAD_BYTES
 _CAPTURE_DEADLINE_SECONDS = 10.0
@@ -102,7 +103,7 @@ CERTIFICATION_ROOT_MEMO_TAG = "certification-root-v1"
 # 指纹备忘录命中后的捕获 24.9-30.6 秒、读后复核 6.2-11.8 秒，10 秒期限下三者
 # 每次必然失败。60 秒覆盖本仓库的实测冷捕获；超出时工具降级为未认证但有用的
 # 回答并给出 next_step，而不是谎称 fresh。其他路径仍使用 10 秒捕获期限。
-_CERTIFICATION_DEADLINE_SECONDS = 60.0
+_CERTIFICATION_DEADLINE_SECONDS = float(limits.CERTIFICATION_SECONDS)
 _SOURCE_FILE_BYTE_LIMIT = 64 * 1024 * 1024
 _SOURCE_TOTAL_BYTE_LIMIT = 128 * 1024 * 1024
 _SOURCE_FILE_COUNT_LIMIT = 1024
@@ -167,19 +168,26 @@ def _index_fingerprint_with_deadline(
     """
     if version == 3:
         root_key = (*memo_key, CERTIFICATION_ROOT_MEMO_TAG) if memo_key else None
+        # #1992：预算与期限随已索引文件数扩展，与写者盖章时同一口径。
+        files = indexed_file_count(connection)
 
         def compute_root() -> str:
             budget = memo_compute_deadline(
-                root_key, deadline, _clock(), _fingerprint_deadline_seconds()
+                root_key, deadline, _clock(), _fingerprint_deadline_seconds(files)
             )
-            return certification_root(connection, root, deadline=budget)
+            return certification_root(
+                connection, root, deadline=budget, file_count=files
+            )
 
         return memoized_index_fingerprint(root_key, compute_root)
 
     def compute() -> str:
         # #1634：入表的指纹按整段预算算完，避免每次捕获都在期限处重算。
         budget = memo_compute_deadline(
-            memo_key, deadline, _clock(), _fingerprint_deadline_seconds()
+            memo_key,
+            deadline,
+            _clock(),
+            _fingerprint_deadline_seconds(indexed_file_count(connection)),
         )
         try:
             return index_fingerprint(connection, root, deadline=budget)
@@ -269,7 +277,10 @@ def _copy_projection_evidence(
         evidence_fts5 = sqlite_compile_supports_fts5(evidence)
         # #1634：与指纹相同，入表的判定按整段预算算完。
         budget = memo_compute_deadline(
-            memo_key, deadline, _clock(), _fingerprint_deadline_seconds()
+            memo_key,
+            deadline,
+            _clock(),
+            _fingerprint_deadline_seconds(indexed_file_count(connection)),
         )
         projection_exact = memoized_projection_exact(
             memo_key,

@@ -9,6 +9,8 @@ Supports extraction of tables, views, stored procedures, functions, triggers, an
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
+from ...tree_walk import walk_preorder
+
 if TYPE_CHECKING:
     import tree_sitter
 
@@ -268,11 +270,8 @@ class SQLElementExtractor(ElementExtractor):
         )
 
     def _traverse_nodes(self, node: "tree_sitter.Node") -> Iterator["tree_sitter.Node"]:
-        yield node
-        if hasattr(node, "children"):
-            # Iterate over child
-            for child in node.children:
-                yield from self._traverse_nodes(child)
+        """先序遍历。用显式栈，不随嵌套深度占用调用栈。"""
+        yield from walk_preorder(node)
 
     def _is_valid_identifier(self, name: str) -> bool:
         return _is_valid_identifier_external(name)

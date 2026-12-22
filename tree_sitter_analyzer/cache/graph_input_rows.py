@@ -130,6 +130,23 @@ def _id_rows(cursor: sqlite3.Cursor) -> CallEdgeRows:
     )
 
 
+def iter_call_edge_dict_batches(
+    conn: sqlite3.Connection, batch_size: int = 8192
+) -> Iterable[list[dict[str, Any]]]:
+    """按 ``to_dicts`` 的列与顺序分批产出调用边。
+
+    冷索引的全量回填不能把几百万条边一次性变成元组、字典和解析对象（#1993）。
+    每一批都与 :meth:`CallEdgeRows.to_dicts` 的对应切片逐项相同。
+    """
+    cursor = _tuple_cursor(conn, CALL_EDGE_ID_SQL)
+    names = tuple(str(column[0]) for column in cursor.description[1:])
+    while True:
+        fetched = cursor.fetchmany(batch_size)
+        if not fetched:
+            break
+        yield [dict(zip(names, row[1:], strict=True)) for row in fetched]
+
+
 _IN_CHUNK = 500
 
 

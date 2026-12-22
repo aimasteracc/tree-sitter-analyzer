@@ -112,6 +112,18 @@ Its JSON result reports reconciled discovery/selection/processing counts and
 warns with `changed_during_run` details when a selected file changes while the
 operation is in progress.
 
+Progress goes to stderr. Each phase (extract, write) reports its file count when
+it starts and then one line every 100 files with the elapsed time; once two marks
+and at least one second have passed, each line also carries the estimated time
+left in that phase at the current rate. It is an estimate for that phase only:
+the backfill, the full-text index and the certification run after the last line.
+
+The index cache lives in `.ast-cache/` inside the project. The first time TSA
+creates it in a git working tree, it appends `.tsa/`, `.ast-cache/` and
+`.tree-sitter-cache/` to `.git/info/exclude` (local to the clone; no tracked file
+changes), so the caches do not show up in `git status`. `--setup` writes the same
+entries.
+
 `file-health` JSON and TOON responses include an `agent_summary` with the weakest
 dimension and score plus the first actionable smell, its line, symbol, and detail
 when those can be inferred, so an agent can jump straight to the right function

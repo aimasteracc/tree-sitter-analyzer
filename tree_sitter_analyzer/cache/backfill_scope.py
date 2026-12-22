@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..graph.path_ids import decode_node_id
+
 logger = logging.getLogger(__name__)
 
 #: 导入依赖的最大传递跳数（与再导出追踪一致）。
@@ -538,7 +540,10 @@ def _go_factory_caller_files(
             continue
         new_payload = _go_payload(new_row[0] if new_row is not None else None)
         old_payload = _go_payload(old_rows.get(path))
-        factories = (_go_receiverless_results(old_payload) | _go_receiverless_results(new_payload)) & names
+        factories = (
+            _go_receiverless_results(old_payload)
+            | _go_receiverless_results(new_payload)
+        ) & names
         package = new_payload.get("go_package") or old_payload.get("go_package")
         if not factories or not isinstance(package, str) or not package:
             continue
@@ -552,7 +557,10 @@ def _go_factory_caller_files(
         payload = _go_payload(row["symbols_json"])
         package = payload.get("go_package")
         if isinstance(package, str) and package:
-            packages[str(row["file_path"])] = (_go_directory_of(str(row["file_path"])), package)
+            packages[str(row["file_path"])] = (
+                _go_directory_of(str(row["file_path"])),
+                package,
+            )
     callers: set[str] = set()
     for row in conn.execute(
         "SELECT file_path, metadata FROM edges WHERE kind = 'calls' "
@@ -562,7 +570,9 @@ def _go_factory_caller_files(
             metadata = json.loads(row["metadata"] or "{}")
         except (TypeError, ValueError):
             continue
-        factory = metadata.get("receiver_factory") if isinstance(metadata, dict) else None
+        factory = (
+            metadata.get("receiver_factory") if isinstance(metadata, dict) else None
+        )
         if not isinstance(factory, str) or not factory:
             continue
         caller = str(row["file_path"])
@@ -633,6 +643,8 @@ def _java_typed_dependents(conn: sqlite3.Connection, class_names: set[str]) -> s
         "WHERE kind IN ('extends', 'implements') "
         f"UNION SELECT source, target FROM temp.{_EXTENDS}"  # nosec B608
     ):
+        source = decode_node_id(conn, str(source))
+        target = decode_node_id(conn, str(target))
         child = _node(source)
         if child is None or not child[0].endswith(".java"):
             continue
@@ -756,6 +768,8 @@ def _subclass_files(
         "WHERE kind IN ('extends', 'implements') "
         f"UNION SELECT source, target FROM temp.{_EXTENDS}"  # nosec B608
     ):
+        source = decode_node_id(conn, str(source))
+        target = decode_node_id(conn, str(target))
         child = _node(source)
         if child is None:
             continue
@@ -903,23 +917,68 @@ def scope_pass_files(conn: sqlite3.Connection, scope: BackfillScope) -> set[str]
     return files
 
 
+_SCOPE_SETS = (
+    ("tsa_scope_files", "file_path", "files"),
+    ("tsa_scope_names", "callee_name", "names"),
+    ("tsa_scope_edge_ids", "id", "edge_ids"),
+)
+
+
 def _edge_counts(conn: sqlite3.Connection, scope: BackfillScope) -> tuple[int, int]:
-    total = 0
-    in_scope = 0
-    for edge_id, file_path, callee_name in conn.execute(
-        "SELECT id, file_path, callee_name FROM edges WHERE kind = 'calls'"
-    ):
-        total += 1
-        if scope.covers(str(file_path), str(callee_name or ""), int(edge_id)):
-            in_scope += 1
+    """调用边总数与范围内的条数，都在 SQL 里数。
+
+    原先逐行取回全部调用边，在 Python 里对每条调用 ``covers``：290 万条边要 27-30 秒
+    （#1993 的 elasticsearch 语料），占一次增量运行的 8%，而结果只用于“范围是否过大”的
+    判断和统计。现在把范围的三个集合写进临时表，各自走 ``idx_edges_file_path``、
+    ``idx_edges_callee_name`` 与 rowid；``OR`` 的三项都能用索引，SQLite 只取出命中的行。
+    """
+    total = int(
+        conn.execute("SELECT count(*) FROM edges WHERE kind = 'calls'").fetchone()[0]
+    )
+    clauses: list[str] = []
+    created: list[str] = []
+    try:
+        for table, column, attribute in _SCOPE_SETS:
+            values = sorted(getattr(scope, attribute))
+            if not values:
+                continue
+            conn.execute(
+                f"CREATE TEMP TABLE {table} (value PRIMARY KEY) WITHOUT ROWID"  # nosec B608
+            )
+            created.append(table)
+            conn.executemany(
+                f"INSERT OR IGNORE INTO {table} (value) VALUES (?)",  # nosec B608
+                [(value,) for value in values],
+            )
+            clauses.append(f"{column} IN (SELECT value FROM temp.{table})")  # nosec B608
+        if not clauses:
+            return total, 0
+        # ``+kind`` 不走索引：让 ``OR`` 的三项各自驱动索引查找，``kind`` 只做残余过滤；
+        # 否则无统计信息时规划器可能按低选择性的 kind 索引逐行回表。
+        in_scope = int(
+            conn.execute(
+                "SELECT count(*) FROM edges WHERE +kind = 'calls' AND ("  # nosec B608
+                + " OR ".join(clauses)
+                + ")"
+            ).fetchone()[0]
+        )
+    finally:
+        for table in created:
+            conn.execute(f"DROP TABLE IF EXISTS temp.{table}")  # nosec B608
     return total, in_scope
 
 
 def _node(node_id: Any) -> tuple[str, str] | None:
-    parts = str(node_id).rsplit(":", 2)
-    if len(parts) != 3 or not parts[0] or not parts[1] or parts[0] == "class":
+    """``path:Name:line``。名字里的 ``::`` 保留（#2076）；占位与缺行号的 id 不算。"""
+    from ..graph.edge_store import split_node_id
+
+    text = str(node_id)
+    if text.startswith(("file:", "module:", "class:")):
         return None
-    return parts[0], parts[1]
+    file_path, name, line = split_node_id(text)
+    if line is None or not file_path or not name:
+        return None
+    return file_path, name
 
 
 @contextmanager

@@ -276,13 +276,14 @@ def test_force_rebuild_later_frozen_worker_gets_fresh_read_deadline(
         frozen_paths,
         frozen_identities,
         frozen_deadline,
+        on_chunk=None,
     ):
         observed_deadlines.append(frozen_deadline)
         advanced = snapshot.frozen_read_deadline + 1.0
         monkeypatch.setattr(
             materialization, "time", SimpleNamespace(monotonic=lambda: advanced)
         )
-        return [
+        produced = [
             _worker_index_file(
                 (
                     path,
@@ -296,6 +297,11 @@ def test_force_rebuild_later_frozen_worker_gets_fresh_read_deadline(
             )
             for path, language in candidates
         ]
+        # #1993：并行提取把每块交给提交，不再把全部载荷留在返回值里。
+        if on_chunk is not None:
+            on_chunk(produced)
+            return []
+        return produced
 
     monkeypatch.setattr(indexer, "index_parallel", delayed_parallel)
     # #1554：冻结读截止时间属原地重建引擎；经版本路由时发布复核以

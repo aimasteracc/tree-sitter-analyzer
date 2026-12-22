@@ -131,3 +131,34 @@ def test_other_receivers_and_module_callers_are_unchanged() -> None:
 
     assert resolver.resolve(_edge("obj.hook"), "base.py", "Base").certain == []
     assert resolver.resolve(_edge("self.hook"), "base.py", None).certain == []
+
+
+def test_qualified_name_stays_on_its_java_file() -> None:
+    # #2076：``src/Foo.java:pkg::Type:4`` 不能被拆成路径 ``src/Foo.java:pkg:``。
+    from tree_sitter_analyzer.call_graph_self_dispatch import (
+        _is_java_node,
+        _is_python_node,
+    )
+
+    node = "src/Foo.java:pkg::Type:4"
+    assert _is_java_node(node) is True
+    assert _is_python_node(node) is False
+
+
+def test_file_prefix_is_not_a_java_symbol() -> None:
+    # #2076：``file:`` 前缀不能被左拆成 ``src/Foo.java`` 后再当成 Java 符号。
+    from tree_sitter_analyzer.call_graph_self_dispatch import _is_java_node
+
+    assert _is_java_node("file:src/Foo.java") is False
+
+
+def test_class_name_keeps_a_double_colon() -> None:
+    from tree_sitter_analyzer.call_graph_self_dispatch import _class_name
+
+    assert _class_name("src/Foo.java:pkg::Type:4") == "pkg::Type"
+
+
+def test_class_prefix_has_no_symbol_class_name() -> None:
+    from tree_sitter_analyzer.call_graph_self_dispatch import _class_name
+
+    assert _class_name("class:Foo::Bar") == ""

@@ -11,6 +11,7 @@ from . import index_lag, index_snapshot
 from .index_completeness import UNINDEXED_SOURCE_FILES, snapshot_completeness_fields
 from .index_grammar_exclusions import explain_incomplete
 from .index_snapshot import ACTION_VERSION
+from .index_snapshot_limits import CAPACITY_REASONS, capacity_hint
 from .mcp.tools._response_builder import build_response
 from .mcp.utils.format_helper import apply_output_format_to_response
 from .read_existing_access import classify_index_access
@@ -140,6 +141,8 @@ def build_index_status_response(
             "Nav/search works for certified files; project-wide graph queries "
             "require a complete index. Re-run full indexing to certify all files."
         )
+    elif snapshot.reason in CAPACITY_REASONS:
+        hint = capacity_hint(snapshot.reason)
     elif snapshot.reason == "CONCURRENT_WRITER":
         hint = (
             "A full-index rebuild is in progress. Retry status after it finishes. "
@@ -195,6 +198,10 @@ def build_index_status_response(
             "verdict": verdict,
         },
     )
+    if snapshot.reason in CAPACITY_REASONS:
+        result["agent_summary"][
+            "summary_line"
+        ] = "codegraph_status: snapshot counts unavailable"
     result.update(_storage_fields(stats))
     if exclusions is not None:
         result["excluded_files"] = exclusions.payload()

@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING, Any
 
+from ...tree_walk import walk_preorder
 from ...utils import log_debug, log_error
 from . import misc_extractor as _misc
 from .elements import (
@@ -81,10 +82,8 @@ class MarkdownExtractorStateMixin:
             return ""
 
     def _traverse_nodes(self, node: "tree_sitter.Node") -> Any:
-        """Traverse all nodes in the tree."""
-        yield node
-        for child in node.children:
-            yield from self._traverse_nodes(child)
+        """先序遍历。用显式栈，不随嵌套深度占用调用栈。"""
+        yield from walk_preorder(node)
 
 
 class MarkdownBlockPrivateExtractionMixin:

@@ -146,26 +146,26 @@ def calculate_complexity(node: Any) -> int:
         {"preproc_if", "preproc_elif", "static_assert_declaration"}
     )
 
-    def count_decisions(n: Any) -> int:
-        count = 0
-        n_type = getattr(n, "type", None)
+    count = 0
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        n_type = getattr(current, "type", None)
         if n_type in decision_nodes:
             count += 1
-        elif n_type in ("&&", "||"):
-            # Short-circuit boolean operators each add a decision point when
-            # they drive executable control flow, matching the Go/Rust/Swift
-            # convention.
-            if is_executable_logical_operator(n, non_executable_anchors):
-                count += 1
-        if hasattr(n, "children"):
+        elif n_type in ("&&", "||") and is_executable_logical_operator(
+            current, non_executable_anchors
+        ):
+            count += 1
+        if hasattr(current, "children"):
             try:
-                for child in n.children:
-                    count += count_decisions(child)
+                children = current.children
+                for child in reversed(tuple(children)):
+                    stack.append(child)
             except (TypeError, AttributeError):
                 pass
-        return count
 
-    return 1 + count_decisions(node)
+    return 1 + count
 
 
 # Extract elements from AST: extract_field_declaration

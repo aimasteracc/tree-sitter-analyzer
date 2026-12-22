@@ -177,3 +177,26 @@ def test_index_project_force_includes_db_maintenance(tmp_path, monkeypatch) -> N
         assert observed["db_path"] == cache.db_path
     finally:
         cache.close()
+
+
+def test_first_project_cache_excludes_tool_dirs_from_git(tmp_path):
+    """Issue #1993：直接建索引缓存（不经 init）时也把工具目录写进 .git/info/exclude。"""
+    import subprocess
+
+    subprocess.run(["git", "init", "-q", "-b", "develop"], cwd=tmp_path, check=True)
+    ASTCache(str(tmp_path)).close()
+    exclude = tmp_path / ".git" / "info" / "exclude"
+    entries = [
+        line
+        for line in exclude.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+    assert entries == [".tsa/", ".ast-cache/", ".tree-sitter-cache/"]
+
+    # 再建一次不重复追加。
+    ASTCache(str(tmp_path)).close()
+    assert [
+        line
+        for line in exclude.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    ] == entries

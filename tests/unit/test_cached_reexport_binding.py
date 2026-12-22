@@ -39,6 +39,16 @@ def test_unresolved_parent_node_is_not_a_class() -> None:
     assert _class_node("class:Exception") is None
 
 
+def test_class_node_keeps_a_double_colon_in_the_name() -> None:
+    # #2076：从右边 rsplit 会把 ``Foo::bar`` 拆成路径 ``src/lib.rs:Foo:``。
+    assert _class_node("src/lib.rs:Foo::bar:10") == ("src/lib.rs", "Foo::bar")
+
+
+def test_class_prefix_with_double_colon_is_not_a_class() -> None:
+    # #2076：``class:`` 前缀即使名字里有 ``::`` 也不是项目内的类节点。
+    assert _class_node("class:Foo::Bar") is None
+
+
 def test_reexport_to_missing_module_does_not_bind() -> None:
     # #1578：再导出指向索引外的模块时没有证据，返回 None 而不是猜测。
     index = _index(reexports={("a/__init__.py", "Thing"): _Reexport(".gone", True, "")})
@@ -80,3 +90,34 @@ def test_unreadable_cache_never_binds() -> None:
     # #1578：旧索引缺表时不绑定，边保持 possible（由完整性如实报告）。
     binder = PackageReexportBinder(_UnreadableCache())
     assert binder.bind("pkg/__init__.py", "Thing", "run", {}) == []
+
+
+def test_bases_keep_declaration_order_whatever_the_query_plan() -> None:
+    """#2071：基类顺序取自 extends 边的写入顺序，不随查询计划（选哪个索引）变化。"""
+    from tree_sitter_analyzer.cached_reexport_binding import _load_index
+    from tree_sitter_analyzer.graph.edge_store import EDGE_STORE_SCHEMA_STATEMENTS
+
+    conn = sqlite3.connect(":memory:")
+    for statement in EDGE_STORE_SCHEMA_STATEMENTS:
+        conn.execute(statement)
+    conn.execute("CREATE TABLE ast_index (file_path TEXT PRIMARY KEY)")
+    conn.execute("INSERT INTO ast_index VALUES ('m.py')")
+    conn.execute(
+        "CREATE TABLE ast_imports (file_path TEXT, module_path TEXT, "
+        "local_name TEXT, alias_of TEXT, is_relative INTEGER, is_star INTEGER)"
+    )
+    conn.execute("CREATE TABLE ast_symbol_rows (file_path TEXT, name TEXT, kind TEXT)")
+    conn.executemany(
+        "INSERT INTO ast_symbol_rows VALUES ('m.py', ?, 'class')",
+        [("Sub",), ("Zeta",), ("Alpha",)],
+    )
+    # 声明是 class Sub(Zeta, Alpha)：提取器按源码顺序写入，名字的字典序正好相反。
+    conn.executemany(
+        "INSERT INTO edges (source_node_id, target_node_id, kind) "
+        "VALUES (?, ?, 'extends')",
+        [("m.py:Sub:9", "m.py:Zeta:1"), ("m.py:Sub:9", "m.py:Alpha:5")],
+    )
+
+    index = _load_index(conn)
+
+    assert index.bases[("m.py", "Sub")] == [("m.py", "Zeta"), ("m.py", "Alpha")]

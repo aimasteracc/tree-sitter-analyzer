@@ -540,13 +540,21 @@ def _base_value(
 def _eval(
     reader: _Reader, module: _Module, scopes: list[ast.AST], expr: ast.expr, hops: int
 ) -> _Value:
-    if isinstance(expr, ast.Name):
-        return _resolve_name(reader, module, scopes, expr.id, hops)
-    if isinstance(expr, ast.Attribute):
-        owner = _eval(reader, module, scopes, expr.value, hops)
-        return _attribute(reader, owner, expr.attr, hops)
-    kind = _EXPRESSION_KINDS.get(type(expr).__name__, f"a `{type(expr).__name__}`")
-    return f"{kind} the index cannot follow"
+    attrs: list[str] = []
+    current: ast.expr = expr
+    while isinstance(current, ast.Attribute):
+        attrs.append(current.attr)
+        current = current.value
+    if isinstance(current, ast.Name):
+        value: _Value = _resolve_name(reader, module, scopes, current.id, hops)
+    else:
+        kind = _EXPRESSION_KINDS.get(
+            type(current).__name__, f"a `{type(current).__name__}`"
+        )
+        value = f"{kind} the index cannot follow"
+    for attr in reversed(attrs):
+        value = _attribute(reader, value, attr, hops)
+    return value
 
 
 def _resolve_name(

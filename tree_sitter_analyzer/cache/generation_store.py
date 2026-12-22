@@ -302,6 +302,10 @@ class GenerationStore:
         self.storage = Path(storage).resolve()
         self.storage.mkdir(parents=True, exist_ok=True)
         (self.storage / "generations").mkdir(exist_ok=True)
+        # #1993：`.ast-cache/` 建在项目里；首次创建时把工具目录写进 .git/info/exclude。
+        from ..cli._git_exclude import keep_tool_dirs_out_of_git_status
+
+        keep_tool_dirs_out_of_git_status(str(self.root))
         self.logical_path = logical_path or str(self.storage / "index.db")
         self.selector_path = self.storage / "active.json"
         self._database_identities: dict[str, tuple[int, int]] = {}

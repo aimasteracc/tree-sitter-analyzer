@@ -29,6 +29,7 @@ from .core.parser import Parser, ParseResult
 from .import_extractors import (
     walk_imports,
 )
+from .source_directories import prune_child, prune_directory
 from .symbol_extractors import extract_top_level_defs_from_file
 
 
@@ -385,7 +386,11 @@ def iter_graph_source_files(
     files: list[Path] = []
     for root, dirs, names in os.walk(project_root):
         dirs[:] = [
-            name for name in dirs if name not in excluded and not name.startswith(".")
+            name
+            for name in dirs
+            if not prune_child(
+                str(project_root), os.path.join(root, name), name, excluded
+            )
         ]
         for name in names:
             if name.startswith("."):
@@ -476,7 +481,9 @@ class DependencyGraph:
                 dirs[:] = sorted(
                     name
                     for name in dirs
-                    if name not in EXCLUDE_DIRS and not name.startswith(".")
+                    if not prune_child(
+                        project_root, os.path.join(directory, name), name, EXCLUDE_DIRS
+                    )
                 )
                 for name in sorted(names):
                     if (
@@ -521,7 +528,14 @@ class DependencyGraph:
         except ValueError:
             rel_parts = path.parts
         return any(
-            part in self._EXCLUDE_DIRS or part.startswith(".") for part in rel_parts
+            part.startswith(".")
+            or (
+                part in self._EXCLUDE_DIRS
+                and prune_directory(
+                    part, "/".join(rel_parts[: i + 1]), self._EXCLUDE_DIRS
+                )
+            )
+            for i, part in enumerate(rel_parts)
         )
 
     def _iter_source_files(self, supported_exts: set[str]) -> list[Path]:
@@ -745,24 +759,31 @@ class DependencyGraph:
         visited: set[str] = set()
         recursion_stack: list[str] = []
 
-        def dfs(node: str) -> None:
+        frames: list[tuple[str, tuple[str, ...], int]] = []
+
+        def _enter(node: str) -> None:
             visited.add(node)
             recursion_stack.append(node)
-
-            for neighbor in self._deps.get(node, set()):
-                if neighbor not in visited:
-                    dfs(neighbor)
-                elif neighbor in recursion_stack:
-                    # Found a cycle
-                    cycle_start = recursion_stack.index(neighbor)
-                    cycle = recursion_stack[cycle_start:] + [neighbor]
-                    cycles.append(cycle)
-
-            recursion_stack.pop()
+            neighbors = tuple(self._deps.get(node, ()))
+            frames.append((node, neighbors, 0))
 
         for node in self._nodes:
             if node not in visited:
-                dfs(node)
+                _enter(node)
+            while frames:
+                current, neighbors, index = frames[-1]
+                if index >= len(neighbors):
+                    frames.pop()
+                    recursion_stack.pop()
+                    continue
+                frames[-1] = (current, neighbors, index + 1)
+                neighbor = neighbors[index]
+                if neighbor not in visited:
+                    _enter(neighbor)
+                elif neighbor in recursion_stack:
+                    cycle_start = recursion_stack.index(neighbor)
+                    cycle = recursion_stack[cycle_start:] + [neighbor]
+                    cycles.append(cycle)
 
         return cycles
 

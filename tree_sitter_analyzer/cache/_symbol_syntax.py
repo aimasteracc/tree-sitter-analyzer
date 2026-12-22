@@ -31,6 +31,40 @@ def _node_text(node: Any, source: str) -> str:
         return ""
 
 
+def cpp_enclosing_namespace(node: Any, source: str) -> str:
+    """从内到外收集 C++ 命名空间，返回 ``outer::inner``。没有则空串。
+
+    匿名命名空间不计入。这是符号上的独立字段，不写进 ``class``，
+    否则自由函数会被当成方法，裸名解析会把它丢掉。
+    """
+    names: list[str] = []
+    current = getattr(node, "parent", None)
+    for _ in range(256):
+        if current is None:
+            break
+        if getattr(current, "type", "") == "namespace_definition":
+            name = _cpp_namespace_name(current, source)
+            if name:
+                names.append(name)
+        current = getattr(current, "parent", None)
+    names.reverse()
+    return "::".join(names)
+
+
+def _cpp_namespace_name(node: Any, source: str) -> str:
+    name = (
+        node.child_by_field_name("name")
+        if hasattr(node, "child_by_field_name")
+        else None
+    )
+    if name is not None:
+        return _node_text(name, source).strip()
+    for child in getattr(node, "children", ()) or ():
+        if getattr(child, "type", "") in ("namespace_identifier", "identifier"):
+            return _node_text(child, source).strip()
+    return ""
+
+
 def _find_parent_class(
     node: Any, source: str, language: str | None = None
 ) -> str | None:
@@ -184,27 +218,45 @@ def java_superclass(node: Any, source: str) -> str | None:
 
 
 def _java_type_name(node: Any, source: str) -> str | None:
-    """``A`` / ``pkg.A`` for a Java class type node; None for anything else."""
-    if node.type == "annotated_type":
-        node = next(
-            (c for c in node.named_children if c.type not in _JAVA_ANNOTATIONS), None
-        )
-        return None if node is None else _java_type_name(node, source)
-    if node.type == "generic_type":
-        node = node.named_children[0] if node.named_children else None
-        return None if node is None else _java_type_name(node, source)
-    if node.type == "type_identifier":
-        return _node_text(node, source) or None
-    if node.type == "scoped_type_identifier":
-        parts = [
-            _java_type_name(part, source)
-            for part in node.named_children
-            if part.type in ("type_identifier", "scoped_type_identifier")
-        ]
-        if not parts or not all(parts):
-            return None
-        return ".".join(str(part) for part in parts)
-    return None
+    """``A`` / ``pkg.A``。注解和泛型先剥掉，限定名按从左到右用显式栈拼。"""
+    parts: list[str | None] = []
+    pending: list[Any] = [node]
+    while pending:
+        current = pending.pop()
+        while current is not None and current.type in ("annotated_type", "generic_type"):
+            if current.type == "annotated_type":
+                current = next(
+                    (
+                        child
+                        for child in current.named_children
+                        if child.type not in _JAVA_ANNOTATIONS
+                    ),
+                    None,
+                )
+            else:
+                current = current.named_children[0] if current.named_children else None
+        if current is None:
+            parts.append(None)
+            continue
+        if current.type == "type_identifier":
+            parts.append(_node_text(current, source) or None)
+            continue
+        if current.type == "scoped_type_identifier":
+            kids = [
+                part
+                for part in current.named_children
+                if part.type in ("type_identifier", "scoped_type_identifier")
+            ]
+            if not kids:
+                parts.append(None)
+                continue
+            for part in reversed(kids):
+                pending.append(part)
+            continue
+        parts.append(None)
+    if not parts or not all(parts):
+        return None
+    return ".".join(str(part) for part in parts)
 
 
 def _kotlin_parents(node: Any, source: str) -> list[str]:

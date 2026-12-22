@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..encoding_utils import read_file_safe
 from ..plugins.base import ElementExtractor, LanguagePlugin
+from ..tree_walk import count_nodes
 from ..utils import log_error
 from ._swift_plugin_extractor import SwiftElementExtractor
 
@@ -186,7 +187,5 @@ def _analysis_error_result(file_path: str, message: str) -> AnalysisResult:
 
 
 def _count_tree_nodes(node: Any) -> int:
-    count = 1
-    for child in getattr(node, "children", []):
-        count += _count_tree_nodes(child)
-    return count
+    """用显式栈数节点，嵌套多深也不占用调用栈。"""
+    return count_nodes(node)

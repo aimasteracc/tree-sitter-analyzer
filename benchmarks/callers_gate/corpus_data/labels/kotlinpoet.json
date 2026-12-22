@@ -180,6 +180,14 @@
   "calls": [
    [
     "interop/kotlin-metadata/src/main/kotlin/com/squareup/kotlinpoet/metadata/specs/KmTypes.kt",
+    270
+   ],
+   [
+    "interop/kotlin-metadata/src/main/kotlin/com/squareup/kotlinpoet/metadata/specs/KmTypes.kt",
+    271
+   ],
+   [
+    "interop/kotlin-metadata/src/main/kotlin/com/squareup/kotlinpoet/metadata/specs/KmTypes.kt",
     285
    ],
    [
@@ -188,18 +196,9 @@
    ]
   ],
   "refs": [],
-  "other": [
-   [
-    "interop/kotlin-metadata/src/main/kotlin/com/squareup/kotlinpoet/metadata/specs/KmTypes.kt",
-    270
-   ],
-   [
-    "interop/kotlin-metadata/src/main/kotlin/com/squareup/kotlinpoet/metadata/specs/KmTypes.kt",
-    271
-   ]
-  ],
+  "other": [],
   "patterns": [
-   "overloaded private extensions: KmConstructor receivers call this one, KmFunction receivers the other"
+   "two same-named private extensions in the target file (KmFunction.computeSignature :291, KmConstructor.computeSignature :295); the target key (file, qual) names both, so all four call sites count: :270/:271 in KM_FUNCTION_COMPARATOR, :285/:286 in KM_CONSTRUCTOR_COMPARATOR (#1933 review)"
   ]
  },
  "createClassFile": {

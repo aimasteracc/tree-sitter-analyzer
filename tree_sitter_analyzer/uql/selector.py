@@ -151,19 +151,30 @@ def _unknown(
 def _simple_selectors(selector: SelectorList) -> list[SimpleSelector]:
     out: list[SimpleSelector] = []
 
-    def walk_selector(node: SimpleSelector | Combined) -> None:
+    frames: list[tuple[SimpleSelector | Combined, int]] = [
+        (sel, 0) for sel in reversed(selector.selectors)
+    ]
+    while frames:
+        node, phase = frames[-1]
         if isinstance(node, Combined):
-            walk_selector(node.left)
-            walk_selector(node.right)
-            return
+            if phase == 0:
+                frames[-1] = (node, 1)
+                frames.append((node.left, 0))
+                continue
+            if phase == 1:
+                frames[-1] = (node, 2)
+                frames.append((node.right, 0))
+                continue
+            frames.pop()
+            continue
+        frames.pop()
         out.append(node)
+        nested: list[SimpleSelector | Combined] = []
         for pc in node.pseudo_classes:
             if isinstance(pc.arg, SelectorList):
-                for inner in pc.arg.selectors:
-                    walk_selector(inner)
-
-    for sel in selector.selectors:
-        walk_selector(sel)
+                nested.extend(pc.arg.selectors)
+        for inner in reversed(nested):
+            frames.append((inner, 0))
     return out
 
 

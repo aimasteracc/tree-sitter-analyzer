@@ -40,17 +40,17 @@ def get_nesting_depth(node: ast.AST) -> int:
     """Calculate the maximum nesting depth of a function."""
     max_depth = 0
 
-    def walk(n: ast.AST, depth: int) -> None:
-        nonlocal max_depth
+    stack = [(node, 0)]
+    while stack:
+        current, depth = stack.pop()
         is_control = isinstance(
-            n, (ast.If, ast.For, ast.While, ast.With, ast.Try, ast.ExceptHandler)
+            current, (ast.If, ast.For, ast.While, ast.With, ast.Try, ast.ExceptHandler)
         )
-        current = depth + (1 if is_control else 0)
-        max_depth = max(max_depth, current)
-        for child in ast.iter_child_nodes(n):
-            walk(child, current)
-
-    walk(node, 0)
+        level = depth + (1 if is_control else 0)
+        if level > max_depth:
+            max_depth = level
+        for child in reversed(tuple(ast.iter_child_nodes(current))):
+            stack.append((child, level))
     return max_depth
 
 

@@ -284,3 +284,34 @@ def test_warm_job_falls_back_to_a_full_build_when_allowed(tmp_path) -> None:
     assert explicit["incremental"]["reason"] == "NO_PREVIOUS_GRAPH"
     assert explicit["warmed"] is False
     assert (watcher["incremental"]["applied"], watcher["warmed"]) == (False, True)
+
+
+def test_incremental_hierarchy_decodes_cross_file_parent() -> None:
+    from contextlib import closing
+
+    from tree_sitter_analyzer.class_mro import (
+        ClassKey,
+        Hierarchy,
+        load_hierarchy,
+        load_hierarchy_update,
+    )
+    from tree_sitter_analyzer.graph.path_ids import intern_path
+
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.executescript("""
+            CREATE TABLE ast_index(file_path, language, symbols_json);
+            CREATE TABLE edges(source_node_id, target_node_id, kind);
+            INSERT INTO ast_index VALUES ('sub.py', 'python',
+                '{"symbols":[{"kind":"class","name":"Sub","line":7,"parents":["Base"]}]}');
+        """)
+        child = intern_path(conn, "sub.py")
+        parent = intern_path(conn, "base.py")
+        conn.execute(
+            "INSERT INTO edges VALUES (?, ?, 'extends')",
+            (f"{child}:Sub:7", f"{parent}:Base:1"),
+        )
+        result = load_hierarchy_update(conn, Hierarchy(), ["sub.py"])
+        assert result.parents[ClassKey("sub.py", "Sub")] == [
+            ClassKey("base.py", "Base")
+        ]
+        assert result == load_hierarchy(conn)

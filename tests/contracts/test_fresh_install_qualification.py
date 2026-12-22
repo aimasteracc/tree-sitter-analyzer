@@ -342,12 +342,12 @@ def test_installer_signal_terminates_probe_group_and_removes_temp(
         ) == (True, 1)
         child_pid = int(child_pid_file.read_text(encoding="utf-8"))
         os.kill(process.pid, probe_signal)
-        process.communicate(timeout=10)
+        stdout, stderr = process.communicate(timeout=10)
         assert (
             process.returncode,
             _wait_for_process_exit(child_pid),
             list(probe_tmp.glob("tsa-uv-version.*")),
-        ) == (expected_status, True, [])
+        ) == (expected_status, True, []), (stdout, stderr)
     finally:
         if process.poll() is None:
             process.kill()
@@ -495,3 +495,28 @@ def test_native_workflow_content_binds_manual_outdated_uv_recovery() -> None:
     assert "actions/checkout" not in trusted
     assert "NOT_APPLICABLE_NO_NATIVE_INSTALLER" in trusted
     assert "automatic_mutable_bootstrap_qualified" in trusted
+
+
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="tracked: #2084 requires bash job control and POSIX signals",
+)
+@pytest.mark.parametrize("status", [129, 130, 143])
+def test_signal_before_probe_pid_assignment(tmp_path: Path, status: int) -> None:
+    """在后台进程启动与记录 PID 之间注入信号，覆盖 #2084 的竞争窗口。"""
+    fixture = qualification._prepare_fixture(tmp_path, "uv 0.11.0", "valid")
+    script = (REPO / "install.sh").read_text(encoding="utf-8")
+    anchor = "  UV_VERSION_PROBE_PID=$!"
+    assert script.count(anchor) == 1
+    sig = {129: "HUP", 130: "INT", 143: "TERM"}[status]
+    script = script.replace(anchor, f'  kill -{sig} "$$"\n' + anchor)
+    result = subprocess.run(
+        ["/bin/bash", "-c", script],
+        cwd=tmp_path,
+        env=os.environ | fixture | {"TMPDIR": str(tmp_path)},
+        text=True,
+        capture_output=True,
+        timeout=10,
+    )
+    assert result.returncode == status, (result.stdout, result.stderr)
+    assert not list(tmp_path.glob("tsa-uv-version.*"))

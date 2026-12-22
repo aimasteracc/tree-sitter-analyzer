@@ -462,15 +462,15 @@ def _java_import_records(root: Any, source: str) -> list[dict[str, Any]]:
 
     records: list[dict[str, Any]] = []
 
-    def visit(node: Any) -> None:
-        if getattr(node, "type", None) == "import_declaration":
-            record = _java_import_record(node, source, _is_java_stdlib_path)
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        if getattr(current, "type", None) == "import_declaration":
+            record = _java_import_record(current, source, _is_java_stdlib_path)
             if record is not None:
                 records.append(record)
-        for child in getattr(node, "children", []):
-            visit(child)
-
-    visit(root)
+        for child in reversed(getattr(current, "children", [])):
+            stack.append(child)
     return records
 
 
@@ -615,17 +615,20 @@ def _walk_identifiers(
     result: list[tuple[str, int]],
 ) -> None:
     """Recursive helper for _collect_identifiers; avoids closure nesting."""
-    if not hasattr(n, "type"):
-        return
-    if skip_import_subtrees and "import" in n.type:
-        return
-    if n.type in _IDENTIFIER_NODE_TYPES:
-        # #1997：@Name 的名字也是 identifier，算作对导入简单名的使用。
-        text = _node_text(n, source)
-        if text:
-            result.append((text, n.start_point[0] + 1))
-    for child in getattr(n, "children", []):
-        _walk_identifiers(child, source, skip_import_subtrees, result)
+    stack = [n]
+    while stack:
+        current = stack.pop()
+        if not hasattr(current, "type"):
+            continue
+        if skip_import_subtrees and "import" in current.type:
+            continue
+        if current.type in _IDENTIFIER_NODE_TYPES:
+            # #1997：@Name 的名字也是 identifier，算作对导入简单名的使用。
+            text = _node_text(current, source)
+            if text:
+                result.append((text, current.start_point[0] + 1))
+        for child in reversed(getattr(current, "children", [])):
+            stack.append(child)
 
 
 def _walk_func_body(
@@ -636,16 +639,19 @@ def _walk_func_body(
     result: set[str],
 ) -> None:
     """Recursive helper for _collect_function_body_identifiers; avoids closure nesting."""
-    if not hasattr(n, "type"):
-        return
-    ntype = n.type
-    new_inside = inside_func or ntype in func_types
-    if new_inside and ntype in _IDENTIFIER_NODE_TYPES:
-        text = _node_text(n, source)
-        if text:
-            result.add(text)
-    for child in getattr(n, "children", []):
-        _walk_func_body(child, source, func_types, new_inside, result)
+    stack = [(n, inside_func)]
+    while stack:
+        current, inside = stack.pop()
+        if not hasattr(current, "type"):
+            continue
+        ntype = current.type
+        new_inside = inside or ntype in func_types
+        if new_inside and ntype in _IDENTIFIER_NODE_TYPES:
+            text = _node_text(current, source)
+            if text:
+                result.add(text)
+        for child in reversed(getattr(current, "children", [])):
+            stack.append((child, new_inside))
 
 
 def _collect_identifiers(

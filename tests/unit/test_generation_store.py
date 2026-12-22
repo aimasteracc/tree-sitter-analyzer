@@ -589,3 +589,23 @@ def test_full_index_publication_error_carries_typed_budget_code():
         "fails again, narrow the scope with `index action=full "
         "exclude_patterns=[...]` or max_files.",
     )
+
+
+def test_creating_generation_storage_excludes_tool_dirs_from_git(tmp_path):
+    """Issue #1993：`--full-index` 经由 GenerationStore 建 .ast-cache，也要写进 .git/info/exclude。"""
+    import subprocess
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "develop"], cwd=root, check=True)
+
+    GenerationStore(str(root), str(root / ".ast-cache" / "index-generations"))
+
+    entries = [
+        line
+        for line in (root / ".git" / "info" / "exclude")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.strip() and not line.startswith("#")
+    ]
+    assert entries == [".tsa/", ".ast-cache/", ".tree-sitter-cache/"]

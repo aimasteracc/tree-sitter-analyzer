@@ -157,14 +157,21 @@ _FINGERPRINT_DEADLINE_ENV = "TSA_FINGERPRINT_DEADLINE_SECONDS"
 _STAMP_DEADLINE_SECONDS = 120.0
 
 
-def _fingerprint_deadline_seconds() -> float:
-    """读取（可配置的）认证盖戳墙钟上限，下限 1 秒防误配。"""
+def _fingerprint_deadline_seconds(file_count: int | None = None) -> float:
+    """读取（可配置的）认证盖戳墙钟上限，下限 1 秒防误配。
+
+    #1992：未配置时，超出基础覆盖范围（``_FINGERPRINT_BUDGET_FLOOR_FILES``）的文件
+    每千个追加 ``_STAMP_DEADLINE_SECONDS_PER_1000_EXTRA_FILES`` 秒。
+    """
     # 测试会以 PortableOS 桩替换 os 模块强制走便携分支(无 environ);
     # 防御式读取,桩环境下回落默认值
     env = getattr(os, "environ", None)
     raw = env.get(_FINGERPRINT_DEADLINE_ENV, "") if env else ""
     if not raw:
-        return _STAMP_DEADLINE_SECONDS
+        return _STAMP_DEADLINE_SECONDS + (
+            _STAMP_DEADLINE_SECONDS_PER_1000_EXTRA_FILES
+            * (_fingerprint_scale(file_count) / 1000)
+        )
     try:
         value = float(raw)
     except ValueError:
@@ -176,6 +183,12 @@ def _fingerprint_deadline_seconds() -> float:
 
 _FINGERPRINT_ROW_BUDGET = 2_000_000
 _FINGERPRINT_BYTE_BUDGET = 512 * 1024 * 1024
+#: #1992：基础预算覆盖到这么多已索引文件；超出的部分按文件追加行数与字节。
+#: elasticsearch 规模（29,907 个文件）实测约 227 行、130 KiB 每文件，这里留出约两倍余量。
+_FINGERPRINT_BUDGET_FLOOR_FILES = 2_000
+_FINGERPRINT_ROWS_PER_FILE = 512
+_FINGERPRINT_BYTES_PER_FILE = 256 * 1024
+_STAMP_DEADLINE_SECONDS_PER_1000_EXTRA_FILES = 25.0
 _FINGERPRINT_CELL_BYTE_BUDGET = 4 * 1024 * 1024
 _FINGERPRINT_ROW_BYTE_BUDGET = 16 * 1024 * 1024
 _SCHEMA_CELL_BYTE_BUDGET = 1024 * 1024
@@ -273,7 +286,9 @@ def stamp_full_index_manifest(
         root = os.path.realpath(os.path.abspath(project_root))
         scope = source_scope or make_source_scope_descriptor()
         scope_json = canonical_source_scope_descriptor(scope)
-        stamp_deadline = time.monotonic() + _fingerprint_deadline_seconds()
+        stamp_deadline = time.monotonic() + _fingerprint_deadline_seconds(
+            indexed_file_count(conn)
+        )
         source = source_fingerprint(conn, root)
         # RFC-0039：manifest v3 记录按文件分组的 Merkle 认证根，叶存入控制表，
         # 供之后的刷新只重算被改动的组。
@@ -336,7 +351,9 @@ def stamp_commitment(
     """
     from .cache.certification_tracking import commitment
 
-    return commitment(conn, root, deadline=deadline)
+    return commitment(
+        conn, root, deadline=deadline, file_count=indexed_file_count(conn)
+    )
 
 
 def validate_snapshot_schema(
@@ -478,6 +495,8 @@ def index_fingerprint(
     digest = hashlib.sha256(b"tsa-index-sqlite-v2\0")
     _frame(digest, b"root", root.encode("utf-8", "surrogatepass"))
     _preflight_schema_inventory(conn, deadline)
+    # #1992：预算随已索引文件数扩展；没有 ast_index 表时沿用基础预算。
+    row_budget, byte_budget = fingerprint_budgets(indexed_file_count(conn))
     inventory = [
         (str(row[0]), str(row[1] or ""))
         for row in _deadline_ordered_rows(
@@ -503,11 +522,11 @@ def index_fingerprint(
         _frame(digest, b"columns", _typed(columns))
         quoted_columns = tuple(_quote_identifier(column) for column in columns)
         preflight_rows, preflight_bytes = _preflight_table_rows(
-            conn, table, quoted_columns, deadline
+            conn, table, quoted_columns, deadline, (row_budget, byte_budget)
         )
         if (
-            rows_seen + preflight_rows > _FINGERPRINT_ROW_BUDGET
-            or bytes_seen + preflight_bytes > _FINGERPRINT_BYTE_BUDGET
+            rows_seen + preflight_rows > row_budget
+            or bytes_seen + preflight_bytes > byte_budget
         ):
             raise RuntimeError("INDEX_FINGERPRINT_BUDGET")
         order_by = ", ".join(f"{column} COLLATE BINARY" for column in quoted_columns)
@@ -518,10 +537,7 @@ def index_fingerprint(
             encoded = _typed(tuple(row))
             rows_seen += 1
             bytes_seen += len(encoded)
-            if (
-                rows_seen > _FINGERPRINT_ROW_BUDGET
-                or bytes_seen > _FINGERPRINT_BYTE_BUDGET
-            ):
+            if rows_seen > row_budget or bytes_seen > byte_budget:
                 raise RuntimeError("INDEX_FINGERPRINT_BUDGET")
             _frame(digest, b"row", encoded)
             _check_deadline(deadline)
@@ -575,13 +591,45 @@ def _preflight_schema_inventory(conn: sqlite3.Connection, deadline: float) -> No
             raise RuntimeError("INDEX_FINGERPRINT_SCHEMA_BUDGET")
 
 
+def _fingerprint_scale(file_count: int | None) -> int:
+    """超出基础覆盖范围的文件数；未知或未超出时为 0。"""
+    if not file_count or file_count <= _FINGERPRINT_BUDGET_FLOOR_FILES:
+        return 0
+    return int(file_count) - _FINGERPRINT_BUDGET_FLOOR_FILES
+
+
+def fingerprint_budgets(file_count: int | None = None) -> tuple[int, int]:
+    """认证指纹的行数与字节预算（#1992）。
+
+    基础预算覆盖到 ``_FINGERPRINT_BUDGET_FLOOR_FILES`` 个文件，之内与原常量完全相同；
+    之外每个文件追加 ``_FINGERPRINT_ROWS_PER_FILE`` 行、``_FINGERPRINT_BYTES_PER_FILE``
+    字节。单元格与单行上限不随规模变化。
+    """
+    extra = _fingerprint_scale(file_count)
+    return (
+        _FINGERPRINT_ROW_BUDGET + extra * _FINGERPRINT_ROWS_PER_FILE,
+        _FINGERPRINT_BYTE_BUDGET + extra * _FINGERPRINT_BYTES_PER_FILE,
+    )
+
+
+def indexed_file_count(conn: sqlite3.Connection) -> int | None:
+    """已索引的文件数（``ast_index`` 行数）；表不存在或连接读不了时为 None。"""
+    try:
+        row = conn.execute("SELECT count(*) FROM ast_index").fetchone()
+    except (AttributeError, sqlite3.Error):
+        return None
+    return int(row[0]) if row and isinstance(row[0], int) else None
+
+
 def _preflight_table_rows(
     conn: sqlite3.Connection,
     table: str,
     quoted_columns: tuple[str, ...],
     deadline: float,
+    budgets: tuple[int, int] | None = None,
 ) -> tuple[int, int]:
     """Bound SQLite values before Python materializes or typed-encodes them."""
+    row_budget, byte_budget = budgets or fingerprint_budgets()
     lengths = ", ".join(f"length(CAST({column} AS BLOB))" for column in quoted_columns)
     query = f"SELECT {lengths} FROM {_quote_identifier(table)}"
     rows_seen = bytes_seen = 0
@@ -595,7 +643,7 @@ def _preflight_table_rows(
             raise RuntimeError("INDEX_FINGERPRINT_ROW_BUDGET")
         rows_seen += 1
         bytes_seen += row_bytes
-        if rows_seen > _FINGERPRINT_ROW_BUDGET or bytes_seen > _FINGERPRINT_BYTE_BUDGET:
+        if rows_seen > row_budget or bytes_seen > byte_budget:
             raise RuntimeError("INDEX_FINGERPRINT_BUDGET")
     return rows_seen, bytes_seen
 

@@ -44,6 +44,13 @@ def _make_cache_with_edges(tmp_path: Path, edges: list[dict]) -> MagicMock:
         "  caller_name TEXT NOT NULL DEFAULT '',"
         "  callee_name TEXT NOT NULL DEFAULT '',"
         "  file_path TEXT NOT NULL DEFAULT '',"
+        "  caller_line INTEGER NOT NULL DEFAULT 0,"
+        "  callee_full TEXT NOT NULL DEFAULT '',"
+        "  callee_line INTEGER NOT NULL DEFAULT 0,"
+        "  language TEXT NOT NULL DEFAULT '',"
+        "  callee_resolution TEXT NOT NULL DEFAULT 'unknown',"
+        "  callee_resolved_file TEXT NOT NULL DEFAULT '',"
+        "  callee_symbol_id INTEGER,"
         "  UNIQUE(source_node_id, target_node_id, kind, line)"
         ")"
     )
@@ -73,8 +80,10 @@ def _make_cache_with_edges(tmp_path: Path, edges: list[dict]) -> MagicMock:
         }
         conn.execute(
             "INSERT OR REPLACE INTO edges (source_node_id, target_node_id, kind,"
-            "  line, provenance, metadata, caller_name, callee_name, file_path)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  line, provenance, metadata, caller_name, callee_name, file_path,"
+            "  caller_line, callee_full, language, callee_resolution,"
+            "  callee_resolved_file)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 source,
                 target,
@@ -85,6 +94,11 @@ def _make_cache_with_edges(tmp_path: Path, edges: list[dict]) -> MagicMock:
                 caller_name,
                 callee_name,
                 caller_file,
+                caller_line,
+                e.get("callee_full", callee_name),
+                e.get("language", "python"),
+                "unknown",
+                resolved,
             ),
         )
     conn.commit()

@@ -23,36 +23,37 @@ class JavaTableFormatterClassMixin:
     ) -> list[str]:
         """Format a single class section with its fields and methods"""
         lines: list[str] = []
-        name = str(class_info.get("name", "Unknown"))
-        line_range = class_info.get("line_range", {})
-        start = line_range.get("start", 0)
-        end = line_range.get("end", 0)
-        class_methods = get_class_methods(data.get("methods", []), line_range)
-        class_fields = get_class_fields(data.get("fields", []), line_range)
-        inner_classes = get_inner_classes(class_info, all_classes)
-        class_methods, class_fields = _exclude_inner_members(
-            self, inner_classes, class_methods, class_fields
-        )
+        pending = [class_info]
+        while pending:
+            class_info = pending.pop()
+            name = str(class_info.get("name", "Unknown"))
+            line_range = class_info.get("line_range", {})
+            start = line_range.get("start", 0)
+            end = line_range.get("end", 0)
+            class_methods = get_class_methods(data.get("methods", []), line_range)
+            class_fields = get_class_fields(data.get("fields", []), line_range)
+            inner_classes = get_inner_classes(class_info, all_classes)
+            class_methods, class_fields = _exclude_inner_members(
+                self, inner_classes, class_methods, class_fields
+            )
 
-        lines.append(f"## {name} ({start}-{end})")
-        _append_fields(lines, class_fields, self)
-        _append_method_group(
-            lines,
-            MethodSection(
-                "### Constructors",
-                "| Constructor | Signature | Vis | Lines | Cx | Doc |",
-                "|-------------|-----------|-----|-------|----|----|",
-                _constructor_methods(class_methods),
-            ),
-            self._format_method_row,
-        )
-        _append_visibility_groups(
-            lines, _non_constructor_methods(class_methods), self._format_method_row
-        )
-
-        for inner_cls in inner_classes:
-            lines.extend(self._format_class_section(inner_cls, data, all_classes))
-
+            lines.append(f"## {name} ({start}-{end})")
+            _append_fields(lines, class_fields, self)
+            _append_method_group(
+                lines,
+                MethodSection(
+                    "### Constructors",
+                    "| Constructor | Signature | Vis | Lines | Cx | Doc |",
+                    "|-------------|-----------|-----|-------|----|----|",
+                    _constructor_methods(class_methods),
+                ),
+                self._format_method_row,
+            )
+            _append_visibility_groups(
+                lines, _non_constructor_methods(class_methods), self._format_method_row
+            )
+            for inner_cls in reversed(inner_classes):
+                pending.append(inner_cls)
         return lines
 
     def _format_method_row(self, method: dict[str, Any]) -> str:

@@ -658,22 +658,24 @@ def _record_path_binding(node: ast.Assign, path_names: set[str]) -> None:
 def _expr_is_path_like(expr: ast.expr, path_names: set[str]) -> bool:
     """Heuristic: does ``expr`` evaluate to something on the filesystem?"""
 
-    if isinstance(expr, ast.Call):
-        func = expr.func
-        if isinstance(func, ast.Name) and func.id == "Path":
+    pending: list[ast.expr] = [expr]
+    while pending:
+        current = pending.pop()
+        if isinstance(current, ast.Call):
+            func = current.func
+            if isinstance(func, ast.Name) and func.id == "Path":
+                return True
+            if isinstance(func, ast.Attribute) and func.attr in {"resolve", "parent"}:
+                pending.append(func.value)
+            continue
+        if isinstance(current, ast.Name) and current.id in path_names:
             return True
-        if isinstance(func, ast.Attribute) and func.attr in {"resolve", "parent"}:
-            return _expr_is_path_like(func.value, path_names)
-    if isinstance(expr, ast.Name) and expr.id in path_names:
-        return True
-    if isinstance(expr, ast.Attribute):
-        return _expr_is_path_like(expr.value, path_names)
-    if isinstance(expr, ast.Subscript):
-        return _expr_is_path_like(expr.value, path_names)
-    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Div):
-        return _expr_is_path_like(expr.left, path_names) or _expr_is_path_like(
-            expr.right, path_names
-        )
+        if isinstance(current, (ast.Attribute, ast.Subscript)):
+            pending.append(current.value)
+            continue
+        if isinstance(current, ast.BinOp) and isinstance(current.op, ast.Div):
+            pending.append(current.right)
+            pending.append(current.left)
     return False
 
 

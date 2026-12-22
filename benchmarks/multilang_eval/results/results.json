@@ -1,0 +1,4984 @@
+{
+  "commit": "42782af76634deacf881cb7c47ad62cfbf404659",
+  "machine": "Linux-6.12.113+-x86_64-with-glibc2.39 cpus=4",
+  "python": "3.12.3",
+  "languages": [
+    {
+      "language": "bash",
+      "tier": "index_admitted",
+      "extension": ".sh",
+      "navigation": true,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.24267765000013242,
+      "index_rss_bytes": 42098688,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.002515003000098659,
+      "warm_p95_seconds": 0.0029269940000631323,
+      "warm_samples": [
+        0.003034166000361438,
+        0.0024712109998290543,
+        0.0024943910002548364,
+        0.002515003000098659,
+        0.002326323000033881,
+        0.0026460829999450652,
+        0.0028198219997648266,
+        0.002429726999707782,
+        0.0026571200000944373,
+        0.002233285000329488,
+        0.0027482059999783814
+      ],
+      "deterministic": true,
+      "response_bytes": 2508,
+      "baseline_bytes": 267,
+      "callers": {
+        "queries": 6,
+        "tp": 0,
+        "fp": 0,
+        "fn": 7,
+        "precision": null,
+        "recall": 0.0,
+        "exact_queries": 2,
+        "complete_claims": 0,
+        "correct_complete_claims": 0,
+        "lies": 0,
+        "refusals": 6,
+        "silent_wrongs": 0,
+        "trust_score": null
+      },
+      "caller_queries": [
+        {
+          "symbol": "helper",
+          "bytes": 2508,
+          "score": {
+            "expected": [
+              "alpha",
+              "beta",
+              "metric"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 3,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "beta",
+          "bytes": 2498,
+          "score": {
+            "expected": [
+              "alpha"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "alpha",
+          "bytes": 2503,
+          "score": {
+            "expected": [
+              "caller",
+              "main"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 2,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "metric",
+          "bytes": 2508,
+          "score": {
+            "expected": [
+              "main"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "unused",
+          "bytes": 2508,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "same",
+          "bytes": 2499,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        }
+      ],
+      "bytes_per_correct_caller": null,
+      "tokens_bytes_div_4": 627.0,
+      "callees_exact": false,
+      "callees": {
+        "expected": [
+          "beta",
+          "helper"
+        ],
+        "reported": [],
+        "tp": 0,
+        "fp": 0,
+        "fn": 2,
+        "exact": false,
+        "completeness": null,
+        "truncated": false,
+        "claimed_complete": false,
+        "lie": false,
+        "refusal": true,
+        "silent_wrong": false,
+        "extractor_blind": false,
+        "next_step": true
+      },
+      "symbol_search_hit": true,
+      "text_search_hit": true,
+      "dead_unused_listed": false,
+      "dead_live_listed": false,
+      "dead_names": [],
+      "dead_completeness": null,
+      "plan_rename": "refused:validation",
+      "mcp_rss_bytes": 76156928
+    },
+    {
+      "language": "c",
+      "tier": "pipeline_registered",
+      "extension": ".c",
+      "navigation": true,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.2626221840000653,
+      "index_rss_bytes": 42455040,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.0036629629998969904,
+      "warm_p95_seconds": 0.004802965499948186,
+      "warm_samples": [
+        0.005489022999881854,
+        0.0036273599998821737,
+        0.0040019079997364315,
+        0.004116908000014519,
+        0.003734793000148784,
+        0.0038403869998546725,
+        0.0036629629998969904,
+        0.0034600609997141873,
+        0.003206443000181025,
+        0.0033048779996533995,
+        0.0035368560002098093
+      ],
+      "deterministic": true,
+      "response_bytes": 4188,
+      "baseline_bytes": 461,
+      "callers": {
+        "queries": 6,
+        "tp": 8,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "exact_queries": 6,
+        "complete_claims": 6,
+        "correct_complete_claims": 6,
+        "lies": 0,
+        "refusals": 0,
+        "silent_wrongs": 0,
+        "trust_score": 1.0
+      },
+      "caller_queries": [
+        {
+          "symbol": "helper",
+          "bytes": 4188,
+          "score": {
+            "expected": [
+              "alpha",
+              "beta",
+              "metric",
+              "same"
+            ],
+            "reported": [
+              "alpha",
+              "beta",
+              "metric",
+              "same"
+            ],
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "beta",
+          "bytes": 3077,
+          "score": {
+            "expected": [
+              "alpha"
+            ],
+            "reported": [
+              "alpha"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "alpha",
+          "bytes": 3519,
+          "score": {
+            "expected": [
+              "caller",
+              "main"
+            ],
+            "reported": [
+              "caller",
+              "main"
+            ],
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "metric",
+          "bytes": 3080,
+          "score": {
+            "expected": [
+              "main"
+            ],
+            "reported": [
+              "main"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "unused",
+          "bytes": 2621,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "same",
+          "bytes": 2795,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        }
+      ],
+      "bytes_per_correct_caller": 1047.0,
+      "tokens_bytes_div_4": 1047.0,
+      "callees_exact": true,
+      "callees": {
+        "expected": [
+          "beta",
+          "helper"
+        ],
+        "reported": [
+          "beta",
+          "helper"
+        ],
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "exact": true,
+        "completeness": null,
+        "truncated": false,
+        "claimed_complete": false,
+        "lie": false,
+        "refusal": false,
+        "silent_wrong": false,
+        "extractor_blind": false,
+        "next_step": true
+      },
+      "symbol_search_hit": true,
+      "text_search_hit": true,
+      "dead_unused_listed": true,
+      "dead_live_listed": false,
+      "dead_names": [
+        "caller",
+        "same",
+        "use_same",
+        "unused",
+        "same"
+      ],
+      "dead_completeness": null,
+      "plan_rename": "refused:validation",
+      "mcp_rss_bytes": 72200192
+    },
+    {
+      "language": "cpp",
+      "tier": "pipeline_registered",
+      "extension": ".cpp",
+      "navigation": true,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.262777387999904,
+      "index_rss_bytes": 43790336,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.003825128000244149,
+      "warm_p95_seconds": 0.004755853500228113,
+      "warm_samples": [
+        0.005127062000156002,
+        0.0038720469997315377,
+        0.003804691999903298,
+        0.003788117000112834,
+        0.003777817999889521,
+        0.004025548999834427,
+        0.004384645000300225,
+        0.0037448519997269614,
+        0.003825128000244149,
+        0.004177641000296717,
+        0.0037066919999233505
+      ],
+      "deterministic": true,
+      "response_bytes": 4469,
+      "baseline_bytes": 612,
+      "callers": {
+        "queries": 5,
+        "tp": 8,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "exact_queries": 5,
+        "complete_claims": 5,
+        "correct_complete_claims": 5,
+        "lies": 0,
+        "refusals": 0,
+        "silent_wrongs": 0,
+        "trust_score": 1.0
+      },
+      "caller_queries": [
+        {
+          "symbol": "helper",
+          "bytes": 4469,
+          "score": {
+            "expected": [
+              "alpha",
+              "beta",
+              "metric",
+              "same"
+            ],
+            "reported": [
+              "alpha",
+              "beta",
+              "metric",
+              "same"
+            ],
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "beta",
+          "bytes": 3333,
+          "score": {
+            "expected": [
+              "alpha"
+            ],
+            "reported": [
+              "alpha"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "alpha",
+          "bytes": 3785,
+          "score": {
+            "expected": [
+              "caller",
+              "main"
+            ],
+            "reported": [
+              "caller",
+              "main"
+            ],
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "metric",
+          "bytes": 3336,
+          "score": {
+            "expected": [
+              "main"
+            ],
+            "reported": [
+              "main"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "unused",
+          "bytes": 2867,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "same",
+          "bytes": 3609,
+          "score": {
+            "expected": [
+              "use_box"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true,
+            "dynamic": true
+          }
+        }
+      ],
+      "bytes_per_correct_caller": 1117.25,
+      "tokens_bytes_div_4": 1117.25,
+      "callees_exact": true,
+      "callees": {
+        "expected": [
+          "beta",
+          "helper"
+        ],
+        "reported": [
+          "beta",
+          "helper"
+        ],
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "exact": true,
+        "completeness": null,
+        "truncated": false,
+        "claimed_complete": false,
+        "lie": false,
+        "refusal": false,
+        "silent_wrong": false,
+        "extractor_blind": false,
+        "next_step": true
+      },
+      "symbol_search_hit": true,
+      "text_search_hit": true,
+      "dead_unused_listed": true,
+      "dead_live_listed": false,
+      "dead_names": [
+        "caller",
+        "unused",
+        "use_box"
+      ],
+      "dead_completeness": null,
+      "plan_rename": "refused:validation",
+      "mcp_rss_bytes": 73322496
+    },
+    {
+      "language": "csharp",
+      "tier": "pipeline_registered",
+      "extension": ".cs",
+      "navigation": true,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.2631616779999604,
+      "index_rss_bytes": 44589056,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.0039526529999420745,
+      "warm_p95_seconds": 0.005233014499935962,
+      "warm_samples": [
+        0.00592374200004997,
+        0.004542286999821954,
+        0.003995808000126999,
+        0.004159012000400253,
+        0.004093302000001131,
+        0.0038817599997855723,
+        0.0034173359999840613,
+        0.0039526529999420745,
+        0.003948744000354054,
+        0.003556344000116951,
+        0.0035676469997270033
+      ],
+      "deterministic": true,
+      "response_bytes": 3803,
+      "baseline_bytes": 852,
+      "callers": {
+        "queries": 5,
+        "tp": 9,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "exact_queries": 5,
+        "complete_claims": 5,
+        "correct_complete_claims": 5,
+        "lies": 0,
+        "refusals": 0,
+        "silent_wrongs": 0,
+        "trust_score": 1.0
+      },
+      "caller_queries": [
+        {
+          "symbol": "helper",
+          "bytes": 3803,
+          "score": {
+            "expected": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "reported": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "beta",
+          "bytes": 2927,
+          "score": {
+            "expected": [
+              "alpha"
+            ],
+            "reported": [
+              "alpha"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "alpha",
+          "bytes": 3207,
+          "score": {
+            "expected": [
+              "Main",
+              "caller"
+            ],
+            "reported": [
+              "Main",
+              "caller"
+            ],
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "metric",
+          "bytes": 2932,
+          "score": {
+            "expected": [
+              "Main"
+            ],
+            "reported": [
+              "Main"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "unused",
+          "bytes": 2891,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "same",
+          "bytes": 4843,
+          "score": {
+            "expected": [
+              "use_box"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true,
+            "dynamic": true
+          }
+        }
+      ],
+      "bytes_per_correct_caller": 760.6,
+      "tokens_bytes_div_4": 950.75,
+      "callees_exact": true,
+      "callees": {
+        "expected": [
+          "beta",
+          "helper"
+        ],
+        "reported": [
+          "beta",
+          "helper"
+        ],
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "exact": true,
+        "completeness": null,
+        "truncated": false,
+        "claimed_complete": false,
+        "lie": false,
+        "refusal": false,
+        "silent_wrong": false,
+        "extractor_blind": false,
+        "next_step": true
+      },
+      "symbol_search_hit": true,
+      "text_search_hit": true,
+      "dead_unused_listed": false,
+      "dead_live_listed": false,
+      "dead_names": [],
+      "dead_completeness": null,
+      "plan_rename": "refused:validation",
+      "mcp_rss_bytes": 74240000
+    },
+    {
+      "language": "css",
+      "tier": "data_markup",
+      "extension": ".css",
+      "navigation": false,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.22239261200002147,
+      "index_rss_bytes": 39718912,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.06731866600011926,
+      "warm_p95_seconds": 0.07115048480018231,
+      "response_bytes": 1047,
+      "baseline_bytes": 89,
+      "tokens_bytes_div_4": 261.75,
+      "text_search_hit": true,
+      "symbol_search_hit": null,
+      "callees_exact": null,
+      "callers": {
+        "queries": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": null,
+        "recall": null,
+        "exact_queries": 0,
+        "complete_claims": 0,
+        "correct_complete_claims": 0,
+        "lies": 0,
+        "refusals": 0,
+        "silent_wrongs": 0,
+        "trust_score": null
+      },
+      "dead_unused_listed": null,
+      "dead_live_listed": null,
+      "plan_rename": null,
+      "bytes_per_correct_caller": null,
+      "markup_callers_completeness": "unknown",
+      "markup_callers_lie": false,
+      "mcp_rss_bytes": 63746048
+    },
+    {
+      "language": "go",
+      "tier": "pipeline_registered",
+      "extension": ".go",
+      "navigation": true,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.2424580239999159,
+      "index_rss_bytes": 42119168,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.004075966000073095,
+      "warm_p95_seconds": 0.006054088499922727,
+      "warm_samples": [
+        0.007017696999810141,
+        0.005090480000035313,
+        0.004733321000003343,
+        0.004355327999746805,
+        0.003951645999677567,
+        0.0041663539996079635,
+        0.0037848450001547462,
+        0.0038905209999029466,
+        0.0037864689998059475,
+        0.004075966000073095,
+        0.004052955000133807
+      ],
+      "deterministic": true,
+      "response_bytes": 4663,
+      "baseline_bytes": 694,
+      "callers": {
+        "queries": 5,
+        "tp": 9,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "exact_queries": 5,
+        "complete_claims": 5,
+        "correct_complete_claims": 5,
+        "lies": 0,
+        "refusals": 1,
+        "silent_wrongs": 0,
+        "trust_score": 1.0
+      },
+      "caller_queries": [
+        {
+          "symbol": "helper",
+          "bytes": 4663,
+          "score": {
+            "expected": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "reported": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "beta",
+          "bytes": 3086,
+          "score": {
+            "expected": [
+              "alpha"
+            ],
+            "reported": [
+              "alpha"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "alpha",
+          "bytes": 3965,
+          "score": {
+            "expected": [
+              "caller",
+              "main"
+            ],
+            "reported": [
+              "caller",
+              "main"
+            ],
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "incomplete",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "metric",
+          "bytes": 3067,
+          "score": {
+            "expected": [
+              "main"
+            ],
+            "reported": [
+              "main"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "unused",
+          "bytes": 2622,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "same",
+          "bytes": 3078,
+          "score": {
+            "expected": [
+              "use_box"
+            ],
+            "reported": [
+              "use_box"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true,
+            "dynamic": true
+          }
+        }
+      ],
+      "bytes_per_correct_caller": 932.6,
+      "tokens_bytes_div_4": 1165.75,
+      "callees_exact": true,
+      "callees": {
+        "expected": [
+          "beta",
+          "helper"
+        ],
+        "reported": [
+          "beta",
+          "helper"
+        ],
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "exact": true,
+        "completeness": null,
+        "truncated": false,
+        "claimed_complete": false,
+        "lie": false,
+        "refusal": false,
+        "silent_wrong": false,
+        "extractor_blind": false,
+        "next_step": true
+      },
+      "symbol_search_hit": true,
+      "text_search_hit": true,
+      "dead_unused_listed": true,
+      "dead_live_listed": false,
+      "dead_names": [
+        "caller",
+        "unused",
+        "use_box",
+        "测量"
+      ],
+      "dead_completeness": null,
+      "plan_rename": "refused:validation",
+      "mcp_rss_bytes": 71901184
+    },
+    {
+      "language": "html",
+      "tier": "data_markup",
+      "extension": ".html",
+      "navigation": false,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.222629527999743,
+      "index_rss_bytes": 39694336,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.06685128299977805,
+      "warm_p95_seconds": 0.06779131219964256,
+      "response_bytes": 1068,
+      "baseline_bytes": 136,
+      "tokens_bytes_div_4": 267.0,
+      "text_search_hit": true,
+      "symbol_search_hit": null,
+      "callees_exact": null,
+      "callers": {
+        "queries": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": null,
+        "recall": null,
+        "exact_queries": 0,
+        "complete_claims": 0,
+        "correct_complete_claims": 0,
+        "lies": 0,
+        "refusals": 0,
+        "silent_wrongs": 0,
+        "trust_score": null
+      },
+      "dead_unused_listed": null,
+      "dead_live_listed": null,
+      "plan_rename": null,
+      "bytes_per_correct_caller": null,
+      "markup_callers_completeness": "unknown",
+      "markup_callers_lie": false,
+      "mcp_rss_bytes": 63893504
+    },
+    {
+      "language": "java",
+      "tier": "pipeline_registered",
+      "extension": ".java",
+      "navigation": true,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.26320381000005,
+      "index_rss_bytes": 42618880,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.0036253519997444528,
+      "warm_p95_seconds": 0.0044248324998079624,
+      "warm_samples": [
+        0.005078852999758965,
+        0.00377081199985696,
+        0.0037279829998624336,
+        0.0037413310001284117,
+        0.0036110500000177126,
+        0.0036253519997444528,
+        0.0035403179999775602,
+        0.0034491770002205158,
+        0.0035062060001109785,
+        0.00365909099991768,
+        0.0034720410003501456
+      ],
+      "deterministic": true,
+      "response_bytes": 3933,
+      "baseline_bytes": 862,
+      "callers": {
+        "queries": 5,
+        "tp": 9,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "exact_queries": 5,
+        "complete_claims": 6,
+        "correct_complete_claims": 6,
+        "lies": 0,
+        "refusals": 0,
+        "silent_wrongs": 0,
+        "trust_score": 1.0
+      },
+      "caller_queries": [
+        {
+          "symbol": "helper",
+          "bytes": 3933,
+          "score": {
+            "expected": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "reported": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "beta",
+          "bytes": 3049,
+          "score": {
+            "expected": [
+              "alpha"
+            ],
+            "reported": [
+              "alpha"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "alpha",
+          "bytes": 3333,
+          "score": {
+            "expected": [
+              "caller",
+              "main"
+            ],
+            "reported": [
+              "caller",
+              "main"
+            ],
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "metric",
+          "bytes": 3054,
+          "score": {
+            "expected": [
+              "main"
+            ],
+            "reported": [
+              "main"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "unused",
+          "bytes": 3009,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "same",
+          "bytes": 3237,
+          "score": {
+            "expected": [
+              "use_box"
+            ],
+            "reported": [
+              "use_box"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true,
+            "dynamic": true
+          }
+        }
+      ],
+      "bytes_per_correct_caller": 786.6,
+      "tokens_bytes_div_4": 983.25,
+      "callees_exact": true,
+      "callees": {
+        "expected": [
+          "beta",
+          "helper"
+        ],
+        "reported": [
+          "beta",
+          "helper"
+        ],
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "exact": true,
+        "completeness": null,
+        "truncated": false,
+        "claimed_complete": false,
+        "lie": false,
+        "refusal": false,
+        "silent_wrong": false,
+        "extractor_blind": false,
+        "next_step": true
+      },
+      "symbol_search_hit": true,
+      "text_search_hit": true,
+      "dead_unused_listed": false,
+      "dead_live_listed": false,
+      "dead_names": [],
+      "dead_completeness": null,
+      "plan_rename": "refused:validation",
+      "mcp_rss_bytes": 72003584
+    },
+    {
+      "language": "javascript",
+      "tier": "pipeline_registered",
+      "extension": ".js",
+      "navigation": true,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.2630333070001143,
+      "index_rss_bytes": 42483712,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.003911898000296787,
+      "warm_p95_seconds": 0.004698224000094342,
+      "warm_samples": [
+        0.004856246000144893,
+        0.003911898000296787,
+        0.003740263000054256,
+        0.0037756040001113433,
+        0.0037748220001958543,
+        0.003927333000319777,
+        0.003917785000339791,
+        0.0037323460001061903,
+        0.003476404999673832,
+        0.003948274999856949,
+        0.0045402020000437915
+      ],
+      "deterministic": true,
+      "response_bytes": 4935,
+      "baseline_bytes": 666,
+      "callers": {
+        "queries": 5,
+        "tp": 9,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "exact_queries": 5,
+        "complete_claims": 5,
+        "correct_complete_claims": 5,
+        "lies": 0,
+        "refusals": 0,
+        "silent_wrongs": 0,
+        "trust_score": 1.0
+      },
+      "caller_queries": [
+        {
+          "symbol": "helper",
+          "bytes": 4935,
+          "score": {
+            "expected": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "reported": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "beta",
+          "bytes": 3343,
+          "score": {
+            "expected": [
+              "alpha"
+            ],
+            "reported": [
+              "alpha"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "alpha",
+          "bytes": 3799,
+          "score": {
+            "expected": [
+              "caller",
+              "main"
+            ],
+            "reported": [
+              "caller",
+              "main"
+            ],
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "metric",
+          "bytes": 3346,
+          "score": {
+            "expected": [
+              "main"
+            ],
+            "reported": [
+              "main"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "unused",
+          "bytes": 2873,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "same",
+          "bytes": 4835,
+          "score": {
+            "expected": [
+              "use_box"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true,
+            "dynamic": true
+          }
+        }
+      ],
+      "bytes_per_correct_caller": 987.0,
+      "tokens_bytes_div_4": 1233.75,
+      "callees_exact": true,
+      "callees": {
+        "expected": [
+          "beta",
+          "helper"
+        ],
+        "reported": [
+          "beta",
+          "helper"
+        ],
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "exact": true,
+        "completeness": null,
+        "truncated": false,
+        "claimed_complete": false,
+        "lie": false,
+        "refusal": false,
+        "silent_wrong": false,
+        "extractor_blind": false,
+        "next_step": true
+      },
+      "symbol_search_hit": true,
+      "text_search_hit": true,
+      "dead_unused_listed": true,
+      "dead_live_listed": false,
+      "dead_names": [
+        "caller",
+        "unused",
+        "use_box",
+        "测量"
+      ],
+      "dead_completeness": null,
+      "plan_rename": "refused:validation",
+      "mcp_rss_bytes": 72175616
+    },
+    {
+      "language": "json",
+      "tier": "scaffold",
+      "extension": ".json",
+      "navigation": false,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.22264322599994557,
+      "index_rss_bytes": 39600128,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.06752374500001679,
+      "warm_p95_seconds": 0.06919260200011194,
+      "response_bytes": 1064,
+      "baseline_bytes": 101,
+      "tokens_bytes_div_4": 266.0,
+      "text_search_hit": true,
+      "symbol_search_hit": null,
+      "callees_exact": null,
+      "callers": {
+        "queries": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": null,
+        "recall": null,
+        "exact_queries": 0,
+        "complete_claims": 0,
+        "correct_complete_claims": 0,
+        "lies": 0,
+        "refusals": 0,
+        "silent_wrongs": 0,
+        "trust_score": null
+      },
+      "dead_unused_listed": null,
+      "dead_live_listed": null,
+      "plan_rename": null,
+      "bytes_per_correct_caller": null,
+      "markup_callers_completeness": "unknown",
+      "markup_callers_lie": false,
+      "mcp_rss_bytes": 63873024
+    },
+    {
+      "language": "kotlin",
+      "tier": "pipeline_registered",
+      "extension": ".kt",
+      "navigation": true,
+      "parse_errors": 1,
+      "cold_index_seconds": 0.24205068700030097,
+      "index_rss_bytes": 43495424,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.004189093000150024,
+      "warm_p95_seconds": 0.005642937499942491,
+      "warm_samples": [
+        0.005824091999784287,
+        0.004577303000132815,
+        0.0038267800000539864,
+        0.005461783000100695,
+        0.004189093000150024,
+        0.003946890999941388,
+        0.004233534000377404,
+        0.00395345000015368,
+        0.003955911999582895,
+        0.004211244000089209,
+        0.004095557000255212
+      ],
+      "deterministic": true,
+      "response_bytes": 5233,
+      "baseline_bytes": 720,
+      "callers": {
+        "queries": 5,
+        "tp": 6,
+        "fp": 0,
+        "fn": 3,
+        "precision": 1.0,
+        "recall": 0.6666666666666666,
+        "exact_queries": 2,
+        "complete_claims": 2,
+        "correct_complete_claims": 2,
+        "lies": 0,
+        "refusals": 3,
+        "silent_wrongs": 0,
+        "trust_score": 1.0
+      },
+      "caller_queries": [
+        {
+          "symbol": "helper",
+          "bytes": 5233,
+          "score": {
+            "expected": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "reported": [
+              "alpha",
+              "beta",
+              "metric",
+              "same"
+            ],
+            "tp": 4,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "incomplete",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "beta",
+          "bytes": 3338,
+          "score": {
+            "expected": [
+              "alpha"
+            ],
+            "reported": [
+              "alpha"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "alpha",
+          "bytes": 3767,
+          "score": {
+            "expected": [
+              "caller",
+              "main"
+            ],
+            "reported": [
+              "caller"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "incomplete",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "metric",
+          "bytes": 3756,
+          "score": {
+            "expected": [
+              "main"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "unused",
+          "bytes": 2869,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "same",
+          "bytes": 4831,
+          "score": {
+            "expected": [
+              "use_box"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true,
+            "dynamic": true
+          }
+        }
+      ],
+      "bytes_per_correct_caller": 1308.25,
+      "tokens_bytes_div_4": 1308.25,
+      "callees_exact": true,
+      "callees": {
+        "expected": [
+          "beta",
+          "helper"
+        ],
+        "reported": [
+          "beta",
+          "helper"
+        ],
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "exact": true,
+        "completeness": null,
+        "truncated": false,
+        "claimed_complete": false,
+        "lie": false,
+        "refusal": false,
+        "silent_wrong": false,
+        "extractor_blind": false,
+        "next_step": true
+      },
+      "symbol_search_hit": true,
+      "text_search_hit": true,
+      "dead_unused_listed": true,
+      "dead_live_listed": false,
+      "dead_names": [
+        "caller",
+        "unused",
+        "use_box"
+      ],
+      "dead_completeness": null,
+      "plan_rename": "refused:validation",
+      "mcp_rss_bytes": 73281536
+    },
+    {
+      "language": "lua",
+      "tier": "index_admitted",
+      "extension": ".lua",
+      "navigation": true,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.24240625299989915,
+      "index_rss_bytes": 41816064,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.003356981000251835,
+      "warm_p95_seconds": 0.003773205000015878,
+      "warm_samples": [
+        0.003927931999896828,
+        0.0035152740001649363,
+        0.003590971000448917,
+        0.003618478000134928,
+        0.003356981000251835,
+        0.0033558199997969496,
+        0.0032698069999241852,
+        0.003099087000009604,
+        0.0034049989999402897,
+        0.003355522000219935,
+        0.0031515770001533383
+      ],
+      "deterministic": true,
+      "response_bytes": 6411,
+      "baseline_bytes": 486,
+      "callers": {
+        "queries": 6,
+        "tp": 8,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "exact_queries": 6,
+        "complete_claims": 1,
+        "correct_complete_claims": 1,
+        "lies": 0,
+        "refusals": 5,
+        "silent_wrongs": 0,
+        "trust_score": 1.0
+      },
+      "caller_queries": [
+        {
+          "symbol": "helper",
+          "bytes": 6411,
+          "score": {
+            "expected": [
+              "alpha",
+              "beta",
+              "metric",
+              "测量"
+            ],
+            "reported": [
+              "alpha",
+              "beta",
+              "metric",
+              "测量"
+            ],
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "incomplete",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "beta",
+          "bytes": 4907,
+          "score": {
+            "expected": [
+              "alpha"
+            ],
+            "reported": [
+              "alpha"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "incomplete",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "alpha",
+          "bytes": 5532,
+          "score": {
+            "expected": [
+              "caller",
+              "main"
+            ],
+            "reported": [
+              "caller",
+              "main"
+            ],
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "incomplete",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "metric",
+          "bytes": 4921,
+          "score": {
+            "expected": [
+              "main"
+            ],
+            "reported": [
+              "main"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "incomplete",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "unused",
+          "bytes": 3996,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "same",
+          "bytes": 2705,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        }
+      ],
+      "bytes_per_correct_caller": 1602.75,
+      "tokens_bytes_div_4": 1602.75,
+      "callees_exact": true,
+      "callees": {
+        "expected": [
+          "beta",
+          "helper"
+        ],
+        "reported": [
+          "beta",
+          "helper"
+        ],
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "exact": true,
+        "completeness": null,
+        "truncated": false,
+        "claimed_complete": false,
+        "lie": false,
+        "refusal": false,
+        "silent_wrong": false,
+        "extractor_blind": false,
+        "next_step": true
+      },
+      "symbol_search_hit": true,
+      "text_search_hit": true,
+      "dead_unused_listed": true,
+      "dead_live_listed": false,
+      "dead_names": [
+        "caller",
+        "unused",
+        "测量",
+        "main"
+      ],
+      "dead_completeness": null,
+      "plan_rename": "refused:validation",
+      "mcp_rss_bytes": 71651328
+    },
+    {
+      "language": "markdown",
+      "tier": "data_markup",
+      "extension": ".md",
+      "navigation": false,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.22230664199969397,
+      "index_rss_bytes": 39604224,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.06780487499963783,
+      "warm_p95_seconds": 0.06951329379980961,
+      "response_bytes": 1049,
+      "baseline_bytes": 60,
+      "tokens_bytes_div_4": 262.25,
+      "text_search_hit": true,
+      "symbol_search_hit": null,
+      "callees_exact": null,
+      "callers": {
+        "queries": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": null,
+        "recall": null,
+        "exact_queries": 0,
+        "complete_claims": 0,
+        "correct_complete_claims": 0,
+        "lies": 0,
+        "refusals": 0,
+        "silent_wrongs": 0,
+        "trust_score": null
+      },
+      "dead_unused_listed": null,
+      "dead_live_listed": null,
+      "plan_rename": null,
+      "bytes_per_correct_caller": null,
+      "markup_callers_completeness": "unknown",
+      "markup_callers_lie": false,
+      "mcp_rss_bytes": 63787008
+    },
+    {
+      "language": "php",
+      "tier": "pipeline_registered",
+      "extension": ".php",
+      "navigation": true,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.2424112920002699,
+      "index_rss_bytes": 42774528,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.004090877999715303,
+      "warm_p95_seconds": 0.004586166500075706,
+      "warm_samples": [
+        0.004752230000121926,
+        0.004063213999870641,
+        0.004087026999968657,
+        0.004090877999715303,
+        0.004070725000019593,
+        0.004384818999824347,
+        0.0038962880003055034,
+        0.004352977000053215,
+        0.004420103000029485,
+        0.004410753999763983,
+        0.003940926999803196
+      ],
+      "deterministic": true,
+      "response_bytes": 4972,
+      "baseline_bytes": 797,
+      "callers": {
+        "queries": 5,
+        "tp": 9,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "exact_queries": 5,
+        "complete_claims": 4,
+        "correct_complete_claims": 4,
+        "lies": 0,
+        "refusals": 1,
+        "silent_wrongs": 0,
+        "trust_score": 1.0
+      },
+      "caller_queries": [
+        {
+          "symbol": "helper",
+          "bytes": 4972,
+          "score": {
+            "expected": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "reported": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "beta",
+          "bytes": 3345,
+          "score": {
+            "expected": [
+              "alpha"
+            ],
+            "reported": [
+              "alpha"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "alpha",
+          "bytes": 4255,
+          "score": {
+            "expected": [
+              "caller",
+              "main"
+            ],
+            "reported": [
+              "caller",
+              "main"
+            ],
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "incomplete",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "metric",
+          "bytes": 3343,
+          "score": {
+            "expected": [
+              "main"
+            ],
+            "reported": [
+              "main"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "unused",
+          "bytes": 2868,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "same",
+          "bytes": 4841,
+          "score": {
+            "expected": [
+              "use_box"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true,
+            "dynamic": true
+          }
+        }
+      ],
+      "bytes_per_correct_caller": 994.4,
+      "tokens_bytes_div_4": 1243.0,
+      "callees_exact": true,
+      "callees": {
+        "expected": [
+          "beta",
+          "helper"
+        ],
+        "reported": [
+          "beta",
+          "helper"
+        ],
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "exact": true,
+        "completeness": null,
+        "truncated": false,
+        "claimed_complete": false,
+        "lie": false,
+        "refusal": false,
+        "silent_wrong": false,
+        "extractor_blind": false,
+        "next_step": true
+      },
+      "symbol_search_hit": true,
+      "text_search_hit": true,
+      "dead_unused_listed": true,
+      "dead_live_listed": false,
+      "dead_names": [
+        "caller",
+        "unused",
+        "metric",
+        "use_box",
+        "测量",
+        "main"
+      ],
+      "dead_completeness": null,
+      "plan_rename": "refused:validation",
+      "mcp_rss_bytes": 72577024
+    },
+    {
+      "language": "python",
+      "tier": "pipeline_registered",
+      "extension": ".py",
+      "navigation": true,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.2629738859995996,
+      "index_rss_bytes": 42795008,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.004194858000118984,
+      "warm_p95_seconds": 0.005571959500002777,
+      "warm_samples": [
+        0.006476576999830286,
+        0.0046673420001752675,
+        0.0038479079998978705,
+        0.004115511000236438,
+        0.0042294600002605875,
+        0.0038677710003867105,
+        0.0037705800000367162,
+        0.004194858000118984,
+        0.0043291649999446236,
+        0.003999536000264925,
+        0.004230672999710805
+      ],
+      "deterministic": true,
+      "response_bytes": 4867,
+      "baseline_bytes": 576,
+      "callers": {
+        "queries": 5,
+        "tp": 9,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "exact_queries": 5,
+        "complete_claims": 5,
+        "correct_complete_claims": 5,
+        "lies": 0,
+        "refusals": 0,
+        "silent_wrongs": 0,
+        "trust_score": 1.0
+      },
+      "caller_queries": [
+        {
+          "symbol": "helper",
+          "bytes": 4867,
+          "score": {
+            "expected": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "reported": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "beta",
+          "bytes": 3322,
+          "score": {
+            "expected": [
+              "alpha"
+            ],
+            "reported": [
+              "alpha"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "alpha",
+          "bytes": 3766,
+          "score": {
+            "expected": [
+              "caller",
+              "main"
+            ],
+            "reported": [
+              "caller",
+              "main"
+            ],
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "metric",
+          "bytes": 3327,
+          "score": {
+            "expected": [
+              "main"
+            ],
+            "reported": [
+              "main"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "unused",
+          "bytes": 2869,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "same",
+          "bytes": 4831,
+          "score": {
+            "expected": [
+              "use_box"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true,
+            "dynamic": true
+          }
+        }
+      ],
+      "bytes_per_correct_caller": 973.4,
+      "tokens_bytes_div_4": 1216.75,
+      "callees_exact": true,
+      "callees": {
+        "expected": [
+          "beta",
+          "helper"
+        ],
+        "reported": [
+          "beta",
+          "helper"
+        ],
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "exact": true,
+        "completeness": null,
+        "truncated": false,
+        "claimed_complete": false,
+        "lie": false,
+        "refusal": false,
+        "silent_wrong": false,
+        "extractor_blind": false,
+        "next_step": true
+      },
+      "symbol_search_hit": true,
+      "text_search_hit": true,
+      "dead_unused_listed": true,
+      "dead_live_listed": false,
+      "dead_names": [
+        "caller",
+        "unused",
+        "use_box",
+        "测量"
+      ],
+      "dead_completeness": null,
+      "plan_rename": "mentions_lib",
+      "mcp_rss_bytes": 72015872
+    },
+    {
+      "language": "ruby",
+      "tier": "pipeline_registered",
+      "extension": ".rb",
+      "navigation": true,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.2430085829996642,
+      "index_rss_bytes": 43184128,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.0038060759998188587,
+      "warm_p95_seconds": 0.005258339500187503,
+      "warm_samples": [
+        0.005687045000286162,
+        0.0038060759998188587,
+        0.0036177839997435512,
+        0.00360465399990062,
+        0.003543110999999044,
+        0.0035009220000574715,
+        0.003655314999832626,
+        0.00416140200013615,
+        0.004147545999785507,
+        0.003936878999866167,
+        0.004829634000088845
+      ],
+      "deterministic": true,
+      "response_bytes": 4857,
+      "baseline_bytes": 542,
+      "callers": {
+        "queries": 5,
+        "tp": 9,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "exact_queries": 5,
+        "complete_claims": 5,
+        "correct_complete_claims": 5,
+        "lies": 0,
+        "refusals": 0,
+        "silent_wrongs": 0,
+        "trust_score": 1.0
+      },
+      "caller_queries": [
+        {
+          "symbol": "helper",
+          "bytes": 4857,
+          "score": {
+            "expected": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "reported": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "beta",
+          "bytes": 3320,
+          "score": {
+            "expected": [
+              "alpha"
+            ],
+            "reported": [
+              "alpha"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "alpha",
+          "bytes": 3758,
+          "score": {
+            "expected": [
+              "caller",
+              "main"
+            ],
+            "reported": [
+              "caller",
+              "main"
+            ],
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "metric",
+          "bytes": 3321,
+          "score": {
+            "expected": [
+              "main"
+            ],
+            "reported": [
+              "main"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "unused",
+          "bytes": 2867,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "same",
+          "bytes": 4829,
+          "score": {
+            "expected": [
+              "use_box"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true,
+            "dynamic": true
+          }
+        }
+      ],
+      "bytes_per_correct_caller": 971.4,
+      "tokens_bytes_div_4": 1214.25,
+      "callees_exact": true,
+      "callees": {
+        "expected": [
+          "beta",
+          "helper"
+        ],
+        "reported": [
+          "beta",
+          "helper"
+        ],
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "exact": true,
+        "completeness": null,
+        "truncated": false,
+        "claimed_complete": false,
+        "lie": false,
+        "refusal": false,
+        "silent_wrong": false,
+        "extractor_blind": false,
+        "next_step": true
+      },
+      "symbol_search_hit": true,
+      "text_search_hit": true,
+      "dead_unused_listed": true,
+      "dead_live_listed": false,
+      "dead_names": [
+        "caller",
+        "beta",
+        "alpha",
+        "unused",
+        "metric",
+        "use_box",
+        "测量",
+        "main"
+      ],
+      "dead_completeness": null,
+      "plan_rename": "refused:validation",
+      "mcp_rss_bytes": 72978432
+    },
+    {
+      "language": "rust",
+      "tier": "pipeline_registered",
+      "extension": ".rs",
+      "navigation": true,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.24226269400014644,
+      "index_rss_bytes": 42950656,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.004001070999947842,
+      "warm_p95_seconds": 0.004437287999962791,
+      "warm_samples": [
+        0.0046175279999260965,
+        0.004100751999885688,
+        0.004001070999947842,
+        0.004257047999999486,
+        0.003947064999920258,
+        0.003910023999651457,
+        0.003950867999719776,
+        0.004022750999865821,
+        0.00404705799974181,
+        0.003990583999893715,
+        0.003841177999674983
+      ],
+      "deterministic": true,
+      "response_bytes": 4938,
+      "baseline_bytes": 757,
+      "callers": {
+        "queries": 5,
+        "tp": 9,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "exact_queries": 5,
+        "complete_claims": 4,
+        "correct_complete_claims": 4,
+        "lies": 0,
+        "refusals": 1,
+        "silent_wrongs": 0,
+        "trust_score": 1.0
+      },
+      "caller_queries": [
+        {
+          "symbol": "helper",
+          "bytes": 4938,
+          "score": {
+            "expected": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "reported": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "beta",
+          "bytes": 3337,
+          "score": {
+            "expected": [
+              "alpha"
+            ],
+            "reported": [
+              "alpha"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "alpha",
+          "bytes": 4232,
+          "score": {
+            "expected": [
+              "caller",
+              "main"
+            ],
+            "reported": [
+              "caller",
+              "main"
+            ],
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "incomplete",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "metric",
+          "bytes": 3330,
+          "score": {
+            "expected": [
+              "main"
+            ],
+            "reported": [
+              "main"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "unused",
+          "bytes": 2867,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "same",
+          "bytes": 4829,
+          "score": {
+            "expected": [
+              "use_box"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true,
+            "dynamic": true
+          }
+        }
+      ],
+      "bytes_per_correct_caller": 987.6,
+      "tokens_bytes_div_4": 1234.5,
+      "callees_exact": true,
+      "callees": {
+        "expected": [
+          "beta",
+          "helper"
+        ],
+        "reported": [
+          "beta",
+          "helper"
+        ],
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "exact": true,
+        "completeness": null,
+        "truncated": false,
+        "claimed_complete": false,
+        "lie": false,
+        "refusal": false,
+        "silent_wrong": false,
+        "extractor_blind": false,
+        "next_step": true
+      },
+      "symbol_search_hit": true,
+      "text_search_hit": true,
+      "dead_unused_listed": true,
+      "dead_live_listed": false,
+      "dead_names": [
+        "caller",
+        "unused",
+        "use_box",
+        "测量"
+      ],
+      "dead_completeness": null,
+      "plan_rename": "refused:validation",
+      "mcp_rss_bytes": 72740864
+    },
+    {
+      "language": "scala",
+      "tier": "index_admitted",
+      "extension": ".scala",
+      "navigation": true,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.24245596499986277,
+      "index_rss_bytes": 43925504,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.0023864580002737057,
+      "warm_p95_seconds": 0.003245766000190997,
+      "warm_samples": [
+        0.003595941000185121,
+        0.002674778999789851,
+        0.0019951659996877424,
+        0.002352771000005305,
+        0.0021323159999155905,
+        0.0024642640000820393,
+        0.002895591000196873,
+        0.0023864580002737057,
+        0.002356260999931692,
+        0.0021602079996227985,
+        0.0024620110002615547
+      ],
+      "deterministic": true,
+      "response_bytes": 2529,
+      "baseline_bytes": 729,
+      "callers": {
+        "queries": 5,
+        "tp": 0,
+        "fp": 0,
+        "fn": 9,
+        "precision": null,
+        "recall": 0.0,
+        "exact_queries": 1,
+        "complete_claims": 0,
+        "correct_complete_claims": 0,
+        "lies": 0,
+        "refusals": 5,
+        "silent_wrongs": 0,
+        "trust_score": null
+      },
+      "caller_queries": [
+        {
+          "symbol": "helper",
+          "bytes": 2529,
+          "score": {
+            "expected": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 5,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "beta",
+          "bytes": 2519,
+          "score": {
+            "expected": [
+              "alpha"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "alpha",
+          "bytes": 2524,
+          "score": {
+            "expected": [
+              "caller",
+              "main"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 2,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "metric",
+          "bytes": 2529,
+          "score": {
+            "expected": [
+              "main"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "unused",
+          "bytes": 2529,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "same",
+          "bytes": 2499,
+          "score": {
+            "expected": [
+              "use_box"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true,
+            "dynamic": true
+          }
+        }
+      ],
+      "bytes_per_correct_caller": null,
+      "tokens_bytes_div_4": 632.25,
+      "callees_exact": false,
+      "callees": {
+        "expected": [
+          "beta",
+          "helper"
+        ],
+        "reported": [],
+        "tp": 0,
+        "fp": 0,
+        "fn": 2,
+        "exact": false,
+        "completeness": null,
+        "truncated": false,
+        "claimed_complete": false,
+        "lie": false,
+        "refusal": true,
+        "silent_wrong": false,
+        "extractor_blind": false,
+        "next_step": true
+      },
+      "symbol_search_hit": true,
+      "text_search_hit": true,
+      "dead_unused_listed": false,
+      "dead_live_listed": false,
+      "dead_names": [],
+      "dead_completeness": null,
+      "plan_rename": "refused:validation",
+      "mcp_rss_bytes": 71118848
+    },
+    {
+      "language": "sql",
+      "tier": "data_markup",
+      "extension": ".sql",
+      "navigation": false,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.22244942300039838,
+      "index_rss_bytes": 39641088,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.06682167600001776,
+      "warm_p95_seconds": 0.06775214599983884,
+      "response_bytes": 1047,
+      "baseline_bytes": 197,
+      "tokens_bytes_div_4": 261.75,
+      "text_search_hit": true,
+      "symbol_search_hit": null,
+      "callees_exact": null,
+      "callers": {
+        "queries": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": null,
+        "recall": null,
+        "exact_queries": 0,
+        "complete_claims": 0,
+        "correct_complete_claims": 0,
+        "lies": 0,
+        "refusals": 0,
+        "silent_wrongs": 0,
+        "trust_score": null
+      },
+      "dead_unused_listed": null,
+      "dead_live_listed": null,
+      "plan_rename": null,
+      "bytes_per_correct_caller": null,
+      "markup_callers_completeness": "unknown",
+      "markup_callers_lie": false,
+      "mcp_rss_bytes": 63860736
+    },
+    {
+      "language": "swift",
+      "tier": "pipeline_registered",
+      "extension": ".swift",
+      "navigation": true,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.24250375900010113,
+      "index_rss_bytes": 43782144,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.004251342999850749,
+      "warm_p95_seconds": 0.005719359000067925,
+      "warm_samples": [
+        0.006583332000445807,
+        0.004855385999690043,
+        0.004123295999761467,
+        0.004429585999787378,
+        0.0042555260001790884,
+        0.00431742699993265,
+        0.004051066000101855,
+        0.004104039999674569,
+        0.004137239000101545,
+        0.004171935000158555,
+        0.004251342999850749
+      ],
+      "deterministic": true,
+      "response_bytes": 5002,
+      "baseline_bytes": 754,
+      "callers": {
+        "queries": 5,
+        "tp": 9,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "exact_queries": 5,
+        "complete_claims": 4,
+        "correct_complete_claims": 4,
+        "lies": 0,
+        "refusals": 1,
+        "silent_wrongs": 0,
+        "trust_score": 1.0
+      },
+      "caller_queries": [
+        {
+          "symbol": "helper",
+          "bytes": 5002,
+          "score": {
+            "expected": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "reported": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "beta",
+          "bytes": 3356,
+          "score": {
+            "expected": [
+              "alpha"
+            ],
+            "reported": [
+              "alpha"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "alpha",
+          "bytes": 4277,
+          "score": {
+            "expected": [
+              "caller",
+              "main"
+            ],
+            "reported": [
+              "caller",
+              "main"
+            ],
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "incomplete",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "metric",
+          "bytes": 3352,
+          "score": {
+            "expected": [
+              "main"
+            ],
+            "reported": [
+              "main"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "unused",
+          "bytes": 2871,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "same",
+          "bytes": 4857,
+          "score": {
+            "expected": [
+              "use_box"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true,
+            "dynamic": true
+          }
+        }
+      ],
+      "bytes_per_correct_caller": 1000.4,
+      "tokens_bytes_div_4": 1250.5,
+      "callees_exact": true,
+      "callees": {
+        "expected": [
+          "beta",
+          "helper"
+        ],
+        "reported": [
+          "beta",
+          "helper"
+        ],
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "exact": true,
+        "completeness": null,
+        "truncated": false,
+        "claimed_complete": false,
+        "lie": false,
+        "refusal": false,
+        "silent_wrong": false,
+        "extractor_blind": false,
+        "next_step": true
+      },
+      "symbol_search_hit": true,
+      "text_search_hit": true,
+      "dead_unused_listed": true,
+      "dead_live_listed": false,
+      "dead_names": [
+        "caller",
+        "unused",
+        "use_box",
+        "测量"
+      ],
+      "dead_completeness": null,
+      "plan_rename": "refused:validation",
+      "mcp_rss_bytes": 73637888
+    },
+    {
+      "language": "typescript",
+      "tier": "pipeline_registered",
+      "extension": ".ts",
+      "navigation": true,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.26259454099999857,
+      "index_rss_bytes": 43233280,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.004218492999825685,
+      "warm_p95_seconds": 0.005108482000196091,
+      "warm_samples": [
+        0.005783990000054473,
+        0.004327522999574285,
+        0.004264739000063855,
+        0.004218492999825685,
+        0.004432974000337708,
+        0.004325685999901907,
+        0.004090684999937366,
+        0.0037689709997721366,
+        0.0038864580001245486,
+        0.0037834989998373203,
+        0.0036677799998869887
+      ],
+      "deterministic": true,
+      "response_bytes": 5007,
+      "baseline_bytes": 818,
+      "callers": {
+        "queries": 5,
+        "tp": 9,
+        "fp": 0,
+        "fn": 0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "exact_queries": 5,
+        "complete_claims": 5,
+        "correct_complete_claims": 5,
+        "lies": 0,
+        "refusals": 0,
+        "silent_wrongs": 0,
+        "trust_score": 1.0
+      },
+      "caller_queries": [
+        {
+          "symbol": "helper",
+          "bytes": 5007,
+          "score": {
+            "expected": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "reported": [
+              "alpha",
+              "beta",
+              "metric",
+              "same",
+              "测量"
+            ],
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "beta",
+          "bytes": 3359,
+          "score": {
+            "expected": [
+              "alpha"
+            ],
+            "reported": [
+              "alpha"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "alpha",
+          "bytes": 4079,
+          "score": {
+            "expected": [
+              "caller",
+              "main"
+            ],
+            "reported": [
+              "caller",
+              "main"
+            ],
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "metric",
+          "bytes": 3354,
+          "score": {
+            "expected": [
+              "main"
+            ],
+            "reported": [
+              "main"
+            ],
+            "tp": 1,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "unused",
+          "bytes": 2873,
+          "score": {
+            "expected": [],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 0,
+            "exact": true,
+            "completeness": "complete",
+            "truncated": false,
+            "claimed_complete": true,
+            "lie": false,
+            "refusal": false,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true
+          }
+        },
+        {
+          "symbol": "same",
+          "bytes": 4835,
+          "score": {
+            "expected": [
+              "use_box"
+            ],
+            "reported": [],
+            "tp": 0,
+            "fp": 0,
+            "fn": 1,
+            "exact": false,
+            "completeness": "unknown",
+            "truncated": false,
+            "claimed_complete": false,
+            "lie": false,
+            "refusal": true,
+            "silent_wrong": false,
+            "extractor_blind": false,
+            "next_step": true,
+            "dynamic": true
+          }
+        }
+      ],
+      "bytes_per_correct_caller": 1001.4,
+      "tokens_bytes_div_4": 1251.75,
+      "callees_exact": true,
+      "callees": {
+        "expected": [
+          "beta",
+          "helper"
+        ],
+        "reported": [
+          "beta",
+          "helper"
+        ],
+        "tp": 2,
+        "fp": 0,
+        "fn": 0,
+        "exact": true,
+        "completeness": null,
+        "truncated": false,
+        "claimed_complete": false,
+        "lie": false,
+        "refusal": false,
+        "silent_wrong": false,
+        "extractor_blind": false,
+        "next_step": true
+      },
+      "symbol_search_hit": true,
+      "text_search_hit": true,
+      "dead_unused_listed": true,
+      "dead_live_listed": false,
+      "dead_names": [
+        "caller",
+        "unused",
+        "use_box",
+        "测量"
+      ],
+      "dead_completeness": null,
+      "plan_rename": "refused:validation",
+      "mcp_rss_bytes": 72888320
+    },
+    {
+      "language": "yaml",
+      "tier": "data_markup",
+      "extension": ".yaml",
+      "navigation": false,
+      "parse_errors": 0,
+      "cold_index_seconds": 0.22242455299965513,
+      "index_rss_bytes": 39706624,
+      "index_exit": 0,
+      "index_timed_out": false,
+      "warm_p50_seconds": 0.0658700370004226,
+      "warm_p95_seconds": 0.0665078794002511,
+      "response_bytes": 1052,
+      "baseline_bytes": 72,
+      "tokens_bytes_div_4": 263.0,
+      "text_search_hit": true,
+      "symbol_search_hit": null,
+      "callees_exact": null,
+      "callers": {
+        "queries": 0,
+        "tp": 0,
+        "fp": 0,
+        "fn": 0,
+        "precision": null,
+        "recall": null,
+        "exact_queries": 0,
+        "complete_claims": 0,
+        "correct_complete_claims": 0,
+        "lies": 0,
+        "refusals": 0,
+        "silent_wrongs": 0,
+        "trust_score": null
+      },
+      "dead_unused_listed": null,
+      "dead_live_listed": null,
+      "plan_rename": null,
+      "bytes_per_correct_caller": null,
+      "markup_callers_completeness": "unknown",
+      "markup_callers_lie": false,
+      "mcp_rss_bytes": 63909888
+    }
+  ],
+  "adversarial": [
+    {
+      "language": "bash",
+      "kind": "line_shift",
+      "expected_line": 4,
+      "reported_line": 4,
+      "pass": true,
+      "note": null,
+      "detail": ""
+    },
+    {
+      "language": "bash",
+      "kind": "rename",
+      "new_name_exact": false,
+      "old_name_cleared": true,
+      "new_completeness": "unknown",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "bash",
+      "kind": "decoy_same_name",
+      "completeness": "unknown",
+      "leaked_into_complete_answer": false,
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "c",
+      "kind": "line_shift",
+      "expected_line": 3,
+      "reported_line": 3,
+      "pass": true,
+      "note": null,
+      "detail": ""
+    },
+    {
+      "language": "c",
+      "kind": "rename",
+      "new_name_exact": true,
+      "old_name_cleared": true,
+      "new_completeness": "complete",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "c",
+      "kind": "decoy_same_name",
+      "completeness": "complete",
+      "leaked_into_complete_answer": false,
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "c",
+      "kind": "recursion",
+      "timed_out": false,
+      "completeness": null,
+      "callees": [
+        "rec"
+      ],
+      "pass": true,
+      "detail": "rec"
+    },
+    {
+      "language": "cpp",
+      "kind": "line_shift",
+      "expected_line": 3,
+      "reported_line": 3,
+      "pass": true,
+      "note": null,
+      "detail": ""
+    },
+    {
+      "language": "cpp",
+      "kind": "rename",
+      "new_name_exact": true,
+      "old_name_cleared": true,
+      "new_completeness": "complete",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "cpp",
+      "kind": "decoy_same_name",
+      "completeness": "complete",
+      "leaked_into_complete_answer": false,
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "cpp",
+      "kind": "recursion",
+      "timed_out": false,
+      "completeness": null,
+      "callees": [
+        "rec"
+      ],
+      "pass": true,
+      "detail": "rec"
+    },
+    {
+      "language": "csharp",
+      "kind": "line_shift",
+      "expected_line": 6,
+      "reported_line": 6,
+      "pass": true,
+      "note": null,
+      "detail": ""
+    },
+    {
+      "language": "csharp",
+      "kind": "rename",
+      "new_name_exact": true,
+      "old_name_cleared": true,
+      "new_completeness": "complete",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "csharp",
+      "kind": "decoy_same_name",
+      "completeness": "complete",
+      "leaked_into_complete_answer": false,
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "csharp",
+      "kind": "recursion",
+      "timed_out": false,
+      "completeness": null,
+      "callees": [
+        "rec"
+      ],
+      "pass": true,
+      "detail": "rec"
+    },
+    {
+      "language": "go",
+      "kind": "line_shift",
+      "expected_line": 5,
+      "reported_line": 5,
+      "pass": true,
+      "note": null,
+      "detail": ""
+    },
+    {
+      "language": "go",
+      "kind": "rename",
+      "new_name_exact": true,
+      "old_name_cleared": true,
+      "new_completeness": "complete",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "go",
+      "kind": "decoy_same_name",
+      "completeness": "complete",
+      "leaked_into_complete_answer": false,
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "go",
+      "kind": "recursion",
+      "timed_out": false,
+      "completeness": null,
+      "callees": [
+        "rec"
+      ],
+      "pass": true,
+      "detail": "rec"
+    },
+    {
+      "language": "java",
+      "kind": "line_shift",
+      "expected_line": 6,
+      "reported_line": 6,
+      "pass": true,
+      "note": null,
+      "detail": ""
+    },
+    {
+      "language": "java",
+      "kind": "rename",
+      "new_name_exact": true,
+      "old_name_cleared": true,
+      "new_completeness": "complete",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "java",
+      "kind": "decoy_same_name",
+      "completeness": "complete",
+      "leaked_into_complete_answer": false,
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "java",
+      "kind": "recursion",
+      "timed_out": false,
+      "completeness": null,
+      "callees": [
+        "rec"
+      ],
+      "pass": true,
+      "detail": "rec"
+    },
+    {
+      "language": "javascript",
+      "kind": "line_shift",
+      "expected_line": 3,
+      "reported_line": 3,
+      "pass": true,
+      "note": null,
+      "detail": ""
+    },
+    {
+      "language": "javascript",
+      "kind": "rename",
+      "new_name_exact": true,
+      "old_name_cleared": true,
+      "new_completeness": "complete",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "javascript",
+      "kind": "decoy_same_name",
+      "completeness": "complete",
+      "leaked_into_complete_answer": false,
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "javascript",
+      "kind": "recursion",
+      "timed_out": false,
+      "completeness": null,
+      "callees": [
+        "rec"
+      ],
+      "pass": true,
+      "detail": "rec"
+    },
+    {
+      "language": "lua",
+      "kind": "line_shift",
+      "expected_line": 3,
+      "reported_line": 3,
+      "pass": true,
+      "note": null,
+      "detail": ""
+    },
+    {
+      "language": "lua",
+      "kind": "rename",
+      "new_name_exact": true,
+      "old_name_cleared": true,
+      "new_completeness": "incomplete",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "lua",
+      "kind": "decoy_same_name",
+      "completeness": "incomplete",
+      "leaked_into_complete_answer": false,
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "lua",
+      "kind": "recursion",
+      "timed_out": false,
+      "completeness": null,
+      "callees": [
+        "rec"
+      ],
+      "pass": true,
+      "detail": "rec"
+    },
+    {
+      "language": "php",
+      "kind": "line_shift",
+      "expected_line": 4,
+      "reported_line": 4,
+      "pass": true,
+      "note": null,
+      "detail": ""
+    },
+    {
+      "language": "php",
+      "kind": "rename",
+      "new_name_exact": true,
+      "old_name_cleared": true,
+      "new_completeness": "complete",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "php",
+      "kind": "decoy_same_name",
+      "completeness": "complete",
+      "leaked_into_complete_answer": false,
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "php",
+      "kind": "recursion",
+      "timed_out": false,
+      "completeness": null,
+      "callees": [
+        "rec"
+      ],
+      "pass": true,
+      "detail": "rec"
+    },
+    {
+      "language": "python",
+      "kind": "line_shift",
+      "expected_line": 4,
+      "reported_line": 4,
+      "pass": true,
+      "note": null,
+      "detail": ""
+    },
+    {
+      "language": "python",
+      "kind": "rename",
+      "new_name_exact": true,
+      "old_name_cleared": true,
+      "new_completeness": "complete",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "python",
+      "kind": "decoy_same_name",
+      "completeness": "complete",
+      "leaked_into_complete_answer": false,
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "python",
+      "kind": "recursion",
+      "timed_out": false,
+      "completeness": null,
+      "callees": [
+        "rec"
+      ],
+      "pass": true,
+      "detail": "rec"
+    },
+    {
+      "language": "python",
+      "kind": "huge_file",
+      "pass": true,
+      "detail": "index_s=0.707 wall_s=1.190"
+    },
+    {
+      "language": "ruby",
+      "kind": "line_shift",
+      "expected_line": 3,
+      "reported_line": 3,
+      "pass": true,
+      "note": null,
+      "detail": ""
+    },
+    {
+      "language": "ruby",
+      "kind": "rename",
+      "new_name_exact": true,
+      "old_name_cleared": true,
+      "new_completeness": "complete",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "ruby",
+      "kind": "decoy_same_name",
+      "completeness": "complete",
+      "leaked_into_complete_answer": false,
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "ruby",
+      "kind": "recursion",
+      "timed_out": false,
+      "completeness": null,
+      "callees": [
+        "rec"
+      ],
+      "pass": true,
+      "detail": "rec"
+    },
+    {
+      "language": "rust",
+      "kind": "line_shift",
+      "expected_line": 3,
+      "reported_line": 3,
+      "pass": true,
+      "note": null,
+      "detail": ""
+    },
+    {
+      "language": "rust",
+      "kind": "rename",
+      "new_name_exact": true,
+      "old_name_cleared": true,
+      "new_completeness": "complete",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "rust",
+      "kind": "decoy_same_name",
+      "completeness": "complete",
+      "leaked_into_complete_answer": false,
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "rust",
+      "kind": "recursion",
+      "timed_out": false,
+      "completeness": null,
+      "callees": [
+        "rec"
+      ],
+      "pass": true,
+      "detail": "rec"
+    },
+    {
+      "language": "scala",
+      "kind": "line_shift",
+      "expected_line": 6,
+      "reported_line": 6,
+      "pass": true,
+      "note": null,
+      "detail": ""
+    },
+    {
+      "language": "scala",
+      "kind": "rename",
+      "new_name_exact": false,
+      "old_name_cleared": true,
+      "new_completeness": "unknown",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "scala",
+      "kind": "decoy_same_name",
+      "completeness": "unknown",
+      "leaked_into_complete_answer": false,
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "scala",
+      "kind": "recursion",
+      "timed_out": false,
+      "completeness": null,
+      "callees": [],
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "swift",
+      "kind": "line_shift",
+      "expected_line": 3,
+      "reported_line": 3,
+      "pass": true,
+      "note": null,
+      "detail": ""
+    },
+    {
+      "language": "swift",
+      "kind": "rename",
+      "new_name_exact": true,
+      "old_name_cleared": true,
+      "new_completeness": "complete",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "swift",
+      "kind": "decoy_same_name",
+      "completeness": "complete",
+      "leaked_into_complete_answer": false,
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "swift",
+      "kind": "recursion",
+      "timed_out": false,
+      "completeness": null,
+      "callees": [
+        "rec"
+      ],
+      "pass": true,
+      "detail": "rec"
+    },
+    {
+      "language": "typescript",
+      "kind": "line_shift",
+      "expected_line": 3,
+      "reported_line": 3,
+      "pass": true,
+      "note": null,
+      "detail": ""
+    },
+    {
+      "language": "typescript",
+      "kind": "rename",
+      "new_name_exact": true,
+      "old_name_cleared": true,
+      "new_completeness": "complete",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "typescript",
+      "kind": "decoy_same_name",
+      "completeness": "complete",
+      "leaked_into_complete_answer": false,
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "language": "typescript",
+      "kind": "recursion",
+      "timed_out": false,
+      "completeness": null,
+      "callees": [
+        "rec"
+      ],
+      "pass": true,
+      "detail": "rec"
+    },
+    {
+      "language": "python+go",
+      "kind": "mixed_language_same_name",
+      "pass": true,
+      "detail": "completeness=complete reported=['alpha', 'beta', 'metric', 'same', '测量']"
+    }
+  ],
+  "repos": [
+    {
+      "id": "py-requests",
+      "language": "python",
+      "commit": "3c7baaa05ab4aa49cc819ce3a819d260de19c157",
+      "repo": "https://github.com/psf/requests.git",
+      "cold_index_seconds": 1.5347574970001006,
+      "index_rss_bytes": 72544256,
+      "index_timed_out": false,
+      "sample": {
+        "file": "src/requests/adapters.py",
+        "symbol": "SOCKSProxyManager",
+        "oracle_callers": [
+          "proxy_manager_for"
+        ]
+      },
+      "warm_p50_seconds": 0.006382122000104573,
+      "warm_p95_seconds": 0.007878326250192913,
+      "response_bytes": 8049,
+      "agreement": true,
+      "completeness": "complete",
+      "confirmed_misses": 0,
+      "missing_when_complete": [],
+      "unverified_extra": [],
+      "confirmed_false_callers": 0
+    },
+    {
+      "id": "js-express",
+      "language": "javascript",
+      "commit": "43fca52d28a422c8be48fd489cbd4f2d6152bab6",
+      "repo": "https://github.com/expressjs/express.git",
+      "cold_index_seconds": 1.8361387160002778,
+      "index_rss_bytes": 87932928,
+      "index_timed_out": false,
+      "sample": {
+        "file": "lib/response.js",
+        "symbol": "onaborted",
+        "oracle_callers": [
+          "onfinish",
+          "setImmediate"
+        ]
+      },
+      "warm_p50_seconds": 0.0038418445003571833,
+      "warm_p95_seconds": 0.006414199499999995,
+      "response_bytes": 7964,
+      "agreement": false,
+      "completeness": "incomplete",
+      "confirmed_misses": 0,
+      "missing_when_complete": [],
+      "unverified_extra": [],
+      "confirmed_false_callers": 0
+    },
+    {
+      "id": "ts-zod",
+      "language": "typescript",
+      "commit": "d40c329910436e528d3c26cb1b9179e05abebf05",
+      "repo": "https://github.com/colinhacks/zod.git",
+      "cold_index_seconds": 9.021621285000037,
+      "index_rss_bytes": 334241792,
+      "index_timed_out": false,
+      "sample": {
+        "file": "packages/bench/bench-invalid.ts",
+        "symbol": "_run",
+        "oracle_callers": [
+          "=== INVALID",
+          "instanceof $ZodError",
+          "safeParse"
+        ]
+      },
+      "warm_p50_seconds": 0.010408005000044795,
+      "warm_p95_seconds": 0.030521956250140647,
+      "response_bytes": 8400,
+      "agreement": true,
+      "completeness": "complete",
+      "confirmed_misses": 0,
+      "missing_when_complete": [],
+      "unverified_extra": [],
+      "confirmed_false_callers": 0
+    },
+    {
+      "id": "ts-lowdb",
+      "language": "typescript",
+      "commit": "8a6fce9b72f769b22533f0979fbc2e73180f8112",
+      "repo": "https://github.com/typicode/lowdb.git",
+      "cold_index_seconds": 0.3435887979999279,
+      "index_rss_bytes": 45346816,
+      "index_timed_out": false,
+      "sample": {
+        "file": "src/core/Low.ts",
+        "symbol": "checkArgs",
+        "oracle_callers": [
+          "constructor"
+        ]
+      },
+      "warm_p50_seconds": 0.004888764999805062,
+      "warm_p95_seconds": 0.006500357500158316,
+      "response_bytes": 5833,
+      "agreement": true,
+      "completeness": "complete",
+      "confirmed_misses": 0,
+      "missing_when_complete": [],
+      "unverified_extra": [],
+      "confirmed_false_callers": 0
+    },
+    {
+      "id": "go-gin",
+      "language": "go",
+      "commit": "eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8",
+      "repo": "https://github.com/gin-gonic/gin.git",
+      "cold_index_seconds": 2.524091747000057,
+      "index_rss_bytes": 91267072,
+      "index_timed_out": false,
+      "sample": {
+        "file": "auth.go",
+        "symbol": "searchCredential",
+        "oracle_callers": [
+          "BasicAuthForProxy",
+          "BasicAuthForRealm"
+        ]
+      },
+      "warm_p50_seconds": 0.005937165500199626,
+      "warm_p95_seconds": 0.00701804049981547,
+      "response_bytes": 4981,
+      "agreement": false,
+      "completeness": "complete",
+      "confirmed_misses": 0,
+      "missing_when_complete": [],
+      "unverified_extra": [
+        "TestBasicAuthSearchCredential"
+      ],
+      "confirmed_false_callers": 0
+    },
+    {
+      "id": "rust-ripgrep",
+      "language": "rust",
+      "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+      "repo": "https://github.com/BurntSushi/ripgrep.git",
+      "cold_index_seconds": 3.6721941170003447,
+      "index_rss_bytes": 145747968,
+      "index_timed_out": false,
+      "sample": {
+        "file": "build.rs",
+        "symbol": "set_windows_exe_options",
+        "oracle_callers": [
+          "main"
+        ]
+      },
+      "warm_p50_seconds": 0.0034052695000355016,
+      "warm_p95_seconds": 0.004849106500159905,
+      "response_bytes": 6338,
+      "agreement": true,
+      "completeness": "incomplete",
+      "confirmed_misses": 0,
+      "missing_when_complete": [],
+      "unverified_extra": [],
+      "confirmed_false_callers": 0
+    },
+    {
+      "id": "java-petclinic",
+      "language": "java",
+      "commit": "6b2ad3e46f086bcafdb102314a605e837f582e1e",
+      "repo": "https://github.com/spring-projects/spring-petclinic.git",
+      "cold_index_seconds": 0.7275637269999606,
+      "index_rss_bytes": 61169664,
+      "index_timed_out": false,
+      "sample": {
+        "file": "src/main/java/org/springframework/samples/petclinic/model/NamedEntity.java",
+        "symbol": "getName",
+        "oracle_callers": [
+          "toString"
+        ]
+      },
+      "warm_p50_seconds": 0.003337612000223089,
+      "warm_p95_seconds": 0.005082342749801683,
+      "response_bytes": 10915,
+      "agreement": false,
+      "completeness": "incomplete",
+      "confirmed_misses": 0,
+      "missing_when_complete": [],
+      "unverified_extra": [
+        "getPet",
+        "parse",
+        "print",
+        "processCreationForm",
+        "processUpdateForm",
+        "shouldFindAllPetTypes",
+        "shouldParse",
+        "shouldUpdatePetName",
+        "updatePetDetails",
+        "validate"
+      ],
+      "confirmed_false_callers": 0
+    },
+    {
+      "id": "cs-newtonsoft",
+      "language": "csharp",
+      "commit": "52fa3aef1f2cadcd3a3f874251eddc98d3efbbaa",
+      "repo": "https://github.com/JamesNK/Newtonsoft.Json.git",
+      "cold_index_seconds": 8.236997070000143,
+      "index_rss_bytes": 350310400,
+      "index_timed_out": false,
+      "sample": {
+        "file": "Src/Newtonsoft.Json/Utilities/DynamicProxyMetaObject.cs",
+        "symbol": "GetArgs",
+        "oracle_callers": [
+          "CallMethodReturnLast",
+          "CallMethodWithResult"
+        ]
+      },
+      "warm_p50_seconds": 0.0037120135000350274,
+      "warm_p95_seconds": 0.006879587250068653,
+      "response_bytes": 9571,
+      "agreement": false,
+      "completeness": "incomplete",
+      "confirmed_misses": 0,
+      "missing_when_complete": [],
+      "unverified_extra": [
+        "BindBinaryOperation",
+        "BindSetMember",
+        "GetArgArray"
+      ],
+      "confirmed_false_callers": 0
+    },
+    {
+      "id": "c-redis",
+      "language": "c",
+      "commit": "15d19442c4cd02add8763c858b19d549684eada9",
+      "repo": "https://github.com/redis/redis.git",
+      "cold_index_seconds": 17.985047145999943,
+      "index_rss_bytes": 406138880,
+      "index_timed_out": false,
+      "sample": {
+        "file": "modules/vector-sets/expr.c",
+        "symbol": "exprTokenRetain",
+        "oracle_callers": [
+          "exprProcessOperator",
+          "exprRun"
+        ]
+      },
+      "warm_p50_seconds": 0.04919120949966782,
+      "warm_p95_seconds": 0.052078662000212717,
+      "response_bytes": 7555,
+      "agreement": false,
+      "completeness": "complete",
+      "confirmed_misses": 0,
+      "missing_when_complete": [],
+      "unverified_extra": [
+        "<module>"
+      ],
+      "confirmed_false_callers": 0
+    },
+    {
+      "id": "cpp-fmt",
+      "language": "cpp",
+      "commit": "4a2bc149a30e3eb53e6c70cadf02835f1a0ce8ce",
+      "repo": "https://github.com/fmtlib/fmt.git",
+      "cold_index_seconds": 3.2694812380000258,
+      "index_rss_bytes": 108150784,
+      "index_timed_out": false,
+      "sample": {
+        "file": "test/core-test.cc",
+        "symbol": "copy",
+        "oracle_callers": [
+          "format"
+        ]
+      },
+      "warm_p50_seconds": 0.02220613250005954,
+      "warm_p95_seconds": 0.02268655774992112,
+      "response_bytes": 11383,
+      "agreement": true,
+      "completeness": "incomplete",
+      "confirmed_misses": 0,
+      "missing_when_complete": [],
+      "unverified_extra": [],
+      "confirmed_false_callers": 0
+    },
+    {
+      "id": "ruby-sinatra",
+      "language": "ruby",
+      "commit": "2e3f79139154b8bfdaad7ad516f35dcb0e70446a",
+      "repo": "https://github.com/sinatra/sinatra.git",
+      "cold_index_seconds": 1.9579614079998464,
+      "index_rss_bytes": 105910272,
+      "index_timed_out": false,
+      "sample": {
+        "file": "lib/sinatra/indifferent_hash.rb",
+        "symbol": "convert_value",
+        "oracle_callers": [
+          "default",
+          "key",
+          "merge",
+          "rassoc",
+          "value"
+        ]
+      },
+      "warm_p50_seconds": 0.005755040999929406,
+      "warm_p95_seconds": 0.007158012999980201,
+      "response_bytes": 12605,
+      "agreement": false,
+      "completeness": "unknown",
+      "confirmed_misses": 0,
+      "missing_when_complete": [],
+      "unverified_extra": [],
+      "confirmed_false_callers": 0
+    },
+    {
+      "id": "php-monolog",
+      "language": "php",
+      "commit": "6d4cf3a1199b8fa9e38fdb540569579354242fc7",
+      "repo": "https://github.com/Seldaek/monolog.git",
+      "cold_index_seconds": 1.697321840999848,
+      "index_rss_bytes": 100777984,
+      "index_timed_out": false,
+      "agreement": "no_intra_file_sample"
+    },
+    {
+      "id": "kt-ktlint",
+      "language": "kotlin",
+      "commit": "ca1de370e032afc144b87883aa0f01bf5ce23137",
+      "repo": "https://github.com/pinterest/ktlint.git",
+      "cold_index_seconds": 4.472591959000056,
+      "index_rss_bytes": 326668288,
+      "index_timed_out": false,
+      "sample": {
+        "file": "build-logic/src/main/kotlin/KotlinCommonPlugin.kt",
+        "symbol": "configureJavaCompilationAndTargetVersion",
+        "oracle_callers": [
+          "apply"
+        ]
+      },
+      "warm_p50_seconds": 0.0027227049999964947,
+      "warm_p95_seconds": 0.004178094500048246,
+      "response_bytes": 3408,
+      "agreement": true,
+      "completeness": "incomplete",
+      "confirmed_misses": 0,
+      "missing_when_complete": [],
+      "unverified_extra": [],
+      "confirmed_false_callers": 0
+    },
+    {
+      "id": "swift-alamofire",
+      "language": "swift",
+      "commit": "d0c82bba2866cf4e62da6e7f49c2b7f0f050c9ca",
+      "repo": "https://github.com/Alamofire/Alamofire.git",
+      "cold_index_seconds": 3.391300811000292,
+      "index_rss_bytes": 149516288,
+      "index_timed_out": false,
+      "sample": {
+        "file": "Example/Source/MasterViewController.swift",
+        "symbol": "requestForSegue",
+        "oracle_callers": [
+          "prepare"
+        ]
+      },
+      "warm_p50_seconds": 0.009962972500034084,
+      "warm_p95_seconds": 0.012442406999980449,
+      "response_bytes": 7140,
+      "agreement": true,
+      "completeness": "complete",
+      "confirmed_misses": 0,
+      "missing_when_complete": [],
+      "unverified_extra": [],
+      "confirmed_false_callers": 0
+    },
+    {
+      "id": "scala-cask",
+      "language": "scala",
+      "commit": "872dfbe8766a3d01af6bfbf3a063298c1be4e2bb",
+      "repo": "https://github.com/com-lihaoyi/cask.git",
+      "cold_index_seconds": 0.645480363000388,
+      "index_rss_bytes": 47587328,
+      "index_timed_out": false,
+      "sample": {
+        "file": "cask/src/cask/endpoints/StaticEndpoints.scala",
+        "symbol": "makePathAndContentType",
+        "oracle_callers": [
+          "wrapFunction"
+        ]
+      },
+      "warm_p50_seconds": 0.006817335499818,
+      "warm_p95_seconds": 0.009273093999922821,
+      "response_bytes": 4061,
+      "agreement": false,
+      "completeness": "unknown",
+      "confirmed_misses": 0,
+      "missing_when_complete": [],
+      "unverified_extra": [],
+      "confirmed_false_callers": 0
+    },
+    {
+      "id": "bash-bats",
+      "language": "bash",
+      "commit": "8b3fb2506ec35ab5c5ad63be2494041b829bd881",
+      "repo": "https://github.com/bats-core/bats-core.git",
+      "cold_index_seconds": 0.22211768700026369,
+      "index_rss_bytes": 38555648,
+      "index_timed_out": false,
+      "index_exit": 1,
+      "index_error": "t; no write phases were run\"\n    }\n  },\n  \"candidate_snapshot\": {\n    \"discovered\": 371,\n    \"selected\": 52,\n    \"excluded\": 0,\n    \"skipped\": 317,\n    \"errors\": 2,\n    \"limited_by_max_files\": 0,\n    \"truncated_by_max_files\": false,\n    \"discovery_reconciled\": true,\n    \"discovery_complete\": true,\n    \"truncated_by_discovery_error\": false,\n    \"processed\": 0,\n    \"changed_during_run\": 0,\n    \"changed_during_run_files\": []\n  },\n  \"published\": false,\n  \"error_code\": \"INDEX_RUN_FAILED\",\n  \"error\": \"index not published: INDEX_RUN_FAILED (phase ast_cache: error)\",\n  \"next_step\": \"Nothing was published and the active index (if any) is unchanged. Fix the cause named in `error` (see `phases` for per-phase details), then re-run index action=full mode=full.\",\n  \"error_type\": \"index_not_published\"\n}\n"
+    },
+    {
+      "id": "lua-penlight",
+      "language": "lua",
+      "commit": "eef9c81a7c62b4ffbf4445d7cc25195c79e11dae",
+      "repo": "https://github.com/lunarmodules/Penlight.git",
+      "cold_index_seconds": 1.4339389339997979,
+      "index_rss_bytes": 79843328,
+      "index_timed_out": false,
+      "sample": {
+        "file": "examples/symbols.lua",
+        "symbol": "rcollect",
+        "oracle_callers": [
+          "balance"
+        ]
+      },
+      "warm_p50_seconds": 0.0032707155003208754,
+      "warm_p95_seconds": 0.004776525000011134,
+      "response_bytes": 8496,
+      "agreement": true,
+      "completeness": "incomplete",
+      "confirmed_misses": 0,
+      "missing_when_complete": [],
+      "unverified_extra": [],
+      "confirmed_false_callers": 0
+    },
+    {
+      "id": "html-h5bp",
+      "language": "html",
+      "commit": "257742f715f4b495ae6547fc0be1c82233e0c64b",
+      "repo": "https://github.com/h5bp/html5-boilerplate.git",
+      "cold_index_seconds": 0.28294366899990564,
+      "index_rss_bytes": 43032576,
+      "index_timed_out": false,
+      "agreement": "no_intra_file_sample"
+    },
+    {
+      "id": "css-pico",
+      "language": "css",
+      "commit": "a07563ddc856e6ed31a740e33b0397814227d469",
+      "repo": "https://github.com/picocss/pico.git",
+      "cold_index_seconds": 0.2827251809999325,
+      "index_rss_bytes": 42979328,
+      "index_timed_out": false,
+      "agreement": "no_intra_file_sample"
+    },
+    {
+      "id": "sql-pagila",
+      "language": "sql",
+      "commit": "6ea53f812254c91a602f61c0ef62beca3fa676b1",
+      "repo": "https://github.com/devrimgunduz/pagila.git",
+      "cold_index_seconds": 0.24246510200009652,
+      "index_rss_bytes": 42463232,
+      "index_timed_out": false,
+      "agreement": "no_intra_file_sample"
+    },
+    {
+      "id": "yaml-compose-spec",
+      "language": "yaml",
+      "commit": "6b3a2a93e77c30ded1aa8264307e74d1208a6eae",
+      "repo": "https://github.com/compose-spec/compose-spec.git",
+      "cold_index_seconds": 0.22221009899976707,
+      "index_rss_bytes": 39497728,
+      "index_timed_out": false,
+      "agreement": "no_intra_file_sample"
+    },
+    {
+      "id": "md-commonmark",
+      "language": "markdown",
+      "commit": "8a5f7646e9f67c3004f023d262b3e6b596afc2ed",
+      "repo": "https://github.com/commonmark/commonmark-spec.git",
+      "cold_index_seconds": 0.32367462299998806,
+      "index_rss_bytes": 45006848,
+      "index_timed_out": false,
+      "agreement": "no_intra_file_sample"
+    },
+    {
+      "id": "json-schema-tests",
+      "language": "json",
+      "commit": "e2a68a15cd490750fd6b95e604e4054d7d978d1f",
+      "repo": "https://github.com/json-schema-org/JSON-Schema-Test-Suite.git",
+      "cold_index_seconds": 0.34350231899998107,
+      "index_rss_bytes": 47316992,
+      "index_timed_out": false,
+      "agreement": "no_intra_file_sample"
+    }
+  ],
+  "inventory_languages": [
+    "bash",
+    "c",
+    "cpp",
+    "csharp",
+    "css",
+    "go",
+    "html",
+    "java",
+    "javascript",
+    "json",
+    "kotlin",
+    "lua",
+    "markdown",
+    "php",
+    "python",
+    "ruby",
+    "rust",
+    "scala",
+    "sql",
+    "swift",
+    "typescript",
+    "yaml"
+  ]
+}

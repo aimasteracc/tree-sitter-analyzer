@@ -99,16 +99,44 @@ def snapshot_key(cache: Any) -> tuple[str, ...] | None:
 
 
 def copy_value(value: Any) -> Any:
-    """A deep copy of JSON-like reader results (dict, list, tuple, set; scalars shared)."""
-    if isinstance(value, dict):
-        return {k: copy_value(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [copy_value(v) for v in value]
-    if isinstance(value, tuple):
-        return tuple(copy_value(v) for v in value)
-    if isinstance(value, set):
-        return {copy_value(v) for v in value}
-    return value
+    """JSON 风格结果的深拷贝。标量共用，容器用显式栈按原顺序重建。"""
+    results: list[Any] = []
+    pending: list[tuple[Any, tuple[Any, ...] | None]] = [(value, None)]
+    while pending:
+        current, state = pending.pop()
+        if state is None:
+            if isinstance(current, dict):
+                pairs = list(current.items())
+                pending.append((current, ("dict", len(pairs))))
+                for _key, item in reversed(pairs):
+                    pending.append((item, None))
+                continue
+            if isinstance(current, list | tuple):
+                pending.append((current, ("seq", len(current), type(current))))
+                for item in reversed(current):
+                    pending.append((item, None))
+                continue
+            if isinstance(current, set):
+                items = list(current)
+                pending.append((current, ("set", len(items))))
+                for item in reversed(items):
+                    pending.append((item, None))
+                continue
+            results.append(current)
+            continue
+        kind = state[0]
+        count = int(state[1])
+        built = results[-count:] if count else []
+        if count:
+            del results[-count:]
+        if kind == "dict":
+            results.append(dict(zip(current, built, strict=True)))
+            continue
+        if kind == "set":
+            results.append(set(built))
+            continue
+        results.append(state[2](built))
+    return results[-1]
 
 
 def cached(
@@ -245,12 +273,31 @@ def estimate_entry(entry: Hashable, value: Any, *, table: bool = False) -> int:
 
 
 def _plain(value: Any) -> Any:
-    """``sqlite3.Row`` values as tuples, so their fields are counted (ES alias rows)."""
+    """``sqlite3.Row`` 摊成元组。嵌套元组用显式栈展开，行本身不再往下走。"""
     if isinstance(value, sqlite3.Row):
         return tuple(value)
-    if isinstance(value, tuple):
-        return tuple(_plain(item) for item in value)
-    return value
+    if not isinstance(value, tuple):
+        return value
+    results: list[Any] = []
+    pending: list[tuple[Any, int | None]] = [(value, None)]
+    while pending:
+        current, count = pending.pop()
+        if count is None:
+            pending.append((current, len(current)))
+            for item in reversed(current):
+                if isinstance(item, tuple):
+                    pending.append((item, None))
+                else:
+                    pending.append((item, -1))
+            continue
+        if count < 0:
+            results.append(tuple(current) if isinstance(current, sqlite3.Row) else current)
+            continue
+        built = results[-count:] if count else []
+        if count:
+            del results[-count:]
+        results.append(tuple(built))
+    return results[-1]
 
 
 def stats() -> dict[str, int]:

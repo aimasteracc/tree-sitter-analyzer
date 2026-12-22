@@ -231,3 +231,25 @@ def test_csharp_extraction_and_moat() -> None:
         cache.close()
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def test_c_pointer_return_name_is_the_enclosing_function() -> None:
+    """typedef 指针返回值的函数名包在 pointer_declarator 里。
+
+    redis ``exprCompile`` 是这个形状。walk_tree 取不到名字时，函数体内的
+    调用会被记成 ``<module>``，并在 completeness=complete 里报出去。
+    """
+    source = (
+        "exprstate *exprCompile(char *expr) {\n"
+        "    exprTokenRetain(expr);\n"
+        "    return 0;\n"
+        "}\n"
+    )
+    from tree_sitter_analyzer.core.parser import Parser
+
+    result = Parser().parse_code(source, "c")
+    assert result.success and result.tree is not None
+    defs, calls = walk_tree(result.tree.root_node, source, "c")
+    assert [item["name"] for item in defs] == ["exprCompile"]
+    assert calls[0]["name"] == "exprTokenRetain"
+    assert defs[0]["start_line"] <= calls[0]["line"] <= defs[0]["end_line"]

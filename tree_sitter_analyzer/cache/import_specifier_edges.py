@@ -14,6 +14,8 @@ import logging
 import sqlite3
 from typing import Any
 
+from ..graph.edge_metadata import compact_metadata
+from ..graph.path_ids import decode_node_id
 from .write import _RELATIVE_SPECIFIER_LANGUAGES
 
 logger = logging.getLogger(__name__)
@@ -48,33 +50,27 @@ def resolve_import_specifier_edges(conn: sqlite3.Connection) -> dict[str, int]:
     updates: list[tuple[str, str, int]] = []
     for edge_id, source, target, metadata_text, current in conn.execute(_SELECT_SQL):
         metadata = _metadata(metadata_text)
+        source_id = decode_node_id(conn, str(source))
         if (
             metadata is None
-            or not str(source).startswith(_FILE_PREFIX)
+            or not source_id.startswith(_FILE_PREFIX)
             or not str(target).startswith(_MODULE_PREFIX)
         ):
             continue  # 不是本函数写出的形状：保持原样
         stats["total"] += 1
         resolved = resolve_typescript_specifier(
             str(target)[len(_MODULE_PREFIX) :],
-            str(source)[len(_FILE_PREFIX) :],
+            source_id[len(_FILE_PREFIX) :],
             indexed,
         )
-        if (
-            resolved == str(current or "")
-            and metadata.get("callee_resolved_file") == resolved
-        ):
+        # 压缩后的行不把解析文件再写进 JSON，列值就是它。
+        meta_resolved = metadata.get("callee_resolved_file", str(current or ""))
+        if resolved == str(current or "") and meta_resolved == resolved:
             stats["unchanged"] += 1
             continue
         # 与 ``EdgeStore.upsert_edges`` 相同的序列化，转储与全新写入逐字相同。
         metadata["callee_resolved_file"] = resolved
-        updates.append(
-            (
-                resolved,
-                json.dumps(metadata, ensure_ascii=False, sort_keys=True),
-                int(edge_id),
-            )
-        )
+        updates.append((resolved, compact_metadata(metadata), int(edge_id)))
     if updates:
         conn.executemany(_UPDATE_SQL, updates)
         stats["resolved"] = len(updates)

@@ -1278,10 +1278,11 @@ def test_capture_phases_share_one_absolute_deadline(tmp_path, monkeypatch):
         assert deadline == 10.0
         now[0] += 6.0
 
-    def fingerprint(_connection, _root, *, deadline):
+    def fingerprint(_connection, _root, *, deadline, file_count=None):
         phases.append("fingerprint")
         # #1634：可入备忘录的指纹按整段预算算完；捕获本身仍在 10 秒处判超时。
-        assert deadline == now[0] + owner._fingerprint_deadline_seconds()
+        # #1992：单文件项目在基础覆盖范围内，期限与原来相同。
+        assert deadline == now[0] + owner._fingerprint_deadline_seconds(file_count)
         now[0] += 5.0
         return "sha256:" + "0" * 64
 
@@ -2510,3 +2511,24 @@ class TestWalSnapshotPath:
             "WAL_PRIVATE_SNAPSHOT_UNSUPPORTED",
         )
         assert opened == []
+
+
+@pytest.mark.parametrize("reason", ["INDEX_SNAPSHOT_DEADLINE", "INDEX_SNAPSHOT_CLOSED"])
+def test_borrowed_graph_cache_cleanup(tmp_path, reason):
+    """2026-12-20：调用图延迟回收不应重访已过期或已关闭的所有者。"""
+    from tree_sitter_analyzer.call_graph import CachedCallGraph
+
+    reader, connection = _certified_source_reader(tmp_path)
+    try:
+        cache = reader.query_cache()
+        graph = CachedCallGraph(str(tmp_path), cache=cache, fallback=False)
+        if reason == "INDEX_SNAPSHOT_CLOSED":
+            reader.close()
+        else:
+            reader.deadline = 0.0
+        graph.close()
+        graph.close()
+        with pytest.raises(RuntimeError, match=reason):
+            cache.get_conn()
+    finally:
+        connection.close()

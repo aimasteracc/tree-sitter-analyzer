@@ -3,7 +3,7 @@
  "gt2/pydantic.json": "e1fb16ddd789e8d73eecb8cc1e8c25aeaaf18528bb01e191a8bacd8bd42fe181",
  "gt2/rich.json": "593ef90147dd5723a458ea7d92cc831974d4b742b5ad81434d419988a2a76a15",
  "labels/hono.json": "b6946b25170f607a5b06aefec43107a71d19a4b06e7540e5f2a7bb2046920092",
- "labels/kotlinpoet.json": "74eddd467c29358ad0c29360a8072ae7357f25f4b2c4fc262dea3b5e3698de0e",
+ "labels/kotlinpoet.json": "ee2d09aecae881eed7d2d4ff9795bb9c21701479faafb3c63639256fd148b336",
  "labels/zod.json": "c9f738fb73bf9018e8f2841445fd6f811cc901914b3da629ecc9623b32af6db0",
  "targets/axios.json": "daa904440a29567d3480e32ba9e330c02ddba821df5d340c5612e96561ef0cd9",
  "targets/fastapi.json": "6784545f43cccac5338871418e6bf5f4991518628e6b94636bf43af894ceeed6",

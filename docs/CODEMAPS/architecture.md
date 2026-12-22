@@ -81,6 +81,9 @@ POSIX 枚举通过固定父目录描述符和 no-follow 打开，并核对目录
 才清除旧索引行；临时读取或时限故障保留记录，并撤销完整认证。
 轮询完整基线建立后、原生观察器启用后，均异步请求一次索引对齐，以覆盖启动窗口；
 启动请求与后续文件通知共用防抖同步队列，不计作文件事件。
+大型项目需区分索引发布和读取认证。读取前的进程容量、时限及排查步骤见
+[大索引读取说明](../large-index-reads.md)。
+
 默认 full-index、sync 和 watcher 在 `.ast-cache/index-generations/generations/<id>/index.db`
 构建私有副本；`cache/generation_store.py` 在独立 SQLite 发布租约内核对父版本和源码，
 通过原子替换 `active.json` 发布。旧进程写入 `.ast-cache/index.db` 不影响新版本。

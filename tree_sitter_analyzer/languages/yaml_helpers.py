@@ -1,11 +1,13 @@
 """YAML mapping, sequence, and utility helpers — extracted from yaml_plugin.py."""
 
+import contextvars
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
 from ..encoding_utils import read_file_safe
 from ..models import AnalysisResult, CodeElement
+from ..tree_walk import walk_preorder
 from ..utils import log_debug, log_error, log_info
 
 
@@ -127,17 +129,79 @@ def extract_node_text(node: Any, source_code: str) -> str:
         return ""
 
 
+_YAML_CONTAINERS = frozenset(
+    {"block_mapping", "block_sequence", "flow_mapping", "flow_sequence"}
+)
+_YAML_PAIRS = frozenset({"block_mapping_pair", "flow_pair"})
+_yaml_ancestors: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "yaml_ancestors", default=None
+)
+
+
+def index_yaml_ancestors(root: Any) -> dict[str, Any]:
+    """一次向下遍历记下层数、所在 document 和最近的 mapping pair。
+
+    ``node.parent`` 在深树上是按深度累加的，每个节点各爬一次会变成深度的三次方。
+    """
+    nesting: dict[int, int] = {}
+    pairs: dict[int, Any] = {}
+    documents: dict[int, int] = {}
+    held: list[Any] = []
+    stack: list[tuple[Any, int, Any, int]] = [(root, 0, None, 0)]
+    while stack:
+        node, level, mapping_pair, doc_index = stack.pop()
+        held.append(node)
+        key = getattr(node, "id", None)
+        if key is not None:
+            nesting[key] = level
+            documents[key] = doc_index
+            if mapping_pair is not None:
+                pairs[key] = mapping_pair
+        next_level = level + (1 if node.type in _YAML_CONTAINERS else 0)
+        next_pair = node if node.type in _YAML_PAIRS else mapping_pair
+        children = list(getattr(node, "children", ()) or ())
+        child_docs: list[int] = []
+        seen_documents = 0
+        for child in children:
+            if getattr(child, "type", None) == "document":
+                child_docs.append(seen_documents)
+                seen_documents += 1
+            else:
+                child_docs.append(doc_index)
+        for child, child_doc in reversed(list(zip(children, child_docs, strict=True))):
+            stack.append((child, next_level, next_pair, child_doc))
+    return {
+        "nesting": nesting,
+        "pairs": pairs,
+        "documents": documents,
+        "held": held,
+    }
+
+
+def bind_yaml_ancestors(root: Any) -> contextvars.Token[dict[str, Any] | None]:
+    """绑定当前提取过程的祖先索引。"""
+    return _yaml_ancestors.set(index_yaml_ancestors(root))
+
+
+def unbind_yaml_ancestors(token: contextvars.Token[dict[str, Any] | None]) -> None:
+    """结束提取时还原祖先索引。"""
+    _yaml_ancestors.reset(token)
+
+
+def _ancestor_index() -> dict[str, Any] | None:
+    return _yaml_ancestors.get()
+
+
 def calculate_nesting_level(node: Any) -> int:
     """Calculate AST-based logical nesting level."""
+    index = _ancestor_index()
+    key = getattr(node, "id", None)
+    if index is not None and key is not None and key in index["nesting"]:
+        return int(index["nesting"][key])
     level = 0
     current = node.parent
     while current is not None:
-        if current.type in (
-            "block_mapping",
-            "block_sequence",
-            "flow_mapping",
-            "flow_sequence",
-        ):
+        if current.type in _YAML_CONTAINERS:
             level += 1
         current = getattr(current, "parent", None)
         if current is None:
@@ -147,16 +211,20 @@ def calculate_nesting_level(node: Any) -> int:
 
 def get_document_index(node: Any) -> int:
     """Get document index for a node."""
+    index = _ancestor_index()
+    key = getattr(node, "id", None)
+    if index is not None and key is not None and key in index["documents"]:
+        return int(index["documents"][key])
     current = node
     while current is not None:
         if current.type == "document":
-            index = 0
+            found = 0
             sibling = current.prev_sibling
             while sibling is not None:
                 if sibling.type == "document":
-                    index += 1
+                    found += 1
                 sibling = sibling.prev_sibling
-            return index
+            return found
         current = getattr(current, "parent", None)
         if current is None:
             break
@@ -164,11 +232,8 @@ def get_document_index(node: Any) -> int:
 
 
 def traverse_nodes(node: Any) -> list[Any]:
-    """Traverse all nodes in the tree."""
-    nodes = [node]
-    for child in node.children:
-        nodes.extend(traverse_nodes(child))
-    return nodes
+    """先序收集全部节点，用显式栈，不随嵌套深度占用调用栈。"""
+    return list(walk_preorder(node))
 
 
 def count_document_children(document_node: Any) -> int:
@@ -690,9 +755,13 @@ def extract_sequence_key(
 
 
 def _find_parent_mapping_pair(node: Any) -> Any | None:
+    index = _ancestor_index()
+    key = getattr(node, "id", None)
+    if index is not None and key is not None and key in index["nesting"]:
+        return index["pairs"].get(key)
     parent = node.parent
     while parent is not None:
-        if parent.type in ("block_mapping_pair", "flow_pair"):
+        if parent.type in _YAML_PAIRS:
             return parent
         parent = getattr(parent, "parent", None)
     return None

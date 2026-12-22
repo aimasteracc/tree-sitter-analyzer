@@ -173,6 +173,7 @@ class ASTCache(
         self._uses_project_mirror = uses_project_mirror
         if uses_project_mirror:
             os.makedirs(cache_dir, exist_ok=True)
+            self._exclude_tool_dirs_from_git_status()
         if os.name == "posix" and uses_project_mirror:
             # The default mirror is mutation-sensitive, so keep its directory
             # identity pinned for the cache lifetime.  A custom database has no
@@ -213,6 +214,14 @@ class ASTCache(
         except BaseException:
             self.close()
             raise
+
+    def _exclude_tool_dirs_from_git_status(self) -> None:
+        """#1993：第一次在 git 工作树里建缓存时，把工具目录写进 ``.git/info/exclude``。"""
+        if self._read_only:
+            return
+        from .cli._git_exclude import keep_tool_dirs_out_of_git_status
+
+        keep_tool_dirs_out_of_git_status(self.project_root)
 
     def __del__(self) -> None:
         """Release pinned cache resources when callers omit explicit cleanup."""

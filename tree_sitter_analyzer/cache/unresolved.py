@@ -260,15 +260,16 @@ def _drop_placeholder_extends(conn: sqlite3.Connection, ref: dict[str, Any]) -> 
         EdgeKind.IMPLEMENTS.value,
     }:
         return
-    conn.execute(
-        "DELETE FROM edges WHERE source_node_id = ? AND kind = ? "
-        "AND target_node_id = ?",
-        (
-            ref["from_node_id"],
-            ref["reference_kind"],
-            "class:" + str(ref["reference_name"]),
-        ),
-    )
+    from ..graph.path_ids import encode_node_id
+
+    stored = encode_node_id(conn, str(ref["from_node_id"]), create=False)
+    target = "class:" + str(ref["reference_name"])
+    for source in {str(ref["from_node_id"]), stored}:
+        conn.execute(
+            "DELETE FROM edges WHERE source_node_id = ? AND kind = ? "
+            "AND target_node_id = ?",
+            (source, ref["reference_kind"], target),
+        )
 
 
 def _ref(

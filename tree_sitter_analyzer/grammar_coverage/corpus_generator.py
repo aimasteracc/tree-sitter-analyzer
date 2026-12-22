@@ -421,12 +421,15 @@ def validate_generated_code(language: str, code: str) -> bool:
         tree = parser.parse(bytes(code, "utf-8"))
 
         # 检查是否有语法错误（通过 ERROR 节点检测）
-        def has_error_node(node: tree_sitter.Node) -> bool:
-            if node.type == "ERROR" or node.is_missing:
-                return True
-            return any(has_error_node(child) for child in node.children)
-
-        is_valid = not has_error_node(tree.root_node)
+        pending = [tree.root_node]
+        is_valid = True
+        while pending:
+            current = pending.pop()
+            if current.type == "ERROR" or current.is_missing:
+                is_valid = False
+                break
+            for child in reversed(current.children):
+                pending.append(child)
 
         if not is_valid:
             log_warning(f"Validation failed for {language} code:\n{code}")

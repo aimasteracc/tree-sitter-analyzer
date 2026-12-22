@@ -276,6 +276,30 @@ def test_workflow_routes_fixture_manifest_and_all_attestation_schemas() -> None:
     assert workflow.count('"install.ps1"') == 2
 
 
+def test_trusted_installer_pin_matches_reviewed_source() -> None:
+    """在 PR 阶段发现安装脚本摘要过期，避免合入 develop 后才被独立校验拦截。"""
+    import ast
+    import hashlib
+    import textwrap
+
+    trusted = (
+        ROOT / ".github/workflows/reusable-native-qualification-attestation.yml"
+    ).read_text(encoding="utf-8")
+    script = trusted.split("          python - <<'PY'\n")[2]
+    verifier = ast.parse(textwrap.dedent(script.split("\n          PY", 1)[0]))
+    expected = hashlib.sha256((ROOT / "install.sh").read_bytes()).hexdigest()
+    comparisons = [
+        ast.unparse(node)
+        for statement in ast.walk(verifier)
+        if isinstance(statement, ast.Assert)
+        for node in ast.walk(statement.test)
+        if isinstance(node, ast.Compare) and "installer.source" in ast.unparse(node)
+    ]
+    assert comparisons == [
+        f"installer['sha256'] == sha(path / 'installer.source') == '{expected}'"
+    ]
+
+
 def test_trusted_verifier_requires_complete_windows_na_state() -> None:
     # PR #1242: trusted verification must not bless a schema-invalid N/A report.
     trusted = (

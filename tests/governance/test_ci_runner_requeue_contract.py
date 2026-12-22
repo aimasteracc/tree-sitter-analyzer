@@ -31,7 +31,11 @@ def test_requeue_follows_completed_ci_runs() -> None:
     ci_name = _load(WORKFLOWS / "ci.yml")["name"]
     # PyYAML reads the bare ``on`` key as True.
     trigger = workflow.get("on", workflow.get(True))
-    assert trigger == {"workflow_run": {"workflows": [ci_name], "types": ["completed"]}}
+    native_name = _load(WORKFLOWS / "native-install-qualification.yml")["name"]
+    assert native_name == ci_runner_requeue.NATIVE
+    assert trigger == {
+        "workflow_run": {"workflows": [ci_name, native_name], "types": ["completed"]}
+    }
 
 
 def test_requeue_has_least_privilege_and_runs_trusted_code_only() -> None:
