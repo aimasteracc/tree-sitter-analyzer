@@ -11,8 +11,9 @@ import subprocess
 import sys
 import time
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import asdict, dataclass
 from operator import attrgetter
 from pathlib import Path, PurePosixPath
@@ -454,7 +455,7 @@ def _admitted_sources(
     *,
     audit: _ExcludeAudit | None = None,
     skipped: list[TextSearchSkip] | None = None,
-) -> Iterator[_AdmittedSource]:
+) -> Generator[_AdmittedSource, None, None]:
     """按发现顺序产生权威文件字节，供原生与资格扫描共享。
 
     #1783：逐个串行读取时，每个文件的首次打开在开启实时防护的 Windows 上要付出
@@ -610,13 +611,16 @@ def search_text(
         audit=audit,
         skipped=skipped,
     )
-    # 发现顺序不保证按路径排序。两种路径均耗尽迭代器，执行末尾的目录复核。
-    rows = _iter_hits(sources, matcher, progress, on_progress)
-    key = attrgetter("file", "line", "column")
-    if request.hit_limit is None:
-        hits = sorted(rows, key=key)
-    else:
-        hits = heapq.nsmallest(request.hit_limit, rows, key=key)
+    # 预算或回调异常可能让回溯持有暂停的生成器。必须在消费线程关闭它，
+    # 避免垃圾回收在另一线程启动期间触发线程池的阻塞式清理。
+    with closing(sources):
+        # 发现顺序不保证按路径排序。两种路径均耗尽迭代器，执行末尾的目录复核。
+        rows = _iter_hits(sources, matcher, progress, on_progress)
+        key = attrgetter("file", "line", "column")
+        if request.hit_limit is None:
+            hits = sorted(rows, key=key)
+        else:
+            hits = heapq.nsmallest(request.hit_limit, rows, key=key)
     skipped.sort(key=lambda item: item.file)
     return TextSearchReport(
         hits=tuple(hits),

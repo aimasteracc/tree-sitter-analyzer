@@ -2104,6 +2104,9 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
 `class DispatcherServlet extends` 时，扫描 11,378 个文件、57,759,602 字节。
 同一台 Linux 主机的读取实验中，8 线程耗时 16.71 秒，顺序读耗时 4.04–4.34 秒。
 
+保留异常回溯时，字节超限、命中超限、回调异常、暂存失败这 4 条路径都未在
+读者退出前关闭预读线程池。这能复现延迟释放，尚不能证明它是 macOS 超时的唯一原因。
+
 ### Lessons learned
 
 1. **由安装环境决定的对象是进程级的。** 插件注册表、语法加载器、entry point 扫描不随
@@ -2117,6 +2120,8 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
    POSIX 后续在调用线程读取，连续慢读则恢复并发。调度不改变文件核验、顺序或预算。
    在 Spring 上为三次读取各注入 5 ms 延迟后，余下 11,409 次读取全部落入线程池。
    限制每次恢复并发的窗口为 256 个文件，之后重新测量，持续慢读仍可再次并发。
+5. 预读生成器由消费方显式关闭。异常回溯能保留暂停的生成器，依靠垃圾回收会把
+   线程池的关闭推迟到目录句柄释放之后，还可能换到其他线程执行。
 
 ### Required guardrail
 
@@ -2127,6 +2132,8 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
 
 `tests/unit/test_text_search.py` 检查快慢路径、输出顺序和错误传播，
 `tests/unit/test_text_search_budget.py` 继续检查并发、预算和目录复核。
+其中的 `test_aborted_scan_releases_pool_before_traceback_is_dropped` 在异常仍有回溯时，
+断言预读池先于读者退出，且两次清理都发生在消费线程。
 
 ## 2026-10 — 保留上限必须在真实长驻读者存在时测量
 
