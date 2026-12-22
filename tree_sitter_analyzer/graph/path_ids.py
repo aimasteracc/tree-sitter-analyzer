@@ -65,10 +65,37 @@ def token_for(conn: sqlite3.Connection, path: str) -> str | None:
     return f"#{fid}"
 
 
-def path_for_token(conn: sqlite3.Connection, token: str) -> str | None:
+_MAX_BATCH_PATHS = 50_000
+_MAX_BATCH_CHARS = 8_000_000
+
+
+def load_batch_paths(conn: sqlite3.Connection) -> dict[int, str] | None:
+    """当前连接的一次性路径表，超过预算或缺表时交回逐项读取。"""
+    paths: dict[int, str] = {}
+    chars = 0
+    try:
+        rows = conn.execute(
+            "SELECT id, path FROM path_ids LIMIT ?", (_MAX_BATCH_PATHS + 1,)
+        )
+        for fid, path in rows:
+            chars += len(path)
+            if len(paths) >= _MAX_BATCH_PATHS or chars > _MAX_BATCH_CHARS:
+                return None
+            paths[int(fid)] = str(path)
+    except sqlite3.OperationalError as exc:
+        raise_if_interrupted(exc)
+        return None
+    return paths
+
+
+def path_for_token(
+    conn: sqlite3.Connection, token: str, *, paths: dict[int, str] | None = None
+) -> str | None:
     if not _is_token(token):
         return None
     fid = int(token[1:])
+    if paths is not None:
+        return paths.get(fid)
     try:
         row = conn.execute("SELECT path FROM path_ids WHERE id = ?", (fid,)).fetchone()
     except sqlite3.OperationalError as exc:
@@ -120,17 +147,19 @@ def encode_node_id(conn: sqlite3.Connection, node_id: str, *, create: bool) -> s
     return f"{token}:{encoded}:{line}"
 
 
-def decode_node_id(conn: sqlite3.Connection, node_id: str) -> str:
+def decode_node_id(
+    conn: sqlite3.Connection, node_id: str, *, paths: dict[int, str] | None = None
+) -> str:
     """把 ``#id`` 换回路径。没有登记时原样返回。"""
     if not node_id or node_id.startswith(("module:", "class:")):
         return node_id
     if node_id.startswith("file:"):
-        real = path_for_token(conn, node_id[5:])
+        real = path_for_token(conn, node_id[5:], paths=paths)
         return node_id if real is None else f"file:{real}"
     if node_id.startswith("#"):
         head, sep, tail = node_id[1:].partition(":")
         if head.isdigit():
-            real = path_for_token(conn, f"#{head}")
+            real = path_for_token(conn, f"#{head}", paths=paths)
             if real is None:
                 return node_id
             if not sep:

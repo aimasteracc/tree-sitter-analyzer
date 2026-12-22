@@ -35,14 +35,14 @@ _UPDATE_SQL = (
 
 def resolve_inherited_self_calls(conn: sqlite3.Connection) -> int:
     """解析能在完全已知的 MRO 中找到最近定义的继承调用；返回更新的边数。"""
+    from .backfill_scope import current, pending_edges
+
+    scope = current(conn)
     try:
-        pending = conn.execute(_PENDING_SQL).fetchall()
+        pending = pending_edges(conn, _PENDING_SQL, scope, include_ids=True).fetchall()
     except sqlite3.OperationalError as exc:
         logger.debug("inherited self-call select failed: %s", exc)
         return 0
-    from .backfill_scope import current
-
-    scope = current(conn)
     if scope is not None:
         # #1696：只处理依赖范围内的边。
         pending = [

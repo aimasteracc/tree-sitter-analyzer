@@ -1100,11 +1100,14 @@ class CodeGraphFullIndexTool(BaseMCPTool):
             certification_error: str | None = None
             certification_detail: dict[str, Any] | None = None
             if stamp_manifest:
+                from ... import navigation_index
                 from ...index_snapshot_schema import stamp_full_index_manifest
 
                 try:
+                    conn = cache.get_conn()
+                    navigation_index.prepare_private(self.project_root or ".", conn)
                     stamp_full_index_manifest(
-                        cache.get_conn(), self.project_root or ".", source_scope
+                        conn, self.project_root or ".", source_scope
                     )
                 except Exception as exc:
                     logger.warning(
@@ -1117,9 +1120,11 @@ class CodeGraphFullIndexTool(BaseMCPTool):
                         "SOURCE_SCOPE_UNSUPPORTED"
                         if isinstance(exc, sqlite3.OperationalError)
                         and str(exc) == "SOURCE_SCOPE_UNSUPPORTED"
-                        else CERTIFICATION_DEADLINE
-                        if certification_timed_out(exc)
-                        else "INDEX_MANIFEST_CERTIFICATION_FAILED"
+                        else (
+                            CERTIFICATION_DEADLINE
+                            if certification_timed_out(exc)
+                            else "INDEX_MANIFEST_CERTIFICATION_FAILED"
+                        )
                     )
                     if manifest_warning == "INDEX_MANIFEST_CERTIFICATION_FAILED":
                         from ...cache.publication_policy import (

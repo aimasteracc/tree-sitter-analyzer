@@ -289,13 +289,18 @@ def stamp_full_index_manifest(
         stamp_deadline = time.monotonic() + _fingerprint_deadline_seconds(
             indexed_file_count(conn)
         )
-        source = source_fingerprint(conn, root)
+        # #1561、#1993：在同一写事务中只读一次清单。指纹与集合比较使用相同的
+        # 记录，写端共用绝对期限，独立读请求仍受自己的短期限约束。
+        try:
+            recorded = recorded_source_rows(conn, deadline=stamp_deadline)
+            source = inventory_fingerprint(recorded, deadline=stamp_deadline)
+        except TimeoutError as exc:
+            raise RuntimeError("INDEX_FINGERPRINT_DEADLINE") from exc
         # RFC-0039：manifest v3 记录按文件分组的 Merkle 认证根，叶存入控制表，
         # 供之后的刷新只重算被改动的组。
         from .index_certification_tree import MANIFEST_VERSION, store_leaves
 
         index, tree = stamp_commitment(conn, root, deadline=stamp_deadline)
-        recorded = recorded_source_rows(conn)
         if candidate_rows is not None:
             if candidate_rows != recorded:
                 raise sqlite3.OperationalError(

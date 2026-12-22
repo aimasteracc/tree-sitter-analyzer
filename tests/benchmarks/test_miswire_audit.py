@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import os
 import shutil
+import sqlite3
 import tempfile
+from contextlib import closing
 
 import pytest
 
@@ -89,16 +91,21 @@ def test_symbols_json_fallback_when_no_ast_symbol_rows() -> None:
         from tree_sitter_analyzer.ast_cache import ASTCache
 
         cache = ASTCache(d)
-        cache.index_project()
-        conn = cache.get_conn()
-        # simulate a no-FTS5 build: drop the table the primary path uses
-        conn.execute("DROP TABLE IF EXISTS ast_symbol_rows")
-        defs = _iter_symbol_defs(conn)
-        names = {n for n, _f, _l in defs}
-        # the Swift `sorted` def must still be discoverable via symbols_json
-        assert "sorted" in names, names
-        assert any(lang == "swift" for _n, _f, lang in defs)
-        cache.close()
+        try:
+            cache.index_project()
+            # 发布的索引是只读快照。只在内存副本模拟缺少 FTS5 的环境。
+            with closing(sqlite3.connect(":memory:")) as copy:
+                cache.get_conn().backup(copy)
+                copy.row_factory = sqlite3.Row
+                copy.execute("DROP TABLE IF EXISTS ast_symbol_rows")
+                defs = _iter_symbol_defs(copy)
+            assert sorted(defs) == sorted(_iter_symbol_defs(cache.get_conn()))
+            assert {(name, language) for name, _, language in defs} == {
+                ("sorted", "swift"),
+                ("use", "python"),
+            }
+        finally:
+            cache.close()
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

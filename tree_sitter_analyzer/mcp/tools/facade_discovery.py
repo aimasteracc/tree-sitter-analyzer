@@ -118,13 +118,13 @@ def _facade_schema(action: str, schema: dict[str, Any]) -> dict[str, Any]:
     original_required = schema.get("required")
     required = list(original_required) if isinstance(original_required, list) else []
     alias_constraints: list[dict[str, Any]] = []
-    seen_alias_sets: set[tuple[str, str]] = set()
+    seen_alias_sets: set[frozenset[str]] = set()
     for name in list(required):
         alias = _alias_target(name, properties)
         if alias is None:
             continue
         required.remove(name)
-        alias_set = tuple(sorted((name, alias)))
+        alias_set = frozenset((name, alias))
         if alias_set in seen_alias_sets:
             continue
         seen_alias_sets.add(alias_set)

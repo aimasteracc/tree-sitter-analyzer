@@ -6,11 +6,8 @@ Problem: codegraph_callers, codegraph_callees, codegraph_metrics and others
 read the AST cache, so an agent would otherwise have to call
 ``ast_cache mode=index`` before any analysis tool.  Two-step.
 
-Solution: ``AutoIndexGuard`` is a thin singleton that a tool calls before
-accessing the cache.  On first invocation per project-root it triggers
-``ASTCache.index_project()``, so the first call warms what it needs instead of
-failing on a cold cache.  Subsequent calls are instant (one dict lookup + one
-SQLite COUNT).
+首次打开项目时，只需读取一条文件记录判断索引是否为空。
+允许预热时仍核验持久化调用图标记，必要时通过 ``ASTCache.index_project()`` 修复。
 
 Usage in a tool::
 
@@ -107,10 +104,16 @@ def ensure_indexed(
         if cache is None:
             return None
 
-        stats = cache.get_stats()
-        populated = stats.get("total_files", 0) > 0
+        try:
+            populated = cache.has_indexed_files()
+        except Exception:
+            cache.close()
+            raise
         if not auto_build:
-            return cache if populated else None
+            if not populated:
+                cache.close()
+                return None
+            return cache
 
         if populated and _call_graph_marker_is_current(cache):
             if not _resolution_converged(cache):

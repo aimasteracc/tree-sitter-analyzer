@@ -649,3 +649,49 @@ def test_inconsistent_worker_counts_fail_closed(tmp_path, monkeypatch, capsys, u
     with pytest.raises(TextSearchError) as caught:
         text_search._report_from_payload(payload, hit_limit=1)
     assert caught.value.code == "SOURCE_WORKER_INVALID_RESPONSE"
+
+
+@pytest.mark.parametrize("failure", ["bytes", "matches", "callback", "staging"])
+def test_aborted_scan_releases_pool_before_traceback_is_dropped(
+    failure, tmp_path, monkeypatch
+):
+    """保留异常回溯期间，预读池也须已在消费线程退出，随后才关闭目录句柄。"""
+    _write_files(tmp_path, 3)
+    owner = threading.get_ident()
+    events = []
+
+    class Pool(text_search.ThreadPoolExecutor):
+        def shutdown(self, *args, **kwargs):
+            super().shutdown(*args, **kwargs)
+            events.append(("pool", threading.get_ident()))
+
+    class Reader(_GatedReader):
+        def __exit__(self, *_exc):
+            events.append(("reader", threading.get_ident()))
+
+    monkeypatch.setattr(text_search, "ThreadPoolExecutor", Pool)
+    monkeypatch.setattr(text_search, "SourceBatchReader", Reader(parties=1))
+
+    def abort(_progress):
+        raise RuntimeError("stop")
+
+    request = _request(tmp_path, hit_limit=1 if failure == "matches" else None)
+    if failure == "staging":
+        from scripts.qualify_search_backend import _stage_admitted_sources
+
+        with pytest.raises(FileExistsError) as caught:
+            _stage_admitted_sources(request, tmp_path / "f00.py")
+    elif failure == "callback":
+        with pytest.raises(RuntimeError, match="^stop$") as caught:
+            search_text(request, on_progress=abort)
+    else:
+        field, code = (
+            ("_MAX_TOTAL_BYTES", "SOURCE_SCAN_BUDGET_EXCEEDED")
+            if failure == "bytes"
+            else ("_MAX_MATCHES", "SOURCE_MATCH_BUDGET_EXCEEDED")
+        )
+        monkeypatch.setattr(text_search, field, 1)
+        with pytest.raises(TextSearchError, match=code) as caught:
+            search_text(request)
+    assert caught.value.__traceback__ is not None
+    assert events == [("pool", owner), ("reader", owner)]

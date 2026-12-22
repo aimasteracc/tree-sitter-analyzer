@@ -55,6 +55,9 @@ def test_facade_actions_doc_exists() -> None:
 def test_facade_actions_doc_matches_generator() -> None:
     """Committed doc == in-memory regeneration (byte-for-byte)."""
     module = _load_generator()
+    assert (
+        module.CATALOGUE_PATH.read_text(encoding="utf-8") == module.generate_catalogue()
+    ), f"能力清单与实际门面不一致，请执行 {REGEN_COMMAND}"
     expected = module.generate_markdown()
     committed = DOC_PATH.read_text(encoding="utf-8")
     assert committed == expected, (

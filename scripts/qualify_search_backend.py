@@ -15,6 +15,7 @@ import tempfile
 import time
 import urllib.request
 import zipfile
+from contextlib import closing
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -148,7 +149,7 @@ def extract_rg(archive: Path, destination: Path, *, executable_name: str) -> Pat
                 payload = bundle.read(candidates[0])
     else:
         with tarfile.open(archive, "r:gz") as bundle:
-            candidates = [
+            tar_candidates = [
                 member
                 for member in bundle.getmembers()
                 if PurePosixPath(member.name).name == executable_name
@@ -156,8 +157,8 @@ def extract_rg(archive: Path, destination: Path, *, executable_name: str) -> Pat
                 and member.isfile()
                 and member.size <= _MAX_EXECUTABLE_BYTES
             ]
-            if len(candidates) == 1:
-                stream = bundle.extractfile(candidates[0])
+            if len(tar_candidates) == 1:
+                stream = bundle.extractfile(tar_candidates[0])
                 payload = (
                     None if stream is None else stream.read(_MAX_EXECUTABLE_BYTES + 1)
                 )
@@ -275,11 +276,12 @@ def _stage_admitted_sources(
         request, project_root, scope, time.monotonic() + request.timeout
     )
     paths: list[Path] = []
-    for source in sources:
-        path = destination / source.file
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(source.data)
-        paths.append(path)
+    with closing(sources):
+        for source in sources:
+            path = destination / source.file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(source.data)
+            paths.append(path)
     return paths
 
 

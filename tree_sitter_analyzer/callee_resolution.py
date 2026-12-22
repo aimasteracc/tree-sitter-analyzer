@@ -192,6 +192,10 @@ class CalleeResolver:
 
         return results
 
+    def global_scope(self, source_file: str) -> tuple[str, bool]:
+        """全局候选的调用方范围，先取索引语言，缺失时看文件扩展名。"""
+        return self._source_language(source_file), is_test_file(source_file)
+
     def _global_resolutions(
         self,
         base_name: str,
@@ -201,9 +205,8 @@ class CalleeResolver:
         keep_test_shadows: bool = False,
     ) -> list[CalleeResolution]:
         """全局兜底的结果；只在本地 / import 两档都没有结果时调用。"""
-        source_lang = self._source_language(source_file)
+        source_lang, source_is_test = self.global_scope(source_file)
         # 测试调用方本来就不剔除测试定义，两种取值的结果相同，共用记忆。
-        source_is_test = is_test_file(source_file)
         demote_tests = not (source_is_test or keep_test_shadows)
         key = (base_name, source_lang, demote_tests, keep_items)
         if self._global_memo is not None:

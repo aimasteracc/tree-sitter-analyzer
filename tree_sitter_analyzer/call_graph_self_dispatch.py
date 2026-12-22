@@ -20,7 +20,8 @@ import json
 from collections import defaultdict, deque
 from typing import TYPE_CHECKING, Any
 
-from .graph.path_ids import decode_node_id
+from .graph.path_ids import decode_node_id, load_batch_paths
+from .graph.read_interrupt import raise_if_interrupted
 
 if TYPE_CHECKING:
     from .call_graph import FunctionRef
@@ -29,6 +30,8 @@ if TYPE_CHECKING:
 OWN_INSTANCE_QUALIFIERS = frozenset({"self", "cls", "this"})
 #: 子类闭包最多访问的类数，防止异常索引拖慢构图。
 _MAX_SUBCLASSES = 256
+#: 小目录不为少量路径编号扫描整张路径表。
+_BATCH_RELATIONS = 4096
 
 
 def own_class_target(
@@ -41,11 +44,27 @@ def own_class_target(
     return own[0] if len(own) == 1 else None
 
 
+def collect_anonymous(
+    spans: dict[str, list[tuple[str, int, int]]],
+    file_path: str,
+    payload: dict[str, Any],
+) -> None:
+    for item in payload.get("java_anonymous") or []:
+        spans[str(item.get("base") or "")].append(
+            (
+                str(file_path),
+                int(item.get("line") or 0),
+                int(item.get("end_line") or 0),
+            )
+        )
+
+
 class SubclassIndex:
     """惰性读取 ``extends`` 边，按类名给出传递子类；读库失败则没有子类证据。"""
 
     def __init__(self, cache: Any) -> None:
         self._cache = cache
+        self.relations: list[tuple[str, str]] | None = None
         self._children: dict[str, set[str]] | None = None
         self._parents: dict[str, set[str]] | None = None
         self._class_counts: dict[str, int] | None = None
@@ -63,47 +82,55 @@ class SubclassIndex:
                 )
                 for file_path, symbols_json in rows:
                     payload = json.loads(symbols_json or "{}")
-                    for item in payload.get("java_anonymous") or []:
-                        spans[str(item.get("base") or "")].append(
-                            (
-                                str(file_path),
-                                int(item.get("line") or 0),
-                                int(item.get("end_line") or 0),
-                            )
-                        )
-            except Exception:  # nosec B110 — 缺表 / 旧索引：没有匿名子类证据。
+                    collect_anonymous(spans, file_path, payload)
+            except Exception as exc:  # 缺表 / 旧索引：没有匿名子类证据。
+                raise_if_interrupted(exc)
                 spans = defaultdict(list)
             self._anonymous = spans
         return [span for name in class_names for span in self._anonymous.get(name, ())]
 
     def _load(self) -> dict[str, set[str]]:
         if self._children is None:
-            children: dict[str, set[str]] = defaultdict(set)
             try:
-                conn = self._cache.get_conn()
-                rows = conn.execute(
-                    "SELECT source_node_id, target_node_id FROM edges "
-                    "WHERE kind IN ('extends', 'implements')"
-                )
-                for source, target in rows:
-                    source = decode_node_id(conn, str(source))
-                    target = decode_node_id(conn, str(target))
-                    child, parent = _class_name(source), _class_name(target)
-                    if not parent and _is_java_node(source):
-                        # #1743：Java 的 extends / implements 目标以 ``class:Name``
-                        # 占位（名字未解析到节点）；按类名记入子类关系。
-                        parent = _placeholder_class(target)
-                    elif not parent and _is_python_node(source):
-                        # #1834：第二遍解析留下的 Python 占位——基类名在项目里有歧义
-                        # （同名类不止一个）。哪个都可能是基类，按类名记入子类关系，
-                        # 覆写因此仍是可能目标；静默丢弃它会让覆写答 complete。
-                        parent = self._project_class(_python_placeholder_class(target))
-                    if child and parent and child != parent:
-                        children[parent].add(child)
-            except Exception:  # nosec B110 — 缺表 / 旧索引：没有子类证据。
-                children = defaultdict(set)
-            self._children = children
+                self._children = self.build_children()
+            except Exception as exc:  # 缺表 / 旧索引：没有子类证据。
+                raise_if_interrupted(exc)
+                self._children = defaultdict(set)
         return self._children
+
+    def build_children(self) -> dict[str, set[str]]:
+        """构建目录时保留读取失败信号，避免把暂时失败写成空关系。"""
+        children: dict[str, set[str]] = defaultdict(set)
+        conn = self._cache.get_conn()
+        rows = (
+            self.relations
+            if self.relations is not None
+            else conn.execute(
+                "SELECT source_node_id, target_node_id FROM edges "
+                "WHERE kind IN ('extends', 'implements')"
+            )
+        )
+        paths = (
+            load_batch_paths(conn)
+            if self.relations is not None and len(self.relations) >= _BATCH_RELATIONS
+            else None
+        )
+        for source, target in rows:
+            source = decode_node_id(conn, str(source), paths=paths)
+            target = decode_node_id(conn, str(target), paths=paths)
+            child, parent = _class_name(source), _class_name(target)
+            if not parent and _is_java_node(source):
+                # #1743：Java 的 extends / implements 目标以 ``class:Name``
+                # 占位（名字未解析到节点）；按类名记入子类关系。
+                parent = _placeholder_class(target)
+            elif not parent and _is_python_node(source):
+                # #1834：第二遍解析留下的 Python 占位——基类名在项目里有歧义
+                # （同名类不止一个）。哪个都可能是基类，按类名记入子类关系，
+                # 覆写因此仍是可能目标；静默丢弃它会让覆写答 complete。
+                parent = self._project_class(_python_placeholder_class(target))
+            if child and parent and child != parent:
+                children[parent].add(child)
+        return children
 
     def evidence(self) -> dict[str, set[str]]:
         """#1657：构图实际使用的子类关系（读库失败时为空），供输入摘要使用。"""
@@ -133,15 +160,16 @@ class SubclassIndex:
     def _counts(self) -> dict[str, int] | None:
         """项目类名 -> 定义个数；读库失败为 None。"""
         if not self._counts_loaded:
-            self._counts_loaded = True
             try:
                 rows = self._cache.get_conn().execute(
                     "SELECT name, count(*) FROM ast_symbol_rows "
                     "WHERE kind = 'class' GROUP BY name"
                 )
                 self._class_counts = {str(name): int(count) for name, count in rows}
-            except Exception:  # nosec B110 — 缺表 / 旧索引：没有类证据。
+            except Exception as exc:  # 缺表 / 旧索引：没有类证据。
+                raise_if_interrupted(exc)
                 self._class_counts = None
+            self._counts_loaded = True
         return self._class_counts
 
     def ancestors(self, class_name: str) -> set[str] | None:

@@ -44,21 +44,65 @@ _CANDIDATE_DISCOVERY_BUDGET_ERROR = "INDEX_CANDIDATE_DISCOVERY_BUDGET"
 SnapshotDecision = Literal["selected", "excluded", "skipped", "error"]
 
 
+@dataclass
+class PublicationWalk:
+    """只旁录发布复核的原始遍历。不从缓存取数据，也不改变发现预算。"""
+
+    directories: list[str] = field(default_factory=list)
+    paths: list[str] = field(default_factory=list)
+    started: int = field(default_factory=time.time_ns)
+    exhausted: bool = False
+    excluded: frozenset[str] = frozenset()
+
+    def record(self, paths: Iterable[str]) -> Iterable[str]:
+        for path in paths:
+            self.paths.append(path)
+            yield path
+        self.exhausted = True
+
+    def save(self, root: str) -> None:
+        """只保存完整且无竞争的遍历。下一次查询仍会逐项复核。"""
+        from .mcp.tools import walk_evidence_store
+        from .mcp.tools.project_walk_cache import ProjectWalkCache
+
+        if not self.exhausted or not walk_evidence_store.enabled():
+            return
+        evidence = ProjectWalkCache._collect(root, "", self.directories, self.started)
+        if not evidence or any(info[3] >= self.started for _, info in evidence):
+            return
+        key = (
+            root,
+            "",
+            self.excluded,
+            _CANDIDATE_ENTRY_BUDGET,
+            _CANDIDATE_PATH_BYTE_BUDGET,
+        )
+        walk_evidence_store.save(
+            root, walk_evidence_store.key_text(key), evidence, self.paths
+        )
+
+
 def walk_index_candidate_entries(
     project_root: str,
     *,
     excluded_dir_names: frozenset[str] = frozenset(),
     discovery_seconds: float | None = None,
+    recording: PublicationWalk | None = None,
 ) -> Iterable[str]:
     """Incrementally enumerate candidates while charging every directory entry."""
-    return _walk_candidate_entries(
+    paths = _walk_candidate_entries(
         project_root,
         excluded_dir_names=excluded_dir_names,
         entry_budget=_CANDIDATE_ENTRY_BUDGET,
         path_byte_budget=_CANDIDATE_PATH_BYTE_BUDGET,
         discovery_seconds=discovery_seconds,
         budget_error=_CANDIDATE_DISCOVERY_BUDGET_ERROR,
+        visited_dirs=recording.directories if recording else None,
     )
+    if recording is None:
+        return paths
+    recording.excluded = excluded_dir_names
+    return recording.record(paths)
 
 
 @dataclass(frozen=True, slots=True)

@@ -368,3 +368,52 @@ def test_shared_reexport_rule_keeps_file_level_resolution_without_a_definition()
     kept = _reexported_or("f", "", "u.py", ctx, None, "facade.py")
     assert (kept.resolved_file, kept.callee_symbol_id) == ("facade.py", None)
     assert symbol_id(ctx, "facade.py", "f") is None
+
+
+@pytest.mark.parametrize("incremental", [False, True])
+def test_no_extends_read_without_python_class_rows(incremental: bool) -> None:
+    """#2081：删除本轮最后一个类时仍要更新方法并保留范围外的父类。"""
+    import sqlite3
+    from contextlib import closing
+
+    from tree_sitter_analyzer.class_mro import (
+        ClassKey,
+        Hierarchy,
+        load_hierarchy,
+        load_hierarchy_update,
+    )
+
+    keep = ClassKey("keep.py", "Base")
+    gone = ClassKey("x.py", "Gone")
+    method = ClassKey("x.py", "Generated")
+    base = Hierarchy(parents={keep: [], gone: [keep]}, methods={gone: {"old": 2}})
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE ast_index(file_path, language, symbols_json);
+            CREATE TABLE edges(source_node_id, target_node_id, kind);
+            INSERT INTO edges VALUES ('A.java:A:1', 'B.java:B:1', 'extends');
+            INSERT INTO ast_index VALUES ('A.java','java','{"symbols":[{"kind":"class","name":"A"}]}');
+            INSERT INTO ast_index VALUES ('x.py','python',
+                '{"symbols":[{"kind":"method","class":"Generated","name":"new","line":9}]}');
+        """
+        )
+        if incremental:
+            conn.execute(
+                "INSERT INTO ast_index VALUES ('keep.py','python',?)",
+                ('{"symbols":[{"kind":"class","name":"Base","line":1}]}',),
+            )
+        seen: list[str] = []
+        conn.set_trace_callback(seen.append)
+        result = (
+            load_hierarchy_update(conn, base, ["x.py"])
+            if incremental
+            else load_hierarchy(conn)
+        )
+        conn.set_trace_callback(None)
+        assert result == Hierarchy(
+            parents={keep: []} if incremental else {}, methods={method: {"new": 9}}
+        )
+        assert [q for q in seen if "FROM EDGES" in q.upper()] == []
+        if incremental:
+            assert result == load_hierarchy(conn)

@@ -3,7 +3,7 @@
 - **Status**: draft
 - **Author(s)**: TSA contributors
 - **Created**: 2026-12-20
-- **Last updated**: 2026-12-20
+- **Last updated**: 2026-12-22
 - **Tracking issue**: [#2081](https://github.com/aimasteracc/tree-sitter-analyzer/issues/2081)
 - **Affected source paths**
   - `tree_sitter_analyzer/call_graph_store.py`
@@ -23,8 +23,8 @@
 
 ## Summary and motivation
 
-A cold process reconstructs both directions of every ambiguous call before
-answering a one-hop query. Issue #2081 reports 423,559,220 candidates across
+The original cold graph path reconstructed both directions of every ambiguous
+call before answering a one-hop query. Issue #2081 reports 423,559,220 candidates across
 1,341,045 call sites in Elasticsearch but only 80,074 different candidate
 lists. A single method name can expand to millions of references. Keep
 ordered lists once per graph and link each call site to its list.
@@ -114,24 +114,56 @@ The prototype's loose hash-call ceiling is exploratory, not an acceptable
 regression assertion under `CLAUDE.md`. Counting must distinguish unique groups
 from call sites, so a per-site expansion cannot hide below an arbitrary ceiling.
 
-## Review blockers before adoption
+## Implementation review on develop
 
-The prototype's `CandidateLists` and `CandidateSites` implement `Mapping`.
-The current `estimate_state_bytes` descends only into `dict` and built-in
-sequences, so it treats each custom container as one element regardless of
-its stored call sites. The existing byte budget therefore does not account
-for these two tables. This is a defect in the unmerged prototype, not a
-reported defect in the released representation. Implement the accounting and
-multi-project tests together with the in-memory representation change.
+[PR #2115](https://github.com/aimasteracc/tree-sitter-analyzer/pull/2115) added
+format-1 tuple sharing. [PR #2116](https://github.com/aimasteracc/tree-sitter-analyzer/pull/2116)
+added shared adjacency and the budget and invalidation changes. Both landed on
+`develop` after the v3.2.0 branch was cut. The measurements below describe the
+earlier prototypes. The [architecture map](../docs/CODEMAPS/architecture.md)
+documents the implemented selection rule. Lists have at least 16 entries and
+verified repeats must cover at least one quarter of all candidate slots.
 
-`_callers_into` uses `_possible_callers.get` during invalidation. A compatible
-`Mapping.get` signature alone does not establish that changed possible targets
-reach every affected caller; the incremental cases above are required.
+On 2026-12-22, at [65e62b6f](https://github.com/aimasteracc/tree-sitter-analyzer/commit/65e62b6ffa70dcff8f66170b817e88bdc8216758),
+the following checks passed on Linux x86-64 with CPython 3.12.16.
 
-Keep delivery in two independently reviewable slices: first the compatible
-disk encoding/decoding, then the grouped in-memory graph with its budget,
-incremental and resident consumers. The RFC stays draft until its design
-review is complete. Neither slice belongs to the v3.2.0 release.
+- The disk tests cover a new process, legacy tuples and rejection of negative
+  and overflowing group indices. The adjacency tests check ordered references,
+  duplicate sites and separate certain edges. Hashing the 64 targets shared by
+  500 sites takes exactly 64 calls in the instrumented build.
+- The budget test forbids eager neighbor reads during estimation. With a test
+  charge of 1 MiB per element, a 90 MiB limit evicts the 65-element root and
+  retains the newest 99-element root. An existing reader can still query both
+  directions of the evicted graph. These counts test policy. Actual retained
+  memory needs a separate measurement.
+- Moving, removing or adding a possible definition inside an existing file
+  produced the same ordered state and public graph answers as a fresh build.
+  The resident test retained both original call sites across a publication.
+  The new reader saw zero sites and a complete answer after refresh.
+- The 19-file fixture described below was repeated with 18 classes in
+  `t0.py` through `t17.py` and both `helper` and `invoke` in `caller.py`.
+  A fresh CLI process per request and one stdio MCP session ran with
+  `TSA_RESIDENT=off`. All 12 pairs agreed after removing only the top-level
+  `language` and `summary_line` fields. All three stale requests included
+  `SOURCE_INDEX_MISMATCH`. Refresh changed the count of ambiguous sites
+  from two to zero. This checks answer parity without timing the resident path.
+
+Reproduce the automated checks (496 passed) from the repository root.
+
+```bash
+uv run pytest -q -m "not network and not benchmark and not e2e" \
+  tests/unit/test_call_graph_store.py tests/unit/test_call_graph_memo_budget.py \
+  tests/unit/test_call_graph_memo.py tests/unit/test_shared_call_candidates.py \
+  tests/unit/test_incremental_call_graph_1723.py tests/unit/test_call_graph_warm_1708.py \
+  tests/integration/test_resident_snapshot_memo.py tests/integration/test_resident_identity.py \
+  tests/integration/test_resident_lease_renewal.py tests/contracts/test_mcp_cli_parity_contract.py \
+  tests/known_answer/test_callers_known_answer.py
+```
+
+The two open measurements need the same pinned corpus and a low-reuse control.
+[PR #2140](https://github.com/aimasteracc/tree-sitter-analyzer/pull/2140)
+measured indexed one-hop navigation. That route can avoid building the full
+graph, so those results cannot establish the cost of constructing this memo.
 
 ## Exploratory replay on Spring Framework
 
@@ -169,7 +201,7 @@ workload before considering adoption. The Elasticsearch case remains open.
 The original prototype above remains unchanged. Two experimental commits on
 `294a2424` isolate [format-1 memo sharing](https://github.com/aimasteracc/tree-sitter-analyzer/commit/271009b1dcb60dffe85331406f69ab2f0707c5de)
 and [grouped adjacency plus budget accounting](https://github.com/aimasteracc/tree-sitter-analyzer/commit/eea8c91bdf837e78a73901ddcc86662e55efd55c).
-Both are outside the release. The acceptance checklist stays open pending review.
+Both experiments predate the implementation review above.
 
 ### Fresh-process Spring measurements
 
@@ -254,23 +286,23 @@ respectively. Both answers matched the baseline and the memo stayed at
 
 ## Acceptance criteria
 
-- [ ] Shared lists survive a memo round trip. Corrupt indices still fail closed.
-- [ ] Eager and grouped reads agree on order, duplicates and certainty.
-- [ ] Shared-container accounting covers the stored groups, sites and indexes
-      without eager expansion; multi-project eviction and the existing
+- [x] Shared lists survive a memo round trip. Corrupt indices still fail closed.
+- [x] Eager and grouped reads agree on order, duplicates and certainty.
+- [x] Shared-container accounting covers the stored groups, sites and indexes
+      without eager expansion. Multi-project eviction and the existing
       single-root exception pass with exact fixture counts.
-- [ ] Possible-target edits, deletions and new same-name definitions produce
+- [x] Possible-target edits, deletions and new same-name definitions produce
       invalidation of every affected record and the same ordered edges and
       public answers as a fresh build.
-- [ ] An in-flight old reader remains valid across memo eviction and a new
-      publication; a new reader observes the new identity and source state.
-- [ ] Incremental rebuild, cold replay and resident snapshot tests pass.
-- [ ] CLI↔MCP parity and completeness tests pass.
+- [x] An in-flight old reader remains valid across memo eviction and a new
+      publication. A new reader observes the new identity and source state.
+- [x] Incremental rebuild, cold replay and resident snapshot tests pass.
+- [x] CLI↔MCP parity and completeness tests pass.
 - [ ] Record memo bytes, construction time, peak memory and cold query time
       on the same pinned corpus, including a low-reuse control.
 - [ ] Separate first memo construction, fresh-process replay and resident
-      query measurements; record hardware, versions and cache conditions.
-- [ ] Update the affected code map with the final representation.
+      query measurements. Record hardware, versions and cache conditions.
+- [x] Update the affected code map with the final representation.
 
 ## Deferred and open questions
 
