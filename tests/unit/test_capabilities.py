@@ -112,6 +112,14 @@ def test_preflight_uses_the_requested_action_template(monkeypatch) -> None:
         assert capabilities.preflight_action(name, ".")["example"] == expected
 
 
+def test_pr_example_supplies_url_for_implicit_pr_mode(tmp_path) -> None:
+    """#2146：门面在执行阶段才设置 PR 模式，通用参数校验没有要求网址。"""
+    from tree_sitter_analyzer.capabilities import preflight_action
+
+    expected = {"action": "pr", "pr_url": "<pr_url>"}
+    assert preflight_action("edit.pr", str(tmp_path))["example"] == expected
+
+
 def test_nested_examples_are_isolated_between_requests() -> None:
     """替换批量目标中的占位符不能污染下一位调用者的示例。"""
 
