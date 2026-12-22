@@ -89,6 +89,28 @@ Python 文件，但没有 Python 类行。原先单次读取 Python 层级仍执
 `tests/unit/test_persistent_navigation.py` 比较空表构建和换代结果、核对行变更数，
 并测试截尾后写表头失败时保存点恢复原目录。
 
+## 2026-12 — 认证重放遗漏了候选发现的忽略规则
+
+### Context
+
+Apple M5、macOS 26.6.2、Python 3.12.13 上，本仓 `f5c19802d` 的默认全量索引
+选出 3,056 个文件，认证读到 3,059 个，发布被拒绝。差集是本地 `docs/internal/`
+下被 Git 忽略的 3 个脚本。在只有一个正常文件和一个被忽略文件的临时项目中，
+同样得到 `SOURCE_CHANGED`，认证读到 2 个文件，索引记录了 1 个。
+
+### Lessons learned
+
+1. 比较路径差集，再区分真实改动和选取范围不一致。干净检出通常缺少本地生成物，
+   只在干净检出上验证会漏掉这一类失败。
+2. 每遍独立读取规则，按目录继承并处理否定项。仅对同一遍的目录复用匹配器。
+   超时、读取失败和规则变化都不能被解释成空结果。
+
+### Required guardrail
+
+`tests/unit/test_index_ignore_rules.py` 比较候选、POSIX 和可移植清单，走默认全量
+建库及独立状态读取，再取消忽略以验证旧认证失效。规则见
+`docs/specs/manifest-inventory.md`。
+
 ## 2026-12 — 增量同步在判空时统计了整个索引
 
 ### Context

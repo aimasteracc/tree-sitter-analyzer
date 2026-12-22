@@ -28,7 +28,7 @@ _DEFAULTS = {
 }
 
 _posix_only = pytest.mark.skipif(
-    os.name != "posix", reason="symlinks with permissions are POSIX-only"
+    os.name != "posix", reason="#1449：依赖 POSIX 符号链接或权限语义"
 )
 
 
@@ -242,3 +242,193 @@ def test_path_fallback_descends_into_a_kept_directory(tmp_path, monkeypatch):
 
     assert os.path.join("pkg", "inner.js") in walked
     assert os.path.join("lib", "index.js") not in walked
+
+
+@pytest.fixture(
+    params=["portable"]
+    + (["posix"] if os.name == "posix" and os.path.exists("/dev/fd") else [])
+)
+def capture(request, tmp_path):
+    """可移植路径在每台机器上都要测，有描述符支持时再核对原生路径。"""
+    from tree_sitter_analyzer.index_source_scope import make_source_scope_descriptor
+    from tree_sitter_analyzer.index_source_snapshot import (
+        capture_current_source_snapshot,
+    )
+    from tree_sitter_analyzer.portable_source_snapshot import (
+        capture_portable_source_snapshot,
+    )
+
+    reader = (
+        capture_current_source_snapshot
+        if request.param == "posix"
+        else capture_portable_source_snapshot
+    )
+
+    def read(**scope):
+        return reader(
+            str(tmp_path), make_source_scope_descriptor(**scope), deadline=float("inf")
+        )
+
+    return read
+
+
+def test_certification_replays_discovery_ignore_rules(tmp_path, capture):
+    """2026-12-22：忽略目录、文件和反选项与候选扫描一致，忽略项不占名额。"""
+    _write(tmp_path, ".gitignore", "docs/internal/\n*.tmp.py\n")
+    _write(tmp_path, "docs/internal/bench.py", "pass\n")
+    _write(tmp_path, "pkg/.ignore", "!keep.tmp.py\n*.js\n")
+    _write(tmp_path, "pkg/deep/.rgignore", "!kept.js\n")
+    for name in (
+        "pkg/keep.tmp.py",
+        "pkg/drop.tmp.py",
+        "pkg/deep/drop.js",
+        "pkg/deep/kept.js",
+        "other/drop.tmp.py",
+        "main.py",
+    ):
+        _write(tmp_path, name, "x = 1\n")
+    expected = {"pkg/keep.tmp.py", "pkg/deep/kept.js", "main.py"}
+    assert {p.replace(os.sep, "/") for p in _indexed(tmp_path)} == expected
+    assert {
+        p.replace(os.sep, "/") for p in _walked(tmp_path) if p.endswith((".py", ".js"))
+    } == expected
+    view = capture(certification_max_files=3)
+    assert (view.state, {r[0] for r in view.rows}) == ("exact", expected)
+
+
+def test_certification_inherits_rules_above_scope_and_keeps_explicit_excludes(
+    tmp_path, capture
+):
+    """指定子树时仍遵循祖先规则，反选不能越过显式排除。"""
+    _write(tmp_path, ".gitignore", "*.py\ncache/\n")
+    _write(tmp_path, "pkg/.ignore", "!src/keep.py\n!src/omit.py\n")
+    for path in (
+        "pkg/src/keep.py",
+        "pkg/src/drop.py",
+        "pkg/src/omit.py",
+        "cache/src/other.js",
+    ):
+        _write(tmp_path, path, "x = 1\n")
+    view = capture(roots=("pkg/src", "cache/src"), exclude_patterns=("*/omit.py",))
+    assert (view.state, [r[0] for r in view.rows]) == ("exact", ["pkg/src/keep.py"])
+
+
+def test_certification_refreshes_rules_without_metadata_cache(tmp_path, capture):
+    """同尺寸改写应改变已认证的集合，不能沿用旧规则。"""
+    for name in ("a.py", "b.py"):
+        _write(tmp_path, name, "x = 1\n")
+    _write(tmp_path, ".ignore", "a.py\n")
+    first = capture()
+    _write(tmp_path, ".ignore", "b.py\n")
+    second = capture()
+    assert [[r[0] for r in view.rows] for view in (first, second)] == [
+        ["b.py"],
+        ["a.py"],
+    ]
+
+
+def test_ignore_change_between_inventory_passes_is_unsafe(
+    tmp_path, capture, monkeypatch
+):
+    """认证期间取消忽略，不能把第一遍的空清单当作精确答案。"""
+    from tree_sitter_analyzer import source_oracle
+
+    _write(tmp_path, "generated.py", "x = 1\n")
+    _write(tmp_path, ".gitignore", "generated.py\n")
+    read = source_oracle.safe_index_source_path
+
+    def unignore(*args, **kwargs):
+        result = read(*args, **kwargs)
+        _write(tmp_path, ".gitignore", "")
+        return result
+
+    monkeypatch.setattr(source_oracle, "safe_index_source_path", unignore)
+    assert capture().state == "unsafe"
+
+
+@_posix_only
+def test_snapshot_skips_symlinked_ignore_file(tmp_path, capture):
+    """规则文件不得借链接隐藏应当认证的源码。"""
+    _write(tmp_path, "rules.txt", "*.py\n")
+    (tmp_path / ".ignore").symlink_to(tmp_path / "rules.txt")
+    _write(tmp_path, "real.py", "x = 1\n")
+    view = capture()
+    assert (view.state, [row[0] for row in view.rows]) == ("exact", ["real.py"])
+
+
+def test_rule_reads_share_the_walk_capacity(tmp_path):
+    """各级规则共同消耗本遍的额度，不能逐目录重置。"""
+    from tree_sitter_analyzer.ignore_rules import SnapshotIgnoreRules
+
+    _write(tmp_path, ".ignore", "a\n")
+    _write(tmp_path, "src/.ignore", "b\n")
+    replay = SnapshotIgnoreRules(str(tmp_path), float("inf"), 3)
+    with pytest.raises(OverflowError):
+        replay.for_directory("src")
+
+
+def test_rule_read_expires_with_the_snapshot(tmp_path):
+    """读取已有规则必须受本轮截止时间约束。"""
+    from tree_sitter_analyzer.ignore_rules import SnapshotIgnoreRules
+
+    _write(tmp_path, ".ignore", "*.js\n")
+    with pytest.raises(TimeoutError):
+        SnapshotIgnoreRules(str(tmp_path), -1, 100).for_directory("")
+
+
+def test_rule_disappearing_after_admission_is_not_an_empty_rule(tmp_path, monkeypatch):
+    """规则已经被发现，打开时消失则拒绝本次认证。"""
+    from tree_sitter_analyzer import source_oracle
+    from tree_sitter_analyzer.ignore_rules import SnapshotIgnoreRules
+
+    _write(tmp_path, ".ignore", "*.py\n")
+    read = source_oracle.safe_index_source_path
+
+    def remove(*args, **kwargs):
+        (tmp_path / ".ignore").unlink()
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(source_oracle, "safe_index_source_path", remove)
+    with pytest.raises(OSError, match="ignore rule changed"):
+        SnapshotIgnoreRules(str(tmp_path), float("inf"), 100).for_directory("")
+
+
+def test_unreadable_rule_cannot_certify_a_partial_scope(tmp_path, monkeypatch):
+    """捕获异常时拒绝沿用不完整的规则集。"""
+    from tree_sitter_analyzer import source_oracle
+    from tree_sitter_analyzer.ignore_rules import SnapshotIgnoreRules
+
+    _write(tmp_path, ".ignore", "*.py\n")
+
+    def unavailable(*args, **kwargs):
+        raise source_oracle.SourceOracleError("DIFF_SNAPSHOT_UNSAFE_PATH")
+
+    monkeypatch.setattr(source_oracle, "safe_index_source_path", unavailable)
+    with pytest.raises(OSError, match="ignore rule unavailable"):
+        SnapshotIgnoreRules(str(tmp_path), float("inf"), 100).for_directory("")
+
+
+def test_invalid_rule_does_not_escape_the_snapshot_boundary(tmp_path, capture):
+    """损坏的模式不能产生精确结果或把解析异常抛给工具调用者。"""
+    _write(tmp_path, ".ignore", "!\n")
+    result = capture()
+    assert (result.state, result.reason) == ("unknown", "SOURCE_SCOPE_UNREADABLE")
+
+
+@pytest.mark.asyncio
+async def test_default_index_certifies_only_discovered_files(tmp_path):
+    """2026-12-22：默认建库与独立只读认证都要通过，取消忽略后旧认证立即失效。"""
+    from tree_sitter_analyzer.mcp.tools.codegraph_status_tool import CodeGraphStatusTool
+    from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
+
+    _write(tmp_path, ".gitignore", "docs/internal/\n")
+    _write(tmp_path, "docs/internal/bench.py", "def bench(): pass\n")
+    _write(tmp_path, "main.py", "def run(): pass\n")
+    result = await CodeGraphFullIndexTool(str(tmp_path)).execute({"mode": "full"})
+    assert (result["published"], result["total_files"]) == (True, 1)
+    tool = CodeGraphStatusTool(str(tmp_path))
+    status = await tool.execute({"access_mode": "read_existing"})
+    assert status["completeness"] == "complete"
+    _write(tmp_path, ".gitignore", "")
+    changed = await tool.execute({"access_mode": "read_existing"})
+    assert changed["completeness"] == "incomplete"

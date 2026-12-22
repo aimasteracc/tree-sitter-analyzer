@@ -11,6 +11,12 @@ from pathlib import Path
 from typing import Any
 
 from .constants import EXCLUDE_DIRS
+from .ignore_rules import (
+    IGNORE_RULE_FILES,
+    IgnoreRules,
+    SnapshotIgnoreRules,
+    is_gitignored,
+)
 from .index_source_scope import SourceScopeDescriptor
 from .index_source_snapshot import CurrentSourceSnapshot, inventory_fingerprint
 from .index_source_stream import hash_source_at
@@ -99,7 +105,10 @@ class _Walk:
     只是不同目录（以及大目录的不同分块）的系统调用并发进行。
     """
 
-    def __init__(self, scope: SourceScopeDescriptor, deadline: float) -> None:
+    def __init__(
+        self, root: str, scope: SourceScopeDescriptor, deadline: float
+    ) -> None:
+        self.ignore = SnapshotIgnoreRules(root, deadline, _SOURCE_BYTE_BUDGET)
         self.scope = scope
         self.deadline = deadline
         self.limit = min(scope.certification_max_files, KNOWLEDGE_INDEX_MAX_FILES)
@@ -123,12 +132,15 @@ class _Walk:
                 return "dir_identity_changed"
             with self._lock:
                 self.scanned.append((directory, directory_before))
+            has_rules = False
             candidates: list[tuple[str, str, str, str | None]] = []
             with os.scandir(directory) as entries:
                 for entry in entries:
                     if time.monotonic() > self.deadline:
                         raise TimeoutError
                     name = entry.name
+                    if name.startswith(".") and name.lower() in IGNORE_RULE_FILES:
+                        has_rules = True
                     relative = (
                         f"{directory_relative}/{name}" if directory_relative else name
                     )
@@ -143,8 +155,11 @@ class _Walk:
                     candidates.append((entry.path, name, relative, language))
         except OSError:
             return "walk_oserror"
+        rules = self.ignore.for_directory(directory_relative, has_rules=has_rules)
+        if rules is None:
+            return [], [], []
         tasks: list[_Task] = [
-            (self.entries, candidates[start : start + _WALK_CHUNK])
+            (self.entries, candidates[start : start + _WALK_CHUNK], rules)
             for start in range(0, len(candidates), _WALK_CHUNK)
         ]
         return tasks, [], []
@@ -160,7 +175,9 @@ class _Walk:
             ):
                 raise OverflowError
 
-    def entries(self, chunk: list[tuple[str, str, str, str | None]]) -> _Outcome:
+    def entries(
+        self, chunk: list[tuple[str, str, str, str | None]], rules: IgnoreRules
+    ) -> _Outcome:
         """逐项 ``lstat`` 分类：子目录排队，支持的普通文件按句柄读取摘要。"""
         tasks: list[_Task] = []
         rows: list[tuple[str, str, str]] = []
@@ -170,6 +187,10 @@ class _Walk:
                 if time.monotonic() > self.deadline:
                     raise TimeoutError
                 before = os.lstat(path)
+                if is_gitignored(
+                    relative, rules, directory=stat.S_ISDIR(before.st_mode)
+                ):
+                    continue
                 if stat.S_ISDIR(before.st_mode):
                     if prune_directory(name, relative, EXCLUDE_DIRS):
                         continue
@@ -325,7 +346,7 @@ def _portable_inventory(
     if not stat.S_ISDIR(root_before.st_mode) or _is_reparse(root_before):
         return frozenset(), "root_reparse_or_not_dir"
     rows: set[tuple[str, str, str]] = set()
-    walk = _Walk(scope, deadline)
+    walk = _Walk(project_root, scope, deadline)
     # #1364/#1373 诊断:记录首个触发的安全检查名,None=安全
     unsafe_reason: str | None = None
 
