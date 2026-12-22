@@ -55,11 +55,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from .settings import DEFAULT_MODE as DEFAULT_MODE
+from .settings import ENV_VAR as ENV_VAR
+from .settings import mode as mode
+
 logger = logging.getLogger(__name__)
 
 #: Environment switch: ``off`` | ``first-use`` | ``background`` (default).
-ENV_VAR = "TSA_RESIDENT"
-DEFAULT_MODE = "background"
 #: Upper bound to wait for in-flight loads at server shutdown (seconds).
 SHUTDOWN_SECONDS = 5.0
 #: Name of the loader thread (tests and logs recognise it).
@@ -121,8 +123,6 @@ _DEPENDENCIES: tuple[str, ...] = (
     *PRELOAD_MODULES,
 )
 
-_OFF_VALUES = frozenset({"off", "0", "false", "no"})
-_MODES = frozenset({"off", "first-use", "background"})
 
 _lock = threading.Lock()
 _enabled = False
@@ -139,16 +139,6 @@ _status: dict[str, dict[str, Any]] = {}
 _capturing: dict[str, tuple[threading.Event, threading.Thread]] = {}
 #: Project root key -> ``time.monotonic()`` of the last request (P1b).
 _activity: dict[str, float] = {}
-
-
-def mode() -> str:
-    """The resident mode from ``TSA_RESIDENT``; unknown values mean the default."""
-    value = os.environ.get(ENV_VAR, "").strip().lower()
-    if value in _OFF_VALUES:
-        return "off"
-    if value in _MODES:
-        return value
-    return DEFAULT_MODE
 
 
 def enable() -> None:

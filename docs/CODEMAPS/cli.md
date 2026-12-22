@@ -65,11 +65,11 @@ agent 可以按 etag 判断「上一轮的答案还能不能用」，避免重�
 
 | Command | Handler | Purpose |
 |---|---|---|
-| `tree-sitter-analyzer` | `cli_main:main` | Main analysis CLI |
+| `tree-sitter-analyzer` | `resident.client:main` | Main analysis CLI |
 | `tree-sitter-analyzer-mcp` | `mcp.server:main_sync` | MCP stdio server |
 | `tree-sitter-analyzer-doctor` | `cli_main:main_doctor` | Main CLI with `--doctor` |
-| `code-analyzer` | `cli_main:main` | Main CLI alias |
-| `java-analyzer` | `cli_main:main` | Main CLI alias |
+| `code-analyzer` | `resident.client:main` | Main CLI alias |
+| `java-analyzer` | `resident.client:main` | Main CLI alias |
 | `miswire-audit` | `miswire_audit:main` | Standalone terminal audit; optional Markdown card |
 
 The main analysis CLI and MCP use JSON; TOON has been removed. The standalone `miswire-audit` report is human-readable.

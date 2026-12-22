@@ -10,6 +10,7 @@ import sqlite3
 import threading
 from collections import OrderedDict, defaultdict
 from collections.abc import Iterator
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -341,7 +342,12 @@ def relation_graph(
             index = _current[1]
         else:
             _current = None
-            index = _Index(root, cache)
+            from . import navigation_read_ahead
+
+            # 让同名边的随机读与目录载入重叠。工作线程不接触原连接。
+            with ExitStack() as stack:
+                navigation_read_ahead.submit(stack, cache, name)
+                index = _Index(root, cache)
         # 名称本身带点的定义也能命中限定名，此时交由全图处理。
         graph = index.view(root, cache, name)
         if name != function and (
@@ -363,4 +369,6 @@ def relation_graph(
                 _current = None
                 return None
             _current = (key, index)
+        if index.directory is not None and getattr(cache, "_read_only", False) is True:
+            graph._navigation_calls = index.directory.call_inputs
         return graph

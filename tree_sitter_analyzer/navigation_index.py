@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from . import navigation_call_inputs
 from .cache import graph_input_rows
 from .cache.generation_routing import resolve_index_location
 from .cache.helpers import _build_function_entry
@@ -114,7 +115,10 @@ def _blocks(conn: sqlite3.Connection) -> Iterator[tuple[str, Any]]:
     for name, items in postings.items():
         groups[_group(name)][name] = items
     yield from groups.items()
-    yield "java_inputs", inputs.finish()
+    del postings, groups
+    manifest = inputs.finish()
+    yield "java_inputs", manifest
+    yield "call_inputs", navigation_call_inputs.build(conn, manifest)
 
 
 def _update(digest: Any, label: str, data: bytes) -> None:
@@ -231,6 +235,7 @@ class Directory:
             self.children = {k: set(v) for k, v in take("children").items()}
         else:
             self.relations = [(a, b) for a, b in take("relations")]
+        self.call_inputs = take("call_inputs") if "call_inputs" in blocks else {}
         self.java = JavaNavigation()
         if "java_inputs" in blocks:
             self.java.inputs = take("java_inputs")

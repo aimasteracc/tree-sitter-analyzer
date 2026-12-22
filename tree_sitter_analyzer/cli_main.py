@@ -14,6 +14,10 @@ from .cli.argument_validator import CLIArgumentValidator
 # 它们会拉起分析栈，``--version`` 等快速路径不应承担该开销。
 from .output_manager import output_error, output_info, output_list
 from .query_loader import query_loader
+from .resident.client import (
+    _exit_if_bare_version_request as _exit_if_bare_version_request,
+)
+from .resident.client import main as main
 
 # 仅常规命令需要事件循环。保留嵌入方传入运行器的入口。
 asyncio: Any = None
@@ -194,15 +198,8 @@ def handle_special_commands(args: argparse.Namespace) -> int | None:
     )
 
 
-def main() -> None:
-    """Main entry point for the CLI."""
-    _set_cli_log_environment()
-    _exit_if_bare_version_request(sys.argv[1:])
-    from .resident.client import simple_query
-
-    status = simple_query(sys.argv[1:])
-    if status is not None:
-        sys.exit(status)
+def run_local() -> None:
+    """本地命令入口。客户端已处理常驻服务命中和失败。"""
     parser = create_argument_parser()
     args = parser.parse_args(_normalize_agent_command_aliases(sys.argv[1:]))
     _apply_format_alias(args)
@@ -223,35 +220,6 @@ def main_doctor() -> None:
     """Entry point for tree-sitter-analyzer-doctor CLI script."""
     sys.argv = [sys.argv[0], "--doctor"] + sys.argv[1:]
     main()
-
-
-def _exit_if_bare_version_request(argv: list[str]) -> None:
-    """``--version`` 快速路径：仅当参数恰为 ``["--version"]`` 时生效。
-
-    完整解析器会导入全部参数组（含 MCP 工具与缓存栈，数百个模块）。
-    此处用同一 formatter 与同一 ``%(prog)s`` 版本动作的最小解析器输出完全相同的
-    文本并以退出码 0 退出；其余参数组合仍走完整解析器，保持原有校验顺序。
-    """
-    if argv != ["--version"]:
-        return
-    from . import __version__
-    from .cli.agent_help import program_name
-
-    # Same program name as the full parser (``tree-sitter-analyzer`` under
-    # ``python -m``), so both --version paths print identical text.
-    parser = argparse.ArgumentParser(
-        prog=program_name(sys.argv[0]),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    parser.add_argument(
-        "--version", action="version", version=f"%(prog)s {__version__}"
-    )
-    parser.parse_args(argv)
-
-
-def _set_cli_log_environment() -> None:
-    """Force CLI logging to stderr-only error noise regardless of quiet mode."""
-    os.environ["LOG_LEVEL"] = "ERROR"
 
 
 def _normalize_agent_command_aliases(argv: list[str]) -> list[str]:

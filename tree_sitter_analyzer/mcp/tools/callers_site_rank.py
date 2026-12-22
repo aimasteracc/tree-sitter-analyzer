@@ -19,6 +19,7 @@ dogfood 第 9 轮：``NativeFiles.open`` 有 108 个同名调用点，``name_onl
 from __future__ import annotations
 
 import sqlite3
+from contextlib import ExitStack
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -100,11 +101,16 @@ def _importers(cache: Any, func_name: str, declaring: set[str]) -> frozenset[str
     owner, _, bare = func_name.rpartition(".")
     names = {owner.rpartition(".")[2] if owner else bare}
     names.update(_module_name(path) for path in declaring)
+    from ... import navigation_read_ahead
+
+    ordered = sorted(names)
+    with ExitStack() as stack:
+        navigation_read_ahead.submit(stack, cache, ordered)
     marks = ",".join("?" * len(names))
     try:
         rows = (
             cache.get_conn()
-            .execute(_IMPORTERS_SQL.format(marks=marks), sorted(names))
+            .execute(_IMPORTERS_SQL.format(marks=marks), ordered)
             .fetchall()
         )
     except (sqlite3.Error, AttributeError):

@@ -271,7 +271,9 @@ async def test_cli_does_not_race_background_input_scan(tmp_path, monkeypatch):
         calls.append(loaded.is_set())
         return b'{"success":true}'
 
-    monkeypatch.setattr(navigation.loader, "wait", check)
+    from tree_sitter_analyzer.resident import loader
+
+    monkeypatch.setattr(loader, "wait", check)
     monkeypatch.setattr(navigation, "_execute", execute)
     host = navigation.Host()
     host.bind(str(tmp_path))

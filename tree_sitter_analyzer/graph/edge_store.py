@@ -10,7 +10,7 @@ import json
 import re
 import sqlite3
 from collections import deque
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -621,35 +621,12 @@ class EdgeStore:
         )
 
     def _read_classified_sites(self, file_path: str) -> list[dict[str, Any]]:
-        rows = self._conn.execute(
-            "SELECT * FROM edges WHERE kind = ? AND file_path = ? ORDER BY line",
-            (EdgeKind.CALLS.value, file_path),
-        ).fetchall()
-        normalized = file_path.replace("\\", "/")
-        sites: list[dict[str, Any]] = []
-        for row in rows:
-            # 只用调用列和元数据，不展开源与目标节点的路径。
-            edge = _edge_from_row(row)
-            if _resolution_is_resolved(row, edge):
-                continue
-            callee_full = str(_row_col(row, "callee_full", "callee_full", edge) or "")
-            reason = exclusion_reason(callee_full)
-            site: dict[str, Any] = {
-                "file": normalized,
-                "line": int(row["line"] or row["caller_line"] or 0),
-                "callee": callee_full,
-                "mechanism": call_mechanism(callee_full),
-                "classification": "excluded" if reason else "unresolved",
-            }
-            if reason:
-                site["reason_code"] = reason
-            bound = annotated_binding_target(row, edge)
-            if bound is not None:
-                # RFC-0038：经注解绑定的边对其绑定目标已解析，对其余目标仍未解析。
-                site["resolution"] = ANNOTATED_RECEIVER
-                site["bound_to"] = {"file": bound[0], "line": bound[1]}
-            sites.append(site)
-        return sites
+        projected = call_site_reader(self._conn)
+        if projected is not None:
+            sites = projected(file_path)
+            if sites is not None:
+                return sites
+        return classify_sites(file_path, site_inputs(self._conn, file_path))
 
     def unresolved_call_sites_in_file(
         self,
@@ -1170,6 +1147,70 @@ def _bound_to(
         return False
     target = annotated_binding_target(row)
     return target is not None and target in bound_targets
+
+
+_SiteReader = Callable[[str], list[dict[str, Any]] | None]
+
+
+def call_site_reader(
+    conn: sqlite3.Connection, reader: _SiteReader | None = None
+) -> _SiteReader | None:
+    """同一回答、同一连接共用经核验的读取器。作用域外不保留任何引用。"""
+    from ..query_scope import scoped
+
+    return scoped(("call_site_reader", conn), lambda: reader)
+
+
+SiteInput = tuple[int, str, str, tuple[str, int] | None]
+
+
+def site_inputs(conn: sqlite3.Connection, path: str) -> Iterator[SiteInput]:
+    """读取调用点原始字段。旧行与注解绑定仍通过相同的元数据读取器。"""
+    cursor = conn.cursor()
+    cursor.row_factory = sqlite3.Row
+    rows = cursor.execute(
+        "SELECT * FROM edges WHERE kind = ? AND file_path = ? ORDER BY line, id",
+        (EdgeKind.CALLS.value, path),
+    )
+    columns = {column[0] for column in rows.description}
+    current = {"callee_full", "callee_resolution"} <= columns
+    for row in rows:
+        full = row["callee_full"] if current else None
+        resolution = row["callee_resolution"] if current else None
+        bound = None
+        if not full or not resolution or resolution == ANNOTATED_RECEIVER:
+            edge = _edge_from_row(row)
+            full = _row_col(row, "callee_full", "callee_full", edge)
+            resolution = _row_col(row, "callee_resolution", "callee_resolution", edge)
+            bound = annotated_binding_target(row, edge)
+        yield int(row["line"] or row["caller_line"] or 0), str(full or ""), str(
+            resolution or ""
+        ), bound
+
+
+def classify_sites(file_path: str, rows: Iterable[SiteInput]) -> list[dict[str, Any]]:
+    """主表和目录共用一套判定，保留行号相同时调用边的顺序。"""
+    normalized = file_path.replace("\\", "/")
+    sites: list[dict[str, Any]] = []
+    for line, callee_full, resolution, bound in rows:
+        if resolution in _RESOLVED_CALLEE_RESOLUTIONS:
+            continue
+        reason = exclusion_reason(callee_full)
+        site: dict[str, Any] = {
+            "file": normalized,
+            "line": line,
+            "callee": callee_full,
+            "mechanism": call_mechanism(callee_full),
+            "classification": "excluded" if reason else "unresolved",
+        }
+        if reason:
+            site["reason_code"] = reason
+        if bound is not None:
+            # RFC-0038：经注解绑定的边对其绑定目标已解析，对其余目标仍未解析。
+            site["resolution"] = ANNOTATED_RECEIVER
+            site["bound_to"] = {"file": bound[0], "line": bound[1]}
+        sites.append(site)
+    return sites
 
 
 def _resolution_is_resolved(row: sqlite3.Row, edge: Edge | None = None) -> bool:

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import sys
 from typing import Any
 
 
@@ -49,7 +51,42 @@ def simple_query(argv: list[str]) -> int | None:
         answer = _build_error_envelope(action, spec.label, exc)
     if answer is None:
         return None
-    from ..output_manager import output_json
-
-    output_json(answer)
+    print(json.dumps(answer, indent=2, ensure_ascii=False))
     return 0 if answer.get("success") else 1
+
+
+def _exit_if_bare_version_request(argv: list[str]) -> None:
+    """``--version`` 快速路径：仅当参数恰为 ``["--version"]`` 时生效。
+
+    完整解析器会导入全部参数组（含 MCP 工具与缓存栈，数百个模块）。
+    此处用同一 formatter 与同一 ``%(prog)s`` 版本动作的最小解析器输出完全相同的
+    文本并以退出码 0 退出；其余参数组合仍走完整解析器，保持原有校验顺序。
+    """
+    if argv != ["--version"]:
+        return
+    import argparse
+
+    from .. import __version__
+    from ..cli.agent_help import program_name
+
+    # 与完整解析器共用程序名和版本动作。
+    parser = argparse.ArgumentParser(
+        prog=program_name(sys.argv[0]),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"%(prog)s {__version__}"
+    )
+    parser.parse_args(argv)
+
+
+def main() -> None:
+    """先分派完整的 JSON 请求。未发布才加载常规解析器。"""
+    os.environ["LOG_LEVEL"] = "ERROR"
+    _exit_if_bare_version_request(sys.argv[1:])
+    status = simple_query(sys.argv[1:])
+    if status is not None:
+        sys.exit(status)
+    from ..cli_main import run_local
+
+    run_local()

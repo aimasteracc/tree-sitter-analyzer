@@ -261,3 +261,43 @@ def test_cli_main_dispatches_exactly_once(monkeypatch, capsys):
         )
         is None
     )
+
+
+def test_json_entry_skips_parser_database_and_logging():
+    code = """
+import runpy, sys
+from tree_sitter_analyzer.resident import navigation
+def answer(root, action, args):
+    return {"success":True, "imports":sorted(sys.modules)}
+navigation.query = answer
+runpy.run_module("tree_sitter_analyzer", run_name="__main__")
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", code, "--callers", "f", "--format", "json"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    imports = set(json.loads(proc.stdout)["imports"])
+    assert not imports.intersection(
+        {
+            "tree_sitter_analyzer.cli_main",
+            "tree_sitter_analyzer.resident.loader",
+            "tree_sitter_analyzer.output_manager",
+            "tree_sitter_analyzer.query_loader",
+        }
+    )
+
+
+def test_module_and_installed_entry_share_the_same_dispatcher(monkeypatch):
+    import runpy
+
+    from tree_sitter_analyzer.resident import client
+
+    events = []
+    monkeypatch.setattr(sys, "argv", ["tsa", "--callees", "f", "--format", "json"])
+    monkeypatch.setattr(client, "simple_query", lambda argv: events.append(argv) or 1)
+    with pytest.raises(SystemExit) as done:
+        runpy.run_module("tree_sitter_analyzer", run_name="__main__")
+    assert done.value.code == 1
+    assert events == [["--callees", "f", "--format", "json"]]
