@@ -86,6 +86,7 @@ _EXAMPLE_ARGS: dict[str, dict[str, Any]] = {
         "code_location": "<file>:1",
     },
     "edit.plan_rename": {"symbol": "<symbol>", "new_name": "<new_name>"},
+    "edit.pr": {"pr_url": "<pr_url>"},
     "edit.refactor": {"file_path": "<file>"},
     "edit.release_snapshot": {
         "diff_snapshot_id": "<diff_snapshot_id>",
