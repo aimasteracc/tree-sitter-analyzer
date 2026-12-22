@@ -331,3 +331,126 @@ def test_parent_requires_both_python_and_test_import(tmp_path, suffix):
     if suffix == "ts":
         graph.add_edge(test, parent)
     assert analysis._add_importer_tests({source: []}, graph) == {source: []}
+
+
+_OUTPUT = "pkg/render/output.py"
+_SUITE = "tests/unit/render/test_render_output.py"
+_OTHER = "tests/unit/storage/test_file_output_manager.py"
+
+
+@pytest.mark.parametrize("indexed", [False, True])
+def test_scoped_suite_separates_shared_word_from_real_imports(tmp_path, indexed):
+    # 2026-12-22：UQL 输出改动误选文件输出测试，却漏掉通过工具入口使用它的测试。
+    files = {
+        "pkg/__init__.py": "",
+        "pkg/render/__init__.py": "from .output import show\n",
+        _OUTPUT: "def show():\n    return 1\n",
+        "pkg/render_api.py": "from pkg.render.output import show\n",
+        "pkg/file_output_manager.py": "def save():\n    return 2\n",
+        _SUITE: "from pkg.render.output import show\n",
+        _OTHER: "from pkg.file_output_manager import save\n",
+        "tests/test_output_manager.py": "from pkg.file_output_manager import save\n",
+        "tests/test_surface.py": "from pkg.render.output import show\n",
+        "tests/test_render_api.py": "from pkg.render_api import show\n",
+        "tests/integration/test_output_cost.py": "from pkg.render import show\n",
+    }
+    for name, body in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+    if indexed:
+        _index_project(tmp_path)
+        graph = ig.load_verified_index_graph(str(tmp_path))
+    else:
+        graph = DependencyGraph(str(tmp_path))
+    assert graph is not None
+    mapping, selected = analysis._build_test_plan([_OUTPUT], graph, True)
+    expected = [
+        "tests/integration/test_output_cost.py",
+        "tests/test_render_api.py",
+        "tests/test_surface.py",
+        _SUITE,
+    ]
+    assert mapping == {_OUTPUT: expected}
+    assert selected == expected
+
+
+def test_scoped_selection_keeps_exact_plural_local_and_changed_tests(tmp_path):
+    local = "tests/unit/render/test_output_layout.py"
+    exact = "tests/test_output.py"
+    plural = "tests/test_outputs.py"
+    importer = "tests/integration/test_foreign_output.py"
+    nodes = {_OUTPUT, _SUITE, _OTHER, local, exact, plural, importer}
+    graph = CachedDependencyGraph(str(tmp_path), nodes)
+    graph.add_edge(_SUITE, _OUTPUT)
+    graph.add_edge(importer, _OUTPUT)
+    source = _OUTPUT.replace("/", "\\")
+    mapping, selected = analysis._build_test_plan([source, _OTHER], graph, True)
+    assert mapping[source] == sorted([_SUITE, local, exact, plural, importer])
+    assert mapping[_OTHER] == [_OTHER]
+    assert selected == sorted(nodes - {_OUTPUT})
+
+
+@pytest.mark.parametrize(
+    ("source", "suite", "imported"),
+    [
+        (_OUTPUT, _SUITE, False),
+        (_OUTPUT, "tests/unit/test_render_output.py", True),
+        (_OUTPUT, "tests/unit/render/test_output_layout.py", True),
+        (
+            "pkg/render/file_output.py",
+            "tests/unit/render/test_render_file_output.py",
+            True,
+        ),
+        ("pkg/render/output.js", "tests/unit/render/test_render_output.js", True),
+    ],
+)
+def test_keep_variants_without_all_scope_evidence(tmp_path, source, suite, imported):
+    graph = CachedDependencyGraph(str(tmp_path), {source, suite, _OTHER})
+    if imported:
+        graph.add_edge(suite, source)
+    assert analysis._build_test_plan([source], graph, True)[1] == sorted(
+        [suite, _OTHER]
+    )
+
+
+def test_new_facade_targets_require_exact_name_and_both_edges(tmp_path):
+    api = "pkg/render_api.py"
+    sibling = "pkg/render_admin.py"
+    prefix = "pkg/renderer_ui.py"
+    test = "tests/test_render_api.py"
+    clients = {
+        test: api,
+        "tests/test_render_api_extra.py": api,
+        "tests/test_unrelated.py": api,
+        "tests/test_render_admin.py": sibling,
+        "tests/test_renderer_ui.py": prefix,
+        "packages/foreign/tests/test_render_api.py": api,
+    }
+    graph = CachedDependencyGraph(
+        str(tmp_path), {_OUTPUT, _SUITE, api, sibling, prefix, *clients}
+    )
+    for module in (_SUITE, api, prefix):
+        graph.add_edge(module, _OUTPUT)
+    for client, module in clients.items():
+        graph.add_edge(client, module)
+    assert analysis._build_test_plan([_OUTPUT], graph, True)[1] == [test, _SUITE]
+
+
+def test_top_level_package_does_not_establish_a_subsystem(tmp_path):
+    # 2026-12-22：顶层包不是子系统，复用文件名匹配时的完整节点集合。
+    source = "render/output.py"
+    graph = CachedDependencyGraph(
+        str(tmp_path), {source, "render/__init__.py", _SUITE, _OTHER}
+    )
+    graph.add_edge(_SUITE, source)
+    assert analysis._build_test_plan([source], graph, True)[1] == [_SUITE, _OTHER]
+
+
+def test_qualified_suite_does_not_drop_explicit_module_family(tmp_path):
+    source = "tree_sitter_analyzer/cache/output.py"
+    suite = "tests/unit/cache/test_cache_output.py"
+    family = "tests/test_ast_cache.py"
+    graph = CachedDependencyGraph(str(tmp_path), {source, suite, family, _OTHER})
+    graph.add_edge(suite, source)
+    assert analysis._build_test_plan([source], graph, True)[1] == [family, suite]

@@ -1,5 +1,32 @@
 # AI Lessons
 
+## 2026-12 — 测试名中的一个相同单词不能确定模块归属
+
+### Context
+
+在 Apple M5、macOS 26.6.2、Python 3.12.13 上，用独立暂存区在 TSA
+`f5c19802d` 回放 UQL 的 6 个改动路径。完整明细推荐了 22 个测试文件。
+其中 `tree_sitter_analyzer/uql/output.py` 单独映射到 20 个，包括其他子系统的
+文件输出测试。原推荐的 379 个测试通过，pytest 调用阶段有 5 个文件执行到
+该模块。单文件映射漏了其中的 `tests/unit/mcp/tools/test_uql_tool.py`，
+它在混合改动里因工具入口也发生修改而被选中。调整后单文件映射覆盖这 5 个，
+混合改动另外保留被改动的文档契约测试。
+
+### Lessons learned
+
+1. 同时核对每个改动文件的映射、完整并集和发出的命令。混合改动可能掩盖漏选。
+   以目录、限定文件名和导入关系共同确定归属，保留入口和模块族证据。
+2. 用 `--cov-context=test` 分开看调用、准备和清理。全局模拟 SQLite 连接失败
+   会干扰覆盖率工具自身写库。将候选的执行记录与整组普通测试分开跑，每次只给
+   一个 `--cov`。未观察到执行不能证明测试无关。
+
+### Required guardrail
+
+`tests/unit/test_change_impact_index_graph.py` 固定源码和索引构图下的精确选择、
+包根目录、跨包限制以及缺少导入证据时的回退。按
+`docs/specs/change-impact-test-precision.md` 使用
+`--change-impact-full --change-impact-include-details` 核对完整列表。
+
 ## 2026-12 — 发布租约必须在关闭连接前结束事务
 
 ### Context
