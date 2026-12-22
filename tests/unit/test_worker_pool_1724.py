@@ -17,8 +17,9 @@ import subprocess
 import sys
 import threading
 import time
-from multiprocessing import get_context
-from typing import IO, cast
+from functools import partial
+from multiprocessing import current_process, get_context
+from typing import IO, Any, cast
 
 import pytest
 
@@ -199,14 +200,30 @@ def test_non_context_objects_still_build_their_own_pool() -> None:
     assert calls == [(3, None)]
 
 
+def _install_start_barrier(barrier: Any) -> None:
+    global _start_barrier
+    _start_barrier = barrier
+
+
+def _worker_identity(value: int) -> tuple[int, str, bool, int]:
+    # #2086：第一个任务必须等第二个任务就位，单个进程无法包办两个任务。
+    _start_barrier.wait(timeout=10)
+    worker = current_process()
+    return os.getpid(), worker.name, worker.daemon, abs(value)
+
+
 def test_real_context_gets_concurrently_started_daemon_workers() -> None:
-    pool = worker_pool._make_pool(get_context("spawn"), 2, None)
+    """#1724、#2086：验证两个进程都能接活，不读取维护线程正在修改的私有列表。"""
+    ctx = get_context("spawn")
+    start = partial(_install_start_barrier, ctx.Barrier(2))
+    pool = worker_pool._make_pool(ctx, 2, start)
     try:
         assert isinstance(pool, worker_pool._ConcurrentStartPool)
-        workers = list(pool._pool)  # type: ignore[attr-defined]
-        assert len(workers) == 2
-        assert all(w.daemon and "PoolWorker" in w.name for w in workers)
-        assert sorted(pool.map(abs, [-1, -2])) == [1, 2]
+        tasks = pool.map_async(_worker_identity, [-1, -2], chunksize=1)
+        workers = tasks.get(timeout=20)
+        assert len({pid for pid, _, _, _ in workers}) == 2
+        assert all(daemon and "PoolWorker" in name for _, name, daemon, _ in workers)
+        assert [result for _, _, _, result in workers] == [1, 2]
     finally:
         pool.terminate()
         pool.join()
@@ -241,3 +258,37 @@ def test_std_handles_are_restored_after_the_pool_starts() -> None:
 
     assert inside != before[0]
     assert after == before
+
+
+def test_on_chunk_returns_nothing_and_hands_each_batch_over() -> None:
+    # #1993：父进程按块拿走结果，不再把全部载荷留在返回列表里。
+    seen: list[list[int]] = []
+    out = worker_pool.run_pool(
+        get_context("spawn"),
+        2,
+        None,
+        abs,
+        [-3, -1, -2, -4],
+        chunksize=2,
+        on_chunk=seen.append,
+    )
+    assert out == []
+    assert sorted(item for batch in seen for item in batch) == [1, 2, 3, 4]
+    assert len(seen) == 2
+
+
+def test_on_chunk_still_reports_completion() -> None:
+    # #1993：按块取走结果时，完成回调仍按已完成文件数报告。
+    progress: list[tuple[int, int]] = []
+    out = worker_pool.run_pool(
+        get_context("spawn"),
+        2,
+        None,
+        abs,
+        [-3, -1, -2, -4],
+        chunksize=2,
+        on_chunk=lambda batch: None,
+        on_completed=lambda done, total: progress.append((done, total)),
+    )
+    assert out == []
+    assert progress == [(2, 4), (4, 4)]

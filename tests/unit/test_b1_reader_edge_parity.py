@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
+from tests.unit._node_id_helpers import stored_node_id
 from tree_sitter_analyzer.graph.edge_store import EdgeKind, symbol_node
 
 # ---------------------------------------------------------------------------
@@ -496,8 +497,12 @@ class TestB13PythonResolutionOnEdges:
                 "AND source_node_id = ? AND target_node_id = ?",
                 (
                     EdgeKind.EXTENDS.value,
-                    symbol_node("pkg/python_plugin.py", "PythonPlugin", 3),
-                    symbol_node("pkg/base.py", "LanguagePlugin", 1),
+                    stored_node_id(
+                        conn, symbol_node("pkg/python_plugin.py", "PythonPlugin", 3)
+                    ),
+                    stored_node_id(
+                        conn, symbol_node("pkg/base.py", "LanguagePlugin", 1)
+                    ),
                 ),
             ).fetchone()
             assert extends_row is not None

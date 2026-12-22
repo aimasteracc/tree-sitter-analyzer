@@ -85,20 +85,20 @@ def reset_call_edge_rows(conn: sqlite3.Connection, rows: list[Any]) -> None:
     #1696：解析写入的 ``receiver_binding`` / ``import_alias`` 也一并移除，否则重新
     解析为未知或别的目标时，旧来源会留在 metadata 里，与全新重建不同。
 
-    Rows that carry ``callee_resolution`` / ``callee_resolved_file`` /
-    ``callee_symbol_id`` and are already in that form are not rewritten: the
-    UPDATE would store the same values. On a first index almost every incoming
-    edge is still unresolved, so this skips thousands of identical writes.
+    已经是未解析形态的行不再写一遍：冷建时入边几乎都是这种行。
     """
+    from ..graph.edge_metadata import compact_metadata
+
     for row in rows:
         stored = row["metadata"]
         metadata = json.loads(stored or "{}")
-        metadata.update({"callee_resolution": "unknown", "callee_resolved_file": ""})
-        # 与新提取的未解析边同形（无此键）：增量删除后的索引须与全新重建逐字节
-        # 相同（#1671 等价门）；读者以缺键与 null 同义。
+        # 与新提取的未解析边同形：解析键和列上已有的默认值都不进 JSON
+        # （#1671 等价门；#1993 压缩）。读者以缺键与列默认值同义。
         for key in _RESOLUTION_METADATA_KEYS:
             metadata.pop(key, None)
-        encoded = json.dumps(metadata, ensure_ascii=False, sort_keys=True)
+        metadata.pop("callee_resolution", None)
+        metadata.pop("callee_resolved_file", None)
+        encoded = compact_metadata(metadata)
         if _already_reset(row, stored, encoded):
             continue
         conn.execute(
@@ -123,6 +123,13 @@ def _already_reset(row: Any, stored: Any, encoded: str) -> bool:
         and row["callee_resolved_file"] == ""
         and row["callee_symbol_id"] is None
     )
+
+
+def edge_table_has_rows(conn: sqlite3.Connection) -> bool:
+    """``edges`` 里是否已有行。空表才是冷装入，增量刷新不能跳过逐文件删除。"""
+    if not _table_exists(conn, "edges"):
+        return False
+    return conn.execute("SELECT 1 FROM edges LIMIT 1").fetchone() is not None
 
 
 def any_resolved_call_edges(conn: sqlite3.Connection) -> bool:
@@ -157,33 +164,46 @@ def _reset_incoming_edge_resolutions(
     ``incoming=False``（提交循环开始时库里没有带解析的边）连查询也不做，
     改动文件仍照常登记给回填范围。
     """
-    rows = (
-        conn.execute(INCOMING_RESOLUTION_ROWS_SQL, (rel_path, rel_path)).fetchall()
-        if incoming
-        else []
-    )
-    target_prefix = f"{rel_path}:"
-    target_range = (target_prefix, target_prefix + "\U0010ffff")
+    # 冷启动这一代还没有带解析的边，也没有指向本文件的旧继承边。此时二级索引
+    # 被卸下，范围扫描会变成全表扫描，所以查询整段跳过（#1993）。改动文件仍要登记：
+    # 回填范围据它判断，少登记一个文件就退回全量回填（CHANGED_FILE_NOT_RECORDED）。
+    # 未武装时 record_file_write 是空操作，冷启动不付代价。
+    if not incoming:
+        record_file_write(conn, rel_path, (), ())
+        return
+    rows = conn.execute(INCOMING_RESOLUTION_ROWS_SQL, (rel_path, rel_path)).fetchall()
+    from ..graph.path_ids import token_for
+
+    prefixes = [f"{rel_path}:"]
+    token = token_for(conn, rel_path)
+    if token is not None and token != rel_path:
+        prefixes.append(f"{token}:")
     # #1696：继承这些类的文件须在本轮回填中重新解析基类，删除前记下它们；被重置的
     # 边在重置前记下原解析，范围回填据解析面差异决定恢复还是重新解析。
-    extends_edges = [
-        (str(row[0]), str(row[1]), str(row[2]))
-        for row in conn.execute(
-            # #1993：``+kind`` 让规划器走 ``idx_edges_target_kind`` 的范围；
-            # 否则它改选低选择性的 ``idx_edges_kind``，每个文件都扫描全部继承边。
-            "SELECT file_path, source_node_id, target_node_id FROM edges "
-            "WHERE +kind IN ('extends', 'implements') "
+    extends_edges: list[tuple[str, str, str]] = []
+    ranges: list[tuple[str, str]] = []
+    for prefix in prefixes:
+        target_range = (prefix, prefix + "\U0010ffff")
+        ranges.append(target_range)
+        extends_edges.extend(
+            (str(row[0]), str(row[1]), str(row[2]))
+            for row in conn.execute(
+                # #1993：``+kind`` 让规划器走 ``idx_edges_target_kind`` 的范围；
+                # 否则它改选低选择性的 ``idx_edges_kind``，每个文件都扫描全部继承边。
+                "SELECT file_path, source_node_id, target_node_id FROM edges "
+                "WHERE +kind IN ('extends', 'implements') "
+                "AND target_node_id >= ? AND target_node_id < ?",
+                target_range,
+            )
+        )
+    record_file_write(conn, rel_path, [row["id"] for row in rows], extends_edges)
+    reset_call_edge_rows(conn, rows)
+    for target_range in ranges:
+        conn.execute(
+            "DELETE FROM edges WHERE +kind IN ('extends', 'implements') "
             "AND target_node_id >= ? AND target_node_id < ?",
             target_range,
         )
-    ]
-    record_file_write(conn, rel_path, [row["id"] for row in rows], extends_edges)
-    reset_call_edge_rows(conn, rows)
-    conn.execute(
-        "DELETE FROM edges WHERE +kind IN ('extends', 'implements') "
-        "AND target_node_id >= ? AND target_node_id < ?",
-        target_range,
-    )
 
 
 def discard_file_rows(
@@ -697,6 +717,7 @@ def write_graph_edges_for_file(
     call_edges: list[dict[str, Any]],
     *,
     preserve_calls: bool = False,
+    skip_deletes: bool = False,
 ) -> bool:
     """Refresh unified EdgeStore rows derived from one indexed file.
 
@@ -873,7 +894,10 @@ def write_graph_edges_for_file(
                         ),
                     )
         EdgeStore(conn, ensure_schema=False).replace_edges_for_file(
-            rel_path, edges, preserve_calls=preserve_calls
+            rel_path,
+            edges,
+            preserve_calls=preserve_calls,
+            skip_deletes=skip_deletes,
         )
     except sqlite3.OperationalError as exc:
         logger.debug("edge store write failed for %s: %s", rel_path, exc)

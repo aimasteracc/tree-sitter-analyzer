@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import sys
 import time
-from collections.abc import Iterable
-from typing import Any
+from collections.abc import Iterable, Sequence
+from time import perf_counter_ns
+from typing import Any, NamedTuple
 
 #: 与 Pulse 相同的稳定过期原因（api/pulse_evidence.py 的 _STALE_REASONS）。
 STALE_REASON = "SOURCE_INDEX_MISMATCH"
@@ -159,10 +161,17 @@ def _stamp(path: str) -> tuple[int, int] | None:
 _PARALLEL_STAT_MIN = 64
 #: 并行 stat 的线程数（``os.stat`` 释放 GIL）。
 _STAT_WORKERS = 8
+_LINUX = sys.platform == "linux"
+_LARGE_SCAN = 4096
+_STAT_BATCH = 32
+# Elasticsearch 热目录短时可达 16 微秒，过早切到八线程反而放大尾延迟。
+_FAST_STAT_NS = 24_000
 
 
-def _prefetch_stamps(paths: list[str]) -> list[tuple[int, int] | None] | None:
-    """并行取得每个路径的 ``_stamp``；文件少时返回 None（调用方逐个 stat）。
+def _prefetch_stamps(
+    paths: Sequence[str], expected: Sequence[tuple[int, int]] | None = None
+) -> list[tuple[int, int] | None] | None:
+    """按顺序取得每个路径的 ``_stamp``；文件少时返回 None（调用方逐个 stat）。
 
     dogfood 第 7 轮：Windows 上逐个 ``os.stat`` 约 2,450 个已索引文件占单次
     ``nav callers`` 约 0.2–0.4 s。复核逻辑不变：每个文件仍在本次调用中重新
@@ -170,16 +179,54 @@ def _prefetch_stamps(paths: list[str]) -> list[tuple[int, int] | None] | None:
     """
     if len(paths) < _PARALLEL_STAT_MIN:
         return None
+    prefix: list[tuple[int, int] | None] = []
+    if _LINUX and len(paths) >= _LARGE_SCAN:
+        # 热目录中的 stat 很快，多线程争用反而昂贵。按批测量本次实际读取，
+        # 遇到慢盘则只把尚未检查的路径交给线程池，绝不跨请求复用戳记。
+        # 连续慢批次才切换，避免单次调度停顿改变整个查询的读取方式。
+        slow_batches = elapsed = 0
+        for start in range(0, len(paths), _STAT_BATCH):
+            batch = paths[start : start + _STAT_BATCH]
+            begin = perf_counter_ns()
+            if expected is None:
+                prefix.extend(_stamp(path) for path in batch)
+            else:
+                # 逐项读取后只为实际变化分配新元组，减轻大仓热查询的垃圾回收负担。
+                for path, prior in zip(
+                    batch, expected[start : start + len(batch)], strict=True
+                ):
+                    try:
+                        info = os.stat(path)
+                    except OSError:
+                        prefix.append(None)
+                        continue
+                    if info.st_mtime_ns == prior[0] and info.st_size == prior[1]:
+                        prefix.append(prior)
+                    else:
+                        prefix.append((info.st_mtime_ns, info.st_size))
+            duration = perf_counter_ns() - begin
+            elapsed += duration
+            slow = duration > len(batch) * _FAST_STAT_NS
+            slow_batches = slow_batches + 1 if slow else 0
+            # 短暂抖动不能推翻本次已经测得的大量快速读取。
+            if slow_batches >= 3 and elapsed > len(prefix) * _FAST_STAT_NS:
+                break
+        paths = paths[len(prefix) :]
+        if not paths:
+            return prefix
+
     from concurrent.futures import ThreadPoolExecutor
 
     chunk = -(-len(paths) // _STAT_WORKERS)
     parts = [paths[start : start + chunk] for start in range(0, len(paths), chunk)]
     with ThreadPoolExecutor(max_workers=len(parts)) as executor:
         results = list(executor.map(lambda part: [_stamp(p) for p in part], parts))
-    return [stamp for part in results for stamp in part]
+    return prefix + [stamp for part in results for stamp in part]
 
 
-def _scoped_stamps(paths: list[str]) -> list[tuple[int, int] | None] | None:
+def _scoped_stamps(
+    paths: Sequence[str], expected: Sequence[tuple[int, int]] | None = None
+) -> list[tuple[int, int] | None] | None:
     """``_prefetch_stamps``；RFC-0041 查询作用域内每个路径只 stat 一次。
 
     一次统一查询对许多 0 调用方的名字各做一次全量复核，同一批已索引文件被逐一
@@ -190,7 +237,7 @@ def _scoped_stamps(paths: list[str]) -> list[tuple[int, int] | None] | None:
     from ...query_scope import in_scope, scoped_stats
 
     if not in_scope():
-        return _prefetch_stamps(paths)
+        return _prefetch_stamps(paths, expected)
     return [
         None if info is None else (info.st_mtime_ns, info.st_size)
         for info in scoped_stats(paths)
@@ -221,7 +268,7 @@ def relation_source_evidence(
     try:
         conn = cache.get_conn()
         scoped = _scoped_rows(conn, files)
-        rows = _all_rows(conn) if absence else scoped
+        rows = _scan_inputs(cache, conn, project_root) if absence else scoped
     except (sqlite3.Error, AttributeError, OSError):
         return _evidence("unknown", UNKNOWN_REASON), []
     changed = _changed_files(project_root, rows, deadline if absence else None)
@@ -260,9 +307,73 @@ def _all_rows(conn: Any) -> list[tuple[str, int, int, str]]:
     ]
 
 
+_Row = tuple[str, int, int, str]
+
+
+class _ScanInputs(NamedTuple):
+    """只保存索引内的基线以及路径，绝不保存实际源码的 stat 结果。"""
+
+    rows: tuple[_Row, ...]
+    paths: tuple[str, ...]
+    indexed: frozenset[str]
+    expected: tuple[tuple[int, int], ...]
+
+
+# 只保留最近的一份。并发未命中可以重复准备，键与完整不可变值一起替换。
+_last_inputs: tuple[tuple[Any, ...], _ScanInputs] | None = None
+_MAX_ROWS = 50_000
+_MAX_PATH_CHARS = 8_000_000
+
+
+def _scan_inputs(cache: Any, conn: Any, root: str) -> _ScanInputs | list[_Row]:
+    """只对已发布的只读库复用静态数据。换代、旁路文件变化或证据缺失都重读。"""
+    global _last_inputs
+    from ...cache import index_file_facts as facts
+
+    if getattr(cache, "_read_only", False) is not True:
+        return _all_rows(conn)
+    database = facts.database_of(conn)
+    stamp = facts.evidence(database)
+    if stamp is None:
+        return _all_rows(conn)
+    key = (root, stamp)
+    prior = _last_inputs
+    if prior is not None and prior[0] == key:
+        return prior[1]
+    rows = _all_rows(conn)
+    if len(rows) > _MAX_ROWS or facts.evidence(database) != stamp:
+        return rows
+    rows.sort()
+    paths = tuple(os.path.join(root, row[0]) for row in rows)
+    result = _ScanInputs(
+        tuple(rows),
+        paths,
+        frozenset(row[0] for row in rows),
+        tuple((mtime, size) for _, mtime, size, _ in rows),
+    )
+    if sum(map(len, paths)) <= _MAX_PATH_CHARS:
+        _last_inputs = (key, result)
+    return result
+
+
+def cached_index_paths(cache: Any, conn: Any, root: str) -> frozenset[str] | None:
+    """从已核验的只读输入提取路径。未命中时由调用方只读路径列。"""
+    from ...cache import index_file_facts as facts
+
+    prior = _last_inputs
+    if prior is None or getattr(cache, "_read_only", False) is not True:
+        return None
+    database = facts.database_of(conn)
+    stamp = facts.evidence(database)
+    if stamp is None or prior[0] != (root, stamp):
+        return None
+    paths = prior[1].indexed
+    return paths if facts.evidence(database) == stamp else None
+
+
 def _changed_files(
     project_root: str,
-    rows: list[tuple[str, int, int, str]],
+    rows: list[_Row] | _ScanInputs,
     deadline: float | None,
 ) -> list[str] | None:
     """返回与索引不一致的文件（最多点名数个）；超出期限返回 None。
@@ -273,9 +384,25 @@ def _changed_files(
     from ...cache import stat_evidence
     from ...incremental_sync_support import file_content_hash
 
-    ordered = sorted(rows)
-    paths = [os.path.join(project_root, row[0]) for row in ordered]
-    stamps = _scoped_stamps(paths)
+    ordered: Sequence[_Row]
+    paths: Sequence[str]
+    if isinstance(rows, _ScanInputs):
+        ordered, paths = rows.rows, rows.paths
+    else:
+        ordered = sorted(rows)
+        paths = [os.path.join(project_root, row[0]) for row in ordered]
+    stamps = _scoped_stamps(
+        paths, rows.expected if isinstance(rows, _ScanInputs) else None
+    )
+    # 每次仍逐文件取新戳记。全部等于索引基线时无需载入旁证或逐项读取时钟。
+    if (
+        isinstance(rows, _ScanInputs)
+        and stamps is not None
+        and tuple(stamps) == rows.expected
+    ):
+        if deadline is not None and time.monotonic() > deadline:
+            return None
+        return []
     # #1707：只有 mtime 变化、已在刷新时核对过内容的文件，由 stat 证据作证。
     evidence = stat_evidence.load(project_root)
     changed: list[str] = []

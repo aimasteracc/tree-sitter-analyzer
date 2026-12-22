@@ -501,11 +501,7 @@ def _build_file_class_methods(
     """
     out: dict[str, dict[str, dict[str, int]]] = {}
     sql = "SELECT file_path, symbols_json FROM ast_index"
-    rows = (
-        conn.execute(sql).fetchall()
-        if files is None
-        else scoped_rows(conn, sql, files, "")
-    )
+    rows = conn.execute(sql) if files is None else scoped_rows(conn, sql, files, "")
     for row in rows:
         fp = row["file_path"]
         try:
@@ -543,7 +539,7 @@ def _build_file_class_methods_from_cache(
     line_idx: dict[tuple[str, str, int], int] = {}
     try:
         rows = (
-            conn.execute(_ALL_SYMBOL_LINES_SQL + _ALL_SYMBOL_LINES_ORDER).fetchall()
+            conn.execute(_ALL_SYMBOL_LINES_SQL + _ALL_SYMBOL_LINES_ORDER)
             if files is None
             else scoped_rows(
                 conn, _ALL_SYMBOL_LINES_SQL, files, _ALL_SYMBOL_LINES_ORDER

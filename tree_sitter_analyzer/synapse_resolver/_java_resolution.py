@@ -174,7 +174,8 @@ def _resolve_single_global(
     if receiver:
         return None
     candidates = ctx.global_name_table.get(simple, [])
-    if len(candidates) != 1:
+    # 全局表包含其他语言的同名定义，唯一性不能代替语言证据。
+    if len(candidates) != 1 or not _project_owns(ctx, simple):
         return None
     target_file, symbol_id = candidates[0]
     return symbol_id, "project", target_file

@@ -22,6 +22,96 @@
 `docs/call-graph-store-redesign.md` 第 4 节和第 8 节。
 `docs/rfc-call-graph-segment-stage1.md` 第 4.3 节和第 8 节。
 `docs/call-graph-store-redesign/probe-baseline.json` 记下 100,185 的拆分。
+
+## 2026-12 — 调用点投影要兼容只有元数据的旧行
+
+### Context
+
+为加快 Elasticsearch 的冷查询，把声明文件的调用点改为按文件读取。构造一行只在
+元数据中存储被调用方的旧表后，直接读取新列会在进入兼容逻辑前抛出异常。
+同一轮测试中，格式化源码与跨进程导航测试重叠时，宿主记录到的构图次数为 0，
+固定源码后重跑，首次构图和编辑后重建的断言都通过。入口迁移后首次契约检查还发现
+版本命令比原先多加载 2 个模块。
+
+### Lessons learned
+
+1. 在遍历前检查列名。缺列、空值和注解绑定应走原先的元数据回退。静态目录只保存输入，
+   解析状态和排除理由由当前读者计算。
+2. 常驻端与 CLI 依据安装源码的路径、大小和时间戳选择同一服务。先完成格式化，
+   再启动跨进程测试。重建大型索引时的资源竞争也会影响测试时限。
+3. 入口变更时从安装配置解析实际入口，固定版本命令的完整模块集合。
+
+### Required guardrail
+
+`tests/unit/test_navigation_call_inputs.py` 同时覆盖缺列、旧元数据、空集合与投影损坏。
+`tests/unit/resident/test_shared_navigation.py` 对真实的 CLI 请求核对构图次数和编辑后的结果。
+`tests/contracts/test_internal_architecture_contract.py` 核对版本路径的 5 个本包模块。
+
+## 2026-12 — 先确认谁会消费继承边，再决定是否读取
+
+### Context
+
+#2081 在 Linux 上用 Elasticsearch 12601b3 的已发布索引复核。29,908 个文件中有两个
+Python 文件，但没有 Python 类行。原先单次读取 Python 层级仍执行了 41,647 条 SQL，
+包括一次全仓继承边查询和 41,644 次路径查询。另一个 261 行的目录夹具里，
+只改变发布代号也会删除再插入整张表，产生 522 次行变更。
+
+### Lessons learned
+
+1. 以消费继承边的类行作为依赖条件。仅看语言或文件后缀会把没有类的脚本算进去。
+   方法表独立更新，增量范围内删除的类也必须从旧视图移除。
+2. 把重算与传播分开。当前事实决定切片和顺序，只有同一位置的标签和字节都相同，
+   才能免写。比较旧摘要无法发现未更新表头的损坏。
+3. 按实际行变更和读取语句检查工作量。数据库页缓存和并发负载会影响耗时。
+
+### Required guardrail
+
+`tests/unit/test_inherited_self_calls_1677.py` 核对全量和增量 SQL。
+`tests/unit/test_persistent_navigation.py` 比较空表构建和换代结果、核对行变更数，
+并测试截尾后写表头失败时保存点恢复原目录。
+
+## 2026-12 — 增量同步在判空时统计了整个索引
+
+### Context
+
+#1993 在 Linux 上复测 Elasticsearch 的单文件修改。已发布库有 29,908 个文件，
+每 5 秒采样一次，新进程从第 5 秒到第 85 秒都在 `ensure_indexed` 的
+`get_stats` 中，尚未开始扫描本次编辑。小型 SQLite 夹具也能复现，
+只读入口为判断是否有文件执行了 6 条统计查询，其中包括符号和边的分组。
+
+### Lessons learned
+
+1. 先核对调用方真正需要的字段。判空只从当前连接取一条记录，显式请求统计时再做聚合。
+2. 文件存在、调用图标记有效和源码新鲜是三个独立条件。不能用前者推断后两者。
+3. 分开量探测与同步。单次请求的进程峰值和全程耗时不能归给一个阶段。
+
+### Required guardrail
+
+`tests/unit/test_auto_index_guard_convergence.py` 核对只读入口实际执行的 SQL，
+并在预热入口禁止完整统计，验证空库和读取失败时都释放连接。
+`tests/unit/test_ensure_indexed_admission.py` 保证首次建库失败仍返回原有准入错误。
+
+## 2026-12 — 调用图构建耗尽内存后，同一查询又构建了一次
+
+### Context
+
+#2081 的 Elasticsearch 对照实验中，6 GiB 地址空间上限下，
+`IndicesService.createIndex` 在 304 秒时抛出 `MemoryError`。
+唯一声明文件探测把异常当作无法确定范围，后续查询重复构图，623 秒时再次失败。
+无消息的异常还导致 CLI 只打印了错误前缀。
+
+### Lessons learned
+
+一次 callers 请求中，读构图输入、确定查询范围或构图时内存耗尽，必须立即向上抛出，
+禁止再次构图、退回源码解析或返回成功。普通快照过期仍允许按现有约定回退。
+后续独立请求仍可使用健康的索引。CLI 保持失败退出码并显示非空诊断。
+
+### Required guardrail
+
+`tests/unit/mcp/tools/test_callers_warm_graph_reuse_1774.py` 用真实索引检查失败次数和恢复。
+`tests/unit/test_call_graph_memo.py` 覆盖构图输入读取失败。
+`tests/unit/cli/test_mcp_commands.py` 检查无消息异常的输出。
+
 ## 2026-12 — 文本检索只展示一行，未展示的命中却耗尽了响应预算
 
 ### Context
@@ -136,6 +226,179 @@ worker 堆更大、机器内存吃紧（同一分片里另有 3 个测试墙钟 
 （回收函数的参数为 1）；`tests/integration/formatters/test_format_validation_extra.py` 的
 `test_performance_testing_framework` 必须留在 30 秒的超时之内。
 
+## 2026-12 — 重写让旧的未覆盖行变成了“新增的未覆盖行”
+
+### Context
+
+#2071 的失败测试全部转绿之后，`scripts/check_patch_coverage.py --base origin/develop` 仍报
+56 行：`graph/path_ids.py` 的边角分支（不是中断的读库错误、空值与已是 token 的输入、并发登记
+撞上唯一约束、写入被中断），流式回填的错误分支（上下文建不起来、单行解析失败、整批更新失败），
+冷索引分批回填的中途失败，以及两处从来没有任何测试的代码：`backfill_edge_name_columns`
+（旧库三列为空的行从节点 id 回填）和按限定名取被调方时跳过另一个类的同名方法。闸门按整份
+PR 的 diff 算，重写过的行都是“新增”，哪怕它在 develop 上本来就没人测。另有两处防御分支只可能
+走一边（`get_edges` 按 id 去重、冷提交前的 ``if conn.in_transaction``）。
+
+### Lessons learned
+
+1. 提交前用**全量套件**的覆盖率跑补丁闸门。只拿聚焦测试的覆盖数据去跑，会把自己没改的行也
+   报出来；闸门按已提交的 diff 映射行号，工作区里没提交的改动还会让行号错位。
+2. 闸门报“分支部分覆盖”时先问这一边是否可达。不可达的防御分支删掉，或改成不需要分支的
+   写法，不要为它造畸形输入。
+3. 重写一段代码就等于替它原来的未覆盖行背书：顺手把错误分支补上测试，否则它们从
+   “历史欠账”变成“本次新增”。
+
+### Required guardrail
+
+`scripts/check_patch_coverage.py`（``--base origin/develop``，配合全量套件的 ``--cov``）。
+`tests/unit/test_path_ids.py`、`tests/unit/test_backfill_failure_paths.py`，以及
+`tests/unit/test_edge_store.py` 的 `test_backfill_edge_name_columns_decodes_path_tokens` 与
+`test_qualified_callees_skip_the_same_bare_name_in_another_class`。
+
+## 2026-12 — 为冷启动跳过一段工作，把增量运行需要的登记一起跳过了
+
+### Context
+
+`cache/write.py` 的 ``_reset_incoming_edge_resolutions`` 在库里还没有带解析的边时整段提前返回，
+想省掉冷启动里会退化成全表扫描的范围扫描。被跳过的代码块里有一句
+``record_file_write``：把改动文件登记给回填范围。库里有 80 个没有调用边的文件时改动其中一个，
+登记数是 0、改动数是 1，``decide`` 报 ``CHANGED_FILE_NOT_RECORDED``，回填从 ``scoped`` 退回
+``full``——每个增量修改都要付一次全量回填。函数文档本来就写着“改动文件仍照常登记”。
+
+### Lessons learned
+
+1. 提前返回的优化要逐项核对被跳过代码块里的副作用：登记、记录、通知可能服务于另一条路径。
+   “冷启动用不上”不等于“没人用”。
+2. 退回全量在功能上看不出错，只会变慢。锁住 ``mode`` 字符串的测试是这类回退唯一的声音，
+   不能因为它“只是性能”而放松。
+
+### Required guardrail
+
+`tests/unit/mcp/test_output_cost_invariants.py` 的
+`test_index_one_file_incremental_size_independent_of_file_count` 钉住 ``backfill == "scoped"``；
+`tests/unit/test_backfill_scope_units_1696.py` 与 `tests/unit/test_scoped_backfill_stable_failures_1735.py`
+覆盖范围回填的决定与退回原因。
+
+## 2026-12 — 新增一种代理键，却没有把它加进等价门的规范化转储
+
+### Context
+
+#2071 把节点 id 里的路径换成 ``path_ids`` 表里的整数（``#12:helper:3``）。刷新等价门
+（`test_refresh_equivalence_1671` 等三个文件）随即在 10 个用例上失败，报的是
+``edges`` 多出一行，样本是 ``('#2:Engine:1', '#2:run:2', 'contains', …)``。转储模块的文档
+写着“``path_ids`` 不参与比较，节点 id 里的 ``#id`` 能换回路径”，于是只把登记表排除；
+但 ``edges`` 仍按原始的 ``#id`` 比较。增量刷新与全新重建给路径分配整数的顺序不同
+（新增、删除、重命名文件的场景才会不同），同一份逻辑内容就被判成不等价。把 ``#id`` 按同一
+份库的登记表换回路径再比较后，44 个用例全部通过；并没有陈旧的边。
+
+同一类遗漏还有一处读者：`class_hierarchy.py` 直接解析原始的 ``source_node_id``，
+拿到的文件是 ``#4`` 而不是路径，同名类消歧（#659）于是把经别名继承的 ``AliasPlugin``
+从 ``LanguagePlugin`` 的子类里丢了。第三处是 `knowledge_graph/builder.py`：边的端点原样使用，
+一个 9 个源文件的项目里图谱多出 9 个 ``#id`` 占位节点（``#3:PythonPlugin:3``、标签是 ``#1`` 的
+``file:#1``），按节点 id 取关联边的 ``IN (…)`` 查询一条也查不到；现有测试只断言节点存在，
+没有断言边的两端连到哪些节点。
+
+### Lessons learned
+
+1. 等价门比较的是逻辑内容。存储里每新增一种代理键（自增 id、路径整数、哈希指针），
+   规范化转储都要把它映射成自然键再比较；只排除登记表不够，引用它的列也要换。
+2. 引入一种盘上编码时，列出所有直接读这两列的读者（``grep source_node_id``），逐个确认
+   它们拿到的是逻辑值；只改写路径和等价门不够。
+3. 代理键的分配顺序只在改变文件集合的场景下才分叉。只有 ``noop`` / ``edit`` 通过、
+   ``add_delete`` / ``rename`` / 删除失败时，先怀疑比较口径，再怀疑写路径。
+4. “刷新后留下陈旧的边”是在看到转储样本后下的结论，没有展开 ``#id`` 去核对。
+   在别处（PR 评论）写下根因之前，先做一个能证实它的最小实验。
+
+### Required guardrail
+
+`tests/unit/_index_canonical_dump.py` 的 `_expand_node_id`：转储 ``edges`` 之前把
+``#id`` 换回路径，没登记的 id 原样保留。`tests/unit/test_refresh_equivalence_1671.py`、
+`tests/unit/test_refresh_equivalence_removals_1673.py` 与
+`tests/unit/test_refresh_equivalence_edit_kinds_1737.py` 的等价用例覆盖新增、删除、重命名。
+`tests/unit/test_unresolved_refs.py` 的 `test_class_hierarchy_cli_reads_resolved_cross_file_edge`
+与 `tests/unit/test_codegraph_class_hierarchy_tool.py` 锁定经别名继承的子类仍被列出。
+`tests/unit/test_knowledge_graph.py` 的 `test_builder_edges_join_index_nodes_instead_of_placeholders`
+锁定边的端点连到 ``ast_index`` 登记的节点上，图谱里没有 ``#id`` 节点。
+
+## 2026-12 — 新的读路径把期限中断吞成“没登记”，答案仍是 complete
+
+### Context
+
+#1873 之后，`nav callers` 的认证答案里每条语句都会被测试逐个中断
+（`test_callers_read_interrupt_1873`）。#2071 把节点 id 里的路径换成 ``#id``，
+`graph/path_ids.py` 的 `path_for_token` / `token_for` / `_file_key` 用
+``except sqlite3.OperationalError: return None`` 兜底。数过一次认证答案：共 43 条语句，
+第 20–27 条是 `edge_store._edge_from_row` 逐行翻译节点 id 时发出的（每行一条
+`PRAGMA database_list` 加一条 `SELECT path_ids`）。中断其中任何一条，翻译都返回“没登记”，
+``#id`` 被当成路径继续用，答案仍然是 ``complete``。
+
+### Lessons learned
+
+1. ``except sqlite3.OperationalError`` 会把期限中断（``interrupted``）一起吞掉。只捕获自己要处理的
+   错误（例如“没有这张表”），其余原样抛出。
+2. 新增一条读路径，就新增一条可能被中断的语句。读路径的兜底返回值必须是“这次没读到”，
+   而不是“没有这一行”。
+3. 逐行翻译节点 id 让语句数随结果行数增长（每行两条）。能在一条语句里读完的数据不要逐行读。
+
+### Required guardrail
+
+`tests/integration/test_callers_read_interrupt_1873.py` 的
+`test_any_interrupted_read_leaves_the_answer_unproven`：逐条中断认证答案里的每条语句。
+`tests/unit/test_path_ids_interrupt.py`：`path_ids` 被中断时抛出，没有这张表时才算没登记。
+
+## 2026-12 — 5.44 GiB 是整表调用边，不是那 500 个文件的 JSON
+
+### Context
+
+冷建 elastic/elasticsearch（29,907 个已索引文件）时，父进程 `VmHWM` 是 5.44 GiB。
+流式提交已经把解析 JSON 限制在一批里，所以这不是“3 万份 JSON 同时活着”。
+同一台 4 核虚拟机上，2,500 个真实 Java 副本（含 `EsqlBaseLexer.java`）在回填阶段
+匿名 RSS 到 1,628,148 KiB。当时 `gc` 里有 149,980 个 `ResolvedEdge`，
+旁边还有整表调用边字典。全量路径是 `get_call_edges()` 把约 291 万条调用边
+一次做成元组、字典和 `ResolvedEdge`，Synapse 再 `fetchall` 未解析边。
+按 8192 条一批之后，同一份 2,500 文件的峰值降到 610,376 KiB。
+全量语料的峰值从 5.44 GiB 降到 2.66 GiB（VmHWM 2,786,752 KiB）。
+tracemalloc 的快照本身会把 RSS 撑过产品堆，这次的对象名单来自 `gc`，不是 tracemalloc。
+
+### Lessons learned
+
+1. 父进程峰值要和阶段对齐。写库阶段的一批 JSON 解释不了回填阶段才出现的那一块。
+2. `fetchall` 再转字典再转对象，是三份同时活着的边。批的大小决定峰值，文件总数不决定。
+3. 不要用 tracemalloc 的快照去读 `VmHWM`。跟踪结构会成为峰值本身。
+
+### Required guardrail
+
+`docs/full-index-cold-cost.md` 记下 2,500 文件的前后峰值和全量的 2.66 GiB。
+`tree_sitter_analyzer/cache/graph_input_rows.py` 的 `iter_call_edge_dict_batches` 按批产出调用边。
+`tree_sitter_analyzer/cache/query.py` 的 `backfill_cross_file_edges` 全量路径走这个迭代器。
+`tree_sitter_analyzer/cache/synapse.py` 的 `run_synapse_backfill` 用 `fetchmany`，不再 `fetchall` 未解析边。
+
+## 2026-12 — 低选择性索引不是那 4.3 GB
+
+### Context
+
+#1993 的冷建里，`edges` 的七个索引合计 4.3 GB，和表本身 4.4 GB 几乎一样大。
+容易当成“删掉没人用的 kind 索引”。本机对 20 万条合成边做 `dbstat`
+（路径长度接近真实工程）：完整布局 265.9 MiB，其中 `idx_edges_kind` 只有 2.71 MiB；
+唯一索引加 source/target/file 三条路径索引合计 119.1 MiB。
+去掉重复 JSON 和 kind 索引之后，合计仍有 209.7 MiB，路径索引一行没少。
+把文件路径收成整数文件号之后，同一批边降到 108.6 MiB。
+
+### Lessons learned
+
+1. 选择性低是规划器会选错索引的问题，字节数要按 `dbstat` 的每个索引单独看。kind 索引两边都小。
+2. 路径文本键和唯一约束的自动索引才是边索引的体积。删索引之前先确认删除语句是不是靠它避免全表扫描。
+3. 探针上的倍数不能乘到另一台机器的 10 GB 上。比例只在测过的那份库里成立。
+4. 从 JSON 里拿 `callee_name` 的读者，在压缩后的新行上会拿到空。列上仍有名字；
+   要在读入内存时补回，不能为了图的标签把字段写回数据库。
+
+### Required guardrail
+
+`docs/full-index-cold-cost.md` 记录探针的分项字节和因此没有删掉的路径索引。
+`tree_sitter_analyzer/graph/edge_metadata.py` 的 `compact_metadata` 只去掉列上已有的默认值。
+`tests/unit/test_edge_store.py` 锁定新库不建 `idx_edges_kind`，并且默认调用边的 JSON 是 `{}`、列上仍有名字。
+`tree_sitter_analyzer/knowledge_graph/builder.py` 构图时从 `callee_name` 列补回时序图用的名字。
+`tests/unit/test_knowledge_graph.py` 锁定压缩后的调用边在时序图里仍标出被调用方。
+
 ## 2026-12 — 递归改成显式栈之后，向上找的那一段仍在逐点重走
 
 ### Context
@@ -218,6 +481,10 @@ WHERE 项能蕴含整个索引 WHERE 时才可用。
 对本 PR 5.9-6.5 GB，追了四个对照实验（develop 加索引、推迟建索引、真实回填重放、安静机器
 上重测 develop）才确认是测量时段不同：同时段 develop 5.97 GB，本 PR 5.9-6.0 GB。
 
+#1993 复测还发现，写入清单时源码记录用了独立的 5 秒读取期限，随后又读取一次。
+在 29,908 文件的 Elasticsearch 副本上，回填结束后出现清单认证失败，旧版本继续有效。
+原测试替换了两次读取，因而只看得到认证树与源码捕获使用的两个期限。
+
 ### Lessons learned
 
 1. 删除“低选择性、没人用”的索引之前，找出所有只靠这一列过滤的查询，逐条看执行计划。
@@ -238,6 +505,9 @@ WHERE 项能蕴含整个索引 WHERE 时才可用。
 8. “首次”要说清页缓存的状态。索引刚建好的首次（1.5-2.2 秒）与索引页已被逐出的首次（一次实测
    8.5 秒）相差数倍；写“冷启动 X 秒”之前先说明是哪一种。
 
+9. 核对整个认证事务的绝对期限时，记录实际清单读取和指纹计算的参数。
+   写入方不能意外套用查询方的短期限，同一事务也不能重复读取相同的清单。
+
 ### Required guardrail
 
 `tree_sitter_analyzer/cache/callgraph_state.py` 的 `_DANGLING_RESOLVED_FILE_SQL` 与
@@ -246,6 +516,9 @@ WHERE 项能蕴含整个索引 WHERE 时才可用。
 `test_consistency_checks_read_covering_indexes_only` 锁定两条核验只读覆盖索引、不经
 `idx_edges_kind`、不建临时 B 树；`test_existing_cache_gets_the_covering_indexes_on_open`
 锁定旧缓存打开时补建索引且不改版本记录。
+
+`tests/unit/test_index_snapshot_manifest.py` 记录写入流程四个步骤的期限，核对实际指纹，
+并验证超时回滚。`tests/unit/test_index_source_snapshot_rows.py` 保留独立读取的期限检查。
 
 ## 2026-12 — 自调用守卫看不见互相递归
 
@@ -327,6 +600,75 @@ test_plugin_analyzes_5000_deep_nesting 覆盖 JSON 和 YAML 的 5000 层样本�
 `tree_sitter_analyzer/languages/json_plugin.py` 在抽取时把层数随子节点往下传。
 `tree_sitter_analyzer/languages/yaml_helpers.py` 的 `index_yaml_ancestors`
 在一次向下遍历里记下层数、document 序号和 mapping pair。
+
+## 2026-12 — 节点 id 不能从右边按冒号拆
+
+### Context
+
+符号节点是 ``路径:名字:行``。`parse_node_id` 用 `rsplit(":", 2)` 时，名字里的
+`::`（Rust 路径、C++ 限定名）会把路径和名字都拆错。develop `2af72a68` 上
+`src/main.rs:Foo::bar:10` 读成路径 `src/main.rs:Foo:`、名字 `bar`。边表的
+`callee_name` 由这次解析写入。BurntSushi/ripgrep `16.0.0`
+（`669cb4c755db20b26c3af3d923c042ae224c7496`）17869 条调用：修复前
+`callee_resolved_file` 空 13841、非空 4028，节点 id 含 `::` 的 2358 条里
+`callee_name` 含冒号的是 0。修复后空 14078、非空 3791，`callee_name` 含
+`::` 的是 2358。这 2358 条里 170 条原先靠截断后的裸名对上了文件，修复后变空；
+0 条从空变成有文件。另有 67 条裸名调用不再命中被截成同名的定义。fmt `12.2.1`
+（`208219daff58f2a7438f6931cc2ddc358acf33ef`）17968 条调用：修复前空 12917、
+非空 5051，id 含 `::` 的 3590 条、`callee_name` 含冒号的 0 条。修复后空
+14805、非空 3163，`callee_name` 含冒号 3594 条（其中 `::` 3590）。限定名里
+979 条失去原先的解析文件，0 条新增；另有 909 条裸名调用不再命中被截成同名的
+定义。两次旧解析全量索引的空行数相同、逐行解析文件无差异，所以上面的差额来自
+名字拆分，不是索引抖动。空行变多，是因为截断的裸名不再冒充定义。
+接着按限定名对定义（类型、命名空间、Rust 模块、`use` 别名、被 include
+且路径含该命名空间的头文件）。同一行的回填带上 `callee_name`，不再把一个文件
+涂到同行的另一个调用上。2026-12-05 再索引：ripgrep 空 14635、非空 3234
+（其中 `::` 非空 970）；fmt 空 14480、非空 3488（其中 `::` 非空 965）。
+非空没有回到 4028 / 5051：差出来的是截断裸名和同行涂写，不是漏掉的正确定义。
+两个仓库各抽 50 条非空行（种子 2076），解析文件的源码里都有这个被调名。
+再导出是另一类空行。`grep::printer::default_color_specs` 经
+`pub extern crate grep_printer as printer` 和
+`pub use crate::color::default_color_specs` 定义在 `color.rs`。限定名停在
+再导出模块上时，解析文件是空的。2026-12-05 顺着公开再导出追到定义文件之后，
+同一台 Linux 云主机、同一份语料缓存：ripgrep 110 个文件、17879 条调用，空
+14626、非空 3253，`::` 非空 987。其中 17 条调用（12 个名字）原先为空，现在落到
+定义文件，包括 `default_color_specs` → `crates/printer/src/color.rs`。种子
+2076 的 50 条非空行仍全部在解析文件里有这个名字。fmt `12.2.1` 这次索引 82 个
+文件、19821 条调用：空 15968、非空 3853，`::` 非空 1098，精度同样 50/50。
+fmt 没有这类 Rust 再导出，找回条数是 0。这次调用总数和先前记录的 17968 不同，
+所以非空 3853 不能直接减 3488 当成找回。
+
+补测时，根模块的 `super::go` 错连到本地函数，残缺的分组导入产生了不存在的别名。
+模块、类和独立名字里的字面量 `%3A` 还会被误解码。
+
+与 #2071 联测时，3 个回归用例发现文件节点和符号节点可能登记成不同的路径，
+或者把限定名的一部分登记为路径。另一个用例发现已转义的路径让非法行号通过检查。
+
+### Lessons learned
+
+1. 分隔符出现在名字里时，从右边数固定个数的冒号没有唯一拆法。
+2. 写入时转义名字和路径里的 `:`（Windows 盘符除外），读取时从左按路径和行号拆，并仍能读旧的未转义 id。
+3. 同一套拆分要走所有手写的 `rsplit(":", 2)`，不能只改 `parse_node_id`。
+4. 限定名对不上项目里的类型、命名空间或模块时留空。退回“全项目唯一的同名函数”会把 `grep::cli::resolve_binary` 接到另一个 crate。`std::` 保持为空。
+5. 模块上的 `pub use` 和 `pub extern crate` 不是定义。限定名要追到写出函数的文件。`grep::cli::resolve_binary` 经再导出落到 `decompress.rs`，这是定义，不是另一个 crate 的同名函数。
+6. 只对写入时转义过的字段解码。限定名越过 crate 根或泛型未闭合时，不推断定义文件。
+7. 文件号只登记原始路径。只有符号节点编码了路径和名字，其他前缀后的正文原样读取。无行号时只检查名字中的原始分隔符。
+
+### Required guardrail
+
+`tree_sitter_analyzer/graph/edge_store.py` 的 `symbol_node` 与 `split_node_id`。
+`tree_sitter_analyzer/qualified_callee.py` 的 `resolve_qualified_file`。
+`tests/unit/test_edge_store.py` 锁定 `Foo::bar`、非 ASCII、名字中的 `:`、
+路径中的 `:`、转义后的继承查询，以及调用边列上的完整 `callee_name`。
+`tests/unit/test_path_ids.py` 检查路径号的读写往返、无行号限定名及非法行号。
+`tests/unit/test_qualified_callee.py` 锁定类型、命名空间、`crate::`、
+`use` 别名、有歧义的同名、`std::`，以及另一个 crate 里的同名函数不得接上。
+`tree_sitter_analyzer/qualified_reexport.py` 的 `reexported_rust_file`
+把 printer 的 default_color_specs 追到定义所在的 color 模块文件。
+`tests/unit/test_qualified_callee.py` 的
+`test_reexport_chain_resolves_to_the_defining_file` 锁定这条链。
+`tree_sitter_analyzer/cache/node_taxonomy.py` 把 `extern_crate_declaration`
+收进 Rust 导入。
 
 ## 2026-12 — 记分卡把一次回答的字节摊到了别的查询上
 
@@ -1225,6 +1567,10 @@ and was probably the same shape of measurement.
 无索引的剖析显示它为一条 `git diff --check` 建议扫描了 2988 个源码文件；
 建好索引后同一请求仍处理 228866 条调用边。这两项是不同缓存状态下的工作量，不是耗时。
 
+2026-12-21 自测。Linux x86_64、Python 3.12、Elasticsearch 12601b3c 的 29,908 个已索引文件。
+常驻工具查询 IndicesService.createShard 的复核曾用一次慢批次就切换到线程池，
+12 次热查询中位数仍有 580 毫秒，单次调度停顿足以影响其余文件。
+
 ### Lessons learned
 
 1. **State the cache state with any latency claim.** Cold and warm differ by an
@@ -1238,6 +1584,7 @@ and was probably the same shape of measurement.
 
 4. 在选择计算策略前先区分摘要与完整报告、纯文档与混合改动。限定为纯文档的工作区
    摘要可跳过两张图，必须明示跳过，仍保留热度、约束、范围与决策日志检查。
+5. 大批量文件复核应区分偶发停顿与持续慢读取。只改变调度，保留本次每个文件的实际读取。
 
 ### Required guardrail
 
@@ -1247,6 +1594,8 @@ warm numbers to be reported as a pair.
 
 `tests/unit/mcp/test_change_impact_tool_execute_and_mapping.py` 直接检查纯文档摘要不加载
 依赖图或调用图。混合改动、运行时文本配置和完整报告仍须执行原路径。
+
+用 `tests/unit/test_codegraph_callees_tool.py` 的模拟时钟检查快慢切换和逐路径读取次数。
 
 ## 2026-09 — A per-item guard does not guard a collection
 
@@ -1790,6 +2139,10 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
 但 2,161,336,320 字节的数据库超过读取端 512 MiB 的进程预算。状态显示 0 个文件，
 搜索仅给坐标，原因是 `INDEX_SNAPSHOT_CAPACITY`。
 
+#2081 实验把可能边换成两个自定义映射。16 个候选、3 个调用点的夹具里，
+旧估算只数到 2 个顶层槽位（400 字节）。按实际存储的条目计算是 65 项
+（13,000 预算字节），该数值是逐出策略的输入，不等于进程常驻内存。
+
 ### Lessons learned
 
 1. **保留上限是对“整个进程”的承诺。** 只用短命读者或无读者测出的上限，不能代表长驻
@@ -1801,8 +2154,13 @@ dogfood 2026-10-14：同一 MCP 服务器内 `nav action=callers` 建索引后�
 4. 发布成功之后要用新进程读取并核验。快照与备份共享显式配置的容量，默认仍为
    512 MiB。整仓认证默认 60 秒。启动时可分别选择 512–4096 MiB 和 60–300 秒；
    非十进制或越界值回落默认值。任何配置都必须经过原有的准入和一致性校验。
+5. 新容器必须明确如何计费。候选组和有序调用点序列分别去重，索引引用按实际
+   数量计算。估算不得调用会展开邻居的映射接口。
 
 ### Required guardrail
+
+`tests/unit/test_shared_call_candidates.py` 固定共享组的条目数、跨项目逐出及旧读者结果。
+`tests/unit/test_incremental_call_graph_1723.py` 核验可能目标增删改后的重放结果。
 
 `tests/unit/test_generation_retirement.py` 经公共路由 `index action=cache mode=index`
 固定：5 次无变化刷新后仍只有 1 个版本且 `publication_reason == "INDEX_UNCHANGED"`；
@@ -1909,3 +2267,82 @@ MCP 客户端。此次依赖修复将 Swift 和 Lua 纳入核心安装，并将 
 
 `tree_sitter_analyzer/mcp/tools/dead_code_answer.py` 把零函数、空范围、仅测试、无索引和认证预算耗尽写成 `INSUFFICIENT_EVIDENCE`。
 `tests/unit/mcp/test_dead_code_evidence.py` 的 `test_none_found_names_counts` 钉住有证据的 `none_found`，零函数用例钉住 `NO_FUNCTIONS`。
+
+## 2026-12 — Java 接口调用与大索引容量拒绝
+
+### Context
+
+在 Elasticsearch 29,908 文件索引上，IndicesService.createShard 返回 0 个确定调用方与 6 个同名候选。第 900 行通过接口字段调用，第 991 行的接收者是不同的 IndexService。状态读取因容量受限返回 false 与零计数，而导航仍可读取已发布索引。
+
+### Lessons learned
+
+1. 逐条比对已绑定的接口声明、调用行和实现类祖先。只在候选中标注可能分派，不能冒充确定调用。
+2. 先判断可选穷尽列表是否已被覆写门排除。常规缺席证明仍须复核源码。
+3. 发现数据库和成功认证快照是不同事实。快照预算不足时，状态与计数应明确为未知。
+4. Java 方法修饰符须按当前源码复核。按文件取包标记并检查 SQLite 查询计划，避免一次祖先查询扫描全仓包标记。
+5. 排除列表可在内部只读共享，公开样本必须递归隔离。测试复用行为时使用真实的一跳视图，全图首次构建会重置视图缓存。
+6. Java 全局同名表也含其他语言。用混合项目同时核对原始边与一跳答案，防止把 Java 裸调用连到唯一同名的 Python 函数。直接构造只证明相邻的方法，不能推断工厂返回类型。
+7. 修改提取器后用 `--full-index --full-index-mode full` 重建再回放。默认增量模式会复用内容未变的文件，可能把“没有执行新逻辑”误判为“没有效果”。
+8. Kotlin 的同名成员即使实参数量吻合，也可能由扩展函数接收。用同类、祖先、Any、泛型扩展与包迁移做反例。增量查受影响的文件时从语言索引出发，按文件探测调用边，避免遍历整个 edges 表。
+9. 绝对否定检查可以复用只读库中的索引基线和路径。用真实改动、删除、恢复、发布新版本的测试验证，磁盘文件状态必须逐请求读取。
+10. Elasticsearch 29,908 文件单行刷新后，独立同步发布成功但目录仍指向父代，首查超过 120 秒。分别测试两个增量入口，确认目录来自新事实，重写时保留变更跟踪触发器。带触发器时逐行执行的代价很高，按行数与字节双重限额分批写，检查中途失败能回滚之前的批次。
+
+### Required guardrail
+
+运行 `tests/unit/test_persistent_navigation.py`、`tests/unit/test_java_virtual_dispatch_1743.py` 和 `tests/unit/test_index_snapshot_limits.py`，用 `scripts/verify_elasticsearch_dispatch.py` 对照已标注的真实调用点。
+
+## 2026-12 — 冷查询要区分索引页与目录遍历证据
+
+### Context
+
+Elasticsearch 的 29,908 文件索引副本首次查询时还没有遍历记录。
+同一版代码请求逐出数据库页后，前后两轮的 `createIndex` 分别为 28.71 和
+16.30 秒，`createShard` 为 18.28 和 9.16 秒。仅凭这两轮无法把差值归因于某一优化。
+
+### Lessons learned
+
+1. 数据库文件页、进程内视图、目录遍历记录是三种不同状态。代码修改也会改变遍历记录的键。
+2. 把新进程、已有常驻服务和服务内工具分开计时。只统计服务端会漏掉客户端启动和通信。
+
+### Required guardrail
+
+按 `docs/specs/navigation-query-dependencies.md` 记录首次与复测条件，
+用 `scripts/verify_elasticsearch_dispatch.py` 对照源码真值。
+`tests/unit/test_walk_notifications.py` 约束首次落盘复核与后续订阅时机。
+
+## 2026-12 — CLI 运行后验证 LSP 警告要指定记录器
+
+### Context
+
+按变更影响分组执行 CLI 和 LSP 测试，两次都出现 699 项通过、1 项失败和 8 项跳过。
+只读缓存正确保留旧定义，但上一个 CLI 命令把父记录器级别设成 ERROR，
+导致警告断言没有拿到日志。单独先调用 `cli_main._configure_logging` 也复现了失败。
+
+### Lessons learned
+
+1. 日志测试应明确订阅目标模块和级别，避免依赖同一工作进程的执行顺序。
+2. 保留原始值断言和完整警告文本断言。两者分别验证状态和可观测性。
+
+### Required guardrail
+
+`tests/unit/lsp/test_client.py::test_read_only_lsp_cache_keeps_original_resolution`
+局部订阅目标模块的 WARNING，测试结束时恢复。
+
+## 2026-12 — 目录失效测试要经过真实的竞争窗口检查
+
+### Context
+
+Windows 上 29,521 项通过，1 项失败。测试直接记录刚创建的目录；
+新增文件时目录时间仍可能处在同一刻度。真实缓存会拒绝这份过新的证据。修复后，完整差异检查还指出辅助函数只断言了非空。
+
+### Lessons learned
+
+1. 先验证新目录不能提供可复用证据，再从稳定目录出发测试下一次变更。
+2. 在变更前设置固定的历史时间，避免依赖调度速度或额外等待。
+3. 校验实际路径与元数据，提交后按整个分支差异检查断言。
+
+### Required guardrail
+
+`tests/unit/test_walk_notifications.py` 使用生产逻辑收集证据，
+覆盖过新的目录、无通知时新文件失效，以及真实的新增、删除和改名。
+提交后运行 `scripts/check_loose_assertions.sh`，以目标分支为基线。

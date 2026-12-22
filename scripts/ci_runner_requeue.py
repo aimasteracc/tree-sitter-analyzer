@@ -20,6 +20,9 @@ this script asks GitHub to re-run the failed jobs instead -- but only when:
   cancels in-progress runs of the same ref, so re-running a superseded run
   could cancel the newer one.
 
+#2091：原生安装证明绑定本次运行尝试。缺少 runner 或部分重跑缺构建作业时，
+仅在没有其他轴的真实失败时才重跑整个工作流，绝不拼接不同尝试的产物。
+
 Stdlib only; talks to GitHub through the ``gh`` CLI (``GH_TOKEN``).
 """
 
@@ -43,6 +46,13 @@ NOT_ACQUIRED = "was not acquired by Runner"
 
 #: The required gate job of ci.yml; it fails *because of* stranded lanes.
 GATE_JOB = "Quality Gate"
+NATIVE = "Native Install Qualification"
+_NATIVE_AGGREGATES = frozenset(
+    {
+        "Aggregate exact native axes",
+        "Qualify real outdated uv on native axes / Aggregate outdated uv axes",
+    }
+)
 
 _BAD = frozenset({"failure", "cancelled", "timed_out", "startup_failure"})
 
@@ -54,6 +64,7 @@ class Decision:
     requeue: bool
     reason: str
     stranded: tuple[str, ...] = field(default_factory=tuple)
+    full_run: bool = False
 
 
 def is_stranded(job: Mapping[str, Any], annotations: Sequence[str]) -> bool:
@@ -82,21 +93,66 @@ def decide(
     if latest_run_id != run.get("id"):
         return Decision(False, f"superseded by newer run {latest_run_id}")
 
-    stranded: list[str] = []
+    native = run.get("name") == NATIVE
+    partial = (
+        native
+        and attempt > 1
+        and not any(j.get("name") == "Build candidate wheel once" for j in jobs)
+    )
+    missing_build = False
+    stranded = [
+        str(job.get("name", "?"))
+        for job in jobs
+        if is_stranded(job, annotations.get(int(job.get("id", 0)), ()))
+    ]
     real: list[str] = []
     for job in jobs:
         if job.get("conclusion") not in _BAD:
             continue
         name = str(job.get("name", "?"))
         if is_stranded(job, annotations.get(int(job.get("id", 0)), ())):
-            stranded.append(name)
-        elif name != GATE_JOB:
+            continue
+        if native and name in _NATIVE_AGGREGATES and job.get("conclusion") == "failure":
+            continue
+        if native and job.get("conclusion") == "failure":
+            failed = [
+                str(step.get("name", ""))
+                for step in job.get("steps") or []
+                if step.get("conclusion") in _BAD
+            ]
+            if failed and all(
+                s.startswith("Run actions/download-artifact@") for s in failed
+            ):
+                if partial:
+                    missing_build = True
+                    continue
+                # 旧版 uv 依次下载构建、汇总、同平台证据。只有最后一项由平台失联引起。
+                prefix = "Qualify real outdated uv on native axes / Outdated uv "
+                axis = name.removeprefix(prefix)
+                downloads = [
+                    step.get("conclusion")
+                    for step in job["steps"]
+                    if str(step.get("name", "")).startswith(
+                        "Run actions/download-artifact@"
+                    )
+                ]
+                if (
+                    name.startswith(prefix)
+                    and f"Native {axis} Python 3.10" in stranded
+                    and downloads == ["success", "success", "failure"]
+                ):
+                    continue
+        if native or name != GATE_JOB:
             real.append(f"{name} ({job.get('conclusion')})")
     if real:
         return Decision(False, "real failures present: " + "; ".join(real))
+    if missing_build:
+        return Decision(True, "native retry missing build job", tuple(stranded), True)
     if not stranded:
         return Decision(False, "no job was stranded without a runner")
-    return Decision(True, "only runner-acquisition cancellations", tuple(stranded))
+    return Decision(
+        True, "only runner-acquisition cancellations", tuple(stranded), native
+    )
 
 
 def _gh_api(path: str, method: str = "GET") -> Any:
@@ -140,7 +196,12 @@ def render(run_id: int, decision: Decision, requeued: bool) -> str:
         f"- Decision: {decision.reason}",
     ]
     lines += [f"- Stranded (no runner acquired): {name}" for name in decision.stranded]
-    lines.append("- Re-ran failed jobs." if requeued else "- No re-run.")
+    action = (
+        "- Re-ran the full native workflow."
+        if decision.full_run
+        else "- Re-ran failed jobs."
+    )
+    lines.append(action if requeued else "- No re-run.")
     return "\n".join(lines) + "\n"
 
 
@@ -154,7 +215,8 @@ def main(argv: list[str] | None = None, gh: GhApi = _gh_api) -> int:
     decision = evaluate_run(args.repo, args.run_id, gh)
     requeued = False
     if decision.requeue and not args.dry_run:
-        gh(f"repos/{args.repo}/actions/runs/{args.run_id}/rerun-failed-jobs", "POST")
+        endpoint = "rerun" if decision.full_run else "rerun-failed-jobs"
+        gh(f"repos/{args.repo}/actions/runs/{args.run_id}/{endpoint}", "POST")
         requeued = True
     report = render(args.run_id, decision, requeued)
     print(report)

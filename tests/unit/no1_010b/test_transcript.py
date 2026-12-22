@@ -40,10 +40,11 @@ def _assert_only_full_index_progress(err: str, files: int) -> None:
     """#1993：参考任务会做完整索引，stderr 只应有每个阶段开头与结束时的进度行。"""
     lines = err.splitlines()
     assert [line.split(", elapsed ", 1)[0] for line in lines] == [
-        # 每个阶段先报告规模，再在最后一个文件报告一次。
+        # 每个阶段先报告规模，再在最后一个文件报告一次；分批提交后写入进度先建立，
+        # 它的开头行排在最前（#2071）。
+        f"full-index: write 0/{files} files",
         f"full-index: extract 0/{files} files",
         f"full-index: extract {files}/{files} files",
-        f"full-index: write 0/{files} files",
         f"full-index: write {files}/{files} files",
     ]
     assert all(

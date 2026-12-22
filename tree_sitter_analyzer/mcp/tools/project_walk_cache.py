@@ -31,6 +31,11 @@ from collections.abc import Callable, Iterable
 
 from ...ignore_rules import IGNORE_RULE_FILES
 from . import walk_evidence_store
+from .directory_events import DirectoryWatch
+from .directory_events import mount_id as _mount_id
+
+_WATCH_MIN = 4096
+_WATCH_MAX = 32768
 
 #: 与 ``evidence_file_cache`` 相同的竞争窗口（覆盖 FAT 2 s 粒度并留余量）。
 RACY_WINDOW_NS = 5_000_000_000
@@ -78,6 +83,7 @@ class ProjectWalkCache:
             tuple[object, ...], tuple[_Evidence, tuple[str, ...]]
         ] = OrderedDict()
         self._lock = threading.Lock()
+        self._watch: DirectoryWatch | None = None
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -85,6 +91,7 @@ class ProjectWalkCache:
     def clear(self) -> None:
         with self._lock:
             self._entries.clear()
+            self._close_watch()
 
     def walk(
         self,
@@ -145,13 +152,45 @@ class ProjectWalkCache:
         if stored_key is None:
             return None
         stored = walk_evidence_store.load(project_root, stored_key)
-        if stored is None or not self._still_valid(stored[0]):
+        # 第一次读盘必须逐个核对目录。仅在进程内第二次使用时才值得安装观察点。
+        if stored is None or not self._still_valid(stored[0], subscribe=False):
             return None
         return stored
 
-    @staticmethod
-    def _still_valid(evidence: _Evidence) -> bool:
-        return all(_lstat_key(path) == expected for path, expected in evidence)
+    def _close_watch(self) -> None:
+        if self._watch is not None:
+            self._watch.stream.close()
+            self._watch = None
+
+    def _still_valid(self, evidence: _Evidence, *, subscribe: bool = True) -> bool:
+        def matches(items: _Evidence) -> bool:
+            return all(_lstat_key(path) == expected for path, expected in items)
+
+        if not subscribe or not _WATCH_MIN <= len(evidence) <= _WATCH_MAX:
+            return matches(evidence)
+        root = evidence[0][0]
+        with self._lock:
+            mount = _mount_id(root)
+            watch = self._watch
+            if watch is not None:
+                if (
+                    watch.evidence is evidence
+                    and mount == watch.mount
+                    and matches(watch.fixed)
+                    and watch.quiet()
+                ):
+                    return True
+                self._close_watch()
+            if mount is None:
+                return matches(evidence)
+            watch = DirectoryWatch.install(evidence, mount)
+            if watch is None:
+                return matches(evidence)
+            self._watch = watch
+            if matches(evidence) and watch.quiet():
+                return True
+            self._close_watch()
+            return False
 
     @staticmethod
     def _collect(

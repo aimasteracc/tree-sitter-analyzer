@@ -48,6 +48,11 @@ uv_version_is_supported() {
 }
 
 terminate_uv_version_probe_on_signal() {
+  # 信号可能在创建子进程后、保存 $! 前到达。先记录，等进程组编号可用再清理。
+  if [ -z "${UV_VERSION_PROBE_PID:-}" ]; then
+    UV_VERSION_PROBE_PENDING=${UV_VERSION_PROBE_PENDING:-$1}
+    return 0
+  fi
   UV_VERSION_PROBE_SIGNAL_STATUS=$1
   # Ignore a second termination request while the isolated probe group is
   # being torn down; otherwise it could interrupt cleanup and leak the temp.
@@ -70,13 +75,18 @@ probe_uv_version() {
   # Monitor mode gives the background probe its own process group on both
   # bash 3 (macOS) and current bash (Linux), so timeout cleanup reaches shims'
   # descendants instead of killing only the immediate uv process.
+  UV_VERSION_PROBE_PID=
+  UV_VERSION_PROBE_PENDING=
+  trap 'terminate_uv_version_probe_on_signal 129' HUP
+  trap 'terminate_uv_version_probe_on_signal 130' INT
+  trap 'terminate_uv_version_probe_on_signal 143' TERM
   set -m
   uv --version >"$UV_VERSION_PROBE_OUTPUT" 2>/dev/null &
   UV_VERSION_PROBE_PID=$!
   set +m
-  trap 'terminate_uv_version_probe_on_signal 129' HUP
-  trap 'terminate_uv_version_probe_on_signal 130' INT
-  trap 'terminate_uv_version_probe_on_signal 143' TERM
+  if [ -n "$UV_VERSION_PROBE_PENDING" ]; then
+    terminate_uv_version_probe_on_signal "$UV_VERSION_PROBE_PENDING"
+  fi
   UV_VERSION_WAIT_COUNT=0
   while kill -0 "$UV_VERSION_PROBE_PID" 2>/dev/null; do
     if [ "$UV_VERSION_WAIT_COUNT" -eq 50 ]; then

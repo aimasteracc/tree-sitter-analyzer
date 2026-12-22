@@ -9,7 +9,7 @@ import pytest
 
 from tree_sitter_analyzer import call_graph_memo, call_graph_store
 from tree_sitter_analyzer.ast_cache import ASTCache
-from tree_sitter_analyzer.call_graph import CachedCallGraph
+from tree_sitter_analyzer.call_graph import CachedCallGraph, FunctionRef
 
 _SOURCES = {
     "pkg/__init__.py": "from .core import helper\n",
@@ -126,7 +126,9 @@ async def test_nothing_is_written_without_persist(indexed_project):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("damage", ["garbage", "bad_index", "short"])
+@pytest.mark.parametrize(
+    "damage", ["garbage", "bad_index", "short", "negative_group", "overflow_group"]
+)
 async def test_damaged_store_falls_back_to_a_fresh_build(indexed_project, damage):
     fresh = _build(indexed_project, persist=True)
     (stored,) = _stored_files(indexed_project)
@@ -138,6 +140,12 @@ async def test_damaged_store_falls_back_to_a_fresh_build(indexed_project, damage
             index = next(i for i, record in enumerate(records) if record is not None)
             caller, certain, possible, binding, line = records[index]
             records[index] = (10**6, certain, possible, binding, line)
+        elif damage in {"negative_group", "overflow_group"}:
+            bad = -1 if damage == "negative_group" else functions
+            group = (0, bad) * 8
+            for i, item in enumerate(records):
+                if item is not None:
+                    records[i] = (*item[:2], group, *item[3:])
         else:
             records = records[:-1]
         stored.write_bytes(marshal.dumps((fmt, digest, functions, edges, records)))
@@ -253,8 +261,6 @@ def test_store_needs_an_existing_real_ast_cache_dir(tmp_path):
 
 
 def _fake_ref(name):
-    from tree_sitter_analyzer.call_graph import FunctionRef
-
     return FunctionRef(file_path="a.py", name=name, start_line=1, language="python")
 
 
@@ -307,3 +313,87 @@ def test_load_rejects_count_mismatch_and_round_trips_value_refs(tmp_path):
         call_graph_store.decode([(0, (-1,), (), None, 1)], [known], type(known))
     with pytest.raises(ValueError):
         call_graph_store.decode([(5, (), (), None, 1)], [known], type(known))
+
+
+def test_wide_candidate_groups_are_shared_only_within_one_load(tmp_path):
+    """#2081: 只共享完整有序的同一候选序列，确定边、证据和行号各自保留。"""
+    (tmp_path / ".ast-cache").mkdir()
+    funcs = [_fake_ref(str(i)) for i in range(18)]
+    group = funcs[1:] + [funcs[1]]
+    other = FunctionRef("a.py", "1", 1, "java", "Other", 42)
+    assert other == funcs[1]
+    variants = [group, list(group), group, group[::-1], [other, *group[1:]]]
+    records = [
+        (funcs[i], [funcs[i + 1]], refs, {"via": str(i)}, i + 1)
+        for i, refs in enumerate(variants)
+    ]
+    call_graph_store.save(str(tmp_path), "wide", funcs, records)
+    stored = call_graph_store.load(str(tmp_path), "wide", functions=18, edges=5)
+    assert stored is not None
+    assert len({id(row[2]) for row in stored}) == 3
+    decoded = call_graph_store.decode(stored, funcs, FunctionRef)
+    assert decoded[0][2] is decoded[1][2] is decoded[2][2]
+    for row, expected in zip(decoded, records, strict=True):
+        assert row[:2] == expected[:2]
+        assert list(map(_key, row[2])) == list(map(_key, expected[2]))
+        assert row[3:] == expected[3:]
+    fresh = [_fake_ref(str(i)) for i in range(18)]
+    replay = call_graph_store.decode(stored, fresh, FunctionRef)
+    assert replay[0][2][0] is fresh[1]
+    assert decoded[0][2][0] is funcs[1]
+
+
+def test_legacy_unshared_wide_candidates_still_decode(tmp_path):
+    """#2081: 格式 1 的旧缓存可以逐条存储候选序列。"""
+    (tmp_path / ".ast-cache").mkdir()
+    directory = tmp_path / ".ast-cache" / call_graph_store.DIR_NAME
+    directory.mkdir()
+    groups = [tuple(range(18)) for _ in range(2)]
+    rows = [(0, (), group, None, i) for i, group in enumerate(groups)]
+    path = directory / call_graph_store._file_name("legacy")
+    path.write_bytes(marshal.dumps((1, "legacy", 18, 2, rows), 4))
+    stored = call_graph_store.load(str(tmp_path), "legacy", functions=18, edges=2)
+    assert stored[0][2] is not stored[1][2]
+    funcs = [_fake_ref(str(i)) for i in range(18)]
+    decoded = call_graph_store.decode(stored, funcs, FunctionRef)
+    assert [list(row[2]) for row in decoded] == [funcs, funcs]
+
+
+@pytest.mark.parametrize(("width", "reads"), [(15, 45), (16, 16)])
+def test_candidate_table_reads_per_shared_tuple(width, reads):
+    """#2081: 核对实际查表次数，短候选列表作为对照。"""
+
+    class Table(list):
+        lookups = 0
+
+        def __getitem__(self, key):
+            self.lookups += 1
+            return super().__getitem__(key)
+
+    table = Table(_fake_ref(str(i)) for i in range(width))
+    group = tuple(range(width))
+    rows = [(0, (), group, None, i) for i in range(3)]
+    decoded = call_graph_store.decode(rows, table, FunctionRef)
+    # 三个调用方各自还需要一次查表。
+    assert table.lookups == len(rows) + reads
+    assert [list(row[2]) for row in decoded] == [list(table)] * 3
+
+
+def test_wide_groups_distinguish_equal_refs_inside_and_outside_table(tmp_path):
+    """#2081: 即使引用相等，也要保留接收者、语言和行范围。"""
+    (tmp_path / ".ast-cache").mkdir()
+    ref = _fake_ref("step")
+    twin = FunctionRef("a.py", "step", 1, "java", "B", 10)
+    outside = FunctionRef("a.py", "step", 1, "java", "C", 20)
+    assert ref == twin == outside
+    table = [ref, twin]
+    variants = [ref, twin, outside, outside]
+    rows = [(ref, (), [target] * 16, None, i) for i, target in enumerate(variants)]
+    call_graph_store.save(str(tmp_path), "twins", table, rows)
+    stored = call_graph_store.load(str(tmp_path), "twins", functions=2, edges=4)
+    assert stored is not None
+    decoded = call_graph_store.decode(stored, table, FunctionRef)
+    assert decoded[2][2] is decoded[3][2]
+    assert [[_key(r) for r in row[2]] for row in decoded] == [
+        [_key(target)] * 16 for target in variants
+    ]

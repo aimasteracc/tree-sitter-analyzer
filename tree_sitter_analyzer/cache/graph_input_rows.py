@@ -124,10 +124,37 @@ _SCOPED_EDGE_SQL = CALL_EDGE_ID_SQL.replace(
 def _id_rows(cursor: sqlite3.Cursor) -> CallEdgeRows:
     """首列为 ``id`` 的结果拆成行元组与对应的 rowid。"""
     names = tuple(str(column[0]) for column in cursor.description[1:])
-    fetched = cursor.fetchall()
-    return CallEdgeRows(
-        names, [row[1:] for row in fetched], [int(row[0]) for row in fetched]
-    )
+    # #2081：路径在每条边中出现两次，热门名字跨行重复。只在批内共享
+    # 字符串，不驻留项目数据，也不改变非字符串值、列序或摘要。
+    rows: list[tuple[Any, ...]] = []
+    ids: list[int] = []
+    while batch := cursor.fetchmany(8192):
+        text: dict[str, str] = {}
+        for row in batch:
+            ids.append(int(row[0]))
+            rows.append(
+                tuple(
+                    text.setdefault(v, v) if isinstance(v, str) else v for v in row[1:]
+                )
+            )
+    return CallEdgeRows(names, rows, ids)
+
+
+def iter_call_edge_dict_batches(
+    conn: sqlite3.Connection, batch_size: int = 8192
+) -> Iterable[list[dict[str, Any]]]:
+    """按 ``to_dicts`` 的列与顺序分批产出调用边。
+
+    冷索引的全量回填不能把几百万条边一次性变成元组、字典和解析对象（#1993）。
+    每一批都与 :meth:`CallEdgeRows.to_dicts` 的对应切片逐项相同。
+    """
+    cursor = _tuple_cursor(conn, CALL_EDGE_ID_SQL)
+    names = tuple(str(column[0]) for column in cursor.description[1:])
+    while True:
+        fetched = cursor.fetchmany(batch_size)
+        if not fetched:
+            break
+        yield [dict(zip(names, row[1:], strict=True)) for row in fetched]
 
 
 _IN_CHUNK = 500
@@ -189,8 +216,13 @@ def source_digest_parts(source: Any) -> tuple[Any, ...]:
     return ("list", source)
 
 
-def materialize_edges(source: Any) -> list[dict[str, Any]]:
-    return source.to_dicts() if isinstance(source, CallEdgeRows) else list(source)
+def iter_edges(source: CallEdgeRows | list[dict[str, Any]]) -> Iterable[dict[str, Any]]:
+    """构图一次只解析一行，避免几百万个调用字典与候选组同时驻留。"""
+    if not isinstance(source, CallEdgeRows):
+        return source
+    if not source.rows:
+        return []
+    return (dict(zip(source.names, row, strict=True)) for row in source.rows)
 
 
 def materialize_functions(source: Any) -> list[dict[str, Any]]:

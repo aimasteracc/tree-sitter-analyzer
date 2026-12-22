@@ -253,3 +253,161 @@ def test_forced_rebuild_runs_the_full_backfill(tmp_path) -> None:
     finally:
         cache.close()
     assert stats["backfill_scope"]["mode"] == "full"
+
+
+def test_node_id_with_double_colon_keeps_the_qualified_name() -> None:
+    # #2076：回填范围用的节点拆分必须和 parse_node_id 一样保留 ``::``。
+    assert bs._node("src/lib.rs:Foo::bar:10") == ("src/lib.rs", "Foo::bar")
+
+
+def test_backfill_node_rejects_a_class_prefix() -> None:
+    # #2076：``class:`` 前缀不进入回填范围的符号拆分。
+    assert bs._node("class:Foo::Bar") is None
+
+
+def _pending_rows(conn):
+    """#1993 记录进入 Python 的行，区分数据库筛选与事后过滤。"""
+    for column in ("language", "caller_name", "caller_line", "callee_full", "line"):
+        conn.execute(f"ALTER TABLE edges ADD COLUMN {column}")
+    conn.execute("DELETE FROM edges")
+    conn.executemany(
+        "INSERT INTO edges(id, kind, file_path, callee_name, callee_resolution, "
+        "callee_resolved_file, language, callee_full, metadata) "
+        "VALUES (?, 'calls', ?, ?, ?, '', 'python', 'self.' || ?, '{}')",
+        [
+            (i, path, name, state, name)
+            for i, path, name, state in (
+                (1, "c.py", "match", "unknown"),
+                (2, "x.py", "miss", "unknown"),
+                (3, "a.py", "match", "unknown"),
+                (4, "c.py", "run", "unknown"),
+                (5, "b.py", "miss", "unknown"),
+                (6, "c.py", "done", "external"),
+                (7, "c.py", "lib", "stdlib"),
+            )
+        ],
+    )
+    seen = []
+
+    def capture(cursor, row):
+        fields = tuple(col[0] for col in cursor.description)
+        if fields[0] == "id" or fields == ("file_path", "language", "symbols_json"):
+            seen.append(row[0])
+        return sqlite3.Row(cursor, row)
+
+    conn.row_factory = capture
+    return seen
+
+
+def test_synapse_reads_only_distinct_pending_matches(conn, monkeypatch):
+    from tree_sitter_analyzer import synapse_resolver
+    from tree_sitter_analyzer.cache import synapse
+
+    seen = _pending_rows(conn)
+    monkeypatch.setattr(synapse_resolver, "is_enabled", lambda: True)
+    monkeypatch.setattr(synapse_resolver, "build_resolver_context", lambda _: object())
+    monkeypatch.setattr(
+        synapse,
+        "_resolve_indexed_callee",
+        lambda *_: SimpleNamespace(resolution="unknown", resolved_file=""),
+    )
+    scope = bs.BackfillScope(frozenset({"c.py"}), frozenset({"match"}), frozenset({5}))
+    with bs.active(conn, scope):
+        result = synapse.run_synapse_backfill(None, conn)
+    assert result == {"total": 3, "resolved": 0, "unchanged": 3, "errors": 0}
+    assert seen == [1, 3, 4]
+
+
+def test_inherited_read_includes_id_only_match(conn, monkeypatch):
+    from tree_sitter_analyzer.cache import inherited_self_calls as inherited
+
+    seen = _pending_rows(conn)
+    monkeypatch.setattr(
+        inherited, "load_hierarchy", lambda _: SimpleNamespace(methods={})
+    )
+    scope = bs.BackfillScope(frozenset({"c.py"}), frozenset({"match"}), frozenset({5}))
+    with bs.active(conn, scope):
+        assert inherited.resolve_inherited_self_calls(conn) == 0
+    assert seen == [1, 3, 4, 5]
+
+
+def test_second_pass_reads_only_expanded_python_files(conn, monkeypatch):
+    from tree_sitter_analyzer.cache import unresolved
+
+    seen = _pending_rows(conn)
+    conn.execute("INSERT INTO ast_index VALUES ('unrelated.py','python','{}','[]')")
+    monkeypatch.setattr(unresolved, "_pending_refs_for_file", lambda *_: [])
+    monkeypatch.setattr(unresolved, "resolve_inherited_self_calls", lambda _: 0)
+    scope = bs.BackfillScope(frozenset({"c.py"}), frozenset({"match"}), frozenset())
+    with bs.active(conn, scope):
+        assert unresolved.resolve_unresolved_refs(conn) == {
+            "total": 0,
+            "resolved": 0,
+            "unchanged": 0,
+            "errors": 0,
+        }
+    assert seen == ["a.py", "c.py"]
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        bs.BackfillScope(frozenset(), frozenset(), frozenset()),
+        bs.BackfillScope(frozenset({"c.py"}), frozenset(), frozenset()),
+        bs.BackfillScope(frozenset(), frozenset({"match"}), frozenset()),
+        bs.BackfillScope(frozenset(), frozenset(), frozenset({1, 5})),
+        bs.BackfillScope(frozenset({"c.py"}), frozenset({"match"}), frozenset({5})),
+    ],
+)
+def test_pending_cursor_agrees_with_row_filter(conn, scope):
+    _pending_rows(conn)
+    sql = "SELECT id, file_path, callee_name FROM edges WHERE kind='calls'"
+    expected = [
+        row[0] for row in conn.execute(sql) if scope.covers(row[1], row[2], row[0])
+    ]
+    rows = bs.pending_edges(conn, sql, scope, include_ids=True)
+    assert [row[0] for row in rows] == expected
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        None,
+        bs.BackfillScope(frozenset(), frozenset({""}), frozenset()),
+        bs.BackfillScope(frozenset(), frozenset({"x"}), frozenset(), 8193),
+        bs.BackfillScope(frozenset(), frozenset(), frozenset(range(501))),
+    ],
+)
+def test_large_or_ambiguous_scope_keeps_original_read(conn, scope):
+    sql = "SELECT id FROM edges WHERE kind='calls'"
+    rows = bs.pending_edges(conn, sql, scope, include_ids=True)
+    assert [row[0] for row in rows] == [1, 2]
+
+
+def test_wide_python_scope_still_filters_after_read(conn, monkeypatch):
+    from tree_sitter_analyzer.cache import unresolved
+
+    seen = _pending_rows(conn)
+    visits = []
+    monkeypatch.setattr(
+        unresolved,
+        "_pending_refs_for_file",
+        lambda _, path, *_args: visits.append(path) or [],
+    )
+    monkeypatch.setattr(unresolved, "resolve_inherited_self_calls", lambda _: 0)
+    files = {"a.py"} | {str(i) for i in range(500)}
+    scope = bs.BackfillScope(frozenset(files), frozenset(), frozenset())
+    with bs.active(conn, scope):
+        unresolved.resolve_unresolved_refs(conn)
+    assert (seen, visits) == (["a.py", "c.py"], ["a.py"])
+
+
+def test_file_only_read_uses_file_index(conn):
+    """#1993 在与大库相同的索引下，文件范围不能再整表扫描。"""
+    conn.execute("CREATE INDEX idx_edges_file_path ON edges(file_path)")
+    sql = "EXPLAIN QUERY PLAN SELECT id FROM edges WHERE kind='calls'"
+    scope = bs.BackfillScope(frozenset({"c.py"}), frozenset(), frozenset())
+    plan = bs.pending_edges(conn, sql, scope, include_ids=True)
+    assert [row[3].split()[0] for row in plan if "idx_edges_file_path" in row[3]] == [
+        "SEARCH"
+    ]

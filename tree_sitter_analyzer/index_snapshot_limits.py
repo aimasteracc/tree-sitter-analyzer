@@ -20,8 +20,9 @@ def capacity_hint(reason: str) -> str:
     """不能从容量失败推断索引缺失、源码过期或认证超时。"""
     return (
         f"{reason}. Snapshot counts and freshness are unknown. "
+        "Do not rebuild on this signal alone. Try a scoped navigation query. "
         f"The shared snapshot budget is {SNAPSHOT_MIB} MiB. Release unused readers "
         "or, if memory permits, set TSA_INDEX_SNAPSHOT_MIB (512–4096) before "
-        "starting TSA. Allow for the index copy, overhead and other process memory. "
+        "starting TSA. An index plus overhead above 4096 MiB cannot fit even at the maximum. "
         "Read the target file before editing."
     )

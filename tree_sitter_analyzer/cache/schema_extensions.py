@@ -1,4 +1,4 @@
-"""已发布 canonical 14/15、Pulse 16/LSP 17 与写入修订号 18 的原子扩展迁移。"""
+"""已发布 canonical 14/15、Pulse 16/LSP 17、写入修订号 18 与路径 id 19 的原子扩展迁移。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
-CURRENT_SCHEMA_VERSION = 18
+CURRENT_SCHEMA_VERSION = 19
 RecordFn = Callable[[sqlite3.Connection, int, str], None]
 
 SCHEMA_V16_COMMENTS = """
@@ -144,3 +144,16 @@ def apply_migration_v18(conn: sqlite3.Connection, record_fn: RecordFn) -> None:
     with schema_update(conn):
         seed_writer_state(conn)
         record_fn(conn, 18, "Writer revision state (RFC-0032 custom-path CAS)")
+
+
+def apply_migration_v19(conn: sqlite3.Connection, record_fn: RecordFn) -> None:
+    """路径整数 id 表（#1993）。
+
+    只建空表，不改已有边。旧库没有 19，预检失败后整代重建，不在原地改写行。
+    读者仍只要求 17（``SNAPSHOT_SCHEMA_VERSION`` 不随 19 提升）。
+    """
+    from ..graph.path_ids import PATH_IDS_DDL
+
+    with schema_update(conn):
+        conn.execute(PATH_IDS_DDL)
+        record_fn(conn, 19, "Integer path ids for edge node identifiers")

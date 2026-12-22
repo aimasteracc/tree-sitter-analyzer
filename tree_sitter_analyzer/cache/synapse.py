@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     pass
 
+from ..graph.edge_metadata import compact_metadata
+
 logger = logging.getLogger(__name__)
 
 
@@ -120,9 +122,7 @@ def _load_go_facts(ctx: Any) -> None:
             conn = None
     if conn is not None:
         try:
-            rows = conn.execute(
-                "SELECT file_path, symbols_json FROM ast_index"
-            ).fetchall()
+            rows = conn.execute("SELECT file_path, symbols_json FROM ast_index")
         except (sqlite3.Error, AttributeError, TypeError):
             rows = []
         languages = getattr(ctx, "file_languages", {}) or {}
@@ -150,7 +150,9 @@ def _load_go_facts(ctx: Any) -> None:
                     and values
                     and all(isinstance(item, str) for item in values)
                 ):
-                    results.setdefault(file_path, {}).setdefault(name, []).append(values)
+                    results.setdefault(file_path, {}).setdefault(name, []).append(
+                        values
+                    )
     ctx._go_packages = packages
     ctx._go_result_index = results
     ctx._go_facts_loaded = True
@@ -192,7 +194,9 @@ def _go_package_result(
     return None
 
 
-def _go_package_method(ctx: Any, caller_file: str, receiver_type: str, method: str) -> Any:
+def _go_package_method(
+    ctx: Any, caller_file: str, receiver_type: str, method: str
+) -> Any:
     """同包里，这个类型上唯一的同名方法。"""
     from ..synapse_resolver import ResolvedCallee
 
@@ -230,7 +234,9 @@ def _resolve_go_typed_receiver(row: Any, ctx: Any) -> Any:
             receiver_type = _go_package_result(ctx, row["caller_file"], factory, index)
     if not isinstance(receiver_type, str) or not receiver_type:
         return None
-    return _go_package_method(ctx, row["caller_file"], receiver_type, row["callee_name"])
+    return _go_package_method(
+        ctx, row["caller_file"], receiver_type, row["callee_name"]
+    )
 
 
 def _resolve_module_attribute(row: Any, ctx: Any) -> Any:
@@ -260,7 +266,7 @@ def _resolve_annotated(row: Any, ctx: Any) -> Any:
     #1743：Java 的线索是接收者的声明类型（形参 / 局部 / 字段）。
     """
     language = ctx.file_languages.get(row["caller_file"])
-    if language not in ("python", "java"):
+    if language not in ("python", "java", "kotlin"):
         return None
     from ..synapse_resolver._annotated import (
         receiver_hint_from_metadata,
@@ -270,6 +276,12 @@ def _resolve_annotated(row: Any, ctx: Any) -> Any:
     hint = receiver_hint_from_metadata(_row_value(row, "metadata"))
     if hint is None:
         return None
+    if language == "kotlin":
+        from ..synapse_resolver._kotlin_typed import resolve_kotlin_receiver
+
+        return resolve_kotlin_receiver(
+            hint, row["callee_name"], row["caller_file"], ctx
+        )
     if language == "java":
         from ..synapse_resolver._java_typed import resolve_java_typed_receiver
 
@@ -308,9 +320,8 @@ def _update_params(resolved: Any, row: Any) -> tuple[Any, ...]:
             parsed["receiver_binding"] = binding
         if alias:
             parsed["import_alias"] = alias
-        parsed["callee_resolution"] = resolved.resolution
-        parsed["callee_resolved_file"] = resolved.resolved_file
-        metadata = json.dumps(parsed, sort_keys=True)
+        # 解析结果在列上，JSON 只留绑定与别名（#1993）。
+        metadata = compact_metadata(parsed)
     return (
         resolved.callee_symbol_id,
         resolved.resolution,
@@ -385,62 +396,76 @@ def run_synapse_backfill(cache: Any, conn: sqlite3.Connection) -> dict[str, int]
         return None
     if not is_enabled():
         return empty_stats
+    from .backfill_scope import current, pending_edges
+
+    scope = current(conn)
     try:
         # Re-scan only edges that are still genuinely unresolved. ``external``
         # and ``stdlib`` are *terminal* resolutions (target lives outside the
         # project, no resolved_file by design) — re-selecting them on every
         # backfill is the unknown-> rescan loop B3 is meant to break.
-        rows = conn.execute(
+        # 分批取出：冷索引上未解析边可能是全部调用边，一次 fetchall 会把父进程堆顶起来。
+        pending = pending_edges(
+            conn,
             "SELECT id, line, caller_name, caller_line, file_path AS caller_file, callee_name, "
             "callee_full, metadata FROM edges "
             "WHERE kind = 'calls' AND ("
             "callee_resolution = 'unknown' "
             "OR (callee_resolved_file = '' "
-            "    AND callee_resolution NOT IN ('external', 'stdlib')))"
-        ).fetchall()
+            "    AND callee_resolution NOT IN ('external', 'stdlib')))",
+            scope,
+            include_ids=False,
+        )
     except sqlite3.OperationalError as exc:
         logger.debug("synapse backfill select failed: %s", exc)
         return None
-    from .backfill_scope import current
-
-    scope = current(conn)
-    if scope is not None:
-        # #1696：只重新解析依赖范围内的未解析边；范围外的边输入未变，结果不变。
-        rows = [
-            row
-            for row in rows
-            if scope.covers(
-                str(row["caller_file"]), str(row["callee_name"] or ""), None
-            )
-        ]
-    if not rows:
+    ctx: Any = None
+    total = resolved = unchanged = errors = 0
+    saw_row = False
+    while True:
+        rows = pending.fetchmany(8192)
+        if not rows:
+            break
+        if scope is not None:
+            # #1696：只重新解析依赖范围内的未解析边；范围外的边输入未变，结果不变。
+            rows = [
+                row
+                for row in rows
+                if scope.covers(
+                    str(row["caller_file"]), str(row["callee_name"] or ""), None
+                )
+            ]
+        if not rows:
+            continue
+        saw_row = True
+        if ctx is None:
+            try:
+                ctx = build_resolver_context(cache)
+            except Exception as exc:
+                logger.debug("build_resolver_context failed in backfill: %s", exc)
+                return None
+        total += len(rows)
+        updates: list[tuple[Any, ...]] = []
+        for row in rows:
+            try:
+                result = _resolve_indexed_callee(conn, row, ctx, resolve_callee)
+            except Exception as exc:
+                logger.debug("resolve_callee failed in backfill: %s", exc)
+                errors += 1
+                continue
+            if result.resolution == "unknown" and not result.resolved_file:
+                unchanged += 1
+                continue
+            updates.append(_update_params(result, row))
+        if updates:
+            try:
+                conn.executemany(_UPDATE_RESOLUTION_SQL, updates)
+                resolved += len(updates)
+            except sqlite3.OperationalError as exc:
+                logger.debug("synapse backfill update failed: %s", exc)
+                errors += len(updates)
+    if not saw_row:
         return empty_stats
-    try:
-        ctx = build_resolver_context(cache)
-    except Exception as exc:
-        logger.debug("build_resolver_context failed in backfill: %s", exc)
-        return None
-    total = len(rows)
-    resolved = unchanged = errors = 0
-    updates: list[tuple[Any, ...]] = []
-    for row in rows:
-        try:
-            result = _resolve_indexed_callee(conn, row, ctx, resolve_callee)
-        except Exception as exc:
-            logger.debug("resolve_callee failed in backfill: %s", exc)
-            errors += 1
-            continue
-        if result.resolution == "unknown" and not result.resolved_file:
-            unchanged += 1
-            continue
-        updates.append(_update_params(result, row))
-    if updates:
-        try:
-            conn.executemany(_UPDATE_RESOLUTION_SQL, updates)
-            resolved += len(updates)
-        except sqlite3.OperationalError as exc:
-            logger.debug("synapse backfill update failed: %s", exc)
-            errors += len(updates)
     try:
         conn.commit()
     except sqlite3.OperationalError:

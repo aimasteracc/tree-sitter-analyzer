@@ -228,38 +228,44 @@ def run_pool(
     first_result_seconds: float | None = None,
     result_seconds: float | None = None,
     on_completed: Callable[[int, int], None] | None = None,
+    on_chunk: Callable[[list[Any]], None] | None = None,
 ) -> list[Any]:
-    """``Pool.imap_unordered`` with isolated standard handles and liveness bounds.
+    """带隔离标准句柄和存活上限的 ``Pool.imap_unordered``。
 
-    Raises :class:`WorkerPoolStalled` (after terminating the pool) when no result
-    arrives in time; results are otherwise returned in completion order.
+    超时未拿到结果时终止进程池并抛出 :class:`WorkerPoolStalled`。
+    ``on_chunk`` 给定时，每完成一块就把结果交给它并立刻丢掉，返回空列表，
+    这样父进程不用攒下全部文件的解析载荷（#1993）。
     """
     default_first, default_next = _bounds()
     first = default_first if first_result_seconds is None else first_result_seconds
     later = default_next if result_seconds is None else result_seconds
     items = list(args)
     results: list[Any] = []
+    done = 0
     with isolated_std_handles():
-        # Workers are created in the constructor (processes=workers), inside the
-        # isolated-handle window; the window closes before any task runs.
+        # 工作进程在构造函数里创建，且必须落在隔离句柄的窗口内；窗口在任务开始前关闭。
         pool = _make_pool(ctx, workers, initializer)
     try:
-        # Chunks are sent as single tasks: ``imap_unordered`` with ``chunksize > 1``
-        # returns a plain generator without ``next(timeout)``.
+        # 一块一次任务：``imap_unordered`` 的 ``chunksize > 1`` 没有 ``next(timeout)``。
         size = max(1, chunksize)
         chunks = [(func, items[i : i + size]) for i in range(0, len(items), size)]
         iterator = pool.imap_unordered(_run_chunk, chunks, chunksize=1)
         for _ in range(len(chunks)):
-            bound = first if not results else later
+            bound = first if done == 0 else later
             try:
-                results.extend(iterator.next(timeout=bound))
+                batch = list(iterator.next(timeout=bound))
+                done += len(batch)
+                if on_chunk is not None:
+                    on_chunk(batch)
+                else:
+                    results.extend(batch)
                 if on_completed is not None:
-                    on_completed(len(results), len(items))
+                    on_completed(done, len(items))
             except PoolTimeout:
                 pool.terminate()
                 raise WorkerPoolStalled(
                     f"{WorkerPoolStalled.code}: no extraction result within "
-                    f"{bound:.0f} s ({len(results)}/{len(items)} files done, "
+                    f"{bound:.0f} s ({done}/{len(items)} files done, "
                     f"{workers} workers); set {ENV_VAR} or TSA_INDEX_WORKERS=0 "
                     "to index sequentially"
                 ) from None

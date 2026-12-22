@@ -60,11 +60,12 @@ def _versions(db: Path) -> set[int]:
 
 
 def _downgrade_to_v17(db: Path) -> None:
-    """A v17 index as published before slice 5: no writer-state table, no v18 row."""
+    """A v17 index as published before slice 5: no writer-state table, no v18/v19 row."""
     connection = sqlite3.connect(db)
     try:
         connection.execute("DROP TABLE ast_writer_state")
-        connection.execute("DELETE FROM ast_schema_version WHERE version = 18")
+        connection.execute("DROP TABLE IF EXISTS path_ids")
+        connection.execute("DELETE FROM ast_schema_version WHERE version >= 18")
         connection.commit()
     finally:
         connection.close()
@@ -93,8 +94,8 @@ def _shape(graph) -> tuple:
     )
 
 
-def test_reader_version_is_17_and_writer_version_is_18():
-    assert (SNAPSHOT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION) == (17, 18)
+def test_reader_version_is_17_and_writer_version_is_19():
+    assert (SNAPSHOT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION) == (17, 19)
 
 
 def test_verified_graph_serves_v17_index_without_parse_fallback(tmp_path, monkeypatch):

@@ -56,6 +56,7 @@ class Outer {
     Object anon = new Adapter<String>() {
       long[] values(String s) { Hidden hidden = null; return null; }
     };
+    java.util.function.Function<Integer, Integer> paren = (single) -> 3;
   }
 
   class Inner {
@@ -86,6 +87,8 @@ def test_method_variables_records_declared_types() -> None:
     assert locals_["inLambda"] == "Local"
     assert locals_["typed"] == "String"
     assert locals_["untyped"] == ""
+    assert locals_["paren"] == "java.util.function.Function"
+    assert locals_["single"] == ""  # (x) -> …：带括号的单个标识符参数，类型未知
     assert locals_["same"] == ""  # Circle vs Square: conflict
     assert "hidden" not in locals_  # anonymous class body is its own scope
 
@@ -207,3 +210,39 @@ def test_find_method_through_ancestors_and_refusals() -> None:
     # Two branches each declare it: ambiguous.
     assert find_method(("Diamond.java", "Diamond"), "go", jctx, index) is None
     assert find_method(("Shape.java", "Shape"), "nothing", jctx, index) is None
+
+
+class _Node:
+    """tree-sitter 节点的最小替身：只有类型、字段与子节点。"""
+
+    def __init__(self, node_type, fields=None, children=()):
+        self.type = node_type
+        self._fields = fields or {}
+        self.children = list(children)
+        self.named_children = self.children
+
+    def child_by_field_name(self, name):
+        return self._fields.get(name)
+
+
+def test_method_variables_ignores_malformed_nodes() -> None:
+    """没有 name 字段的 for / catch / 形参节点不会让收集中断，也不会记下任何名字。"""
+    body = _Node(
+        "block",
+        children=[
+            _Node("enhanced_for_statement"),  # 没有 name 字段
+            _Node(
+                "catch_formal_parameter",
+                children=[_Node("catch_type", children=[_Node("io_exception")])],
+            ),
+            _Node(
+                "lambda_expression",
+                {
+                    "parameters": _Node(
+                        "formal_parameters", children=[_Node("formal_parameter")]
+                    )
+                },
+            ),
+        ],
+    )
+    assert method_variables(_Node("method_declaration", {"body": body})) == ({}, {})

@@ -5,18 +5,17 @@
 
 [![PyPI](https://img.shields.io/pypi/v/tree-sitter-analyzer.svg)](https://pypi.org/project/tree-sitter-analyzer/) [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://python.org) [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![Coverage](https://codecov.io/gh/aimasteracc/tree-sitter-analyzer/branch/main/graph/badge.svg)](https://codecov.io/gh/aimasteracc/tree-sitter-analyzer) [![Stars](https://img.shields.io/github/stars/aimasteracc/tree-sitter-analyzer.svg?style=social)](https://github.com/aimasteracc/tree-sitter-analyzer) [![Works with Claude Code · Cursor · MCP](https://img.shields.io/badge/works%20with-Claude%20Code%20%C2%B7%20Cursor%20%C2%B7%20MCP-6f42c1.svg)](#supported-agents)
 
-**Code intelligence AI agents can trust** — correct cross-language structure across the [supported language inventory](#supported-languages), agent-native (MCP + CLI).
+**Before changing a function, find its callers. After the edit, see which tests to run.**
 
-TSA indexes your codebase with tree-sitter and serves correct call graphs, symbol search, and structural queries to AI coding agents — locally, with no telemetry.
+Tree-sitter Analyzer (TSA) gives developers and coding agents a local index of definitions, references and calls. Use the CLI or 8 MCP tools (plus `set_project_path`) to inspect the same code. Source analysis runs locally, with no telemetry.
 
-**Why it's different:**
-* **Cross-language bindings are gated by language family.** A name match alone does not create a cross-language edge, and the gates that enforce this are executable tests rather than a convention.
-* **Built agent-native.** 8 MCP tools (plus `set_project_path`) provide structured JSON output and verdict envelopes, with CLI access and curated workflows.
-* **Broad and correctly classified.** The [generated support-depth inventory](#supported-languages) distinguishes pipeline evidence from unverified cross-file behavior.
+> **Try it in this repository.** Suppose you change how `parse_node_id` handles Rust names like `Foo::bar`. Which code depends on that decision?
 
-> Upgrading from v1.x? See [docs/MIGRATION.md](docs/MIGRATION.md).
+- **Build the index** from the checkout root with `tree-sitter-analyzer --full-index`. After [upgrading to v3.2.0](CHANGELOG.md), rebuild the index once.
+- **Check the evidence** with `tree-sitter-analyzer --callers parse_node_id --format json`. Open [`_bfs_call_edges`](https://github.com/aimasteracc/tree-sitter-analyzer/blob/v3.2.0/tree_sitter_analyzer/graph/edge_store.py#L924-L925) to see how it reads both ends of a call. Check `completeness` before ruling out other callers. [Coverage varies by language](#supported-languages).
+- **Verify the edit** before staging it. Run `tree-sitter-analyzer --change-impact --format json` and review the suggested `verification_command` for your diff.
 
----
+💖 [Sponsor TSA](https://github.com/sponsors/aimasteracc) · [Migrating from v1.x](docs/MIGRATION.md)
 
 ## Demo
 

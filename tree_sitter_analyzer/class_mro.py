@@ -24,6 +24,7 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
+from .graph.path_ids import decode_node_id
 from .synapse_resolver._constants import STDLIB_NAMES_PY
 
 #: 线性化最多访问的类数，防止异常索引拖慢解析。
@@ -167,10 +168,11 @@ def load_hierarchy(conn: sqlite3.Connection) -> Hierarchy:
     try:
         classes = conn.execute(_CLASS_ROWS_SQL).fetchall()
         method_rows = conn.execute(_METHOD_ROWS_SQL).fetchall()
-        extends = conn.execute(_EXTENDS_SQL).fetchall()
+        # 只有类行会消费继承边。方法表独立构建，不能因缺少类而直接返回。
+        extends = conn.execute(_EXTENDS_SQL).fetchall() if classes else []
     except sqlite3.Error:
         return Hierarchy()
-    return _hierarchy_from_rows(classes, method_rows, extends)
+    return _hierarchy_from_rows(classes, method_rows, _decode_extends(conn, extends))
 
 
 def load_hierarchy_update(
@@ -192,12 +194,16 @@ def load_hierarchy_update(
             chunk = wanted[start : start + 500]
             marks = ",".join("?" * len(chunk))
             scope = f" AND ast_index.file_path IN ({marks})"
-            classes += conn.execute(_CLASS_ROWS_SQL + scope, chunk).fetchall()  # nosec B608
-            method_rows += conn.execute(_METHOD_ROWS_SQL + scope, chunk).fetchall()  # nosec B608
-        extends = conn.execute(_EXTENDS_SQL).fetchall()
+            classes += conn.execute(
+                _CLASS_ROWS_SQL + scope, chunk
+            ).fetchall()  # nosec B608
+            method_rows += conn.execute(
+                _METHOD_ROWS_SQL + scope, chunk
+            ).fetchall()  # nosec B608
+        extends = conn.execute(_EXTENDS_SQL).fetchall() if classes else []
     except sqlite3.Error:
         return load_hierarchy(conn)
-    part = _hierarchy_from_rows(classes, method_rows, extends)
+    part = _hierarchy_from_rows(classes, method_rows, _decode_extends(conn, extends))
     keep = set(wanted)
     updated = Hierarchy()
     updated.parents = {k: v for k, v in base.parents.items() if k.file not in keep}
@@ -251,15 +257,28 @@ def _ordered_parents(
     return ordered
 
 
+def _decode_extends(conn: sqlite3.Connection, rows: list[Any]) -> list[tuple[str, str]]:
+    """节点 id 里的 ``#id`` 换回路径，才能和 ``ast_index.file_path`` 对上。"""
+    return [
+        (decode_node_id(conn, str(source)), decode_node_id(conn, str(target)))
+        for source, target in rows
+    ]
+
+
 def _node(node_id: Any) -> tuple[str, str, int] | None:
-    """``path:Class:line`` 节点；``class:Name`` 占位与无法解析的 id 返回 None。"""
-    parts = str(node_id).rsplit(":", 2)
-    if len(parts) != 3 or not parts[0] or not parts[1] or parts[0] == "class":
+    """``path:Class:line`` 节点；``class:Name`` 占位与无法解析的 id 返回 None。
+
+    类名里的 ``::`` 留在名字里（#2076），不从右边把限定名拆开。
+    """
+    from .graph.edge_store import split_node_id
+
+    text = str(node_id)
+    if text.startswith(("file:", "module:", "class:")):
         return None
-    try:
-        return parts[0], parts[1], int(parts[2])
-    except ValueError:
+    file_path, name, line = split_node_id(text)
+    if line is None or not file_path or not name:
         return None
+    return file_path, name, line
 
 
 __all__ = ["ClassKey", "Hierarchy", "external_lacks", "load_hierarchy"]

@@ -21,6 +21,7 @@ from ..index_source_scope import SourceScopeDescriptor, make_source_scope_descri
 from ..indexing_snapshot import (
     IndexCandidateSnapshot,
     IndexSnapshotEntry,
+    PublicationWalk,
     build_index_candidate_snapshot,
     walk_index_candidate_entries,
 )
@@ -65,6 +66,7 @@ _PATH_ONLY_SOURCE = os.name != "posix"
 LEASE_TIMEOUT_S = 30.0
 #: #1902：封存时等待残留句柄释放的上限（秒）；之后改为封存字节副本（POSIX）。
 SEAL_HOLDER_WAIT_S = 1.0
+_RECORD_WALK_MIN = 4096
 logger = logging.getLogger(__name__)
 # #1904：私有构建库上的连接记下创建栈，封存忙时据此指出创建者。
 install_seal_creators()
@@ -370,7 +372,9 @@ class GenerationStore:
         return self.storage / "generations" / selector.generation_id / "index.db"
 
     def _snapshot(
-        self, discovery_seconds: float | None = None
+        self,
+        discovery_seconds: float | None = None,
+        recording: PublicationWalk | None = None,
     ) -> IndexCandidateSnapshot:
         return build_index_candidate_snapshot(
             str(self.root),
@@ -380,6 +384,7 @@ class GenerationStore:
                 root,
                 excluded_dir_names=frozenset(EXCLUDE_DIRS),
                 discovery_seconds=discovery_seconds,
+                recording=recording,
             ),
             language_fn=_language_from_ext,
             discovery_seconds=discovery_seconds,
@@ -597,13 +602,18 @@ class GenerationStore:
         with self._lease(), self.abandoning(prepared.selector):
             self._admit(prepared.candidate)
             previous = prepared.candidate.snapshot
-            current = self._snapshot(recheck_discovery_seconds(previous))
+            recording = (
+                PublicationWalk() if previous.selected >= _RECORD_WALK_MIN else None
+            )
+            current = self._snapshot(recheck_discovery_seconds(previous), recording)
             check_publication_sources(
                 previous,
                 current,
-                prepared.candidate.source_contents
-                if prepared.candidate.source_contents is not None
-                else _source_contents(previous),
+                (
+                    prepared.candidate.source_contents
+                    if prepared.candidate.source_contents is not None
+                    else _source_contents(previous)
+                ),
                 lambda: _source_contents(_bind_source_hashes(current)),
                 allow_permanent_rejections=prepared.allow_permanent_rejections,
             )
@@ -620,7 +630,13 @@ class GenerationStore:
             if first:
                 _write_atomic(activated, b"1\n")
             self._retire(prepared.selector)
-            return prepared.selector
+        # 锁已释放，选择器已经生效。可选的目录记录失败不能改变发布结果。
+        if recording is not None:
+            try:
+                recording.save(str(self.root))
+            except Exception:
+                logger.debug("无法保存目录遍历记录", exc_info=True)
+        return prepared.selector
 
     @contextmanager
     def abandoning(self, selector: GenerationSelector) -> Iterator[None]:

@@ -19,6 +19,7 @@ from hypothesis import settings as hypothesis_settings  # noqa: E402
 
 from tests import (  # noqa: E402
     pytest_crash_guard,
+    pytest_failure_summary,
     pytest_hang_watchdog,
     pytest_shard,
     pytest_tool_response_guard,
@@ -274,6 +275,10 @@ def pytest_unconfigure(config):
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
     """Warn if memory usage is dangerously high at end of session."""
+    if not hasattr(config, "workerinput"):
+        pytest_failure_summary.write_failures(
+            getattr(terminalreporter, "stats", {}), os.environ.get("GITHUB_STEP_SUMMARY")
+        )
     if _BUDGET_EXCUSED:
         terminalreporter.write_sep("-", "unit time budget: excused wall-time overruns")
         for line in excused_summary_lines(UNIT_TIME_BUDGET, _BUDGET_EXCUSED):

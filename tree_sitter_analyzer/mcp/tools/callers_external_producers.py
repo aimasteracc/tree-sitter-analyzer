@@ -53,9 +53,7 @@ def _first_target(tree: ast.Module, name: str) -> ast.Name | None:
         targets = (
             node.targets
             if isinstance(node, ast.Assign)
-            else [node.target]
-            if isinstance(node, ast.AnnAssign)
-            else []
+            else [node.target] if isinstance(node, ast.AnnAssign) else []
         )
         for target in targets:
             if isinstance(target, ast.Name) and target.id == name:
@@ -198,7 +196,7 @@ class ExternalProducers:
         self._imports: dict[str, dict[str, tuple[str, bool]]] = {}
         self._text: dict[str, str | None] = {}
         self._tops: set[str] | None = None
-        self._languages: dict[str, str] | None = None
+        self._languages: dict[str, str] = {}
 
     def excludes(self, site: dict[str, Any]) -> str | None:
         """排除原因码；不能排除时为 None。"""
@@ -297,21 +295,26 @@ class ExternalProducers:
         return cast("list[tuple[str]] | None", self._fact("ext.paths", (), read))
 
     def _language(self, file_path: str) -> str:
-        if self._languages is None:
+        if file_path not in self._languages:
 
-            def read() -> dict[str, str] | None:
+            def read() -> str | None:
                 try:
-                    rows = (
+                    row = (
                         self._conn()
-                        .execute("SELECT file_path, language FROM ast_index")
-                        .fetchall()
+                        .execute(
+                            "SELECT language FROM ast_index WHERE file_path=?",
+                            (file_path,),
+                        )
+                        .fetchone()
                     )
-                except Exception:  # noqa: BLE001 — unreadable: keep the guard
+                except Exception:  # noqa: BLE001 — 读不到语言时保留守卫。
                     return None
-                return {str(r[0]): str(r[1] or "") for r in rows}
+                return str(row[0] or "") if row else ""
 
-            self._languages = self._fact("ext.languages", (), read) or {}
-        return self._languages.get(file_path, "")
+            self._languages[file_path] = (
+                self._fact("ext.language", (file_path,), read) or ""
+            )
+        return self._languages[file_path]
 
     def _import_rows(self, file_path: str) -> list[Any]:
         def read() -> list[tuple[Any, ...]] | None:
