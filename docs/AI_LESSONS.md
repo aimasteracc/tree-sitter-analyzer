@@ -1,5 +1,25 @@
 # AI Lessons
 
+## 2026-12 — 发布租约必须在关闭连接前结束事务
+
+### Context
+
+#2086 的 macOS、Python 3.11 分片在同一用例先捕获候选、再申请发布租约时
+等锁 30 秒。日志无法确定持锁者。Linux、CPython 3.12 和 3.13 上保留一条
+未完成的常量查询时，关闭连接后另一个写者仍得到 `database is locked`。
+先回滚租约事务，第二个写者在零等待下就能获得锁。
+
+### Lessons learned
+
+1. Python 连接已拒绝新查询，SQLite 仍可能因语句存活而延迟释放底层句柄。
+2. 只承担互斥的事务应在退出临界区时显式回滚，正常和异常路径都要覆盖。
+
+### Required guardrail
+
+`tests/unit/test_generation_store.py` 保留未完成语句，用另一条真实连接验证
+临界区内互斥、退出后立即可写。`tests/unit/test_lease_wait_bound.py` 固定
+正常竞争时的 30 秒等待上限。
+
 ## 2026-12 — 根目录首次读取元数据失败时也要关闭描述符
 
 ### Context
