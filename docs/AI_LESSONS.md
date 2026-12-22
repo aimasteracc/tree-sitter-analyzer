@@ -1,27 +1,22 @@
 # AI Lessons
 
-## 2026-12 — 空边表被认证成通过，40 个名字被当成全表
+## 2026-12 — 根目录首次读取元数据失败时也要关闭描述符
 
 ### Context
 
-调用图存储的丢弃探针在 Elasticsearch 上 `edges` 表 0 行，`scope_complete` 为真，
-`certification_errors` 为 0。认证只看了文件范围。同一份探针把父进程 VmHWM
-3,559,792 KiB 拿去对 1 GiB，把单次 wall 313.256 s 拿去对 398 s，把按名字取的
-前 40 个样本当成答案相同。跨文件回填的 3,016,229 比 SQLite 的 2,916,044 多
-100,185，其中 lexer 只有 49。剩下的 100,136 没有收起后的段行数，不能当成已经证实的重复行。
-评审要求先改目标和文档。
+Linux、CPython 3.13.5 上，给 `_revalidate_source_rows` 的第一次 `fstat` 注入
+`OSError` 后，根目录仍有 1 个描述符未关闭。正常路径没有泄漏。这里的描述符
+指向目录，不能据此认定它造成了 #1904 的 SQLite 共享锁。
 
 ### Lessons learned
 
-1. `scope_complete` 只说明文件范围抽完了。调用行数的对照是抽取阶段报出的各文件调用点数之和，不是从清单抄回来的计数。
-2. 磁盘、wall、RSS 要按阶段和边的种类各写各的门。CALLS-only 的磁盘不能当成全种类的成绩，单次 wall 也不能当成有 3% 同机噪声时的门。
-3. 「答案相同」是全表多重集合。按名字取前 40 会漏掉 `::` 的 597 条和粗更新键写上的兄弟行。
+1. `open` 成功后立即进入清理范围，连首次检查身份的 `fstat` 也可能失败。
+2. 测试只清理仍持有的描述符。按历史编号再次关闭可能误关其他代码复用的描述符。
 
 ### Required guardrail
 
-`docs/call-graph-store-redesign.md` 第 4 节和第 8 节。
-`docs/rfc-call-graph-segment-stage1.md` 第 4.3 节和第 8 节。
-`docs/call-graph-store-redesign/probe-baseline.json` 记下 100,185 的拆分。
+`tests/unit/test_index_source_snapshot.py` 用模块内的描述符记录器验证首次
+`fstat` 异常原样传播，异常和成功返回时都必须剩余 0 个描述符。
 
 ## 2026-12 — 调用点投影要兼容只有元数据的旧行
 
@@ -111,6 +106,29 @@ Python 文件，但没有 Python 类行。原先单次读取 Python 层级仍执
 `tests/unit/mcp/tools/test_callers_warm_graph_reuse_1774.py` 用真实索引检查失败次数和恢复。
 `tests/unit/test_call_graph_memo.py` 覆盖构图输入读取失败。
 `tests/unit/cli/test_mcp_commands.py` 检查无消息异常的输出。
+
+## 2026-12 — 空边表被认证成通过，40 个名字被当成全表
+
+### Context
+
+调用图存储的丢弃探针在 Elasticsearch 上 `edges` 表 0 行，`scope_complete` 为真，
+`certification_errors` 为 0。认证只看了文件范围。同一份探针把父进程 VmHWM
+3,559,792 KiB 拿去对 1 GiB，把单次 wall 313.256 s 拿去对 398 s，把按名字取的
+前 40 个样本当成答案相同。跨文件回填的 3,016,229 比 SQLite 的 2,916,044 多
+100,185，其中 lexer 只有 49。剩下的 100,136 没有收起后的段行数，不能当成已经证实的重复行。
+评审要求先改目标和文档。
+
+### Lessons learned
+
+1. `scope_complete` 只说明文件范围抽完了。调用行数的对照是抽取阶段报出的各文件调用点数之和，不是从清单抄回来的计数。
+2. 磁盘、wall、RSS 要按阶段和边的种类各写各的门。CALLS-only 的磁盘不能当成全种类的成绩，单次 wall 也不能当成有 3% 同机噪声时的门。
+3. 「答案相同」是全表多重集合。按名字取前 40 会漏掉 `::` 的 597 条和粗更新键写上的兄弟行。
+
+### Required guardrail
+
+`docs/call-graph-store-redesign.md` 第 4 节和第 8 节。
+`docs/rfc-call-graph-segment-stage1.md` 第 4.3 节和第 8 节。
+`docs/call-graph-store-redesign/probe-baseline.json` 记下 100,185 的拆分。
 
 ## 2026-12 — 文本检索只展示一行，未展示的命中却耗尽了响应预算
 
@@ -410,6 +428,9 @@ GitHub 的 macOS runner 上 8.7–16.6 秒，越过单测 8 秒预算。develop 
 各红了一次（后者自动重试仍超时）。本机的 3.3 秒离预算很远，所以在本地一直看不出来。
 状态改为随遍历自顶向下推出后，同一个测试 0.08 秒。
 
+继承深度也曾从每个类重新遍历子图。6 个类的多重继承图里，两条分支汇合后还有
+一个叶子。先走短分支时，全局去重让最长链从 4 条边缩成 3 条，交换顺序又得到 4。
+
 ### Lessons learned
 
 1. 把递归改成显式栈时，凡是“从某个节点向上或向外找东西”的辅助函数也要一起看：它对每个
@@ -419,6 +440,8 @@ GitHub 的 macOS runner 上 8.7–16.6 秒，越过单测 8 秒预算。develop 
    本机超过 2 秒的单元测试就是一个信号，先量再决定。
 3. 等价性靠对照实现逐点核对：保留旧算法，遍历时对每个调用点断言新旧结果相同。只靠几条
    手写的期望不够——这次手写的期望错了两处，对照实现一次就指了出来。
+4. 计算最长路径时，共享后缀应复用已算好的深度，不能按重复访问记为零。
+   先处理不依赖环的节点，避免一个无关的环改变正常继承图的结果。
 
 ### Required guardrail
 
@@ -426,6 +449,8 @@ GitHub 的 macOS runner 上 8.7–16.6 秒，越过单测 8 秒预算。develop 
 逐点向上的 `extract_branch_context`。
 `tests/unit/test_nested_function_call_edges.py` 的
 `test_deeply_nested_generated_java_extracts_every_call` 必须留在单测预算内。
+`tests/unit/test_codegraph_class_hierarchy_tool.py` 对调长短分支顺序，并覆盖
+独立的环、外部父类和 2000 层继承链。
 
 ## 2026-12 — 一个通过的测试把 output.txt 写进了仓库根目录
 
@@ -536,6 +561,9 @@ WHERE 项能蕴含整个索引 WHERE 时才可用。
 1. 函数 A 调用函数 B、B 再调用 A，深度一样跟输入走。只查「调用自己的名字」会放行。
 2. 深嵌套回归要用这份语法真能解析的形状。Python 的 if 缩进大约 63 层就不再是合法树。
 3. 返回值没人用，不代表这条路径可以留着。调用方忽略返回值时，栈只要保留最外层的结果。
+4. #2086 的 macOS 检查曾在互调扫描超时（[CI 记录](https://github.com/aimasteracc/tree-sitter-analyzer/actions/runs/50697083407)）。
+   当前解析器只在同一文件内连边，可以逐文件找环并释放语法树。若以后支持跨文件调用，
+   要先调整分组规则和回归用例。收集绑定和调用可以共用一次遍历，但解析要等整个作用域扫完。
 
 ### Required guardrail
 

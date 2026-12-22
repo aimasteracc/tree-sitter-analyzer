@@ -240,6 +240,38 @@ def test_tree_walks_do_not_recurse_through_each_other() -> None:
         assert key in found
 
 
+def test_mutual_walk_finishes_each_file_and_respects_scope(tmp_path, monkeypatch):
+    from tests.contracts import iterative_walk_cycles as cycles
+
+    # 两个文件同名函数之间不能串边。后置赋值也会遮蔽模块函数。
+    (tmp_path / "one.py").write_text(
+        "def a(): b()\ndef b(): a()\n"
+        "def c(): d()\ndef d(): c(); c = None\n"
+        "def e(): f()\ndef f(): return lambda: e()\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "two.py").write_text(
+        "def a(): b()\ndef b(): pass\n"
+        "class C:\n    def x(self): self.y()\n    def y(self): self.x()\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(cycles, "PACKAGE", tmp_path)
+    monkeypatch.setattr(cycles, "PROJECT_ROOT", tmp_path)
+    partitions = []
+    original = cycles._components
+
+    def record(nodes, edges):
+        partitions.append({path for path, _ in nodes})
+        return original(nodes, edges)
+
+    monkeypatch.setattr(cycles, "_components", record)
+    assert set(cycles._mutual_components()) == {
+        frozenset({("one.py", "a"), ("one.py", "b")}),
+        frozenset({("two.py", "C.x"), ("two.py", "C.y")}),
+    }
+    assert sorted(map(sorted, partitions)) == [["one.py"], ["two.py"]]
+
+
 def test_ast_diff_2000_node_chain_stays_under_recursion_limit() -> None:
     # #2075：父子 diff 互相调用。2000 层同名节点必须仍是 2000 条 BODY_CHANGED。
     from tree_sitter_analyzer.ast_diff import (

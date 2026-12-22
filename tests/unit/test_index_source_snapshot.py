@@ -689,42 +689,70 @@ def test_revalidate_source_rows_fails_closed_on_initial_leaf_open_error(
     assert (exact, stat_calls) == (False, 2)
 
 
+@pytest.fixture
+def source_fds(monkeypatch):
+    """只跟踪快照模块仍持有的描述符，避免重复关闭已被其他代码复用的编号。"""
+    from types import SimpleNamespace
+
+    import tree_sitter_analyzer.index_source_snapshot as source
+
+    owned = set()
+
+    def track(acquire):
+        def acquire_fd(*args, **kwargs):
+            fd = acquire(*args, **kwargs)
+            owned.add(fd)
+            return fd
+
+        return acquire_fd
+
+    def close(fd):
+        owned.remove(fd)
+        os.close(fd)
+
+    local_os = SimpleNamespace(**vars(os))
+    local_os.open = track(os.open)
+    local_os.dup = track(os.dup)
+    local_os.close = close
+    monkeypatch.setattr(source, "os", local_os)
+    try:
+        yield owned
+    finally:
+        for fd in owned:
+            os.close(fd)
+
+
 @requires_posix_fd
-def test_revalidate_source_rows_tolerates_absent_cleanup_local(tmp_path, monkeypatch):
-    # PR #1253: both short-lived chain phases guard cleanup before consulting fds.
+def test_revalidate_source_rows_closes_root_on_fstat_error(
+    tmp_path, monkeypatch, source_fds
+):
+    import tree_sitter_analyzer.index_source_snapshot as source
+
+    def fail_fstat(fd):
+        assert source_fds == {fd}
+        raise OSError("root fstat failed")
+
+    monkeypatch.setattr(source.os, "fstat", fail_fstat)
+    with pytest.raises(OSError, match="root fstat failed"):
+        source._revalidate_source_rows(str(tmp_path), (), float("inf"))
+
+    assert source_fds == set()
+
+
+@requires_posix_fd
+def test_revalidate_source_rows_tolerates_absent_cleanup_local(
+    tmp_path, monkeypatch, source_fds
+):
     import tree_sitter_analyzer.index_source_snapshot as source
 
     target = tmp_path / "app.py"
     target.write_text("value = 1\n", encoding="utf-8")
     rows = ((target.name, source._metadata_marker(target.stat()), "python"),)
-    real_open = source.os.open
-    real_dup = source.os.dup
-    real_close = source.os.close
-    opened_fds = []
-
-    def recording_open(*args, **kwargs):
-        fd = real_open(*args, **kwargs)
-        opened_fds.append(fd)
-        return fd
-
-    def recording_dup(fd):
-        duplicate = real_dup(fd)
-        opened_fds.append(duplicate)
-        return duplicate
-
-    monkeypatch.setattr(source.os, "open", recording_open)
-    monkeypatch.setattr(source.os, "dup", recording_dup)
     monkeypatch.setattr(source, "locals", lambda: {}, raising=False)
-    try:
-        exact = source._revalidate_source_rows(str(tmp_path), rows, float("inf"))
-    finally:
-        for fd in reversed(opened_fds):
-            try:
-                real_close(fd)
-            except OSError:
-                pass
+    exact = source._revalidate_source_rows(str(tmp_path), rows, float("inf"))
 
     assert exact is True
+    assert source_fds == set()
 
 
 @requires_posix_fd

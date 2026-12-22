@@ -482,6 +482,26 @@ class TestActionSchemaDiscovery:
         )
         assert list(validator.iter_errors({"action": "func"})) != []
 
+    @pytest.mark.parametrize(
+        "first, second", [("symbol", "function_name"), ("function_name", "symbol")]
+    )
+    def test_required_alias_pair_is_advertised_once(self, first, second):
+        inner = _DiscoveryInner(
+            "function",
+            {name: {"type": "string"} for name in (first, second)},
+            [first, second],
+        )
+        facade = FacadeTool("demo", {"func": inner})
+        result = asyncio.run(
+            facade.execute({"action": "help", "target_action": "func"})
+        )
+
+        schema = result["action_schema"]
+        assert schema["required"] == ["action"]
+        assert schema["allOf"] == [
+            {"anyOf": [{"required": [first]}, {"required": [second]}]}
+        ]
+
     def test_unknown与bespoke返回不同恢复错误(self):
         facade = FacadeTool(
             "demo",
