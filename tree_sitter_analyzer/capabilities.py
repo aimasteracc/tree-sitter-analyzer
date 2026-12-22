@@ -7,6 +7,7 @@ help 是给人读的；agent 规划需要的是：**有哪些动作、前置条�
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any
 
 #: 零索引即可作答的 action（instant tier）；其余需要先建索引。
@@ -34,16 +35,69 @@ _NO_PREREQUISITE_ACTIONS: frozenset[str] = frozenset(
     {"build", "full", "update", "cache", "rebuild"}
 )
 
-#: 每个 facade 的最小可用调用示例（占位符用 ``<...>``）。
-_EXAMPLES: dict[str, dict[str, Any]] = {
-    "nav": {"action": "callers", "function_name": "<symbol>"},
-    "search": {"action": "text", "query": "<literal>"},
-    "structure": {"action": "outline", "file_path": "<file>"},
-    "health": {"action": "file", "file_path": "<file>"},
-    "index": {"action": "cache", "mode": "index"},
-    "project": {"action": "overview"},
-    "edit": {"action": "safe", "file_path": "<file>"},
-    "viz": {"action": "graph", "scope": "call_graph"},
+# 只列出动作选择器之外的参数。同名动作可能需要不同的参数，如 nav.impact 和 edit.impact。
+_EXAMPLE_ARGS: dict[str, dict[str, Any]] = {
+    "search.chain": {"query": "search('<symbol>').callers(depth=1)"},
+    "search.query": {"file_path": "<file>", "query_key": "functions"},
+    "search.select": {"selector": ".function"},
+    "search.semantic": {"query": "<query>"},
+    "search.subscribe": {"selector": "#<symbol>"},
+    "search.symbol": {"query": "<symbol>"},
+    "search.text": {"query": "<literal>"},
+    "search.tql_execute": {"selector": ".function"},
+    "search.unsubscribe": {"sub_id": "<sub_id>"},
+    "search.uql": {"query": "symbol('<symbol>').callers().tests()"},
+    "nav.call_path": {"source_function": "<source>", "target_function": "<target>"},
+    "nav.callee_tree": {"symbol": "<symbol>"},
+    "nav.callees": {"function_name": "<symbol>"},
+    "nav.caller_tree": {"symbol": "<symbol>"},
+    "nav.callers": {"function_name": "<symbol>"},
+    "nav.co_change": {"symbol": "<symbol>"},
+    "nav.context": {"task": "<task>"},
+    "nav.impact": {"mode": "function_impact", "function_name": "<symbol>"},
+    "nav.lineage": {"symbol": "<symbol>"},
+    "nav.navigate": {"symbol": "<symbol>"},
+    "nav.pulse": {"file": "<file>", "symbol": "<symbol>"},
+    "nav.pulse_batch": {"targets": [{"file": "<file>", "symbol": "<symbol>"}]},
+    "nav.resolve": {"symbol": "<symbol>"},
+    "nav.test_map": {"symbol": "<symbol>"},
+    "nav.trace": {"symbol": "<symbol>"},
+    "nav.xref": {"symbol": "<symbol>"},
+    "structure.analyze": {"file_path": "<file>"},
+    "structure.ast_path": {"file_path": "<file>", "line": 1},
+    "structure.class_detail": {"class_name": "<class>"},
+    "structure.class_tree": {"mode": "tree", "class_name": "<class>"},
+    "structure.explore": {"query": "<symbol>"},
+    "structure.outline": {"file_path": "<file>"},
+    "structure.read": {"file_path": "<file>", "start_line": 1},
+    "structure.signatures": {"file_path": "<file>"},
+    "health.file": {"file_path": "<file>"},
+    "health.matrix": {"mode": "summary"},
+    "health.patterns": {"file_path": "<file>"},
+    "health.scale": {"file_path": "<file>"},
+    "health.unreachable": {"file_path": "<file>"},
+    "edit.ast_diff": {"old_file": "<old_file>", "new_file": "<new_file>"},
+    "edit.classify": {"mode": "classify_file", "file_path": "<file>"},
+    "edit.constraints": {"persist": False},
+    "edit.guard": {"symbol": "<symbol>", "modification_type": "refactor"},
+    "edit.impact": {"mode": "diff"},
+    "edit.mutation_probe": {
+        "test_node_id": "<test_node_id>",
+        "code_location": "<file>:1",
+    },
+    "edit.plan_rename": {"symbol": "<symbol>", "new_name": "<new_name>"},
+    "edit.pr": {"pr_url": "<pr_url>"},
+    "edit.refactor": {"file_path": "<file>"},
+    "edit.release_snapshot": {
+        "diff_snapshot_id": "<diff_snapshot_id>",
+        "route_lease_id": "<route_lease_id>",
+    },
+    "edit.rename": {"symbol": "<symbol>", "new_name": "<new_name>", "mode": "preview"},
+    "edit.safe": {"file_path": "<file>"},
+    "edit.verify": {"request": "<request>"},
+    "project.smart": {"file_path": "<file>"},
+    "index.cache": {"mode": "index"},
+    "index.knowledge": {"mode": "status"},
 }
 
 
@@ -55,7 +109,7 @@ def build_capability_manifest(project_root: str) -> dict[str, Any]:
     - ``tier``：``instant``（零索引）或 ``indexed``（需要索引）；
     - ``preconditions``：``[]`` 或 ``["index"]``；
     - ``cost_class``：与 tier 同值（保留独立字段，方便以后细化为 p50/p95）；
-    - ``example``：该 facade 的最小可用调用（占位符 ``<...>``）；
+    - ``example``：该动作的调用模板（占位符 ``<...>``）；
     - ``self_describing``：``action=help`` 恒为真，其余为假。
     """
     import json
@@ -76,7 +130,10 @@ def build_capability_manifest(project_root: str) -> dict[str, Any]:
                 "tier": tier,
                 "preconditions": ["index"] if needs_index else [],
                 "cost_class": tier,
-                "example": _EXAMPLES.get(name, {"action": action}),
+                "example": {
+                    "action": action,
+                    **deepcopy(_EXAMPLE_ARGS.get(f"{name}.{action}", {})),
+                },
                 "self_describing": action == "help",
             }
         tools[name] = {
@@ -171,15 +228,35 @@ def preflight_action(qualified: str, project_root: str) -> dict[str, Any]:
 
 
 def _index_present(project_root: str) -> bool:
-    """廉价判断：项目是否有可用 AST 索引（打开缓存读一次统计）。"""
-    try:
-        from .ast_cache import ASTCache
+    """只读活动库的一条文件记录，不初始化旧库，也不推断索引完整性。"""
+    import os
+    import sqlite3
+    from contextlib import closing
 
-        cache = ASTCache(project_root)
-        try:
-            stats = cache.get_stats()
-        finally:
-            cache.close()
-        return int(stats.get("total_files") or 0) > 0
-    except Exception:  # noqa: BLE001 — 读不到索引就当没有
+    from .cache.generation_routing import resolve_index_path
+
+    try:
+        database = resolve_index_path(project_root)
+        if (
+            database.is_symlink()
+            or database.parent.is_symlink()
+            or not database.is_file()
+        ):
+            return False
+        # 旧库即使以 mode=ro 打开也可能创建 WAL 和共享内存。只有没有日志时
+        # 才能按静态文件读取，否则可能漏掉已提交但尚未写回主库的行。
+        if os.path.lexists(f"{database}-journal"):
+            return False
+        uri = database.as_uri() + "?mode=ro"
+        if os.path.lexists(f"{database}-wal"):
+            for suffix in ("-wal", "-shm"):
+                sidecar = database.with_name(database.name + suffix)
+                if sidecar.is_symlink() or not sidecar.is_file():
+                    return False
+        else:
+            uri += "&immutable=1"
+        with closing(sqlite3.connect(uri, uri=True, timeout=0)) as conn:
+            row = conn.execute("SELECT 1 FROM ast_index LIMIT 1").fetchone()
+            return row is not None
+    except (OSError, ValueError, sqlite3.Error):
         return False

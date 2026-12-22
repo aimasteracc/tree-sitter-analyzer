@@ -51,6 +51,20 @@ class Group:
     rows: list[Row]
     coverage: Coverage
     files: list[str] | None = None
+    from_callers: bool = False
+
+    def test_inputs(self) -> tuple[dict[str, Row], list[Row]]:
+        """只对调用方分组复用已到达的测试入口，按当前筛选后的行划分。"""
+        if not self.from_callers:
+            return {}, self.rows
+        entries: dict[str, Row] = {}
+        pending: list[Row] = []
+        for row in self.rows:
+            if rel.is_test_entry(row):
+                entries[row.key] = row
+            else:
+                pending.append(row)
+        return entries, pending
 
 
 @dataclass
@@ -193,7 +207,7 @@ async def _apply(
         return Ok(_symbols(stage, groups, backends))
     current = groups[-1]
     if isinstance(stage, Relate):
-        return Ok(await _relate(stage, groups, current.rows, backends))
+        return Ok(await _relate(stage, groups, backends))
     if isinstance(stage, Refine):
         return _refine(stage, current)
     if isinstance(stage, HasTests):
@@ -282,15 +296,21 @@ def _group_name(base: str, groups: list[Group]) -> str:
     return f"{base}#{n}"
 
 
-async def _relate(
-    stage: Relate, groups: list[Group], inputs: list[Row], backends: Backends
-) -> _StepOut:
+async def _relate(stage: Relate, groups: list[Group], backends: Backends) -> _StepOut:
+    inputs = groups[-1].rows
     if stage.relation == "callers":
         result = await rel.callers(backends, inputs, depth=stage.depth)
     elif stage.relation == "impact":
         result = await rel.callers(backends, inputs, depth=stage.depth, closure=True)
     elif stage.relation == "tests":
-        result = await rel.tests(backends, inputs)
+        entries, pending = groups[-1].test_inputs()
+        result = await rel.tests(backends, pending)
+        if entries:
+            # 入口由上一阶段证明，保留原始来路。另一条路径命中同一入口时优先零跳。
+            result.rows = [
+                *(replace(r, role="test", depth=0) for r in entries.values()),
+                *(r for r in result.rows if r.key not in entries),
+            ]
     else:
         result = await rel.callees(backends, inputs)
     rows = sorted(
@@ -318,7 +338,13 @@ async def _relate(
         ]
         files = sorted({r.file for r in rows} | {r.file for r in inputs})
     groups.append(
-        Group(_group_name(stage.relation, groups), rows, COMPLETE_COVERAGE, files)
+        Group(
+            _group_name(stage.relation, groups),
+            rows,
+            COMPLETE_COVERAGE,
+            files,
+            from_callers=stage.relation in ("callers", "impact"),
+        )
     )
     return result.coverage, result.evidence, None
 
@@ -346,12 +372,17 @@ async def _presence(stage: HasTests, current: Group, backends: Backends) -> _Ste
     undecided = 0
     # 整个阶段共用一个预算：逐行调用不能绕过 tests() 的生产者调用上限（Codex #1801）。
     budget = rel.new_budget()
+    entries, pending = current.test_inputs()
     await rel.prefetch(
         backends,
-        [rel.target(backends, r) for r in current.rows if r.name != rel.MODULE_SCOPE],
+        [rel.target(backends, r) for r in pending if r.name != rel.MODULE_SCOPE],
         budget,
     )
     for row in current.rows:
+        if row.key in entries:
+            if stage.want_tests:
+                kept.append(row)
+            continue
         found = await rel.tests(backends, [row], budget)
         evidence.extend(found.evidence)
         has_tests = bool(found.rows)
