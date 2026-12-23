@@ -54,6 +54,7 @@ from .test_discovery_stems import (
     test_path_is_unscoped,
     test_path_subsystem_affinity_rank,
     test_paths_have_compatible_package_scope,
+    unique_package_entry,
 )
 from .verification_command import (
     DefaultTestCommand,
@@ -500,8 +501,50 @@ def _scoped_test_candidates(
     return selected
 
 
+def _package_import_routes(source: str, direct: set[str], graph: Any) -> dict[str, str]:
+    """只沿私有模块、包初始化文件、唯一上级入口的连续导入边查找入口测试。"""
+    path = Path(source)
+    if not path.stem.startswith("_") or path.stem.startswith("__"):
+        return {}
+    package = path.with_name("__init__.py").as_posix()
+    if package not in direct:
+        return {}
+    modules = {
+        item.replace("\\", "/")
+        for item in graph.dependents_of(package)
+        if not _is_runnable_test_change(item)
+    }
+    entry = unique_package_entry(source, modules)
+    if entry is None:
+        return {}
+    expected = f"test_{Path(entry).stem}"
+    routes = {}
+    for candidate in graph.dependents_of(entry):
+        test = candidate.replace("\\", "/")
+        name = Path(test)
+        if (
+            name.suffix == ".py"
+            and (
+                name.stem == expected
+                or (
+                    name.stem.startswith(expected + "_")
+                    and len(name.stem) > len(expected) + 1
+                )
+            )
+            and _is_runnable_test_change(test)
+            and test_paths_have_compatible_package_scope(test, source)
+        ):
+            routes[test] = entry
+    return routes
+
+
 def _test_reason(
-    source: str, test: str, direct: set[str], via: dict[str, str], scoped: bool
+    source: str,
+    test: str,
+    direct: set[str],
+    via: dict[str, str],
+    scoped: bool,
+    package_routes: dict[str, str],
 ) -> dict[str, str]:
     """只解释最终选中的路径，导入证据优先于文件名启发式。"""
     test = test.replace("\\", "/")
@@ -511,6 +554,12 @@ def _test_reason(
         return {"reason": "direct_import"}
     if test in via:
         return {"reason": "indirect_import", "via": via[test]}
+    if test in package_routes:
+        return {
+            "reason": "package_import",
+            "via": package_routes[test],
+            "package": Path(source).with_name("__init__.py").as_posix(),
+        }
     stem = module_stem_for_path(source)
     subject = test_file_subject_stem(test)
     if subject == stem:
@@ -553,6 +602,7 @@ def _add_importer_tests(
         }
         candidates = set(tests)
         via: dict[str, str] | None = {} if reasons is not None else None
+        package_routes: dict[str, str] = {}
         scope = None
         # 同目录的 foo.py 导入 foo_query.py 时，只补直接导入 foo.py 的
         # test_foo.py。按完整分词查找，避免遍历所有间接依赖。
@@ -570,10 +620,14 @@ def _add_importer_tests(
                 if not stem or parent not in direct:
                     continue
                 importers.update(_exact_importer_tests(parent, source, graph, via))
+            package_routes = _package_import_routes(source, direct, graph)
+            importers.update(package_routes)
         merged[changed_file] = sorted(candidates | importers)
         if reasons is not None and via is not None:
             entries = {
-                test: _test_reason(source, test, direct, via, scope is not None)
+                test: _test_reason(
+                    source, test, direct, via, scope is not None, package_routes
+                )
                 for test in merged[changed_file]
                 if not test.startswith("(")
             }

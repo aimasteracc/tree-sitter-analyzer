@@ -6,6 +6,7 @@ import asyncio
 import os
 import sqlite3
 import subprocess
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -596,3 +597,147 @@ def test_detailed_test_only_reasons_need_no_graph(tmp_path):
     result = analysis._build_change_impact_result(request)
     assert result["analysis_fast_path"] == "test_only"
     assert result["test_reasons"] == {_SUITE: {_SUITE: {"reason": "changed_test"}}}
+
+
+_PRIVATE = "pkg/parts/_analysis.py"
+_PACKAGE = "pkg/parts/__init__.py"
+_BUILDER = "pkg/builder.py"
+_BUILDER_TEST = "tests/test_builder.py"
+_PACKAGE_REASON = {"reason": "package_import", "via": _BUILDER, "package": _PACKAGE}
+
+
+@pytest.mark.parametrize("indexed", [False, True])
+def test_package_import_uses_real_edges_for_exact_and_variant_tests(tmp_path, indexed):
+    """2026-12-23：私有参数模块经子包导出，构建器的集成和选项测试曾漏选。"""
+    integration = "tests/test_builder_integration.py"
+    options = "tests/test_builder_options.py"
+    files = {
+        "pkg/__init__.py": "",
+        _PRIVATE: "def register(): pass\n",
+        _PACKAGE: "from ._analysis import register\n",
+        _BUILDER: "from pkg.parts import register\n",
+        _BUILDER_TEST: "import pkg.builder\n",
+        integration: "from pkg.builder import register\n",
+        options: "import pkg.builder as cli, pkg.extra as extra, os as system\n",
+        "pkg/extra.py": "",
+        "cli.py": "",
+        "extra.py": "",
+        "os.py": "",
+        "system.py": "",
+        "tests/test_builder_ratchet.py": "import sys\n",
+        "tests/test_builderaux.py": "import pkg.builder\n",
+    }
+    for name, body in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+    if indexed:
+        _index_project(tmp_path)
+        graph = ig.load_verified_index_graph(str(tmp_path))
+    else:
+        graph = DependencyGraph(str(tmp_path))
+    assert graph is not None
+    expected = [_BUILDER_TEST, integration, options]
+    assert set(graph.dependents_of(_PRIVATE)) == {_PACKAGE}
+    assert set(graph.dependents_of(_PACKAGE)) == {_BUILDER}
+    assert set(graph.dependents_of(_BUILDER)) == {*expected, "tests/test_builderaux.py"}
+    assert set(graph.dependencies_of(options)) == {_BUILDER, "pkg/extra.py"}
+    reasons = {}
+    plan = analysis._build_test_plan([_PRIVATE], graph, True, reasons=reasons)
+    assert plan[1] == expected
+    assert reasons == {_PRIVATE: dict.fromkeys(expected, _PACKAGE_REASON)}
+    assert analysis._build_test_plan([_PRIVATE], graph, True) == plan
+
+
+def test_package_import_preserves_existing_tests_and_stronger_reasons(tmp_path):
+    """只计算上级公开入口，保留同名、直接及两条边的依据，改动键保持原分隔符。"""
+    suite = "tests/parts/test_parts__analysis.py"
+    exact = "tests/test_analysis.py"
+    direct = "tests/test_builder_direct.py"
+    indirect = "tests/test_builder_analysis.py"
+    ignored = {"pkg/_internal.py", "pkg/runner_test.py", "other/entry.py"}
+    nodes = {
+        _PRIVATE,
+        _PACKAGE,
+        _BUILDER,
+        _BUILDER_TEST,
+        suite,
+        exact,
+        direct,
+        indirect,
+    }
+    graph = CachedDependencyGraph(str(tmp_path), nodes | ignored)
+    graph.add_edge(_PACKAGE, _PRIVATE)
+    for module in (_BUILDER, *ignored):
+        graph.add_edge(module, _PACKAGE)
+    for test in (direct, indirect, _BUILDER_TEST):
+        graph.add_edge(test, _BUILDER)
+    graph.add_edge(suite, _PRIVATE)
+    graph.add_edge(direct, _PRIVATE)
+    graph.add_edge(indirect, _PACKAGE)
+    source = _PRIVATE.replace("/", "\\")
+    expected = sorted([suite, exact, direct, indirect, _BUILDER_TEST])
+    reasons = {}
+    plan = analysis._build_test_plan([source], graph, True, reasons=reasons)
+    assert plan == ({source: expected}, expected)
+    assert analysis._build_test_plan([source], graph, True) == plan
+    assert reasons == {
+        source: {
+            _BUILDER_TEST: _PACKAGE_REASON,
+            suite: {"reason": "direct_import"},
+            direct: {"reason": "direct_import"},
+            indirect: {"reason": "indirect_import", "via": _PACKAGE},
+            exact: {"reason": "exact_name"},
+        }
+    }
+
+
+@pytest.mark.parametrize("missing", [0, 1, 2])
+def test_package_import_requires_each_edge(tmp_path, missing):
+    """任意一条直接边换成两跳都不能扩大推荐。"""
+    chain = [_BUILDER_TEST, _BUILDER, _PACKAGE, _PRIVATE]
+    chain.insert(missing + 1, "other/bridge.py")
+    graph = CachedDependencyGraph(str(tmp_path), set(chain))
+    for caller, callee in pairwise(chain):
+        graph.add_edge(caller, callee)
+    assert analysis._build_test_plan([_PRIVATE], graph, True)[1] == []
+
+
+@pytest.mark.parametrize(
+    ("source", "package", "entry", "test"),
+    [
+        ("pkg/parts/analysis.py", _PACKAGE, _BUILDER, _BUILDER_TEST),
+        ("pkg/parts/__analysis.py", _PACKAGE, _BUILDER, _BUILDER_TEST),
+        ("pkg/parts/_analysis.ts", _PACKAGE, _BUILDER, _BUILDER_TEST),
+        (_PRIVATE, "pkg/parts/exports.py", _BUILDER, _BUILDER_TEST),
+        (_PRIVATE, "pkg/other/__init__.py", _BUILDER, _BUILDER_TEST),
+        (_PRIVATE, _PACKAGE, "pkg/_builder.py", "tests/test__builder.py"),
+        (_PRIVATE, _PACKAGE, "pkg/runner_test.py", "tests/test_runner_test.py"),
+        (_PRIVATE, _PACKAGE, "other/builder.py", _BUILDER_TEST),
+        (_PRIVATE, _PACKAGE, _BUILDER, "packages/other/tests/test_builder.py"),
+        (_PRIVATE, _PACKAGE, _BUILDER, "tests/test_builders.py"),
+        (_PRIVATE, _PACKAGE, _BUILDER, "tests/test_builder_.py"),
+    ],
+)
+def test_package_import_rejects_ineligible_paths(
+    tmp_path, source, package, entry, test
+):
+    """三条边齐全也必须满足每个路径的角色与包边界。"""
+    graph = CachedDependencyGraph(str(tmp_path), {source, package, entry, test})
+    graph.add_edge(package, source)
+    graph.add_edge(entry, package)
+    graph.add_edge(test, entry)
+    assert analysis._build_test_plan([source], graph, True)[1] == []
+
+
+def test_package_import_rejects_ambiguous_entry_before_matching_tests(tmp_path):
+    """两个公开入口共享同一子包，即使只有一方有匹配测试也不能任选一个。"""
+    other = "pkg/factory.py"
+    graph = CachedDependencyGraph(
+        str(tmp_path), {_PRIVATE, _PACKAGE, _BUILDER, other, _BUILDER_TEST}
+    )
+    graph.add_edge(_PACKAGE, _PRIVATE)
+    graph.add_edge(other, _PACKAGE)
+    graph.add_edge(_BUILDER, _PACKAGE)
+    graph.add_edge(_BUILDER_TEST, _BUILDER)
+    assert analysis._build_test_plan([_PRIVATE], graph, True)[1] == []
