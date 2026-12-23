@@ -689,7 +689,7 @@ def walk_tree(node: Any, source: str, language: str) -> tuple[list[dict], list[d
         )
     elif language == "java":
         # #1743：Java 的接收者声明类型（形参 / 局部 / 字段）。
-        hint_scope = JavaReceiverHintScope()
+        hint_scope = JavaReceiverHintScope.for_program(node)
     go_signatures = _go_file_result_types(node) if language == "go" else None
     _extract_recursive(
         node,

@@ -418,3 +418,29 @@ def test_local_class_captures_enclosing_parameter(tmp_path):
     )
     with closing(engine_cache(tmp_path)) as cache:
         assert _edges(cache)[0][2:] == (None, None)
+
+
+@pytest.mark.parametrize(
+    "statement, expected",
+    [
+        ("import static other.Holder.*;", (None, None, None)),
+        ("import static /* comment */ other.Holder.*;", (None, None, None)),
+        ("import static other.Holder.api;", (3, 4, None)),
+        ("import static other.Holder.Loader;", (None, None, 4)),
+        ("import static other.Holder.another;", (3, 4, 4)),
+        ("import java.util.*;", (3, 4, 4)),
+    ],
+)
+def test_static_import_can_hide_receiver_head(tmp_path, statement, expected):
+    _project(
+        tmp_path, [_ZERO, _ONE], _USE.replace("class Use", statement + "\nclass Use")
+    )
+    (tmp_path / "boot/Holder.java").write_text(
+        "package other;\npublic class Holder { public static Other Loader; }",
+        encoding="utf-8",
+    )
+    with closing(engine_cache(tmp_path)) as cache:
+        rows = _edges(cache)
+        assert tuple(row[3] for row in rows) == expected
+        assert tuple(row[2] for row in rows) == expected
+        assert rows == _edges(cache, force=True)

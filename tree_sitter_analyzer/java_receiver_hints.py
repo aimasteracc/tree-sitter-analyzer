@@ -218,11 +218,32 @@ class JavaReceiverHintScope:
     fields: tuple[dict[str, str], ...] = ()
     # 字段初始化器没有方法作用域。没有核对外围类型前，不把限定名当作确定的类。
     unverified_scope: bool = True
+    static_members: frozenset[str] = frozenset()
+
+    @classmethod
+    def for_program(cls, root: Any) -> JavaReceiverHintScope:
+        """保留导入语法中的 static 信息，通配时不能排除同名字段。"""
+        members: set[str] = set()
+        for node in root.named_children:
+            if node.type != "import_declaration" or not any(
+                part.type == "static" for part in node.children
+            ):
+                continue
+            for part in node.named_children:
+                if part.type == "asterisk":
+                    members.add("*")
+                elif part.type == "scoped_identifier":
+                    members.update(
+                        _text(n) for n in part.children_by_field_name("name")
+                    )
+        return cls(static_members=frozenset(members))
 
     def shadows_type(self, name: str) -> bool:
         """同名变量即便没有可用的类型线索，也不能当成导入类。"""
         return (
             self.unverified_scope
+            or "*" in self.static_members
+            or name in self.static_members
             or name in self.params
             or name in self.locals
             or any(name in scope for scope in self.fields)
@@ -251,7 +272,11 @@ class JavaReceiverHintScope:
                             _record(locals_, _text(part), None)
             owner = owner.parent
         return JavaReceiverHintScope(
-            params, locals_, tuple(enclosing_fields(func_node)), owner is not None
+            params,
+            locals_,
+            tuple(enclosing_fields(func_node)),
+            owner is not None,
+            self.static_members,
         )
 
     def hint_for(
