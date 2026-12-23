@@ -340,3 +340,43 @@ def test_member_type_prevents_imported_overload_proof(tmp_path, member):
         rows = _edges(cache)
         assert len(rows) == 1
         assert rows[0][2:] == (None, None)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "enum Use { Loader; void load() {} void run() { Loader.load(); } }",
+        "enum Use { INSTANCE; Other Loader; void run() { Loader.load(); } }",
+        "record Use(Other Loader) { void run() { Loader.load(); } }",
+        "class Use { void run(Object x) { if (x instanceof Other Loader) Loader.load(); } }",
+        "class Use { void run() { try (Other Loader = open()) { Loader.load(); } } }",
+        "class Use<Loader extends Other> { void run() { Loader.load(); } }",
+        "class Use { <Loader extends Other> void run() { Loader.load(); } }",
+        "class Use { void run(Object x) { switch (x) { case Other Loader -> Loader.load(); default -> {} } } }",
+    ],
+)
+def test_lexical_shadowing_blocks_class_binding(tmp_path, code):
+    _project(tmp_path, [_ZERO, _ONE], "package client;\nimport api.Loader;\n" + code)
+    with closing(engine_cache(tmp_path)) as cache:
+        rows = _edges(cache)
+        assert len(rows) == 1
+        assert rows[0][2:] == (None, None)
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_same_line_member_declaration_must_not_steal_symbol_id(tmp_path, reverse):
+    pair = [_ZERO, "static class Nested { void load(String s) {} }"]
+    if reverse:
+        pair.reverse()
+    _project(tmp_path, [" ".join(pair), _ONE])
+    with closing(engine_cache(tmp_path)) as cache:
+        rows = _edges(cache)
+        assert rows[0][2:] == (None, None)
+        assert (
+            cache.get_conn()
+            .execute(
+                "SELECT callee_symbol_id FROM edges WHERE kind='calls' AND caller_name='empty'"
+            )
+            .fetchone()[0]
+            is None
+        )

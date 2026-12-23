@@ -86,8 +86,8 @@ def _declarators(node: Any) -> list[str]:
     ]
 
 
-def method_variables(func_node: Any) -> tuple[dict[str, str], dict[str, str]]:
-    """``(形参, 局部)``：名字 -> 声明类型（冲突为空串）。"""
+def _parameter_types(func_node: Any) -> dict[str, str]:
+    """方法形参和记录组件共用同一声明语法，包括可变长参数。"""
     params: dict[str, str] = {}
     params_node = func_node.child_by_field_name("parameters")
     for child in params_node.children if params_node is not None else ():
@@ -107,6 +107,12 @@ def method_variables(func_node: Any) -> tuple[dict[str, str], dict[str, str]]:
                 type_node = None  # ``T... xs`` 是数组
             if name is not None:
                 _record(params, _text(name), declared_type(type_node))
+    return params
+
+
+def method_variables(func_node: Any) -> tuple[dict[str, str], dict[str, str]]:
+    """``(形参, 局部)``：名字 -> 声明类型（冲突为空串）。"""
+    params = _parameter_types(func_node)
     locals_: dict[str, str] = {}
     body = func_node.child_by_field_name("body")
     if body is not None:
@@ -136,6 +142,13 @@ def _collect_locals(node: Any, out: dict[str, str]) -> None:
                         _text(name),
                         declared_type(child.child_by_field_name("type")),
                     )
+            elif kind in ("instanceof_expression", "resource"):
+                if (name := child.child_by_field_name("name")) is not None:
+                    _record(out, _text(name), None)
+            elif kind in ("type_pattern", "record_pattern_component"):
+                for part in child.named_children:
+                    if part.type == "identifier":
+                        _record(out, _text(part), None)
             elif kind == "catch_formal_parameter":
                 name = child.child_by_field_name("name")
                 catch_types = [c for c in child.children if c.type == "catch_type"]
@@ -165,7 +178,19 @@ def _collect_locals(node: Any, out: dict[str, str]) -> None:
 def class_fields(class_body: Any) -> dict[str, str]:
     """类体中直接声明的字段：名字 -> 声明类型（冲突为空串）。"""
     fields: dict[str, str] = {}
-    for child in class_body.children:
+    children = list(class_body.children)
+    if class_body.type == "enum_body":
+        for section in class_body.named_children:
+            if section.type == "enum_body_declarations":
+                children.extend(section.named_children)
+            elif section.type == "enum_constant":
+                for constant in section.children_by_field_name("name"):
+                    _record(fields, _text(constant), None)
+    owner = class_body.parent
+    if owner is not None and owner.type == "record_declaration":
+        for component in _parameter_types(owner):
+            _record(fields, component, None)
+    for child in children:
         if child.type in ("field_declaration", "constant_declaration"):
             type_name = declared_type(child.child_by_field_name("type"))
             for name in _declarators(child):
@@ -206,8 +231,15 @@ class JavaReceiverHintScope:
     def for_function(self, func_node: Any) -> JavaReceiverHintScope:
         params, locals_ = method_variables(func_node)
         # 匿名类可能从未入库的父类继承字段。具名类在解析阶段核对祖先。
-        owner = func_node.parent
+        owner = func_node
         while owner is not None and owner.type != "object_creation_expression":
+            # 方法和外围类型的类型参数也能遮蔽单类型导入。
+            type_params = owner.child_by_field_name("type_parameters")
+            if type_params is not None:
+                for param in type_params.named_children:
+                    for part in param.named_children:
+                        if part.type == "type_identifier":
+                            _record(locals_, _text(part), None)
             owner = owner.parent
         return JavaReceiverHintScope(
             params, locals_, tuple(enclosing_fields(func_node)), owner is not None

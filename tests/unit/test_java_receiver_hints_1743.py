@@ -246,3 +246,17 @@ def test_method_variables_ignores_malformed_nodes() -> None:
         ],
     )
     assert method_variables(_Node("method_declaration", {"body": body})) == ({}, {})
+
+
+def test_receiver_names_ignore_comments_and_nonbinding_patterns():
+    methods = _methods(
+        "enum E { /* x */ Loader; void check(Object x) { if (x instanceof Other) {} } }\n"
+        "record R(/* y */ Other value, Other... Loader) { void run() {} }"
+    )
+    enum = JavaReceiverHintScope().for_function(methods["check"])
+    assert enum.shadows_type("Loader")
+    assert not enum.shadows_type("Other")
+    record = JavaReceiverHintScope().for_function(methods["run"])
+    assert record.shadows_type("value")
+    assert record.shadows_type("Loader")
+    assert not record.shadows_type("Other")

@@ -99,10 +99,14 @@ def java_type_index(ctx: ResolverContext) -> JavaTypeIndex:
 
 def _load(conn: Any, index: JavaTypeIndex) -> None:
     by_position: dict[tuple[str, str, int], int] = {}
+    duplicates: set[tuple[str, str, int]] = set()
     for row in conn.execute(
         "SELECT id, name, file_path, line FROM ast_symbol_rows WHERE kind IN ('method', 'function')"
     ):
-        by_position[(str(row[2]), str(row[1]), int(row[3] or 0))] = int(row[0])
+        position = (str(row[2]), str(row[1]), int(row[3] or 0))
+        if position in by_position:
+            duplicates.add(position)
+        by_position[position] = int(row[0])
     for file_path, symbols_json in conn.execute(
         "SELECT file_path, symbols_json FROM ast_index WHERE language = 'java'"
     ):
@@ -124,7 +128,12 @@ def _load(conn: Any, index: JavaTypeIndex) -> None:
                     continue
                 key = (file_path, str(symbol["class"]))
                 arity = symbol.get("java_static_arity")
-                if type(arity) is int and arity >= 0:
+                # 同一行同名声明可能分属不同的类，不能把形参个数记到另一声明上。
+                if (
+                    type(arity) is int
+                    and arity >= 0
+                    and (file_path, name, line) not in duplicates
+                ):
                     index.static_arities[sym_id] = arity
                 index.methods.setdefault(key, {}).setdefault(name, []).append(
                     (line, sym_id)
