@@ -201,6 +201,14 @@ class JavaReceiverHintScope:
     locals: dict[str, str] = field(default_factory=dict)
     fields: tuple[dict[str, str], ...] = ()
 
+    def shadows_type(self, name: str) -> bool:
+        """同名变量即便没有可用的类型线索，也不能当成导入类。"""
+        return (
+            name in self.params
+            or name in self.locals
+            or any(name in scope for scope in self.fields)
+        )
+
     def for_function(self, func_node: Any) -> JavaReceiverHintScope:
         params, locals_ = method_variables(func_node)
         return JavaReceiverHintScope(

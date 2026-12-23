@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 
+from .java_receiver_hints import JavaReceiverHintScope
 from .jsts_function_names import FUNCTION_VALUE_TYPES, function_value_name
 from .kotlin_call_scope import KOTLIN_SCOPE_KEY, kotlin_call_scope
 from .overload_stubs import OVERLOAD_KEY, is_overload_stub
@@ -371,8 +372,9 @@ def _call_info_java(node: Any, source: str) -> dict[str, Any] | None:
             return {
                 "name": name,
                 "full_name": full_name,
-                "line": node.start_point[0] + 1,
-                "col": node.start_point[1],
+                # 换行的接收者可能在方法名之前。引用核对和跳转都使用方法名所在位置。
+                "line": name_node.start_point[0] + 1,
+                "col": name_node.start_point[1],
                 "receiver": receiver,
             }
     for child in node.children:
@@ -687,8 +689,6 @@ def walk_tree(node: Any, source: str, language: str) -> tuple[list[dict], list[d
         )
     elif language == "java":
         # #1743：Java 的接收者声明类型（形参 / 局部 / 字段）。
-        from .java_receiver_hints import JavaReceiverHintScope
-
         hint_scope = JavaReceiverHintScope()
     go_signatures = _go_file_result_types(node) if language == "go" else None
     _extract_recursive(
@@ -1098,6 +1098,23 @@ def _extract_one(
                 # #1739：lambda / 非方法函数参数里的 `self` 不是方法接收者。
                 mark_unbound_own_receiver(node, call_info)
             recv = call_info.get("receiver")
+            if (
+                language == "java"
+                and node_type == "method_invocation"
+                and isinstance(hint_scope, JavaReceiverHintScope)
+                and (not recv or not hint_scope.shadows_type(recv.partition(".")[0]))
+            ):
+                # 只计算直接实参，注释及嵌套表达式中的逗号不计。
+                obj = node.child_by_field_name("object")
+                args = node.child_by_field_name("arguments")
+                if (
+                    (obj is None or obj.type in ("identifier", "field_access"))
+                    and args is not None
+                    and not args.has_error
+                ):
+                    call_info["argument_count"] = sum(
+                        not child.is_extra for child in args.named_children
+                    )
             if language == "kotlin" and recv in (None, "this"):
                 # #1926：裸调用 / this 调用可用的隐式接收者（lambda 接收者时不按 this 绑定）。
                 call_info[KOTLIN_SCOPE_KEY] = kotlin_call_scope(node, source)
