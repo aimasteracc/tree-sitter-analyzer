@@ -380,3 +380,41 @@ def test_same_line_member_declaration_must_not_steal_symbol_id(tmp_path, reverse
             .fetchone()[0]
             is None
         )
+
+
+@pytest.mark.parametrize(
+    "owner",
+    ["enum Use implements HasField { INSTANCE;", "record Use() implements HasField {"],
+)
+def test_interface_field_changes_invalidate_enclosing_type(tmp_path, owner):
+    _project(
+        tmp_path,
+        [_ZERO, _ONE],
+        "package client;\nimport api.Loader;\n"
+        + owner
+        + "\n void run() { Loader.load(); }\n}",
+    )
+    parent = tmp_path / "boot/HasField.java"
+    empty = "package client;\ninterface HasField {}"
+    shadow = "package client;\ninterface HasField { Other Loader = new Other(); }"
+    parent.write_text(shadow, encoding="utf-8")
+    with closing(engine_cache(tmp_path)) as cache:
+        for code, expected in [
+            (shadow, (None, None)),
+            (empty, (3, 3)),
+            (shadow, (None, None)),
+        ]:
+            parent.write_text(code, encoding="utf-8")
+            rows = _edges(cache)
+            assert rows[0][2:] == expected
+            assert rows == _edges(cache, force=True)
+
+
+def test_local_class_captures_enclosing_parameter(tmp_path):
+    _project(
+        tmp_path,
+        [_ZERO, _ONE],
+        "package client;\nimport api.Loader;\nclass Use { void run(Other Loader) { class Local { void inner(){ Loader.load(); } } } }",
+    )
+    with closing(engine_cache(tmp_path)) as cache:
+        assert _edges(cache)[0][2:] == (None, None)

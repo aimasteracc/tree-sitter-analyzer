@@ -119,7 +119,6 @@ def _load(conn: Any, index: JavaTypeIndex) -> None:
             name = str(symbol.get("name") or "")
             if kind in ("class", "enum") and name:
                 index.declared_types.setdefault(file_path, set()).add(name)
-            if kind == "class" and name:
                 index.register_class(file_path, name, symbol)
             elif kind in ("method", "function") and name and symbol.get("class"):
                 line = int(symbol.get("line") or 0)

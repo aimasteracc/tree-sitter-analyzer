@@ -861,7 +861,11 @@ def write_graph_edges_for_file(
                     metadata={"language": language},
                 )
             )
-        elif sym.get("kind") == "class" and sym.get("parents"):
+        # Java 枚举也可以实现接口，增量更新需要据此找到依赖接口字段的调用方。
+        elif sym.get("parents") and (
+            sym.get("kind") == "class"
+            or (language == "java" and sym.get("kind") == "enum")
+        ):
             source = class_nodes.get(
                 sym.get("name", ""),
                 symbol_node(rel_path, sym.get("name", ""), sym.get("line")),

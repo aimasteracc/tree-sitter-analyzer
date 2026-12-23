@@ -233,6 +233,15 @@ class JavaReceiverHintScope:
         # 匿名类可能从未入库的父类继承字段。具名类在解析阶段核对祖先。
         owner = func_node
         while owner is not None and owner.type != "object_creation_expression":
+            # 局部类可以捕获外层方法或构造器的变量，不能仅检查当前方法。
+            if owner is not func_node and owner.type in (
+                "method_declaration",
+                "constructor_declaration",
+                "compact_constructor_declaration",
+                "lambda_expression",
+                "static_initializer",
+            ):
+                break
             # 方法和外围类型的类型参数也能遮蔽单类型导入。
             type_params = owner.child_by_field_name("type_parameters")
             if type_params is not None:
