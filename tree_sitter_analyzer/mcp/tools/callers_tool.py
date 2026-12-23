@@ -958,9 +958,9 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         # over `{e: getattr(self, "handle_" + e)}` reaches `Handler.handle_open`
         # without naming it, yet the qualified answer was `complete, 0` while the
         # bare one was (correctly) `unknown`.
-        def declaring_evidence() -> (
-            tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None]
-        ):
+        def declaring_evidence() -> tuple[
+            list[dict[str, Any]] | None, list[dict[str, Any]] | None
+        ]:
             unresolved, excluded = _declaring_site_pair(
                 cache, count_name, file_path, graph
             )
@@ -1503,8 +1503,16 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             return callers
         sites: dict[tuple[str, str, int], int] = {}
         edges = graph.call_edges() if graph is not None else ()
+        owner, _, member = func_name.rpartition(".")
         for caller, callee, line in edges:
-            if callee.name != func_name:
+            # Java 限定名的类与方法分别存放。同一调用方可能还调用了别处的同名方法。
+            if callee.name != func_name and not (
+                owner
+                and callee.name == member
+                and callee.language == "java"
+                and callee.receiver == owner
+                and (not file_path or callee.file_path == file_path)
+            ):
                 continue
             # Codex P2：同文件同名方法（A.run / B.run）是不同调用方，
             # 定义行必须进入键，否则两者会共享同一个 call_site_line。

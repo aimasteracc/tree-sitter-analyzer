@@ -50,11 +50,29 @@ class JavaTypeIndex:
     superclasses: dict[ClassKey, str] = field(default_factory=dict)
     # 仅一跳视图绑定本次请求的文件读取器，全图已经加载全部证据。
     prepare_file: Callable[[str], None] | None = None
+    # 只含固定形参的静态方法，按索引中的符号编号取形参个数。
+    static_arities: dict[int, int] = field(default_factory=dict)
+
+    # 只在静态调用已命中唯一重载时检查调用点所在类及所有外围类。
+    declared_types: dict[str, set[str]] = field(default_factory=dict)
+    fields: dict[ClassKey, set[str]] = field(default_factory=dict)
+    parent_scopes: dict[str, list[tuple[int, int, list[str]]]] = field(
+        default_factory=dict
+    )
 
     def register_class(self, file_path: str, name: str, symbol: dict[str, Any]) -> None:
         self.classes.setdefault(file_path, {})[name] = [
             str(parent) for parent in symbol.get("parents") or []
         ]
+        self.fields[(file_path, name)] = set(symbol.get("java_fields") or ())
+        if parents := self.classes[file_path][name]:
+            self.parent_scopes.setdefault(file_path, []).append(
+                (
+                    int(symbol.get("line") or 0),
+                    int(symbol.get("end_line") or 0),
+                    parents,
+                )
+            )
         if symbol.get("superclass"):
             self.superclasses[(file_path, name)] = str(symbol["superclass"])
 
@@ -81,10 +99,14 @@ def java_type_index(ctx: ResolverContext) -> JavaTypeIndex:
 
 def _load(conn: Any, index: JavaTypeIndex) -> None:
     by_position: dict[tuple[str, str, int], int] = {}
+    duplicates: set[tuple[str, str, int]] = set()
     for row in conn.execute(
         "SELECT id, name, file_path, line FROM ast_symbol_rows WHERE kind IN ('method', 'function')"
     ):
-        by_position[(str(row[2]), str(row[1]), int(row[3] or 0))] = int(row[0])
+        position = (str(row[2]), str(row[1]), int(row[3] or 0))
+        if position in by_position:
+            duplicates.add(position)
+        by_position[position] = int(row[0])
     for file_path, symbols_json in conn.execute(
         "SELECT file_path, symbols_json FROM ast_index WHERE language = 'java'"
     ):
@@ -95,7 +117,8 @@ def _load(conn: Any, index: JavaTypeIndex) -> None:
         for symbol in symbols:
             kind = symbol.get("kind")
             name = str(symbol.get("name") or "")
-            if kind == "class" and name:
+            if kind in ("class", "enum") and name:
+                index.declared_types.setdefault(file_path, set()).add(name)
                 index.register_class(file_path, name, symbol)
             elif kind in ("method", "function") and name and symbol.get("class"):
                 line = int(symbol.get("line") or 0)
@@ -103,9 +126,151 @@ def _load(conn: Any, index: JavaTypeIndex) -> None:
                 if sym_id is None:
                     continue
                 key = (file_path, str(symbol["class"]))
+                arity = symbol.get("java_static_arity")
+                # 同一行同名声明可能分属不同的类，不能把形参个数记到另一声明上。
+                if (
+                    type(arity) is int
+                    and arity >= 0
+                    and (file_path, name, line) not in duplicates
+                ):
+                    index.static_arities[sym_id] = arity
                 index.methods.setdefault(key, {}).setdefault(name, []).append(
                     (line, sym_id)
                 )
+
+
+def _static_owner(
+    ctx: ResolverContext, row: Any, target: ResolvedCallee, receiver: str
+) -> str | None:
+    """限定类名必须与目标路径一致。裸调用仅采信本类无继承的静态方法。"""
+    caller = row["caller_file"]
+    if target.resolution == "local":
+        if receiver or target.resolved_file != caller:
+            return None
+        index = java_type_index(ctx)
+        owners = [
+            owner
+            for owner, parents in index.classes.get(caller, {}).items()
+            if not parents
+            for line, sid in index.methods_for((caller, owner)).get(
+                row["caller_name"], []
+            )
+            if line == row["caller_line"] and sid in index.static_arities
+        ]
+        return owners[0] if len(owners) == 1 else None
+    java = ctx.lang_context("java")
+    if not receiver or java is None or (caller, receiver) in java.ambiguous_imports:
+        return None
+    # 文件内的成员类型和局部类型可以遮蔽导入。无法划清作用域时保留候选。
+    if receiver.partition(".")[0] in java_type_index(ctx).declared_types.get(
+        caller, ()
+    ):
+        return None
+    fqn = receiver
+    if "." not in receiver:
+        package = java.file_package.get(caller, "")
+        fqn = java.simple_to_fqn_by_file.get(caller, {}).get(
+            receiver, f"{package}.{receiver}" if package else receiver
+        )
+    if fqn in java.ambiguous_types or java.fqn_to_file.get(fqn) != target.resolved_file:
+        return None
+    return fqn.rpartition(".")[2]
+
+
+# JDK 21 中没有字段和父接口的标记接口。只认全限定名或显式单类型导入。
+_FIELDLESS_MARKERS = frozenset(
+    {"java.util.EventListener", "java.io.Serializable", "java.lang.Cloneable"}
+)
+
+
+def _may_inherit_field(
+    file: str,
+    parents: list[str],
+    name: str,
+    java: JavaResolverContext,
+    index: JavaTypeIndex,
+) -> bool:
+    """父类或接口证据缺失、冲突或存在同名字段时，不能认定接收者是类名。"""
+    pending = [(file, parent, 0) for parent in parents]
+    # 同一祖先仅在更深路径上重查。菱形继承不重复展开，循环最终触及深度上限。
+    depths: dict[ClassKey, int] = {}
+    while pending:
+        file, parent, depth = pending.pop()
+        key = resolve_type(parent, file, java, index)
+        if key is None:
+            qualified = java.simple_to_fqn_by_file.get(file, {}).get(parent, parent)
+            if (
+                qualified in _FIELDLESS_MARKERS
+                and (file, parent) not in java.ambiguous_imports
+            ):
+                continue
+            return True
+        if depth >= _MAX_DEPTH or (file, parent) in java.ambiguous_imports:
+            return True
+        path, owner = key
+        package = java.file_package.get(path, "")
+        fqn = f"{package}.{owner}" if package else owner
+        if (
+            fqn in java.ambiguous_types
+            or name in index.fields[key]
+            or name in index.declared_types.get(path, ())
+        ):
+            return True
+        if depth > depths.get(key, -1):
+            depths[key] = depth
+            pending.extend(
+                (path, base, depth + 1) for base in index.classes[path][owner]
+            )
+    return False
+
+
+def resolve_static_overload(
+    ctx: ResolverContext, row: Any, target: ResolvedCallee
+) -> ResolvedCallee:
+    """仅在类型和静态重载都唯一时把文件级目标细化到定义行。"""
+    try:
+        facts = json.loads(row["metadata"] or "{}")
+    except (ValueError, TypeError):
+        return target
+    count = facts.get("argument_count") if isinstance(facts, dict) else None
+    if type(count) is not int or count < 0:
+        return target
+    receiver, _, name = (row["callee_full"] or row["callee_name"]).rpartition(".")
+    owner = _static_owner(ctx, row, target, receiver)
+    if not owner:
+        return target
+    index = java_type_index(ctx)
+    key = (target.resolved_file, owner)
+    methods = index.methods_for(key).get(name, [])
+    # 不跨过不明签名、可变参数、实例方法或同一行的重复定义。
+    if (
+        len(methods) < 2
+        or len({line for line, _ in methods}) != len(methods)
+        or any(sid not in index.static_arities for _, sid in methods)
+    ):
+        return target
+    matches = [
+        (line, sid) for line, sid in methods if index.static_arities[sid] == count
+    ]
+    if len(matches) != 1:
+        return target
+    if receiver:
+        java = ctx.lang_context("java")
+        caller = row["caller_file"]
+        for start, end, parents in index.parent_scopes.get(caller, ()):
+            if start <= row["line"] <= end and (
+                java is None
+                or _may_inherit_field(
+                    caller, parents, receiver.partition(".")[0], java, index
+                )
+            ):
+                return target
+    from . import ResolvedCallee
+
+    line, symbol_id = matches[0]
+    return ResolvedCallee(
+        symbol_id, target.resolution, target.resolved_file, java_static_method_line=line
+    )
 
 
 def resolve_type(
