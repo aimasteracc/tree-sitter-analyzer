@@ -273,3 +273,8 @@ Apple M5，10 个逻辑核，24 GiB，macOS 26.6.2，Python 3.12.13。源码包�
 ```bash
 uv run python -m scripts.check_elasticsearch_index "$OUT/es.tar.gz" "$ROOT" "$OUT/full.json" --same-line
 ```
+
+在 `d1f040a99` 的同一份代码上重建 Spring 联合索引，18,900 份源文件、18,045
+份 Java，认证错误为零。21 个源码文件中的 43 处调用分别落到第 265 行（9 处）
+及第 279 行（34 处），普通查询与 UQL 的调用方集合均为 40 个方法且完整。
+这是调用方的核对，不覆盖更深一层的测试关联。

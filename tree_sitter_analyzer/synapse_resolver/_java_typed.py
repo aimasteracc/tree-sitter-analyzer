@@ -173,10 +173,13 @@ def _may_inherit_field(
     name: str,
     java: JavaResolverContext,
     index: JavaTypeIndex,
-    depth: int = 0,
 ) -> bool:
     """父类或接口证据缺失、冲突或存在同名字段时，不能认定接收者是类名。"""
-    for parent in parents:
+    pending = [(file, parent, 0) for parent in parents]
+    # 同一祖先仅在更深路径上重查。菱形继承不重复展开，循环最终触及深度上限。
+    depths: dict[ClassKey, int] = {}
+    while pending:
+        file, parent, depth = pending.pop()
         key = resolve_type(parent, file, java, index)
         if key is None:
             qualified = java.simple_to_fqn_by_file.get(file, {}).get(parent, parent)
@@ -193,10 +196,11 @@ def _may_inherit_field(
         fqn = f"{package}.{owner}" if package else owner
         if fqn in java.ambiguous_types or name in index.fields[key]:
             return True
-        if _may_inherit_field(
-            path, index.classes[path][owner], name, java, index, depth + 1
-        ):
-            return True
+        if depth > depths.get(key, -1):
+            depths[key] = depth
+            pending.extend(
+                (path, base, depth + 1) for base in index.classes[path][owner]
+            )
     return False
 
 

@@ -62,8 +62,10 @@ _STDLIB_TOP_LEVEL = {
 def extract_python_import_simple(
     node: Any, source: str, imports: list[dict[str, Any]]
 ) -> None:
-    """Handle: import os, sys"""
+    """逐项提取普通导入和带别名导入的原模块名。"""
     for child in node.children:
+        if getattr(child, "type", None) == "aliased_import":
+            child = child.child_by_field_name("name")
         if getattr(child, "type", None) != "dotted_name":
             continue
         name = _node_text(child, source)

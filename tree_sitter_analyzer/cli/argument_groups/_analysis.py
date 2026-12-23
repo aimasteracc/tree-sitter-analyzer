@@ -284,7 +284,8 @@ def _add_mcp_change_options(parser: argparse.ArgumentParser) -> None:
         help=(
             "Emit the full --change-impact envelope with the complete "
             "call_graph_impact / affected_symbols / changed_symbols / "
-            "affected_files lists and every command field (implies "
+            "affected_files lists, test_reasons for each recommendation, "
+            "and every command field (implies "
             "--change-impact-full)."
         ),
     )

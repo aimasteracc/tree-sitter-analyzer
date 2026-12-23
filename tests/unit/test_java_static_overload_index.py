@@ -306,3 +306,15 @@ def test_cyclic_ancestry_is_not_receiver_evidence(tmp_path):
     )
     with closing(engine_cache(tmp_path)) as cache:
         assert _edges(cache)[0][2:] == (None, None)
+
+
+def test_shared_interface_is_not_a_cycle(tmp_path):
+    _project(
+        tmp_path, [_ZERO, _ONE], _USE.replace("class Use", "class Use implements A, B")
+    )
+    (tmp_path / "boot/Interfaces.java").write_text(
+        "package client;\ninterface A extends Common {}\ninterface B extends Common {}\ninterface Common {}",
+        encoding="utf-8",
+    )
+    with closing(engine_cache(tmp_path)) as cache:
+        assert _edges(cache)[0][2:] == (3, 3)

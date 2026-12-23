@@ -54,6 +54,7 @@ from .test_discovery_stems import (
     test_path_is_unscoped,
     test_path_subsystem_affinity_rank,
     test_paths_have_compatible_package_scope,
+    unique_package_entry,
 )
 from .verification_command import (
     DefaultTestCommand,
@@ -96,6 +97,14 @@ class ChangeImpactRequest:
     resource_profile: str = RESOURCE_PROFILE_DEFAULT
     read_only: bool = False
     pr_url: str = ""
+    include_details: bool = False
+
+    @property
+    def explain_tests(self) -> bool:
+        """只有明确请求测试明细时才收集依据。"""
+        return (
+            self.include_details and self.include_tests and not self.agent_summary_only
+        )
 
 
 def _find_test_files(
@@ -378,18 +387,26 @@ def _build_file_impacts(
     return affected, file_impacts
 
 
+_TestReasons = dict[str, dict[str, dict[str, str]]]
+
+
 def _build_test_plan(
     changed_files: list[str],
     graph: Any | None,
     include_tests: bool,
+    *,
+    reasons: _TestReasons | None = None,
 ) -> tuple[dict[str, list[str]], list[str]]:
-    """Build changed-file-to-test mapping and a sorted runnable test list."""
+    """构建映射和去重测试列表，按需在去重前保留每条映射的依据。"""
     if not include_tests or graph is None:
         return {}, []
 
     nodes = set(graph.nodes())
     test_mapping = _add_importer_tests(
-        _find_test_files(changed_files, nodes), graph, known_paths=nodes
+        _find_test_files(changed_files, nodes),
+        graph,
+        known_paths=nodes,
+        reasons=reasons,
     )
     tests_to_run = sorted(
         {
@@ -416,7 +433,9 @@ def _qualified_suite_scope(
     return scope if matched else None
 
 
-def _exact_importer_tests(module: str, source: str, graph: Any) -> set[str]:
+def _exact_importer_tests(
+    module: str, source: str, graph: Any, via: dict[str, str] | None
+) -> set[str]:
     """仅选择直接导入中间模块、文件名精确对应且包范围兼容的测试。"""
     expected = f"test_{Path(module).stem}.py"
     tests = set()
@@ -428,11 +447,18 @@ def _exact_importer_tests(module: str, source: str, graph: Any) -> set[str]:
             and test_paths_have_compatible_package_scope(test, source)
         ):
             tests.add(test)
+            if via is not None:
+                via[test] = min(module, via.get(test, module))
     return tests
 
 
 def _scoped_test_candidates(
-    source: str, tests: list[str], direct: set[str], scope: str, graph: Any
+    source: str,
+    tests: list[str],
+    direct: set[str],
+    scope: str,
+    graph: Any,
+    via: dict[str, str] | None,
 ) -> set[str]:
     """消除跨子系统的单词碰撞，保留已有模块族和经一层入口到达源码的候选。"""
     stem = module_stem_for_path(source)
@@ -446,11 +472,20 @@ def _scoped_test_candidates(
             or test_file_subject_stem(test) in exact
             or test_path_subsystem_affinity_rank(test, source) is not None
             or any(related_stem_matches(Path(test).stem, family) for family in families)
-            or any(
-                dep.replace("\\", "/") in direct for dep in graph.dependencies_of(test)
-            )
         ):
             selected.add(test)
+            continue
+        # 普通请求沿用首条命中即停止的行为，明细在同一次查询中选出稳定的中间路径。
+        matches = (
+            path
+            for dep in graph.dependencies_of(test)
+            if (path := dep.replace("\\", "/")) in direct
+        )
+        match = next(matches, None) if via is None else min(matches, default=None)
+        if match is not None:
+            selected.add(test)
+            if via is not None:
+                via[test] = match
 
     # 例如 render_api.py 导入 render/output.py，仅追到直接导入该入口的同名测试。
     for module in direct:
@@ -462,8 +497,83 @@ def _scoped_test_candidates(
             or not test_paths_have_compatible_package_scope(module, source)
         ):
             continue
-        selected.update(_exact_importer_tests(module, source, graph))
+        selected.update(_exact_importer_tests(module, source, graph, via))
     return selected
+
+
+def _package_import_routes(source: str, direct: set[str], graph: Any) -> dict[str, str]:
+    """只沿私有模块、包初始化文件、唯一上级入口的连续导入边查找入口测试。"""
+    path = Path(source)
+    if not path.stem.startswith("_") or path.stem.startswith("__"):
+        return {}
+    package = path.with_name("__init__.py").as_posix()
+    if package not in direct:
+        return {}
+    modules = {
+        item.replace("\\", "/")
+        for item in graph.dependents_of(package)
+        if not _is_runnable_test_change(item)
+    }
+    entry = unique_package_entry(source, modules)
+    if entry is None:
+        return {}
+    expected = f"test_{Path(entry).stem}"
+    routes = {}
+    for candidate in graph.dependents_of(entry):
+        test = candidate.replace("\\", "/")
+        name = Path(test)
+        if (
+            name.suffix == ".py"
+            and (
+                name.stem == expected
+                or (
+                    name.stem.startswith(expected + "_")
+                    and len(name.stem) > len(expected) + 1
+                )
+            )
+            and _is_runnable_test_change(test)
+            and test_paths_have_compatible_package_scope(test, source)
+        ):
+            routes[test] = entry
+    return routes
+
+
+def _test_reason(
+    source: str,
+    test: str,
+    direct: set[str],
+    via: dict[str, str],
+    scoped: bool,
+    package_routes: dict[str, str],
+) -> dict[str, str]:
+    """只解释最终选中的路径，导入证据优先于文件名启发式。"""
+    test = test.replace("\\", "/")
+    if test == source:
+        return {"reason": "changed_test"}
+    if test in direct:
+        return {"reason": "direct_import"}
+    if test in via:
+        return {"reason": "indirect_import", "via": via[test]}
+    if test in package_routes:
+        return {
+            "reason": "package_import",
+            "via": package_routes[test],
+            "package": Path(source).with_name("__init__.py").as_posix(),
+        }
+    stem = module_stem_for_path(source)
+    subject = test_file_subject_stem(test)
+    if subject == stem:
+        return {"reason": "exact_name"}
+    if subject in _pluralized_module_stems(stem):
+        return {"reason": "plural_name"}
+    if not _test_file_has_direct_stem_match(test, source):
+        return {"reason": "module_family"}
+    if scoped and test.endswith(".py"):
+        # 限定范围已过滤纯同词变体。能留下的非精确名要么匹配子系统，要么属于模块族。
+        if test_path_subsystem_affinity_rank(test, source) is not None:
+            return {"reason": "subsystem"}
+        return {"reason": "module_family"}
+    return {"reason": "name_variant"}
 
 
 def _add_importer_tests(
@@ -471,6 +581,7 @@ def _add_importer_tests(
     graph: Any,
     *,
     known_paths: set[str] | None = None,
+    reasons: _TestReasons | None = None,
 ) -> dict[str, list[str]]:
     """把直接导入和同目录父模块的测试证据并入映射（Issue #1557）。
 
@@ -490,6 +601,9 @@ def _add_importer_tests(
             if _is_runnable_test_file(path, TEST_DIRS, TEST_SUFFIXES)
         }
         candidates = set(tests)
+        via: dict[str, str] | None = {} if reasons is not None else None
+        package_routes: dict[str, str] = {}
+        scope = None
         # 同目录的 foo.py 导入 foo_query.py 时，只补直接导入 foo.py 的
         # test_foo.py。按完整分词查找，避免遍历所有间接依赖。
         if source.endswith(".py"):
@@ -497,7 +611,7 @@ def _add_importer_tests(
             scope = _qualified_suite_scope(helper, tests, importers, known_paths)
             if scope is not None:
                 candidates = _scoped_test_candidates(
-                    source, tests, direct, scope, graph
+                    source, tests, direct, scope, graph, via
                 )
             parts = helper.stem.split("_")
             for end in range(1, len(parts)):
@@ -505,8 +619,20 @@ def _add_importer_tests(
                 parent = helper.with_name(f"{stem}.py").as_posix()
                 if not stem or parent not in direct:
                     continue
-                importers.update(_exact_importer_tests(parent, source, graph))
+                importers.update(_exact_importer_tests(parent, source, graph, via))
+            package_routes = _package_import_routes(source, direct, graph)
+            importers.update(package_routes)
         merged[changed_file] = sorted(candidates | importers)
+        if reasons is not None and via is not None:
+            entries = {
+                test: _test_reason(
+                    source, test, direct, via, scope is not None, package_routes
+                )
+                for test in merged[changed_file]
+                if not test.startswith("(")
+            }
+            if entries:
+                reasons[changed_file] = entries
     return merged
 
 
@@ -599,6 +725,10 @@ def _build_test_only_change_impact_result(
         )
     )
     result["analysis_fast_path"] = "test_only"
+    if request.explain_tests:
+        result["test_reasons"] = {
+            path: {path: {"reason": "changed_test"}} for path in tests_to_run
+        }
     return result
 
 
@@ -959,6 +1089,7 @@ def _build_change_impact_result(request: ChangeImpactRequest) -> dict[str, Any]:
     if _is_test_only_change_set(request.changed_files):
         return _build_test_only_change_impact_result(request)
 
+    reasons: _TestReasons | None = {} if request.explain_tests else None
     # 仅实时工作区的纯文档摘要可跳过构图。完整报告、混合改动及快照读取
     # 仍走原路径；后面的热度、文档漂移与约束检查必须照常执行。
     docs_summary = (
@@ -996,7 +1127,7 @@ def _build_change_impact_result(request: ChangeImpactRequest) -> dict[str, Any]:
             _assess_risk(request.changed_files, affected, graph) if graph else "unknown"
         )
         test_mapping, all_tests = _build_test_plan(
-            request.changed_files, graph, request.include_tests
+            request.changed_files, graph, request.include_tests, reasons=reasons
         )
         provenance = dependency_graph_provenance(graph)
     default_test_command = detect_default_test_command(request.project_root)
@@ -1059,6 +1190,8 @@ def _build_change_impact_result(request: ChangeImpactRequest) -> dict[str, Any]:
     )
     # Issue #1591：如实说明导入图证据来自索引、源码重建还是不可用。
     result["dependency_graph"] = provenance
+    if reasons:
+        result["test_reasons"] = reasons
 
     if call_graph_data is not None:
         result["call_graph_impact"] = call_graph_data
