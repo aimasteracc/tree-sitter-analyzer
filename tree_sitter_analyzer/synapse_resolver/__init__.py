@@ -62,6 +62,8 @@ class ResolvedCallee:
     #: #1670：经改名导入（``from m import f as g; g()``）解析时的来源，持久化为
     #: ``metadata.import_alias``（``local`` / ``name`` / ``line``）；其余为 ``None``。
     alias: dict[str, Any] | None = field(default=None, compare=False)
+    # 明确的 Java 静态重载绑定，供调用图核对目标定义。
+    java_static_method_line: int | None = field(default=None, compare=False)
 
 
 def _split_qualifier(name: str) -> tuple[str, str]:

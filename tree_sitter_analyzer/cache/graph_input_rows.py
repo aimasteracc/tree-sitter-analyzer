@@ -39,7 +39,13 @@ CALL_EDGE_SQL = (
     "AS import_alias_name, "
     "CASE WHEN language = 'kotlin' "
     "THEN json_extract(metadata, '$.kotlin_scope') END "
-    "AS kotlin_scope "
+    "AS kotlin_scope, "
+    "CASE WHEN language = 'java' AND callee_resolution IN ('project','local') "
+    "AND instr(metadata, 'java_static_method_line') > 0 AND json_valid(metadata) "
+    "AND json_type(metadata, '$.java_static_method_line') = 'integer' "
+    "AND json_extract(metadata, '$.java_static_method_line') > 0 "
+    "THEN json_extract(metadata, '$.java_static_method_line') END "
+    "AS java_static_method_line "
     "FROM edges WHERE kind = 'calls'"
 )
 #: ``get_functions`` 读取的原始列。

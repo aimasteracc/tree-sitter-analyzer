@@ -382,6 +382,8 @@ class TestGetCallEdgesParity:
             "import_alias_name",
             # #1926：Kotlin 裸调用 / this 调用的隐式接收者范围（其余边为 None）。
             "kotlin_scope",
+            # 已证明的 Java 静态重载声明行，其他边为 None。
+            "java_static_method_line",
         }
         for row in rows:
             assert set(row.keys()) == expected_keys

@@ -60,6 +60,7 @@ CARRIES_RESOLUTION_SQL = (
     "OR callee_symbol_id IS NOT NULL"
     " OR metadata LIKE '%\"callee_symbol_id\"%'"
     " OR metadata LIKE '%\"receiver_binding\"%'"
+    " OR metadata LIKE '%\"java_static_method_line\"%'"
     " OR metadata LIKE '%\"import_alias\"%')"
 )
 
@@ -76,7 +77,12 @@ INCOMING_RESOLUTION_ROWS_SQL = (
 
 
 #: 解析写入 metadata 的键（Synapse ``_update_params``）；新提取的边没有它们。
-_RESOLUTION_METADATA_KEYS = ("callee_symbol_id", "receiver_binding", "import_alias")
+_RESOLUTION_METADATA_KEYS = (
+    "callee_symbol_id",
+    "receiver_binding",
+    "import_alias",
+    "java_static_method_line",
+)
 
 
 def reset_call_edge_rows(conn: sqlite3.Connection, rows: list[Any]) -> None:

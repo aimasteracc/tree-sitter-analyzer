@@ -61,7 +61,16 @@ def _resolve_indexed_callee(
         lang = ctx.lang_context("csharp")
         if lang is not None:
             return resolve_csharp_construction(row, lang)
-    return resolve(name, caller_file, ctx, row["callee_full"], row["caller_name"])
+    result = resolve(name, caller_file, ctx, row["callee_full"], row["caller_name"])
+    if (
+        ctx.file_languages.get(caller_file) == "java"
+        and result.resolution in ("project", "local")
+        and result.callee_symbol_id is None
+    ):
+        from ..synapse_resolver._java_typed import resolve_static_overload
+
+        return resolve_static_overload(ctx, row, result)
+    return result
 
 
 def _owner_class(conn: sqlite3.Connection, row: Any, ctx: Any) -> str | None:
@@ -308,7 +317,8 @@ def _update_params(resolved: Any, row: Any) -> tuple[Any, ...]:
     metadata = None  # COALESCE keeps the stored metadata
     binding = getattr(resolved, "binding", None)
     alias = getattr(resolved, "alias", None)
-    if binding or alias:
+    static_line = getattr(resolved, "java_static_method_line", None)
+    if binding or alias or static_line:
         stored = _row_value(row, "metadata")
         try:
             parsed = json.loads(stored) if stored else {}
@@ -320,6 +330,8 @@ def _update_params(resolved: Any, row: Any) -> tuple[Any, ...]:
             parsed["receiver_binding"] = binding
         if alias:
             parsed["import_alias"] = alias
+        if static_line:
+            parsed["java_static_method_line"] = static_line
         # 解析结果在列上，JSON 只留绑定与别名（#1993）。
         metadata = compact_metadata(parsed)
     return (
