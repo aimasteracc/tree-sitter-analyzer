@@ -1,5 +1,49 @@
 # AI Lessons
 
+## 2026-12 — 用能暴露错误的测试校验推荐，单独核对别名导入
+
+### Context
+
+Apple M5、macOS 26.6.2、Python 3.12.13，在 TSA `fbd1cfa4f` 的独立暂存区
+只改 `cli/argument_groups/_analysis.py`。用进程内 pytest 插件仅在
+`_add_mcp_change_options` 登记 `--change-impact-mode` 时将默认值从
+`diff` 改为 `staged`。原推荐 5 个文件共 174 项全部通过。补选两个构建器
+测试文件后，310 项通过，2 项准确报告默认值错误。移除插件后 312 项通过。
+另外，起初源码和逐文件校验的索引都漏掉了 `import pkg.builder as cli`。
+
+### Lessons learned
+
+1. 只运行推荐列表无法量出漏选。先从列表外找执行目标函数的用例，再用隔离的行为
+   改动检验断言。执行过一行代码不代表能发现它的错误。
+2. 两种构图共用导入提取器时，图相同仍可能一起漏边。分别断言真实边、最终推荐
+   和排除项，确保别名不指向恰好同名的文件。
+
+### Required guardrail
+
+`tests/unit/test_change_impact_index_graph.py` 用真实源码和索引验证三条边与
+别名、多入口、跨包及相似前缀的边界。复测时依据
+`docs/specs/change-impact-test-precision.md` 逐个改动对照选择和实际执行结果。
+
+## 2026-12 — 解释推荐时必须用同一张图对照普通模式和明细模式
+
+### Context
+
+在 TSA `23348e2a1` 的推荐理由改动上，首轮 459 项定向测试通过。
+补丁门禁仍报告 2 处未完整覆盖的分支和 1 行未执行代码。原来的间接导入用例
+改为收集理由后，普通模式不再走到同一条边。模块族用例也遗漏了同时命中
+文件名变体的 `test_ast_cache_output.py`。
+
+### Lessons learned
+
+1. 增加输出选项时，在同一份输入上比较两条路径的实际选择，保留原模式的断言。
+2. 让测试名同时命中两条规则，验证收窄候选时真正保留它的依据。
+
+### Required guardrail
+
+`tests/unit/test_change_impact_index_graph.py` 对照有无明细时的选择与命令，
+用真实构图验证直接和间接导入，另测模块族交叠。`scripts/check_patch_coverage.py`
+检查新增可执行行和分支。
+
 ## 2026-12 — 测试名中的一个相同单词不能确定模块归属
 
 ### Context

@@ -255,7 +255,9 @@ TOOL_SCHEMA: dict[str, Any] = {
             "default": False,
             "description": (
                 "#1617: return the full call_graph_impact / affected_symbols / "
-                "changed_symbols lists and every duplicated command field. The "
+                "changed_symbols lists and every duplicated command field. "
+                "test_reasons maps changed files to recommended tests, with "
+                "a reason and an optional intermediate import path (via). The "
                 "default summarizes them to counts plus the top most-impacted "
                 "items with honest *_total / *_truncated fields; decision fields "
                 "(verdict, verification_command, risk_factors, possible_* / "

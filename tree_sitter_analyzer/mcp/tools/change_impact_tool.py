@@ -329,6 +329,7 @@ class ChangeImpactTool(BaseMCPTool):
                 agent_summary_only=agent_summary_only,
                 resource_profile=resource_profile,
                 read_only=False,
+                include_details=include_details,
             )
         )
         # r37fG phase 3: surface related decision_journal entries and
@@ -615,6 +616,7 @@ class ChangeImpactTool(BaseMCPTool):
                 scope_paths=scope_paths,
                 agent_summary_only=agent_summary_only,
                 resource_profile=resource_profile,
+                include_details=include_details,
             )
         )
         return self._finalize_pr_result(
