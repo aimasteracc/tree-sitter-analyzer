@@ -225,6 +225,12 @@ uv run python -m tree_sitter_analyzer --change-impact --format json
 #   by field when it is longer than 200 characters, #1676)
 ```
 
+To see why a test was selected, add `--change-impact-include-details` and
+look up `test_reasons[changed_path][test_path]`. For `indirect_import`, follow
+`via` from the test to the intermediate file that imports the changed module.
+The [selection rules](../specs/change-impact-test-precision.md) distinguish
+import evidence from filename matches. Neither proves runtime coverage.
+
 The command is tailored to the change: `pytest <specific tests>`, `mypy <touched module>`,
 or `git diff --check` for non-code edits.
 For explicit pytest targets, a known project exclusion such as `not slow` is
