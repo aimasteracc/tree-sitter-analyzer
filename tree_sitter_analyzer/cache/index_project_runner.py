@@ -406,7 +406,8 @@ def run_index_project(
         # 卸索引并跳过删除只属于空表装入。已有边（哪怕都还没解析）时跳过删除
         # 会把旧行留在增量刷新里。
         # 解析结果按批写入并立刻丢掉，父进程最多留住一批 JSON。
-        cold_commit = not force and not _write.edge_table_has_rows(conn)
+        # 强制重建在上面已清表。以实际表内容判断，不让重建逐文件重复删除。
+        cold_commit = not _write.edge_table_has_rows(conn)
         skip_incoming = cold_commit or not _write.any_resolved_call_edges(conn)
         if cold_commit:
             # 这一代从空表装入，逐文件删除命中零行；卸下二级索引，装完再一次性建。
@@ -436,49 +437,38 @@ def run_index_project(
                 + len(row.get("imports_json") or "")
             )
 
-        def _take_count(*, final: bool) -> int:
-            if not pending:
-                return 0
-            total = 0
-            for row in pending:
-                total += _row_bytes(row)
-            over = len(pending) >= _COMMIT_BATCH_SIZE or total >= _COMMIT_BATCH_BYTES
-            if not final and not over:
-                return 0
-            used = 0
-            count = 0
-            for row in pending:
-                used += _row_bytes(row)
-                count += 1
-                if count >= _COMMIT_BATCH_SIZE or used >= _COMMIT_BATCH_BYTES:
-                    break
-            return count
+        pending_bytes = 0
 
-        def _flush_pending(*, final: bool) -> None:
-            nonlocal written
-            while True:
-                count = _take_count(final=final)
-                if count <= 0:
-                    break
-                batch = pending[:count]
-                del pending[:count]
-                _ast_cache_mod._commit_index_results(
-                    conn,
-                    batch,
-                    stats,
-                    insert,
-                    indexed_at,
-                    activation_enabled,
-                    result_guard=result_guard,
-                    batch_guard=batch_guard,
-                    progress=write_progress,
-                    done_before=written,
-                )
-                written += count
+        def _flush_pending() -> None:
+            nonlocal written, pending, pending_bytes
+            if not pending:
+                return
+            _ast_cache_mod._commit_index_results(
+                conn,
+                pending,
+                stats,
+                insert,
+                indexed_at,
+                activation_enabled,
+                result_guard=result_guard,
+                batch_guard=batch_guard,
+                progress=write_progress,
+                done_before=written,
+            )
+            written += len(pending)
+            pending = []
+            pending_bytes = 0
 
         def _accept(chunk: list[dict[str, Any]]) -> None:
-            pending.extend(chunk)
-            _flush_pending(final=False)
+            nonlocal pending_bytes
+            for row in chunk:
+                pending.append(row)
+                pending_bytes += _row_bytes(row)
+                if (
+                    len(pending) >= _COMMIT_BATCH_SIZE
+                    or pending_bytes >= _COMMIT_BATCH_BYTES
+                ):
+                    _flush_pending()
 
         if workers and workers >= 2 and len(candidates) >= 2:
             index_parallel(
@@ -514,12 +504,12 @@ def run_index_project(
                 )
                 if progress is not None:
                     progress.update(done)
-        _flush_pending(final=True)
+        _flush_pending()
         if cold_commit:
             # 没有打开的事务时 commit 是空操作。
             conn.commit()
             ensure_secondary_edge_indexes(conn)
-        # 强制重建不走空表批量装载分支，也必须在发布前补齐导航索引。
+        # 即使重建时发现残留边，仍须在发布前补齐导航索引。
         if cold_commit or force:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_edges_navigation ON edges(id) WHERE "
