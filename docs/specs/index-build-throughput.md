@@ -166,6 +166,129 @@ Java 路径与 Git 树逐一匹配，提取器版本均为 62。调用边共 822
 参数个数冲突、可变参数和同一行的多份声明均保留歧义。复测小项目可运行
 `uv run pytest -q tests/unit/test_java_static_overload_index.py tests/unit/test_navigation_java_static_overloads.py`。
 
+## Elasticsearch 同机回放的验收条件
+
+固定 [Elasticsearch 源码](https://github.com/elastic/elasticsearch/tree/12601b3ce75eb0533b61f739c003a8cbd6ac2991)。
+历史记录在[原报告](https://github.com/aimasteracc/tree-sitter-analyzer/issues/1993)
+和[发布成功后的复测](https://github.com/aimasteracc/tree-sitter-analyzer/issues/1993#issuecomment-7353529311)。
+早期的 4,214 秒未发布，后来 913 秒发布了 29,907 个文件。二者只作历史背景。
+本轮只比较同机的 `23348e2a1` 与 `856fd1374`，包含写入优化和 Java 语义改动。
+
+1. 同一个解释器，同一个源码包解出两个无缓存根目录。串行执行，分别从空索引
+   强制全建，再在各自的已发布索引上做源码不变的增量同步。沿用上文 Spring 命令。
+   每次记录进程墙钟、峰值 RSS、文件、符号、调用边、数据库大小和阶段耗时。
+   下载、解包、外部复核与查询在计时外。磁盘页可能已热。单轮差异不能证明稳定提速。
+2. 退出成功且当前发布指针与本轮一致，范围完整，认证、提取、回填均无错误。
+   从源码包独立列出全部 29,833 个 Java 文件，逐路径对照索引。无变更时必须复用
+   已有文件，不能把重新提取算作命中。
+3. 从源码独立定位 `Strings.cleanTruncate` 的 22 个调用点（含 7 个静态导入调用）。
+   对照每个调用的文件和行、目标文件、符号名以及声明行（`Strings.java` 第 952 行）。
+   用普通查询和 UQL 复核调用方法与完整性。此抽样不证明其余调用关系正确。
+4. 任何漏收、错连、重复、未发布或认证失败都保留结果并单列，不能计为有效提速。
+   以等数量替换路径及更改目标行的反例验证检查器。
+5. 若调用行数变化，按文件、调用方法、方法起始行和被调用名称分组。用原始 Java
+   语法树把每个调用表达式的起始行映射到方法名所在行。同名同位置按行去重，
+   分别统计拆开的行、合并的行以及纯移动。无法解释的变化必须报错。
+
+### 复测命令
+
+从包含检查器的 TSA 仓库根目录执行。用当前虚拟环境的同一个 Python 加载各版
+TSA 归档，在计时前检查导入路径。下例使用 macOS 的 `/usr/bin/time -l`；
+Linux 可换用 `/usr/bin/time -v`，注意两者的最大常驻内存单位不同。
+每次发布后立即检查，下一次同步会切换当前版本。日志写到源码目录之外。
+
+```bash
+set -eu
+PY="$PWD/.venv/bin/python"
+OUT="$(mktemp -d)"
+echo "$OUT"
+REV=12601b3ce75eb0533b61f739c003a8cbd6ac2991
+curl -fLsS "https://codeload.github.com/elastic/elasticsearch/tar.gz/$REV" -o "$OUT/es.tar.gz"
+for version in 23348e2a1 856fd1374; do
+  mkdir "$OUT/tsa-$version" "$OUT/es-$version"
+  git archive "$version" tree_sitter_analyzer pyproject.toml | tar -x -C "$OUT/tsa-$version"
+  tar -xzf "$OUT/es.tar.gz" --strip-components=1 -C "$OUT/es-$version"
+done
+for version in 23348e2a1 856fd1374; do
+  root="$OUT/es-$version"
+  test ! -e "$root/.ast-cache"
+  (cd "$OUT/tsa-$version" && "$PY" -c 'import tree_sitter_analyzer as t; print(t.__file__)')
+  for mode in full incremental; do
+    log="$OUT/$version-$mode"
+    (cd "$OUT/tsa-$version" && TSA_RESIDENT=off /usr/bin/time -l "$PY" -m tree_sitter_analyzer \
+      --project-root "$root" --full-index --full-index-mode "$mode" \
+      --full-index-max-files 40000 --format json) >"$log.json" 2>"$log.err"
+    "$PY" -m scripts.check_elasticsearch_index "$OUT/es.tar.gz" "$root" "$log.json"
+  done
+  (cd "$OUT/tsa-$version" && TSA_RESIDENT=off "$PY" -m tree_sitter_analyzer \
+    --project-root "$root" --callers Strings.cleanTruncate --call-limit 200 \
+    --call-no-bodies --format json) >"$OUT/$version-callers.json"
+  (cd "$OUT/tsa-$version" && TSA_RESIDENT=off "$PY" -m tree_sitter_analyzer \
+    --project-root "$root" --uql "symbol('Strings.cleanTruncate').callers()" \
+    --uql-limit 100 --format json) >"$OUT/$version-uql.json"
+  "$PY" -m scripts.check_elasticsearch_index "$OUT/es.tar.gz" "$root" \
+    "$OUT/$version-incremental.json" --queries "$OUT/$version-callers.json" "$OUT/$version-uql.json"
+done
+"$PY" -m scripts.check_elasticsearch_index "$OUT/es.tar.gz" "$OUT/es-856fd1374" \
+  "$OUT/856fd1374-incremental.json" --baseline-root "$OUT/es-23348e2a1"
+TSA_RESIDENT=off "$PY" -m scripts.verify_elasticsearch_dispatch "$OUT/es-856fd1374"
+```
+
+### 2026-12-23 Elasticsearch 同机结果
+
+Apple M5，10 个逻辑核，24 GiB，macOS 26.6.2，Python 3.12.13。源码包提交号与
+固定版本相同，含 42,897 个普通文件。开发基线来自 Git 归档，修复版来自同一
+虚拟环境下的工作目录，运行时代码与 `856fd1374` 一致。先基线后修复版，
+每版依次执行空库全建、无变化同步、普通查询和 UQL。每格一次。计时用父进程
+单调时钟，峰值用 macOS `wait4` 的 CLI 进程数据。数据库大小仅含已发布的
+`index.db`，不含旧版本、临时文件或日志。源码已在本地，未清系统页缓存。
+
+| 版本与状态 | 墙钟秒 | ast_cache 秒 | 峰值 MiB | 数据库字节 | 调用边 |
+|---|---:|---:|---:|---:|---:|
+| 开发基线，空库 | 569.377 | 383.022 | 1,720.5 | 6,089,920,512 | 2,916,093 |
+| 修复版，空库 | 446.956 | 285.466 | 1,746.3 | 5,974,446,080 | 2,947,756 |
+| 开发基线，无变化 | 194.470 | 29.462 | 729.6 | 6,089,940,992 | 2,916,093 |
+| 修复版，无变化 | 184.053 | 31.407 | 792.5 | 5,974,466,560 | 2,947,756 |
+
+另有一次受限环境的开发基线空库尝试，32.404 秒，`DIFF_SNAPSHOT_TIMEOUT`，
+选中 29,908 个文件、写入 0 个、未发布。保留失败结果，上表四轮均在普通环境
+以默认超时和认证要求完成。没有把失败时间计入成功建库耗时。
+
+- 四轮均成功发布，范围完整，零提取、回填或认证错误。各有 29,908 个源文件、
+  1,007,825 个符号，29,833 个 Java 文件逐路径核对无遗漏和多收。两轮同步均
+  复用全部文件。两版各有 22 处抽样调用落在预期声明上。
+- 空库耗时少 122.421 秒（21.5%），无变化同步少 10.417 秒（5.4%）。空库数据库
+  缩小约 1.9%，峰值 RSS 增加 25.8 MiB。不同的调用位置语义及固定运行顺序都可能
+  影响结果，不能将差值全归因于某一处优化。修复版仍需 7 分 27 秒，未达到一分钟。
+- 进度日志的写入阶段从 198.7 秒降至 121.8 秒，与提取并行。它包含在
+  `ast_cache` 里，不能重复相加。修复版中该阶段之外的 `ast_cache` 用时约 164 秒，
+  整个 `ast_cache` 之外还有约 161 秒。同步的 `ast_cache` 反而增加了约 2 秒。
+  这些差值不能直接当作认证耗时。下一步分别计量关系回填、版本复制、校验与发布，
+  为文件写完之后的阶段补充进度。先验证快照一致性，再判断无变化时能否安全复用版本。
+
+### 调用证据与剩余风险
+
+两版无变化同步后，普通查询与 UQL 都返回相同的 15 个方法，普通查询全部标为
+`proven`，覆盖 22 处调用。对照方法定义范围时包括注解行。两者完整性均为
+`incomplete`，原因是 [StringsTests.java 第 30 行的静态导入](https://github.com/elastic/elasticsearch/blob/12601b3ce75eb0533b61f739c003a8cbd6ac2991/server/src/test/java/org/elasticsearch/common/StringsTests.java#L30)
+被列为非调用引用。保留这一提示。仅凭此次抽样不能推断全库准确率。
+
+修复版另外通过了[接口分派人工样本](java-dispatch-evidence.md)。`createShard`、
+`createIndex`、`removeIndex` 分别核对 1、1、5 个可能的分派点，查询完整性依次是
+`unknown`、`incomplete`、`incomplete`。这些候选没有计入上述 22 处确定调用。
+
+比较两份同步后索引，7,814 个 Java 文件的调用行有变化。对同一文件、调用方及
+被调用名称，用 Tree-sitter 直接读取 `method_invocation` 的起始行和方法名所在行，
+核对两种位置规则。65,013 组只变位置且行数不变。其余按组净增 32,828 条、
+净减 1,165 条，合计多 31,663 条。该映射解释行数差异，不验证全部目标绑定。
+
+- [两次链式 addProfiler](https://github.com/elastic/elasticsearch/blob/12601b3ce75eb0533b61f739c003a8cbd6ac2991/benchmarks/src/main/java/org/elasticsearch/benchmark/exponentialhistogram/ExponentialHistogramGenerationBench.java#L90-L94)
+  原来只记第 90 行，现在分别记第 93、94 行。
+- [两个嵌套的 set](https://github.com/elastic/elasticsearch/blob/12601b3ce75eb0533b61f739c003a8cbd6ac2991/build-tools-internal/src/main/java/org/elasticsearch/gradle/internal/MrjarPlugin.java#L220-L221)
+  原来记第 220、221 行，现在两个名字都在第 221 行，按行去重后只剩一条。
+  下一轮应以同一行的不同列为反例，验证持久化和查询都能区分两个调用点，
+  同时保留调用方方法去重。当前版本不能声称逐调用点无损。
+
 ## 下一次从哪里接着做
 
 1. 固定文件数、方法数和调用数，引入同名方法、接口分派和多层继承。
