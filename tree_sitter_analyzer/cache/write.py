@@ -797,6 +797,8 @@ def write_graph_edges_for_file(
             # #2030：C# 构造调用的类型路径。
             edge_metadata["constructed_type"] = constructed
         argument_count = edge.get("argument_count")
+        if "callee_column" in edge:
+            edge_metadata["callee_column"] = edge["callee_column"]
         if isinstance(argument_count, int):
             edge_metadata["argument_count"] = argument_count
         kotlin_scope = edge.get("kotlin_scope")

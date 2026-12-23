@@ -345,10 +345,15 @@ class EdgeStore:
         params = []
         for edge in edges:
             real_columns = _edge_real_columns(edge)
+            target = encode_node_id(self._conn, edge.target_node_id, create=True)
+            # 只为冲突调用的落盘键加列号，读出时还原公共节点，保留独立行号与符号绑定。
+            column = edge.metadata.get("callee_column")
+            if column is not None:
+                target = f"{target}@{column}"
             params.append(
                 (
                     encode_node_id(self._conn, edge.source_node_id, create=True),
-                    encode_node_id(self._conn, edge.target_node_id, create=True),
+                    target,
                     edge.normalized_kind(),
                     edge.line,
                     edge.provenance,
@@ -419,6 +424,15 @@ class EdgeStore:
                 sql, params = _edge_query_without_kind(direction, one)
             for row in self._conn.execute(sql, params):
                 rows_by_id.setdefault(int(row["id"]), row)
+            if direction != "outgoing" and kind_value in (None, "calls"):
+                # 使用目标索引的前缀范围，仅匹配带列号的同一调用目标。
+                for row in self._conn.execute(
+                    "SELECT * FROM edges WHERE kind='calls' "
+                    "AND target_node_id >= ? AND target_node_id < ?",
+                    (one + "@0", one + "@:"),
+                ):
+                    if _edge_from_row(row, self._conn).target_node_id == node_id:
+                        rows_by_id.setdefault(int(row["id"]), row)
         edges = [_edge_from_row(row, self._conn) for row in rows_by_id.values()]
         edges.sort(
             key=lambda edge: (
@@ -441,7 +455,7 @@ class EdgeStore:
             return Subgraph(nodes=[node_id], edges=[])
         kind_values = {_kind_value(kind) for kind in kinds or []}
         seen_nodes = {node_id}
-        seen_edges: set[tuple[str, str, str, int | None]] = set()
+        seen_edges: set[tuple[str, str, str, int | None, int | None]] = set()
         edges: list[Edge] = []
         queue: deque[tuple[str, int]] = deque([(node_id, 0)])
         while queue:
@@ -456,6 +470,7 @@ class EdgeStore:
                     edge.target_node_id,
                     edge.normalized_kind(),
                     edge.line,
+                    edge.metadata.get("callee_column"),
                 )
                 if edge_key in seen_edges:
                     continue
@@ -583,6 +598,8 @@ class EdgeStore:
                     "callee": str(callee_full or callee_name),
                 }
             )
+            if "callee_column" in edge.metadata:
+                sites[-1]["callee_column"] = edge.metadata["callee_column"]
         return sites
 
     def count_unresolved_calls_in_file(self, file_path: str) -> int:
@@ -881,6 +898,8 @@ def _edge_from_row(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> 
         metadata = {}
     source = row["source_node_id"]
     target = row["target_node_id"]
+    if isinstance(metadata, dict) and "callee_column" in metadata:
+        target = target.removesuffix(f"@{metadata['callee_column']}")
     if conn is not None:
         source = decode_node_id(conn, source)
         target = decode_node_id(conn, target)
@@ -922,7 +941,7 @@ def _bfs_call_edges(
             target = parse_node_id(edge.target_node_id)
             key = (
                 f"{source.file_path}:{source.name}:{source.line}:"
-                f"{target.file_path}:{target.name}:{target.line}"
+                f"{target.file_path}:{target.name}:{target.line}:{edge.metadata.get('callee_column')}"
             )
             if key in visited:
                 continue
@@ -1183,9 +1202,12 @@ def site_inputs(conn: sqlite3.Connection, path: str) -> Iterator[SiteInput]:
             full = _row_col(row, "callee_full", "callee_full", edge)
             resolution = _row_col(row, "callee_resolution", "callee_resolution", edge)
             bound = annotated_binding_target(row, edge)
-        yield int(row["line"] or row["caller_line"] or 0), str(full or ""), str(
-            resolution or ""
-        ), bound
+        yield (
+            int(row["line"] or row["caller_line"] or 0),
+            str(full or ""),
+            str(resolution or ""),
+            bound,
+        )
 
 
 def classify_sites(file_path: str, rows: Iterable[SiteInput]) -> list[dict[str, Any]]:
@@ -1360,6 +1382,8 @@ def _call_edge_entry(
         "callee_line": target.line or edge.line or 0,
         "depth": depth + 1,
     }
+    if "callee_column" in edge.metadata:
+        entry["callee_column"] = edge.metadata["callee_column"]
     if annotated_binding_target(row, edge) is not None:
         entry["receiver_binding"] = edge.metadata.get("receiver_binding")
     alias = import_alias_of(edge)

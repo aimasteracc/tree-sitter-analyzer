@@ -125,6 +125,52 @@ def test_only_supported_qualified_calls_gain_evidence(tmp_path, use):
         assert _edges(cache)[1][2:] == (None, None)
 
 
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "class Use extends Base { void run() { Loader.load(); } }",
+        "class Use implements HasField { void run() { Loader.load(); } }",
+        "class Use extends Base { class Inner { void run() { Loader.load(); } } }",
+        "class Use { Base b = new Base() { void run() { Loader.load(); } }; }",
+        "class Use extends Base { int n = Loader.load(); }",
+    ],
+)
+def test_inherited_field_is_not_an_imported_class(tmp_path, declaration):
+    _project(
+        tmp_path, [_ZERO, _ONE], "package client;\nimport api.Loader;\n" + declaration
+    )
+    (tmp_path / "boot/Base.java").write_text(
+        "package client;\nclass Base { Other Loader; }\n"
+        "interface HasField { Other Loader = new Other(); }\n"
+        "class Other { int load() { return 1; } }\n",
+        encoding="utf-8",
+    )
+    with closing(engine_cache(tmp_path)) as cache:
+        rows = _edges(cache)
+        assert len(rows) == 1
+        assert rows[0][2:] == (None, None)
+
+
+def test_known_ancestor_retains_evidence_until_a_field_shadows_it(tmp_path):
+    _project(
+        tmp_path, [_ZERO, _ONE], _USE.replace("class Use", "class Use extends Middle")
+    )
+    parent = tmp_path / "boot/Base.java"
+    middle = tmp_path / "boot/Middle.java"
+    middle.write_text("package client;\nclass Middle extends Base {}", encoding="utf-8")
+    parent.write_text("package client;\nclass Base { int value; }", encoding="utf-8")
+    with closing(engine_cache(tmp_path)) as cache:
+        assert _edges(cache)[0][2:] == (3, 3)
+        parent.write_text(
+            "package client;\nclass Base { Other Loader; }", encoding="utf-8"
+        )
+        after = _edges(cache)
+        assert after[0][2:] == (None, None)
+        assert after == _edges(cache, force=True)
+        parent.unlink()
+        assert _edges(cache)[0][2:] == (None, None)
+
+
 def test_same_package_and_local_static_calls_reach_their_own_overload(tmp_path):
     _project(
         tmp_path,
@@ -210,3 +256,53 @@ def test_local_resolution_ignores_fields_and_rejects_foreign_file():
         "metadata": '{"argument_count":0}',
     }
     assert resolve_static_overload(ResolverContext("", None), row, target) is target
+
+
+def test_unknown_or_ambiguous_parent_cannot_prove_a_class_receiver(tmp_path):
+    _project(
+        tmp_path, [_ZERO, _ONE], _USE.replace("class Use", "class Use extends Base")
+    )
+    with closing(engine_cache(tmp_path)) as cache:
+        assert _edges(cache)[0][2:] == (None, None)
+        parent = tmp_path / "boot/Base.java"
+        parent.write_text("package client;\nclass Base {}", encoding="utf-8")
+        assert _edges(cache)[0][2:] == (3, 3)
+        duplicate = tmp_path / "framework/Base.java"
+        duplicate.write_bytes(parent.read_bytes())
+        assert _edges(cache)[0][2:] == (None, None)
+        assert _edges(cache) == _edges(cache, force=True)
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "java.util.EventListener",
+        "java.io.Serializable",
+        "java.lang.Cloneable",
+        "other.EventListener",
+    ],
+)
+def test_only_identified_platform_markers_end_field_lookup(tmp_path, marker):
+    _project(
+        tmp_path,
+        [_ZERO, _ONE],
+        _USE.replace("class Use", "class Use implements Listener"),
+    )
+    (tmp_path / "boot/Listener.java").write_text(
+        f"package client;\nimport {marker};\ninterface Listener extends {marker.rsplit('.', 1)[1]} {{}}",
+        encoding="utf-8",
+    )
+    with closing(engine_cache(tmp_path)) as cache:
+        expected = (3, 3) if marker.startswith("java.") else (None, None)
+        assert _edges(cache)[0][2:] == expected
+
+
+def test_cyclic_ancestry_is_not_receiver_evidence(tmp_path):
+    _project(
+        tmp_path, [_ZERO, _ONE], _USE.replace("class Use", "class Use extends Base")
+    )
+    (tmp_path / "boot/Base.java").write_text(
+        "package client;\nclass Base extends Use {}", encoding="utf-8"
+    )
+    with closing(engine_cache(tmp_path)) as cache:
+        assert _edges(cache)[0][2:] == (None, None)

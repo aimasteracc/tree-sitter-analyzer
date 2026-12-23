@@ -70,7 +70,9 @@ _JSTS_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
 #: ``super`` 接收者：指向基类，而不是外围类自己的方法（#1635）。
 _SUPER_QUALIFIERS = frozenset({"super", "super()"})
 #: ``_static_targets`` 不读取的边字段（只描述调用方与调用点位置），不进入记忆键。
-_CALLER_ONLY_EDGE_FIELDS = frozenset({"caller_name", "caller_line", "callee_line"})
+_CALLER_ONLY_EDGE_FIELDS = frozenset(
+    {"caller_name", "caller_line", "callee_line", "callee_column"}
+)
 
 
 @dataclass(frozen=True)

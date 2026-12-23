@@ -975,6 +975,12 @@ class _SymbolWalker:
         parents = _extract_parent_classes(node, self.source, self.language)
         if parents:
             symbol["parents"] = parents
+        if self.language == "java":
+            from ..java_receiver_hints import class_fields
+
+            body = node.child_by_field_name("body")
+            if body is not None and (fields := class_fields(body)):
+                symbol["java_fields"] = sorted(fields)
         superclass_of = _SUPERCLASS_EXTRACTORS.get(self.language)
         if superclass_of is not None:
             superclass = superclass_of(node, self.source)

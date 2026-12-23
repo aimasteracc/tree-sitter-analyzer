@@ -32,15 +32,6 @@ _NON_REFERENCE_TYPES = frozenset(
 )
 #: 不进入的嵌套作用域（它们的方法各自是函数定义）。
 _NESTED_SCOPES = frozenset({"class_body", "interface_body", "enum_body"})
-#: 可以声明字段的类型声明。
-_CLASS_DECLS = frozenset(
-    {
-        "class_declaration",
-        "interface_declaration",
-        "enum_declaration",
-        "record_declaration",
-    }
-)
 _IDENT = re.compile(r"^[A-Za-z_$][\w$]*$")
 _THIS_FIELD = re.compile(r"^this\.([A-Za-z_$][\w$]*)$")
 #: 冲突标记：同名变量有多个不同的声明类型。
@@ -200,19 +191,26 @@ class JavaReceiverHintScope:
     params: dict[str, str] = field(default_factory=dict)
     locals: dict[str, str] = field(default_factory=dict)
     fields: tuple[dict[str, str], ...] = ()
+    # 字段初始化器没有方法作用域。没有核对外围类型前，不把限定名当作确定的类。
+    unverified_scope: bool = True
 
     def shadows_type(self, name: str) -> bool:
         """同名变量即便没有可用的类型线索，也不能当成导入类。"""
         return (
-            name in self.params
+            self.unverified_scope
+            or name in self.params
             or name in self.locals
             or any(name in scope for scope in self.fields)
         )
 
     def for_function(self, func_node: Any) -> JavaReceiverHintScope:
         params, locals_ = method_variables(func_node)
+        # 匿名类可能从未入库的父类继承字段。具名类在解析阶段核对祖先。
+        owner = func_node.parent
+        while owner is not None and owner.type != "object_creation_expression":
+            owner = owner.parent
         return JavaReceiverHintScope(
-            params, locals_, tuple(enclosing_fields(func_node))
+            params, locals_, tuple(enclosing_fields(func_node)), owner is not None
         )
 
     def hint_for(

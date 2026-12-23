@@ -90,7 +90,8 @@ from ._ast_cache_query_mixin import ASTCacheQueryMixin
 # v60：Java 类型引用、对象创建、类字面量写入 references 边（#2002）。v59 已用于 Go/C#，两边同时进索引时必须再升一版。
 # v61：Kotlin 调用点记录形参与 when 类型证据。
 # v62：Java 静态重载按形参与实参个数绑定。
-_AST_CACHE_EXTRACTOR_VERSION = 62
+# v63：Java 同行同名调用按方法名的字节列区分。
+_AST_CACHE_EXTRACTOR_VERSION = 63
 
 # Preserve the historical public exception identity after implementation split.
 SchemaIntegrityError.__module__ = __name__

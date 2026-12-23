@@ -1,5 +1,6 @@
 """验证真实建库回放能识别数量相同但内容错误的结果。"""
 
+import json
 import sqlite3
 import tarfile
 from contextlib import closing
@@ -176,3 +177,28 @@ def test_explain_split_merged_and_moved_positions(tmp_path):
         new.execute("UPDATE edges SET callee_line=8 WHERE callee_name='build'")
         with pytest.raises(ValueError, match="无法解释"):
             compare_positions(old, new, tmp_path)
+
+
+def test_same_line_audit_rejects_a_duplicate_even_at_the_right_count(tmp_path):
+    from scripts.check_elasticsearch_index import check_same_line
+
+    code = "class A { void run() { /*文*/ a.set(b.set(1)); c.run(); } }"
+    (tmp_path / "A.java").write_text(code, encoding="utf-8")
+    columns = [code.encode().index(b"set(") + 1, code.encode().rindex(b"set(") + 1]
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.execute(
+            "CREATE TABLE edges(file_path, kind, language, callee_name, callee_full, callee_line, metadata)"
+        )
+        db.executemany(
+            "INSERT INTO edges VALUES('A.java', 'calls', 'java', 'set', 'obj.set', 1, ?)",
+            [(json.dumps({"callee_column": col}),) for col in columns],
+        )
+        assert check_same_line(db, tmp_path, {"A.java"}) == {
+            "repeated_method_groups": 1,
+            "repeated_method_sites": 2,
+        }
+        db.execute(
+            "UPDATE edges SET metadata=?", (json.dumps({"callee_column": columns[0]}),)
+        )
+        with pytest.raises(ValueError, match="A.java"):
+            check_same_line(db, tmp_path, {"A.java"})

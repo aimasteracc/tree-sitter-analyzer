@@ -53,10 +53,25 @@ class JavaTypeIndex:
     # 只含固定形参的静态方法，按索引中的符号编号取形参个数。
     static_arities: dict[int, int] = field(default_factory=dict)
 
+    # 只在静态调用已命中唯一重载时检查调用点所在类及所有外围类。
+    fields: dict[ClassKey, set[str]] = field(default_factory=dict)
+    parent_scopes: dict[str, list[tuple[int, int, list[str]]]] = field(
+        default_factory=dict
+    )
+
     def register_class(self, file_path: str, name: str, symbol: dict[str, Any]) -> None:
         self.classes.setdefault(file_path, {})[name] = [
             str(parent) for parent in symbol.get("parents") or []
         ]
+        self.fields[(file_path, name)] = set(symbol.get("java_fields") or ())
+        if parents := self.classes[file_path][name]:
+            self.parent_scopes.setdefault(file_path, []).append(
+                (
+                    int(symbol.get("line") or 0),
+                    int(symbol.get("end_line") or 0),
+                    parents,
+                )
+            )
         if symbol.get("superclass"):
             self.superclasses[(file_path, name)] = str(symbol["superclass"])
 
@@ -146,6 +161,45 @@ def _static_owner(
     return fqn.rpartition(".")[2]
 
 
+# JDK 21 中没有字段和父接口的标记接口。只认全限定名或显式单类型导入。
+_FIELDLESS_MARKERS = frozenset(
+    {"java.util.EventListener", "java.io.Serializable", "java.lang.Cloneable"}
+)
+
+
+def _may_inherit_field(
+    file: str,
+    parents: list[str],
+    name: str,
+    java: JavaResolverContext,
+    index: JavaTypeIndex,
+    depth: int = 0,
+) -> bool:
+    """父类或接口证据缺失、冲突或存在同名字段时，不能认定接收者是类名。"""
+    for parent in parents:
+        key = resolve_type(parent, file, java, index)
+        if key is None:
+            qualified = java.simple_to_fqn_by_file.get(file, {}).get(parent, parent)
+            if (
+                qualified in _FIELDLESS_MARKERS
+                and (file, parent) not in java.ambiguous_imports
+            ):
+                continue
+            return True
+        if depth >= _MAX_DEPTH or (file, parent) in java.ambiguous_imports:
+            return True
+        path, owner = key
+        package = java.file_package.get(path, "")
+        fqn = f"{package}.{owner}" if package else owner
+        if fqn in java.ambiguous_types or name in index.fields[key]:
+            return True
+        if _may_inherit_field(
+            path, index.classes[path][owner], name, java, index, depth + 1
+        ):
+            return True
+    return False
+
+
 def resolve_static_overload(
     ctx: ResolverContext, row: Any, target: ResolvedCallee
 ) -> ResolvedCallee:
@@ -176,6 +230,17 @@ def resolve_static_overload(
     ]
     if len(matches) != 1:
         return target
+    if receiver:
+        java = ctx.lang_context("java")
+        caller = row["caller_file"]
+        for start, end, parents in index.parent_scopes.get(caller, ()):
+            if start <= row["line"] <= end and (
+                java is None
+                or _may_inherit_field(
+                    caller, parents, receiver.partition(".")[0], java, index
+                )
+            ):
+                return target
     from . import ResolvedCallee
 
     line, symbol_id = matches[0]

@@ -1,5 +1,25 @@
 # AI Lessons
 
+## 2026-12 — Java 调用位置与继承字段要分别取证
+
+### Context
+
+Elasticsearch 的 MrjarPlugin.java 第 221 行有两个嵌套的 set，方法名分别从第
+22、87 字节开始。只记录行号时，4 个回归用例都把 2 次调用压成 1 次。
+另有 5 个反例能把继承字段误认成导入的类。直接禁止所有有父类的调用方
+提供重载证据，又会影响 Spring 样本中 43 个调用点的 10 个。
+
+### Lessons learned
+
+1. 调用方方法、调用位置、目标声明是三种独立的身份。调用方可以去重，调用位置须保留。
+2. 类名和实参数量匹配前要排除作用域遮蔽。祖先字段变动需要让子类重新解析。
+
+### Required guardrail
+
+用 `tests/unit/test_java_same_line_calls.py` 检查嵌套、链式、相邻调用与增量删除，
+用 `tests/unit/test_java_static_overload_index.py` 检查继承字段变化，再按
+`docs/specs/java-call-position-replay.md` 核对真实源码和已发布索引。
+
 ## 2026-12 — 先区分未发布的尝试和可用的空库，再比较耗时
 
 ### Context

@@ -45,7 +45,10 @@ CALL_EDGE_SQL = (
     "AND json_type(metadata, '$.java_static_method_line') = 'integer' "
     "AND json_extract(metadata, '$.java_static_method_line') > 0 "
     "THEN json_extract(metadata, '$.java_static_method_line') END "
-    "AS java_static_method_line "
+    "AS java_static_method_line, "
+    "CASE WHEN language = 'java' AND instr(metadata, 'callee_column') > 0 "
+    "AND json_valid(metadata) THEN json_extract(metadata, '$.callee_column') END "
+    "AS callee_column "
     "FROM edges WHERE kind = 'calls'"
 )
 #: ``get_functions`` 读取的原始列。

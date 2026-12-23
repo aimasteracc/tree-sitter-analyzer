@@ -198,6 +198,43 @@ def compare_positions(
     return stats
 
 
+def check_same_line(
+    db: sqlite3.Connection, root: Path, paths: set[str]
+) -> dict[str, int]:
+    """独立读取方法名的字节列，按文件逐组核对，排除构造调用。"""
+    language = Language(tree_sitter_java.language())
+    parser = Parser(language)
+    query = QueryCursor(Query(language, "(method_invocation name: (identifier) @name)"))
+    groups = sites = 0
+    root = root.resolve()
+    for path in sorted(paths):
+        file = (root / path).resolve()
+        if not file.is_relative_to(root):
+            raise ValueError(f"源码路径超出项目：{path}")
+        expected: dict[tuple[int, str], list[int]] = defaultdict(list)
+        tree = parser.parse(file.read_bytes())
+        for token in query.captures(tree.root_node).get("name", []):
+            line, column = token.start_point
+            expected[line + 1, (token.text or b"").decode()].append(column + 1)
+        repeated = {key for key, cols in expected.items() if len(cols) > 1}
+        actual: dict[tuple[int, str], list[int]] = defaultdict(list)
+        for line, name, col in db.execute(
+            "SELECT callee_line, callee_name, json_extract(metadata, '$.callee_column') "
+            "FROM edges WHERE file_path=? AND kind='calls' AND language='java' "
+            "AND callee_full != 'new ' || callee_name",
+            (path,),
+        ):
+            actual[line, name].append(col if type(col) is int else -1)
+        for key in repeated | {k for k, cols in actual.items() if len(cols) > 1}:
+            if sorted(actual[key]) != sorted(expected[key]):
+                raise ValueError(
+                    f"同行调用列不匹配：{path} {key} {actual[key]} / {expected[key]}"
+                )
+            groups += 1
+            sites += len(actual[key])
+    return {"repeated_method_groups": groups, "repeated_method_sites": sites}
+
+
 def main() -> None:
     """在另一次同步切换发布指针前运行，不计入建库耗时。"""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -206,6 +243,9 @@ def main() -> None:
     parser.add_argument("report", type=Path)
     parser.add_argument("--queries", nargs=2, type=Path, metavar=("CALLERS", "UQL"))
     parser.add_argument("--baseline-root", type=Path, help="与旧版已发布的调用位置对照")
+    parser.add_argument(
+        "--same-line", action="store_true", help="从 Java 源码核对所有同行同名方法调用"
+    )
     args = parser.parse_args()
     result = json.loads(args.report.read_bytes())
     location = resolve_index_location(str(args.root.resolve()))
@@ -216,6 +256,8 @@ def main() -> None:
         summary: dict[str, Any] = check_index(
             db, result, location.selector.generation_id, paths, sites, _TARGET
         )
+        if args.same_line:
+            summary.update(check_same_line(db, args.root, paths))
         if args.queries:
             nav, uql = (json.loads(path.read_bytes()) for path in args.queries)
             summary.update(check_queries(db, nav, uql))

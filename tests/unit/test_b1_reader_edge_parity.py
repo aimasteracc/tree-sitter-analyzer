@@ -384,6 +384,7 @@ class TestGetCallEdgesParity:
             "kotlin_scope",
             # 已证明的 Java 静态重载声明行，其他边为 None。
             "java_static_method_line",
+            "callee_column",
         }
         for row in rows:
             assert set(row.keys()) == expected_keys
