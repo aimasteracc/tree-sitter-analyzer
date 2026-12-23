@@ -318,3 +318,25 @@ def test_shared_interface_is_not_a_cycle(tmp_path):
     )
     with closing(engine_cache(tmp_path)) as cache:
         assert _edges(cache)[0][2:] == (3, 3)
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "static class Loader { static int load(int n) { return n; } }",
+        "interface Loader { static int load(int n) { return n; } }",
+        "enum Loader { VALUE; static int load(int n) { return n; } }",
+    ],
+)
+def test_member_type_prevents_imported_overload_proof(tmp_path, member):
+    _project(
+        tmp_path,
+        [_ZERO, _ONE],
+        "package client;\nimport api.Loader;\nclass Use {\n"
+        + member
+        + "\nvoid run() { Loader.load(1); }\n}",
+    )
+    with closing(engine_cache(tmp_path)) as cache:
+        rows = _edges(cache)
+        assert len(rows) == 1
+        assert rows[0][2:] == (None, None)

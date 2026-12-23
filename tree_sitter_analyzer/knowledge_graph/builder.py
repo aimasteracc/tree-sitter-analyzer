@@ -12,7 +12,7 @@ from typing import Any
 
 from ..ast_cache import ASTCache
 from ..doc_sync import extract_file_refs
-from ..graph.edge_store import file_node, parse_node_id, symbol_node
+from ..graph.edge_store import file_node, parse_node_id, public_target_id, symbol_node
 from ..graph.path_ids import decode_node_id, encode_node_id
 from .models import KnowledgeEdge, KnowledgeGraphSnapshot, KnowledgeNode
 
@@ -137,15 +137,21 @@ class KnowledgeGraphBuilder:
                     {encode_node_id(conn, node_id, create=False) for node_id in nodes}
                     | set(nodes)
                 )
-                id_placeholders = ",".join("?" * len(lookup_ids))
-                edge_rows = conn.execute(  # nosec B608 — id_placeholders is "?,?,?" (safe bind params)
-                    f"SELECT source_node_id, target_node_id, kind, line, provenance, "
-                    f"metadata, caller_name, callee_name, file_path, language, "
-                    f"callee_resolved_file FROM edges "
-                    f"WHERE source_node_id IN ({id_placeholders}) "
-                    f"OR target_node_id IN ({id_placeholders}) "
-                    f"ORDER BY kind, source_node_id, target_node_id, line",
-                    lookup_ids + lookup_ids,
+                # 变更文件只在目标端时也要找回按列保存的入边。用目标索引做前缀范围查找。
+                edge_rows = conn.execute(
+                    "WITH wanted(node) AS (SELECT value FROM json_each(?)) "
+                    "SELECT source_node_id, target_node_id, kind, line, provenance, "
+                    "metadata, caller_name, callee_name, file_path, language, "
+                    "callee_resolved_file FROM edges "
+                    "WHERE source_node_id IN (SELECT node FROM wanted) "
+                    "OR target_node_id IN (SELECT node FROM wanted) "
+                    "OR id IN (SELECT e.id FROM wanted CROSS JOIN edges e "
+                    "WHERE e.kind='calls' AND e.target_node_id >= node || '@0' "
+                    "AND e.target_node_id < node || '@:' "
+                    "AND e.target_node_id = node || '@' || CASE WHEN json_valid(e.metadata) "
+                    "THEN json_extract(e.metadata, '$.callee_column') END) "
+                    "ORDER BY kind, source_node_id, target_node_id, line",
+                    (json.dumps(lookup_ids),),
                 ).fetchall()
                 for row in edge_rows:
                     self._add_existing_edge(nodes, edges, row, conn)
@@ -242,12 +248,14 @@ class KnowledgeGraphBuilder:
         # 节点 id 里的路径以 ``#id`` 存储；换回路径才能和按 ``ast_index`` 登记的符号、
         # 文件节点对上。原样使用会给每个端点多记一个 ``#id`` 占位节点。
         source = decode_node_id(conn, str(row["source_node_id"]))
-        target = decode_node_id(conn, str(row["target_node_id"]))
+        metadata = _json_obj(row["metadata"])
+        target = decode_node_id(
+            conn, public_target_id(str(row["target_node_id"]), metadata)
+        )
         if source not in nodes:
             self._add_placeholder_node(nodes, source, row["language"])
         if target not in nodes:
             self._add_placeholder_node(nodes, target, row["language"])
-        metadata = _json_obj(row["metadata"])
         if row["callee_resolved_file"]:
             metadata["callee_resolved_file"] = row["callee_resolved_file"]
         # #1993：落盘 JSON 不再重复 callee_name。时序图从 metadata 取它，
@@ -362,7 +370,9 @@ class KnowledgeGraphBuilder:
         provenance: str,
         metadata: dict[str, Any] | None = None,
     ) -> None:
-        edge_id = _edge_id(source, target, kind, line)
+        edge_id = _edge_id(
+            source, target, kind, line, (metadata or {}).get("callee_column")
+        )
         edges.setdefault(
             edge_id,
             KnowledgeEdge(
@@ -423,8 +433,12 @@ def _annotate_centrality(
     return result
 
 
-def _edge_id(source: str, target: str, kind: str, line: int | None) -> str:
+def _edge_id(
+    source: str, target: str, kind: str, line: int | None, column: int | None = None
+) -> str:
     raw = f"{source}\0{target}\0{kind}\0{line or ''}"
+    if column is not None:
+        raw += f"\0{column}"
     return "edge:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 

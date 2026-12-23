@@ -103,3 +103,57 @@ def test_incoming_range_ignores_rows_without_matching_column_evidence(tmp_path):
         assert len(store.get_edges(target, "calls", "incoming")) == 2
         conn.execute("UPDATE edges SET metadata='{}' WHERE kind='calls'")
         assert store.get_edges(target, "calls", "incoming") == []
+
+
+@pytest.mark.parametrize("delta", [False, True])
+@pytest.mark.asyncio
+async def test_knowledge_graph_preserves_columns_on_edges_only(tmp_path, delta):
+    from tree_sitter_analyzer.knowledge_graph import KnowledgeGraphBuilder
+
+    (tmp_path / "Use.java").write_text(
+        "class Use { void run() {\n  a.set(b.set(1));\n} }", encoding="utf-8"
+    )
+    result = await CodeGraphFullIndexTool(str(tmp_path)).execute({"mode": "full"})
+    assert result["published"]
+    builder = KnowledgeGraphBuilder(str(tmp_path))
+    graph = (
+        builder.build_delta(["Use.java"])
+        if delta
+        else builder.build(include_docs=False)
+    )
+    calls = [e for e in graph.edges if e.kind == "calls"]
+    assert len(calls) == len({e.id for e in calls}) == 2
+    assert sorted(e.metadata["callee_column"] for e in calls) == [5, 11]
+    target = symbol_node("Use.java", "set", 2)
+    assert {e.target for e in calls} == {target}
+    assert [(n.label, n.metadata["line"]) for n in graph.nodes if n.id == target] == [
+        ("set", 2)
+    ]
+
+
+def test_delta_of_target_file_keeps_incoming_column_calls(tmp_path):
+    from tests.unit._ast_cache_helpers import legacy_cache
+    from tree_sitter_analyzer.graph.edge_store import Edge
+    from tree_sitter_analyzer.knowledge_graph import KnowledgeGraphBuilder
+
+    (tmp_path / "Api.java").write_text("class Api { void set() {} }", encoding="utf-8")
+    with closing(legacy_cache(tmp_path)) as cache:
+        assert cache.index_project(workers=0)["errors"] == 0
+        store = EdgeStore(cache.get_conn())
+        store.upsert_edges(
+            [
+                Edge(
+                    "Other.java:run:3",
+                    "Api.java:set:1",
+                    "calls",
+                    4,
+                    metadata={"callee_column": col},
+                )
+                for col in (7, 14)
+            ]
+        )
+        cache.get_conn().commit()
+    graph = KnowledgeGraphBuilder(str(tmp_path)).build_delta(["Api.java"])
+    assert sorted(
+        e.metadata["callee_column"] for e in graph.edges if e.kind == "calls"
+    ) == [7, 14]

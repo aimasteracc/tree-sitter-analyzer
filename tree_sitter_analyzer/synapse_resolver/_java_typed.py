@@ -54,6 +54,7 @@ class JavaTypeIndex:
     static_arities: dict[int, int] = field(default_factory=dict)
 
     # 只在静态调用已命中唯一重载时检查调用点所在类及所有外围类。
+    declared_types: dict[str, set[str]] = field(default_factory=dict)
     fields: dict[ClassKey, set[str]] = field(default_factory=dict)
     parent_scopes: dict[str, list[tuple[int, int, list[str]]]] = field(
         default_factory=dict
@@ -112,6 +113,8 @@ def _load(conn: Any, index: JavaTypeIndex) -> None:
         for symbol in symbols:
             kind = symbol.get("kind")
             name = str(symbol.get("name") or "")
+            if kind in ("class", "enum") and name:
+                index.declared_types.setdefault(file_path, set()).add(name)
             if kind == "class" and name:
                 index.register_class(file_path, name, symbol)
             elif kind in ("method", "function") and name and symbol.get("class"):
@@ -149,6 +152,11 @@ def _static_owner(
         return owners[0] if len(owners) == 1 else None
     java = ctx.lang_context("java")
     if not receiver or java is None or (caller, receiver) in java.ambiguous_imports:
+        return None
+    # 文件内的成员类型和局部类型可以遮蔽导入。无法划清作用域时保留候选。
+    if receiver.partition(".")[0] in java_type_index(ctx).declared_types.get(
+        caller, ()
+    ):
         return None
     fqn = receiver
     if "." not in receiver:
@@ -194,7 +202,11 @@ def _may_inherit_field(
         path, owner = key
         package = java.file_package.get(path, "")
         fqn = f"{package}.{owner}" if package else owner
-        if fqn in java.ambiguous_types or name in index.fields[key]:
+        if (
+            fqn in java.ambiguous_types
+            or name in index.fields[key]
+            or name in index.declared_types.get(path, ())
+        ):
             return True
         if depth > depths.get(key, -1):
             depths[key] = depth

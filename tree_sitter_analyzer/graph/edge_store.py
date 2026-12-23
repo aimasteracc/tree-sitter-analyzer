@@ -891,15 +891,20 @@ def _edge_query_without_kind(
     )
 
 
+def public_target_id(target: str, metadata: Any) -> str:
+    """调用列只区分存储行，所有图读取器须还原同一个目标节点。"""
+    if isinstance(metadata, dict) and "callee_column" in metadata:
+        return target.removesuffix(f"@{metadata['callee_column']}")
+    return target
+
+
 def _edge_from_row(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> Edge:
     try:
         metadata = json.loads(row["metadata"] or "{}")
     except (TypeError, json.JSONDecodeError):
         metadata = {}
     source = row["source_node_id"]
-    target = row["target_node_id"]
-    if isinstance(metadata, dict) and "callee_column" in metadata:
-        target = target.removesuffix(f"@{metadata['callee_column']}")
+    target = public_target_id(row["target_node_id"], metadata)
     if conn is not None:
         source = decode_node_id(conn, source)
         target = decode_node_id(conn, target)
