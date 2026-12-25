@@ -4,16 +4,17 @@
 
 [![PyPI](https://img.shields.io/pypi/v/tree-sitter-analyzer.svg)](https://pypi.org/project/tree-sitter-analyzer/) [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://python.org) [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![Coverage](https://codecov.io/gh/aimasteracc/tree-sitter-analyzer/branch/main/graph/badge.svg)](https://codecov.io/gh/aimasteracc/tree-sitter-analyzer) [![Stars](https://img.shields.io/github/stars/aimasteracc/tree-sitter-analyzer.svg?style=social)](https://github.com/aimasteracc/tree-sitter-analyzer) [![対応: Claude Code · Cursor · MCP](https://img.shields.io/badge/対応-Claude%20Code%20%C2%B7%20Cursor%20%C2%B7%20MCP-6f42c1.svg)](#supported-agents)
 
-**AI エージェントが信頼できるコード インテリジェンス** — [対応言語一覧](#サポート言語)全体で正確なクロスランゲージ構造解析、エージェントネイティブ設計（MCP + CLI）。
+**関数を変える前に呼び出し元を調べ、変更後に実行するテストを絞り込む。**
 
-TSA は tree-sitter でコードベースをインデックスし、コール グラフ・シンボル検索・構造クエリを AI コーディング エージェントへ提供します — **8 MCP ツール（加えて `set_project_path`）** + CLI、完全ローカル、テレメトリなし。
+Tree-sitter Analyzer（TSA）は、コードの定義・参照・呼び出し関係をローカルで索引化します。開発者は CLI から、AI コーディングエージェントは 8 MCP ツール（ほかに `set_project_path`）から同じコードを調べられます。解析はローカルで完結し、テレメトリは送信しません。
 
-**なぜ違うのか：**
-* **クロスランゲージ束縛は言語ファミリで門控されます。** 名前の一致だけではクロスランゲージの辺は生まれません。これを強制するゲートは規約ではなく実行されるテストです。
-* **エージェントネイティブ。** **8 MCP ツール（加えて `set_project_path`）**が構造化 JSON 出力と verdict エンベロープを提供し、CLI とキュレーション済みワークフローからも利用できます。
-* **広くかつ正確に分類。** 13 言語は `pipeline_registered`（パイプライン登録済み、非 E2E）です。これは登録・配線の証拠であり、クロスファイル呼び出し解決の検証を意味しません。詳細は[生成された対応深度インベントリ](#サポート言語)を参照。
+> **このリポジトリで試す。** `parse_node_id` で Rust の修飾名 `Foo::bar` の扱いを変えると、どの処理に影響するでしょうか。
 
-> v1.x からの移行は [docs/MIGRATION.md](docs/MIGRATION.md) を参照。
+- **索引を作成する。** リポジトリのルートで `tree-sitter-analyzer --full-index` を実行します。[v3.3.0 への更新時](CHANGELOG.md)には索引を一度再構築してください。
+- **呼び出し箇所を確認する。** `tree-sitter-analyzer --callers parse_node_id --format json` を実行し、[`_bfs_call_edges`](https://github.com/aimasteracc/tree-sitter-analyzer/blob/v3.2.0/tree_sitter_analyzer/graph/edge_store.py#L924-L925) で呼び出し元と呼び出し先を読み取る処理を確認します。ほかに呼び出し元がないと判断する前に `completeness` を確認してください。[解析できる範囲は言語によって異なります](#サポート言語)。
+- **変更を検証する。** 変更をステージする前に `tree-sitter-analyzer --change-impact --format json` を実行すると、今回の差分に応じた検証コマンドが `verification_command` に表示されます。
+
+💖 [TSA のスポンサーになる](https://github.com/sponsors/aimasteracc) · [v1.x からの移行](docs/MIGRATION.md)
 
 ---
 
@@ -332,6 +333,8 @@ MCP クライアント設定 (コンテナ内のプロジェクト ルートは�
 ---
 
 ## サポート言語
+
+13 言語は `pipeline_registered`（パイプライン登録済み、非 E2E）です。これは登録・配線の証拠です。ファイルをまたぐ呼び出しの解決には、別途検証が必要です。
 
 <!-- BEGIN GENERATED LANGUAGE SUPPORT INVENTORY -->
 ランタイムレジストリから生成。**22 言語プラグイン**; 13 は `pipeline_registered`（非 E2E）、3 は `index_admitted`、0 は `call_dispatch_only`、5 個は data/markup、1 個はスキャフォールド。登録は正のクロスファイル束縛を保証しない。

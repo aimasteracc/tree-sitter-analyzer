@@ -13,6 +13,7 @@ from typing import Literal
 
 from ._recorded_source_rows import read_recorded_source_rows
 from .constants import EXCLUDE_DIRS
+from .ignore_rules import SnapshotIgnoreRules, is_gitignored
 from .index_source_scope import (
     SOURCE_SCOPE_DESCRIPTOR_BYTE_BUDGET,
     SOURCE_SCOPE_ROOT_COUNT_BUDGET,
@@ -180,8 +181,12 @@ def _scan_source_scope(
     """Walk the scope with content, walk it again by metadata, then revalidate."""
     root_before = os.stat(root, follow_symlinks=False)
     first, unsafe = _inventory(root, deadline, scope, with_content=True)
-    second, unsafe_second = _inventory(root, deadline, scope, with_content=False)
+    rules = SnapshotIgnoreRules(root, deadline, _SOURCE_BYTE_BUDGET)
+    second, unsafe_second = _inventory(
+        root, deadline, scope, with_content=False, rules=rules
+    )
     revalidated = _revalidate_source_rows(root, second, deadline)
+    revalidated = revalidated and rules.revalidate()
     root_current = _reopened_root_matches(root, root_before)
     return _SourceScan(first, unsafe, second, unsafe_second, revalidated, root_current)
 
@@ -232,8 +237,8 @@ def _revalidate_source_rows(
     """
     root_before = os.stat(root, follow_symlinks=False)
     root_fd = os.open(root, _directory_open_flags())
-    root_opened = os.fstat(root_fd)
     try:
+        root_opened = os.fstat(root_fd)
         if not stat.S_ISDIR(root_opened.st_mode) or not opened_entry_matches(
             root_before, root_opened
         ):
@@ -425,6 +430,7 @@ def _inventory(
     scope: SourceScopeDescriptor | None = None,
     *,
     with_content: bool,
+    rules: SnapshotIgnoreRules | None = None,
 ) -> tuple[frozenset[tuple[str, str, str]], bool]:
     """Walk supported sources through pinned directory descriptors on POSIX."""
     scope = scope or make_source_scope_descriptor()
@@ -436,7 +442,12 @@ def _inventory(
         # Portable pathname traversal cannot close descendant-reparse and path-swap
         # TOCTOU windows, so certification is deliberately unavailable.
         return frozenset(), True
-    walk = _InventoryWalk(deadline, scope, with_content)
+    walk = _InventoryWalk(
+        rules or SnapshotIgnoreRules(root, deadline, _SOURCE_BYTE_BUDGET),
+        deadline,
+        scope,
+        with_content,
+    )
     root_before = os.stat(root, follow_symlinks=False)
     root_fd = os.open(root, _directory_open_flags())
     try:
@@ -460,8 +471,13 @@ class _InventoryWalk:
     entry, byte and file budgets it has consumed."""
 
     def __init__(
-        self, deadline: float, scope: SourceScopeDescriptor, with_content: bool
+        self,
+        rules: SnapshotIgnoreRules,
+        deadline: float,
+        scope: SourceScopeDescriptor,
+        with_content: bool,
     ) -> None:
+        self.ignore = rules
         self.deadline = deadline
         self.scope = scope
         self.with_content = with_content
@@ -517,10 +533,24 @@ class _InventoryWalk:
             raise
         return current, "/".join(parts)
 
+    def _selected_entries(
+        self, directory_fd: int, prefix: str
+    ) -> Iterator[tuple[str, os.stat_result]]:
+        """先计入枚举预算，再按候选发现的规则筛掉目录和文件。"""
+        rules = self.ignore.for_directory(prefix)
+        if rules is None:
+            return
+        for name, info in _enumerate_directory(
+            directory_fd, prefix, self.deadline, self.counters
+        ):
+            rel = f"{prefix}/{name}" if prefix else name
+            if not is_gitignored(rel, rules, directory=stat.S_ISDIR(info.st_mode)):
+                yield name, info
+
     def _walk_tree(self, scope_fd: int, prefix: str) -> None:
         """Depth-first walk below one pinned scope root (it owns ``scope_fd``)."""
         # Creating the generator runs none of its body; enumeration starts at next().
-        entries = _enumerate_directory(scope_fd, prefix, self.deadline, self.counters)
+        entries = self._selected_entries(scope_fd, prefix)
         stack: list[_OpenDirectory] = [(scope_fd, prefix, entries)]
         try:
             while stack:
@@ -564,9 +594,7 @@ class _InventoryWalk:
                 self.unsafe = True
                 os.close(child_fd)
                 return None
-            child_entries = _enumerate_directory(
-                child_fd, rel, self.deadline, self.counters
-            )
+            child_entries = self._selected_entries(child_fd, rel)
         except Exception:
             os.close(child_fd)
             raise
@@ -619,7 +647,7 @@ def _enumerate_directory(
     deadline: float,
     counters: dict[str, int],
 ) -> Iterator[tuple[str, os.stat_result]]:
-    """Enumerate fully under absolute entry, path-byte, and time budgets."""
+    """逐项执行目录条目数、路径字节数和绝对截止时间检查。"""
     with os.scandir(directory_fd) as entries:
         for entry in entries:
             if time.monotonic() > deadline:

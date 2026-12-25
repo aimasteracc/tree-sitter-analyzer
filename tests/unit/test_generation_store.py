@@ -4,6 +4,7 @@ import multiprocessing
 import os
 import signal
 import sqlite3
+from contextlib import closing, nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -317,6 +318,30 @@ def test_legacy_database_write_lock_cannot_block_or_mutate_new_generation(store)
         )
     finally:
         legacy.close()
+
+
+@pytest.mark.parametrize("abort", [False, True])
+def test_lease_releases_writer_with_a_live_statement(store, monkeypatch, abort):
+    """未完成的语句会推迟 SQLite 的物理关闭，不能让租约跟着延长。"""
+    lock_path = store.storage / "publication.lock.db"
+    with closing(sqlite3.connect(lock_path, timeout=0)) as waiter:
+        holder = sqlite3.connect(lock_path)
+        monkeypatch.setattr(sqlite3, "connect", lambda *a, **kw: holder)
+        expected = (
+            pytest.raises(RuntimeError, match="abort") if abort else nullcontext()
+        )
+        with expected, store._lease():
+            # 常量查询不读取库页，只让一条未完成的语句活过租约退出。
+            pending = holder.execute("SELECT 1 UNION ALL SELECT 2")
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                waiter.execute("BEGIN IMMEDIATE")
+            if abort:
+                raise RuntimeError("abort")
+        with pytest.raises(sqlite3.ProgrammingError):
+            holder.execute("SELECT 1")
+        waiter.execute("BEGIN IMMEDIATE")
+        assert waiter.in_transaction
+        del pending
 
 
 def _hold_publication_lease(root, storage, channel):

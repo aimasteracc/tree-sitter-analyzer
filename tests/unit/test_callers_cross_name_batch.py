@@ -445,3 +445,44 @@ async def test_cross_name_batch_answers_equal_single_answers(mixed_root: Path) -
     # 夹具确实覆盖了这些机制：改名导入的调用方被列出。
     target = single[0]
     assert "pkg/use.py" in {c["file"] for c in target["callers"]}
+
+
+@pytest.mark.parametrize("empty", [True, False])
+def test_sparse_alias_planning_stops_after_the_deciding_call(tmp_path, empty):
+    """#2081：同名候选数固定时，选择连接顺序不应扫描全部无关调用。"""
+    conn = _alias_db(tmp_path / "index.db")
+    try:
+        if empty:
+            conn.execute("DELETE FROM ast_imports")
+        conn.execute("CREATE INDEX by_name ON edges(callee_name, kind)")
+        conn.executemany(
+            "INSERT INTO edges (id, kind, callee_name) VALUES (?, 'calls', 'zzz')",
+            [(i,) for i in range(100, 20100)],
+        )
+        # 固定候选仅有 0 或 4 行。只计选择计划所需的虚拟机步数，不计建表。
+        ticks = 0
+
+        def progress():
+            nonlocal ticks
+            ticks += 1
+            return 0
+
+        conn.set_progress_handler(progress, 100)
+        assert alias_edges._es_join(conn) == "cross"
+        conn.set_progress_handler(None, 0)
+        assert ticks < 20
+    finally:
+        conn.close()
+
+
+def test_alias_plan_is_cross_at_one_more_call_and_default_on_tie(tmp_path):
+    """分界点严格大于才走导入驱动，非调用边不计入总数。"""
+    conn = _alias_db(tmp_path / "index.db")
+    try:
+        assert alias_edges._es_join(conn) == "default"
+        conn.execute(
+            "INSERT INTO edges (id, kind, callee_name) VALUES (30, 'calls', 'z')"
+        )
+        assert alias_edges._es_join(conn) == "cross"
+    finally:
+        conn.close()

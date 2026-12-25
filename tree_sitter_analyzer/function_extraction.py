@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 
+from .java_receiver_hints import JavaReceiverHintScope
 from .jsts_function_names import FUNCTION_VALUE_TYPES, function_value_name
 from .kotlin_call_scope import KOTLIN_SCOPE_KEY, kotlin_call_scope
 from .overload_stubs import OVERLOAD_KEY, is_overload_stub
@@ -371,8 +372,9 @@ def _call_info_java(node: Any, source: str) -> dict[str, Any] | None:
             return {
                 "name": name,
                 "full_name": full_name,
-                "line": node.start_point[0] + 1,
-                "col": node.start_point[1],
+                # 换行的接收者可能在方法名之前。引用核对和跳转都使用方法名所在位置。
+                "line": name_node.start_point[0] + 1,
+                "col": name_node.start_point[1],
                 "receiver": receiver,
             }
     for child in node.children:
@@ -425,17 +427,27 @@ def _call_info_rust(node: Any, source: str) -> dict[str, Any] | None:
     return None
 
 
-def _call_info_kotlin(node: Any, source: str) -> dict[str, Any] | None:
+def _call_info_kotlin(
+    node: Any, source: str, *, swift: bool = False
+) -> dict[str, Any] | None:
     """Kotlin: ``call_expression`` / ``constructor_invocation`` carry the callee
     (or constructed type) as the first child — an ``identifier`` (``foo()``), a
     ``navigation_expression`` (``x.foo()`` → ``x.foo``), or a ``user_type``
     (``Thing()``). Parse it into name + receiver."""
     if node.children:
         first = node.children[0]
+        # Kotlin 的 f(x) { ... } 外层只包装尾随 lambda。内层与 lambda 体仍由遍历器处理。
+        if (
+            not swift
+            and first.type == "call_expression"
+            and node.children[-1].type == "annotated_lambda"
+            and first.children[-1].type == "value_arguments"
+        ):
+            return None
         text = _node_text(first, source)
         # A generic ``user_type`` (``Result<Nothing>()``) carries type params the
         # callee name must not include — strip from the first ``<``.
-        if "<" in text:
+        if (swift or first.type == "user_type") and "<" in text:
             text = text.split("<", 1)[0]
         return _call_from_text(text, node)
     return None
@@ -515,7 +527,7 @@ _CALL_DISPATCH: dict[str, Callable] = {
     "lua": _call_info_lua,
     # Swift call_expression: callee is the first child (simple_identifier or
     # navigation_expression) — same shape as Kotlin.
-    "swift": _call_info_kotlin,
+    "swift": lambda node, source: _call_info_kotlin(node, source, swift=True),
 }
 
 
@@ -677,9 +689,7 @@ def walk_tree(node: Any, source: str, language: str) -> tuple[list[dict], list[d
         )
     elif language == "java":
         # #1743：Java 的接收者声明类型（形参 / 局部 / 字段）。
-        from .java_receiver_hints import JavaReceiverHintScope
-
-        hint_scope = JavaReceiverHintScope()
+        hint_scope = JavaReceiverHintScope.for_program(node)
     go_signatures = _go_file_result_types(node) if language == "go" else None
     _extract_recursive(
         node,
@@ -1088,9 +1098,32 @@ def _extract_one(
                 # #1739：lambda / 非方法函数参数里的 `self` 不是方法接收者。
                 mark_unbound_own_receiver(node, call_info)
             recv = call_info.get("receiver")
+            if (
+                language == "java"
+                and node_type == "method_invocation"
+                and isinstance(hint_scope, JavaReceiverHintScope)
+                and (not recv or not hint_scope.shadows_type(recv.partition(".")[0]))
+            ):
+                # 只计算直接实参，注释及嵌套表达式中的逗号不计。
+                obj = node.child_by_field_name("object")
+                args = node.child_by_field_name("arguments")
+                if (
+                    (obj is None or obj.type in ("identifier", "field_access"))
+                    and args is not None
+                    and not args.has_error
+                ):
+                    call_info["argument_count"] = sum(
+                        not child.is_extra for child in args.named_children
+                    )
             if language == "kotlin" and recv in (None, "this"):
                 # #1926：裸调用 / this 调用可用的隐式接收者（lambda 接收者时不按 this 绑定）。
                 call_info[KOTLIN_SCOPE_KEY] = kotlin_call_scope(node, source)
+            elif language == "kotlin" and recv:
+                from .kotlin_receiver_hints import receiver_hint
+
+                kotlin_hint = receiver_hint(node, recv)
+                if kotlin_hint:
+                    call_info["receiver_hint"] = kotlin_hint
             if local_types and recv in local_types:
                 cls, bind_line = local_types[recv]
                 call_line = node.start_point[0] + 1

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tree-sitter-analyzer"
-version = "3.2.0"
+version = "3.3.0"
 description = "MCP code-intelligence server for AI agents — a more complete and more correct call graph with classified, cross-file edges. 8 facade MCP tools, 13 curated skills, structured JSON output, 100% local."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -192,7 +192,7 @@ dev = [
     "hypothesis>=6.0.0",
     "black>=24.0.0",
     "ruff>=0.5.0",
-    "mypy==2.4.1",
+    "mypy==2.5.0",
     "isort>=8.0.1",
     "types-psutil>=5.9.0",
     "memory-profiler>=0.61.0",
@@ -264,7 +264,7 @@ full = [
     "pytest-timeout>=2.4.0",
     "black>=24.0.0",
     "ruff>=0.5.0",
-    "mypy==2.4.1",
+    "mypy==2.5.0",
     "isort>=8.0.1",
     "types-psutil>=5.9.0",
     "memory-profiler>=0.61.0",
@@ -304,7 +304,7 @@ all = [
 ]
 [project.scripts]
 # Main CLI entry point
-tree-sitter-analyzer = "tree_sitter_analyzer.cli_main:main"
+tree-sitter-analyzer = "tree_sitter_analyzer.resident.client:main"
 # MCP server entry point
 tree-sitter-analyzer-mcp = "tree_sitter_analyzer.mcp.server:main_sync"
 # Doctor / diagnostics entry point
@@ -312,8 +312,8 @@ tree-sitter-analyzer-doctor = "tree_sitter_analyzer.cli_main:main_doctor"
 # Mis-Wire Audit — run-on-your-repo cross-language correctness demo
 miswire-audit = "tree_sitter_analyzer.miswire_audit:main"
 # Legacy aliases for backward compatibility
-code-analyzer = "tree_sitter_analyzer.cli_main:main"
-java-analyzer = "tree_sitter_analyzer.cli_main:main"
+code-analyzer = "tree_sitter_analyzer.resident.client:main"
+java-analyzer = "tree_sitter_analyzer.resident.client:main"
 
 [project.entry-points."tree_sitter_analyzer.plugins"]
 # Core language plugins (automatically discovered)
@@ -614,7 +614,7 @@ directory = "htmlcov"
 # MCP server configuration
 [tool.mcp]
 server_name = "tree-sitter-analyzer"
-server_version = "3.2.0"
+server_version = "3.3.0"
 description = "AI-era enterprise-grade code analysis MCP server with comprehensive HTML/CSS support and multi-language capabilities"
 capabilities = [
     "check_code_scale",
@@ -732,7 +732,7 @@ dev = [
     "types-jsonschema",
     "types-PyYAML",
     "types-cachetools",
-    "mypy==2.4.1",
+    "mypy==2.5.0",
     "hypothesis>=6.0.0",
     "pytest-xdist>=3.8.0",
     "pytest-timeout>=2.4.0",

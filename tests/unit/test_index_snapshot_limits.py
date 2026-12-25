@@ -74,3 +74,27 @@ def test_integer_limits_require_ascii_decimal(monkeypatch, raw, expected):
 
     monkeypatch.setenv("TSA_INDEX_SNAPSHOT_MIB", raw)
     assert _bounded_int("TSA_INDEX_SNAPSHOT_MIB", 512, 4096) == expected
+
+
+@pytest.mark.parametrize("reason", ["INDEX_SNAPSHOT_CAPACITY", "INDEX_BACKUP_BUDGET"])
+def test_status_capacity_is_not_a_missing_index(tmp_path, monkeypatch, reason):
+    from tree_sitter_analyzer.index_status_response import build_index_status_response
+
+    monkeypatch.setattr(
+        index_snapshot,
+        "_capture_existing_snapshot",
+        lambda *args, **kwargs: index_snapshot._unknown(reason),
+    )
+    result = build_index_status_response(str(tmp_path), "json", include_lag=False)
+    assert result["indexed"] is None
+    assert result["index_state"] == "snapshot_capacity_exceeded"
+    assert (
+        result["total_files"]
+        is result["total_symbols"]
+        is result["total_edges"]
+        is None
+    )
+    assert result["snapshot_id"] is None
+    assert result["completeness"] == "unknown"
+    assert result["oracle_reason"] == reason
+    assert "Do not rebuild" in result["agent_summary"]["next_step"]

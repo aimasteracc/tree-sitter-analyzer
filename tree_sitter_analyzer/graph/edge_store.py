@@ -10,7 +10,7 @@ import json
 import re
 import sqlite3
 from collections import deque
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -88,6 +88,16 @@ class NodeRef:
     line: int
 
 
+# 同一谓词用于部分索引和查询。旧库没有索引也能读取，改名绑定更新由 SQLite 同步。
+NAVIGATION_FILTER = """CASE WHEN +kind IN ('extends','implements') OR (+kind = 'calls' AND (
+              (callee_resolution = 'project' AND instr(metadata, 'import_alias') > 0)
+              OR instr(callee_name, '.') > 0
+              OR (lower(substr(callee_full, 1, 4)) = 'new ' AND trim(callee_name) <> callee_name)
+              OR (callee_full <> '' AND callee_full IS NOT callee_name
+                  AND substr(callee_full, -length(callee_name)-1) IS NOT '.' || callee_name
+                  AND callee_full IS NOT 'new ' || callee_name)
+           )) THEN 1 ELSE 0 END = 1"""
+
 EDGE_STORE_SCHEMA_STATEMENTS: tuple[str, ...] = (
     """
 CREATE TABLE IF NOT EXISTS edges (
@@ -123,6 +133,7 @@ CREATE TABLE IF NOT EXISTS edges (
 # 冷启动批量写入时先丢掉这些二级索引，装完再一次性建（#1993）。
 # 唯一索引跟着表走，不能丢。
 _SECONDARY_EDGE_INDEXES: tuple[str, ...] = (
+    "idx_edges_navigation",
     "idx_edges_target_kind",
     "idx_edges_callee_name",
     "idx_edges_caller_name",
@@ -334,10 +345,15 @@ class EdgeStore:
         params = []
         for edge in edges:
             real_columns = _edge_real_columns(edge)
+            target = encode_node_id(self._conn, edge.target_node_id, create=True)
+            # 只为冲突调用的落盘键加列号，读出时还原公共节点，保留独立行号与符号绑定。
+            column = edge.metadata.get("callee_column")
+            if column is not None:
+                target = f"{target}@{column}"
             params.append(
                 (
                     encode_node_id(self._conn, edge.source_node_id, create=True),
-                    encode_node_id(self._conn, edge.target_node_id, create=True),
+                    target,
                     edge.normalized_kind(),
                     edge.line,
                     edge.provenance,
@@ -408,6 +424,15 @@ class EdgeStore:
                 sql, params = _edge_query_without_kind(direction, one)
             for row in self._conn.execute(sql, params):
                 rows_by_id.setdefault(int(row["id"]), row)
+            if direction != "outgoing" and kind_value in (None, "calls"):
+                # 使用目标索引的前缀范围，仅匹配带列号的同一调用目标。
+                for row in self._conn.execute(
+                    "SELECT * FROM edges WHERE kind='calls' "
+                    "AND target_node_id >= ? AND target_node_id < ?",
+                    (one + "@0", one + "@:"),
+                ):
+                    if _edge_from_row(row, self._conn).target_node_id == node_id:
+                        rows_by_id.setdefault(int(row["id"]), row)
         edges = [_edge_from_row(row, self._conn) for row in rows_by_id.values()]
         edges.sort(
             key=lambda edge: (
@@ -430,7 +455,7 @@ class EdgeStore:
             return Subgraph(nodes=[node_id], edges=[])
         kind_values = {_kind_value(kind) for kind in kinds or []}
         seen_nodes = {node_id}
-        seen_edges: set[tuple[str, str, str, int | None]] = set()
+        seen_edges: set[tuple[str, str, str, int | None, int | None]] = set()
         edges: list[Edge] = []
         queue: deque[tuple[str, int]] = deque([(node_id, 0)])
         while queue:
@@ -445,6 +470,7 @@ class EdgeStore:
                     edge.target_node_id,
                     edge.normalized_kind(),
                     edge.line,
+                    edge.metadata.get("callee_column"),
                 )
                 if edge_key in seen_edges:
                     continue
@@ -572,6 +598,8 @@ class EdgeStore:
                     "callee": str(callee_full or callee_name),
                 }
             )
+            if "callee_column" in edge.metadata:
+                sites[-1]["callee_column"] = edge.metadata["callee_column"]
         return sites
 
     def count_unresolved_calls_in_file(self, file_path: str) -> int:
@@ -602,34 +630,20 @@ class EdgeStore:
         marker there; a raw ``NOT IN`` over the column alone disagrees on exactly
         those rows.
         """
-        rows = self._conn.execute(
-            "SELECT * FROM edges WHERE kind = ? AND file_path = ? ORDER BY line",
-            (EdgeKind.CALLS.value, file_path),
-        ).fetchall()
-        normalized = file_path.replace("\\", "/")
-        sites: list[dict[str, Any]] = []
-        for row in rows:
-            if _resolution_is_resolved(row):
-                continue
-            edge = _edge_from_row(row, self._conn)
-            callee_full = str(_row_col(row, "callee_full", "callee_full", edge) or "")
-            reason = exclusion_reason(callee_full)
-            site: dict[str, Any] = {
-                "file": normalized,
-                "line": int(row["line"] or row["caller_line"] or 0),
-                "callee": callee_full,
-                "mechanism": call_mechanism(callee_full),
-                "classification": "excluded" if reason else "unresolved",
-            }
-            if reason:
-                site["reason_code"] = reason
-            bound = annotated_binding_target(row, edge)
-            if bound is not None:
-                # RFC-0038：经注解绑定的边对其绑定目标已解析，对其余目标仍未解析。
-                site["resolution"] = ANNOTATED_RECEIVER
-                site["bound_to"] = {"file": bound[0], "line": bound[1]}
-            sites.append(site)
-        return sites
+        from ..query_scope import scoped
+
+        return scoped(
+            ("classified_sites", self._conn, file_path),
+            lambda: self._read_classified_sites(file_path),
+        )
+
+    def _read_classified_sites(self, file_path: str) -> list[dict[str, Any]]:
+        projected = call_site_reader(self._conn)
+        if projected is not None:
+            sites = projected(file_path)
+            if sites is not None:
+                return sites
+        return classify_sites(file_path, site_inputs(self._conn, file_path))
 
     def unresolved_call_sites_in_file(
         self,
@@ -877,13 +891,20 @@ def _edge_query_without_kind(
     )
 
 
+def public_target_id(target: str, metadata: Any) -> str:
+    """调用列只区分存储行，所有图读取器须还原同一个目标节点。"""
+    if isinstance(metadata, dict) and "callee_column" in metadata:
+        return target.removesuffix(f"@{metadata['callee_column']}")
+    return target
+
+
 def _edge_from_row(row: sqlite3.Row, conn: sqlite3.Connection | None = None) -> Edge:
     try:
         metadata = json.loads(row["metadata"] or "{}")
     except (TypeError, json.JSONDecodeError):
         metadata = {}
     source = row["source_node_id"]
-    target = row["target_node_id"]
+    target = public_target_id(row["target_node_id"], metadata)
     if conn is not None:
         source = decode_node_id(conn, source)
         target = decode_node_id(conn, target)
@@ -925,7 +946,7 @@ def _bfs_call_edges(
             target = parse_node_id(edge.target_node_id)
             key = (
                 f"{source.file_path}:{source.name}:{source.line}:"
-                f"{target.file_path}:{target.name}:{target.line}"
+                f"{target.file_path}:{target.name}:{target.line}:{edge.metadata.get('callee_column')}"
             )
             if key in visited:
                 continue
@@ -1152,7 +1173,74 @@ def _bound_to(
     return target is not None and target in bound_targets
 
 
-def _resolution_is_resolved(row: sqlite3.Row) -> bool:
+_SiteReader = Callable[[str], list[dict[str, Any]] | None]
+
+
+def call_site_reader(
+    conn: sqlite3.Connection, reader: _SiteReader | None = None
+) -> _SiteReader | None:
+    """同一回答、同一连接共用经核验的读取器。作用域外不保留任何引用。"""
+    from ..query_scope import scoped
+
+    return scoped(("call_site_reader", conn), lambda: reader)
+
+
+SiteInput = tuple[int, str, str, tuple[str, int] | None]
+
+
+def site_inputs(conn: sqlite3.Connection, path: str) -> Iterator[SiteInput]:
+    """读取调用点原始字段。旧行与注解绑定仍通过相同的元数据读取器。"""
+    cursor = conn.cursor()
+    cursor.row_factory = sqlite3.Row
+    rows = cursor.execute(
+        "SELECT * FROM edges WHERE kind = ? AND file_path = ? ORDER BY line, id",
+        (EdgeKind.CALLS.value, path),
+    )
+    columns = {column[0] for column in rows.description}
+    current = {"callee_full", "callee_resolution"} <= columns
+    for row in rows:
+        full = row["callee_full"] if current else None
+        resolution = row["callee_resolution"] if current else None
+        bound = None
+        if not full or not resolution or resolution == ANNOTATED_RECEIVER:
+            edge = _edge_from_row(row)
+            full = _row_col(row, "callee_full", "callee_full", edge)
+            resolution = _row_col(row, "callee_resolution", "callee_resolution", edge)
+            bound = annotated_binding_target(row, edge)
+        yield (
+            int(row["line"] or row["caller_line"] or 0),
+            str(full or ""),
+            str(resolution or ""),
+            bound,
+        )
+
+
+def classify_sites(file_path: str, rows: Iterable[SiteInput]) -> list[dict[str, Any]]:
+    """主表和目录共用一套判定，保留行号相同时调用边的顺序。"""
+    normalized = file_path.replace("\\", "/")
+    sites: list[dict[str, Any]] = []
+    for line, callee_full, resolution, bound in rows:
+        if resolution in _RESOLVED_CALLEE_RESOLUTIONS:
+            continue
+        reason = exclusion_reason(callee_full)
+        site: dict[str, Any] = {
+            "file": normalized,
+            "line": line,
+            "callee": callee_full,
+            "mechanism": call_mechanism(callee_full),
+            "classification": "excluded" if reason else "unresolved",
+        }
+        if reason:
+            site["reason_code"] = reason
+        if bound is not None:
+            # RFC-0038：经注解绑定的边对其绑定目标已解析，对其余目标仍未解析。
+            site["resolution"] = ANNOTATED_RECEIVER
+            site["bound_to"] = {"file": bound[0], "line": bound[1]}
+        sites.append(site)
+    return sites
+
+
+def _resolution_is_resolved(row: sqlite3.Row, edge: Edge | None = None) -> bool:
     """Whether an edge row's ``callee_resolution`` establishes its callee.
 
     The single reader behind every completeness count.  The marker is read
@@ -1161,7 +1249,7 @@ def _resolution_is_resolved(row: sqlite3.Row) -> bool:
     disagrees with that fallback on exactly those rows, which is how a caller
     list and its completeness could describe different edge sets.
     """
-    edge = _edge_from_row(row)
+    edge = edge if edge is not None else _edge_from_row(row)
     resolution = str(
         _row_col(row, "callee_resolution", "callee_resolution", edge) or ""
     )
@@ -1299,6 +1387,8 @@ def _call_edge_entry(
         "callee_line": target.line or edge.line or 0,
         "depth": depth + 1,
     }
+    if "callee_column" in edge.metadata:
+        entry["callee_column"] = edge.metadata["callee_column"]
     if annotated_binding_target(row, edge) is not None:
         entry["receiver_binding"] = edge.metadata.get("receiver_binding")
     alias = import_alias_of(edge)

@@ -39,7 +39,16 @@ CALL_EDGE_SQL = (
     "AS import_alias_name, "
     "CASE WHEN language = 'kotlin' "
     "THEN json_extract(metadata, '$.kotlin_scope') END "
-    "AS kotlin_scope "
+    "AS kotlin_scope, "
+    "CASE WHEN language = 'java' AND callee_resolution IN ('project','local') "
+    "AND instr(metadata, 'java_static_method_line') > 0 AND json_valid(metadata) "
+    "AND json_type(metadata, '$.java_static_method_line') = 'integer' "
+    "AND json_extract(metadata, '$.java_static_method_line') > 0 "
+    "THEN json_extract(metadata, '$.java_static_method_line') END "
+    "AS java_static_method_line, "
+    "CASE WHEN language = 'java' AND instr(metadata, 'callee_column') > 0 "
+    "AND json_valid(metadata) THEN json_extract(metadata, '$.callee_column') END "
+    "AS callee_column "
     "FROM edges WHERE kind = 'calls'"
 )
 #: ``get_functions`` 读取的原始列。
@@ -124,10 +133,20 @@ _SCOPED_EDGE_SQL = CALL_EDGE_ID_SQL.replace(
 def _id_rows(cursor: sqlite3.Cursor) -> CallEdgeRows:
     """首列为 ``id`` 的结果拆成行元组与对应的 rowid。"""
     names = tuple(str(column[0]) for column in cursor.description[1:])
-    fetched = cursor.fetchall()
-    return CallEdgeRows(
-        names, [row[1:] for row in fetched], [int(row[0]) for row in fetched]
-    )
+    # #2081：路径在每条边中出现两次，热门名字跨行重复。只在批内共享
+    # 字符串，不驻留项目数据，也不改变非字符串值、列序或摘要。
+    rows: list[tuple[Any, ...]] = []
+    ids: list[int] = []
+    while batch := cursor.fetchmany(8192):
+        text: dict[str, str] = {}
+        for row in batch:
+            ids.append(int(row[0]))
+            rows.append(
+                tuple(
+                    text.setdefault(v, v) if isinstance(v, str) else v for v in row[1:]
+                )
+            )
+    return CallEdgeRows(names, rows, ids)
 
 
 def iter_call_edge_dict_batches(
@@ -206,8 +225,13 @@ def source_digest_parts(source: Any) -> tuple[Any, ...]:
     return ("list", source)
 
 
-def materialize_edges(source: Any) -> list[dict[str, Any]]:
-    return source.to_dicts() if isinstance(source, CallEdgeRows) else list(source)
+def iter_edges(source: CallEdgeRows | list[dict[str, Any]]) -> Iterable[dict[str, Any]]:
+    """构图一次只解析一行，避免几百万个调用字典与候选组同时驻留。"""
+    if not isinstance(source, CallEdgeRows):
+        return source
+    if not source.rows:
+        return []
+    return (dict(zip(source.names, row, strict=True)) for row in source.rows)
 
 
 def materialize_functions(source: Any) -> list[dict[str, Any]]:

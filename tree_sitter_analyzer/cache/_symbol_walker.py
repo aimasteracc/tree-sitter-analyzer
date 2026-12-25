@@ -903,6 +903,27 @@ class _SymbolWalker:
             results = _go_result_type_names(node)
             if results:
                 symbol["go_results"] = results
+        if self.language == "java" and params_node is not None:
+            # 只记录固定形参的静态声明。可变参数或有语法错误时保留歧义。
+            modifiers = next((c for c in node.children if c.type == "modifiers"), None)
+            body = node.parent
+            owner = (
+                body.parent if body is not None and body.type == "class_body" else None
+            )
+            if (
+                modifiers is not None
+                and any(c.type == "static" for c in modifiers.children)
+                and owner is not None
+                and owner.type == "class_declaration"
+                and owner.parent is not None
+                and owner.parent.type == "program"
+                and owner.child_by_field_name("superclass") is None
+                and owner.child_by_field_name("interfaces") is None
+                and not params_node.has_error
+            ):
+                params = [c for c in params_node.named_children if not c.is_extra]
+                if all(c.type == "formal_parameter" for c in params):
+                    symbol["java_static_arity"] = len(params)
         self._add_python_docstring(symbol, node)
         if is_overload_stub(node, self.language):
             # #1773：存根与实现是同一个方法，构图时由实现代表。
@@ -954,6 +975,12 @@ class _SymbolWalker:
         parents = _extract_parent_classes(node, self.source, self.language)
         if parents:
             symbol["parents"] = parents
+        if self.language == "java":
+            from ..java_receiver_hints import class_fields
+
+            body = node.child_by_field_name("body")
+            if body is not None and (fields := class_fields(body)):
+                symbol["java_fields"] = sorted(fields)
         superclass_of = _SUPERCLASS_EXTRACTORS.get(self.language)
         if superclass_of is not None:
             superclass = superclass_of(node, self.source)

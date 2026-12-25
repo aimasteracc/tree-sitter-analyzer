@@ -61,7 +61,16 @@ def _resolve_indexed_callee(
         lang = ctx.lang_context("csharp")
         if lang is not None:
             return resolve_csharp_construction(row, lang)
-    return resolve(name, caller_file, ctx, row["callee_full"], row["caller_name"])
+    result = resolve(name, caller_file, ctx, row["callee_full"], row["caller_name"])
+    if (
+        ctx.file_languages.get(caller_file) == "java"
+        and result.resolution in ("project", "local")
+        and result.callee_symbol_id is None
+    ):
+        from ..synapse_resolver._java_typed import resolve_static_overload
+
+        return resolve_static_overload(ctx, row, result)
+    return result
 
 
 def _owner_class(conn: sqlite3.Connection, row: Any, ctx: Any) -> str | None:
@@ -266,7 +275,7 @@ def _resolve_annotated(row: Any, ctx: Any) -> Any:
     #1743：Java 的线索是接收者的声明类型（形参 / 局部 / 字段）。
     """
     language = ctx.file_languages.get(row["caller_file"])
-    if language not in ("python", "java"):
+    if language not in ("python", "java", "kotlin"):
         return None
     from ..synapse_resolver._annotated import (
         receiver_hint_from_metadata,
@@ -276,6 +285,12 @@ def _resolve_annotated(row: Any, ctx: Any) -> Any:
     hint = receiver_hint_from_metadata(_row_value(row, "metadata"))
     if hint is None:
         return None
+    if language == "kotlin":
+        from ..synapse_resolver._kotlin_typed import resolve_kotlin_receiver
+
+        return resolve_kotlin_receiver(
+            hint, row["callee_name"], row["caller_file"], ctx
+        )
     if language == "java":
         from ..synapse_resolver._java_typed import resolve_java_typed_receiver
 
@@ -302,7 +317,8 @@ def _update_params(resolved: Any, row: Any) -> tuple[Any, ...]:
     metadata = None  # COALESCE keeps the stored metadata
     binding = getattr(resolved, "binding", None)
     alias = getattr(resolved, "alias", None)
-    if binding or alias:
+    static_line = getattr(resolved, "java_static_method_line", None)
+    if binding or alias or static_line:
         stored = _row_value(row, "metadata")
         try:
             parsed = json.loads(stored) if stored else {}
@@ -314,6 +330,8 @@ def _update_params(resolved: Any, row: Any) -> tuple[Any, ...]:
             parsed["receiver_binding"] = binding
         if alias:
             parsed["import_alias"] = alias
+        if static_line:
+            parsed["java_static_method_line"] = static_line
         # 解析结果在列上，JSON 只留绑定与别名（#1993）。
         metadata = compact_metadata(parsed)
     return (
@@ -390,26 +408,29 @@ def run_synapse_backfill(cache: Any, conn: sqlite3.Connection) -> dict[str, int]
         return None
     if not is_enabled():
         return empty_stats
+    from .backfill_scope import current, pending_edges
+
+    scope = current(conn)
     try:
         # Re-scan only edges that are still genuinely unresolved. ``external``
         # and ``stdlib`` are *terminal* resolutions (target lives outside the
         # project, no resolved_file by design) — re-selecting them on every
         # backfill is the unknown-> rescan loop B3 is meant to break.
         # 分批取出：冷索引上未解析边可能是全部调用边，一次 fetchall 会把父进程堆顶起来。
-        pending = conn.execute(
+        pending = pending_edges(
+            conn,
             "SELECT id, line, caller_name, caller_line, file_path AS caller_file, callee_name, "
             "callee_full, metadata FROM edges "
             "WHERE kind = 'calls' AND ("
             "callee_resolution = 'unknown' "
             "OR (callee_resolved_file = '' "
-            "    AND callee_resolution NOT IN ('external', 'stdlib')))"
+            "    AND callee_resolution NOT IN ('external', 'stdlib')))",
+            scope,
+            include_ids=False,
         )
     except sqlite3.OperationalError as exc:
         logger.debug("synapse backfill select failed: %s", exc)
         return None
-    from .backfill_scope import current
-
-    scope = current(conn)
     ctx: Any = None
     total = resolved = unchanged = errors = 0
     saw_row = False

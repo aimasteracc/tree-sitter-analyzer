@@ -28,10 +28,13 @@ def _lookup_in_file(
     file_path: str,
     simple: str,
 ) -> int | None:
-    for name, kind, symbol_id in ctx.file_symbols.get(file_path, []):
-        if name == simple and kind in ("function", "method", "class"):
-            return symbol_id
-    return None
+    if file_path not in ctx.unique_symbols:
+        unique: dict[str, int | None] = {}
+        for name, kind, symbol_id in ctx.file_symbols.get(file_path, []):
+            if kind in ("function", "method", "class"):
+                unique[name] = None if name in unique else symbol_id
+        ctx.unique_symbols[file_path] = unique
+    return ctx.unique_symbols[file_path].get(simple)
 
 
 def _resolve_local(
@@ -43,7 +46,7 @@ def _resolve_local(
     if receiver not in ("", "this", "super"):
         return None
     symbol_id = _lookup_in_file(ctx, caller_file, simple)
-    if symbol_id is not None:
+    if simple in ctx.unique_symbols[caller_file]:
         return symbol_id, "local", caller_file
     for methods in ctx.file_class_methods.get(caller_file, {}).values():
         method_id = methods.get(simple)
@@ -174,7 +177,8 @@ def _resolve_single_global(
     if receiver:
         return None
     candidates = ctx.global_name_table.get(simple, [])
-    if len(candidates) != 1:
+    # 全局表包含其他语言的同名定义，唯一性不能代替语言证据。
+    if len(candidates) != 1 or not _project_owns(ctx, simple):
         return None
     target_file, symbol_id = candidates[0]
     return symbol_id, "project", target_file

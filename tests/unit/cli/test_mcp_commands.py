@@ -1555,3 +1555,24 @@ def test_dispatch_respects_replaced_tool_binding(monkeypatch):
 
     monkeypatch.setattr(mcp_commands, "TextSearchTool", Replacement)
     assert mcp_commands._get_tool_class("TextSearchTool") is Replacement
+
+
+def test_cli_reports_empty_memory_error_without_emitting_success():
+    """#2081：内存不足时仍须有可识别的错误，并保持退出码为 1。"""
+    from tree_sitter_analyzer.cli.commands.mcp_commands._helpers import _run_tool
+
+    class Tool:
+        def __init__(self, project_root):
+            pass
+
+        async def execute(self, args):
+            raise MemoryError
+
+    errors = []
+    output = []
+    code = _run_tool(
+        Namespace(), Tool, {}, "callers", output.append, errors.append, str
+    )
+    assert code == 1
+    assert errors == ["callers failed: MemoryError"]
+    assert output == []

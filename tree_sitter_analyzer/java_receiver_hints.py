@@ -32,15 +32,6 @@ _NON_REFERENCE_TYPES = frozenset(
 )
 #: 不进入的嵌套作用域（它们的方法各自是函数定义）。
 _NESTED_SCOPES = frozenset({"class_body", "interface_body", "enum_body"})
-#: 可以声明字段的类型声明。
-_CLASS_DECLS = frozenset(
-    {
-        "class_declaration",
-        "interface_declaration",
-        "enum_declaration",
-        "record_declaration",
-    }
-)
 _IDENT = re.compile(r"^[A-Za-z_$][\w$]*$")
 _THIS_FIELD = re.compile(r"^this\.([A-Za-z_$][\w$]*)$")
 #: 冲突标记：同名变量有多个不同的声明类型。
@@ -95,8 +86,8 @@ def _declarators(node: Any) -> list[str]:
     ]
 
 
-def method_variables(func_node: Any) -> tuple[dict[str, str], dict[str, str]]:
-    """``(形参, 局部)``：名字 -> 声明类型（冲突为空串）。"""
+def _parameter_types(func_node: Any) -> dict[str, str]:
+    """方法形参和记录组件共用同一声明语法，包括可变长参数。"""
     params: dict[str, str] = {}
     params_node = func_node.child_by_field_name("parameters")
     for child in params_node.children if params_node is not None else ():
@@ -116,6 +107,12 @@ def method_variables(func_node: Any) -> tuple[dict[str, str], dict[str, str]]:
                 type_node = None  # ``T... xs`` 是数组
             if name is not None:
                 _record(params, _text(name), declared_type(type_node))
+    return params
+
+
+def method_variables(func_node: Any) -> tuple[dict[str, str], dict[str, str]]:
+    """``(形参, 局部)``：名字 -> 声明类型（冲突为空串）。"""
+    params = _parameter_types(func_node)
     locals_: dict[str, str] = {}
     body = func_node.child_by_field_name("body")
     if body is not None:
@@ -145,6 +142,13 @@ def _collect_locals(node: Any, out: dict[str, str]) -> None:
                         _text(name),
                         declared_type(child.child_by_field_name("type")),
                     )
+            elif kind in ("instanceof_expression", "resource"):
+                if (name := child.child_by_field_name("name")) is not None:
+                    _record(out, _text(name), None)
+            elif kind in ("type_pattern", "record_pattern_component"):
+                for part in child.named_children:
+                    if part.type == "identifier":
+                        _record(out, _text(part), None)
             elif kind == "catch_formal_parameter":
                 name = child.child_by_field_name("name")
                 catch_types = [c for c in child.children if c.type == "catch_type"]
@@ -174,7 +178,19 @@ def _collect_locals(node: Any, out: dict[str, str]) -> None:
 def class_fields(class_body: Any) -> dict[str, str]:
     """类体中直接声明的字段：名字 -> 声明类型（冲突为空串）。"""
     fields: dict[str, str] = {}
-    for child in class_body.children:
+    children = list(class_body.children)
+    if class_body.type == "enum_body":
+        for section in class_body.named_children:
+            if section.type == "enum_body_declarations":
+                children.extend(section.named_children)
+            elif section.type == "enum_constant":
+                for constant in section.children_by_field_name("name"):
+                    _record(fields, _text(constant), None)
+    owner = class_body.parent
+    if owner is not None and owner.type == "record_declaration":
+        for component in _parameter_types(owner):
+            _record(fields, component, None)
+    for child in children:
         if child.type in ("field_declaration", "constant_declaration"):
             type_name = declared_type(child.child_by_field_name("type"))
             for name in _declarators(child):
@@ -200,11 +216,67 @@ class JavaReceiverHintScope:
     params: dict[str, str] = field(default_factory=dict)
     locals: dict[str, str] = field(default_factory=dict)
     fields: tuple[dict[str, str], ...] = ()
+    # 字段初始化器没有方法作用域。没有核对外围类型前，不把限定名当作确定的类。
+    unverified_scope: bool = True
+    static_members: frozenset[str] = frozenset()
+
+    @classmethod
+    def for_program(cls, root: Any) -> JavaReceiverHintScope:
+        """保留导入语法中的 static 信息，通配时不能排除同名字段。"""
+        members: set[str] = set()
+        for node in root.named_children:
+            if node.type != "import_declaration" or not any(
+                part.type == "static" for part in node.children
+            ):
+                continue
+            for part in node.named_children:
+                if part.type == "asterisk":
+                    members.add("*")
+                elif part.type == "scoped_identifier":
+                    members.update(
+                        _text(n) for n in part.children_by_field_name("name")
+                    )
+        return cls(static_members=frozenset(members))
+
+    def shadows_type(self, name: str) -> bool:
+        """同名变量即便没有可用的类型线索，也不能当成导入类。"""
+        return (
+            self.unverified_scope
+            or "*" in self.static_members
+            or name in self.static_members
+            or name in self.params
+            or name in self.locals
+            or any(name in scope for scope in self.fields)
+        )
 
     def for_function(self, func_node: Any) -> JavaReceiverHintScope:
         params, locals_ = method_variables(func_node)
+        # 匿名类可能从未入库的父类继承字段。具名类在解析阶段核对祖先。
+        owner = func_node
+        while owner is not None and owner.type != "object_creation_expression":
+            # 局部类可以捕获外层方法或构造器的变量，不能仅检查当前方法。
+            if owner is not func_node and owner.type in (
+                "method_declaration",
+                "constructor_declaration",
+                "compact_constructor_declaration",
+                "lambda_expression",
+                "static_initializer",
+            ):
+                break
+            # 方法和外围类型的类型参数也能遮蔽单类型导入。
+            type_params = owner.child_by_field_name("type_parameters")
+            if type_params is not None:
+                for param in type_params.named_children:
+                    for part in param.named_children:
+                        if part.type == "type_identifier":
+                            _record(locals_, _text(part), None)
+            owner = owner.parent
         return JavaReceiverHintScope(
-            params, locals_, tuple(enclosing_fields(func_node))
+            params,
+            locals_,
+            tuple(enclosing_fields(func_node)),
+            owner is not None,
+            self.static_members,
         )
 
     def hint_for(

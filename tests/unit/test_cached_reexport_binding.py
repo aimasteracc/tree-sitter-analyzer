@@ -121,3 +121,37 @@ def test_bases_keep_declaration_order_whatever_the_query_plan() -> None:
     index = _load_index(conn)
 
     assert index.bases[("m.py", "Sub")] == [("m.py", "Zeta"), ("m.py", "Alpha")]
+
+
+def test_placeholder_parent_does_not_decode_the_child(monkeypatch):
+    """未解析父类无法进入基类表，子类路径也无需查库。"""
+    from tree_sitter_analyzer import cached_reexport_binding as binding
+
+    decoded = []
+
+    def record(conn, node):
+        decoded.append(node)
+        return node
+
+    monkeypatch.setattr(binding, "decode_node_id", record)
+    conn = sqlite3.connect(":memory:")
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE ast_index(file_path);
+            CREATE TABLE ast_imports(file_path, module_path, local_name, alias_of, is_relative, is_star);
+            CREATE TABLE ast_symbol_rows(file_path, name, kind);
+            """
+        )
+        index = binding._load_index(
+            conn,
+            [
+                ("#9:Child:1", "class:External"),
+                ("class:Missing", "B.java:B:2"),
+                ("C.java:C:1", "B.java:B:2"),
+            ],
+        )
+        assert index.bases == {("C.java", "C"): [("B.java", "B")]}
+        assert "#9:Child:1" not in decoded
+    finally:
+        conn.close()

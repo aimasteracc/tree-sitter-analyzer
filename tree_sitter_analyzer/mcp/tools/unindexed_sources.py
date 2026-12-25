@@ -21,7 +21,7 @@ from __future__ import annotations
 import fnmatch
 import os
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Set
 from dataclasses import dataclass
 from typing import Any
 
@@ -91,12 +91,15 @@ def _project_files(
         walk_candidate_entries,
     )
     from .absence_text_kinds import wanted_as
+    from .relation_freshness import cached_index_paths
 
     try:
         conn = cache.get_conn()
-        indexed = {
-            str(row[0]) for row in conn.execute("SELECT file_path FROM ast_index")
-        }
+        indexed: Set[str] | None = cached_index_paths(cache, conn, project_root)
+        if indexed is None:
+            indexed = {
+                str(row[0]) for row in conn.execute("SELECT file_path FROM ast_index")
+            }
     except (sqlite3.Error, AttributeError):
         return None
     try:
@@ -135,9 +138,11 @@ def _project_files(
                 start,
                 walk,
             )
-            for abs_path, rel_path, ext_language, text_kind in _classified(
-                project_root, walked, excludes
-            ):
+            rows = _classified(project_root, walked, excludes)
+            # 额外目录很小，避免它替换主目录的筛选结果。
+            if not start:
+                rows = _candidates(rows, indexed, languages)
+            for abs_path, rel_path, ext_language, text_kind in rows:
                 source = ext_language in languages
                 if not source and not wanted_as(abs_path, text_kind):
                     continue
@@ -162,6 +167,29 @@ _CLASSIFIED_MEMO: dict[
     tuple[str, int, frozenset[str]], tuple[tuple[str, ...], _Classified]
 ] = {}
 _CLASSIFIED_MEMO_MAX = 8
+
+
+_selection: tuple[_Classified, frozenset[str], frozenset[str], _Classified] | None = (
+    None
+)
+
+
+def _candidates(
+    rows: _Classified, indexed: Set[str], languages: frozenset[str]
+) -> _Classified:
+    """只跳过从路径就能排除的条目。所有配置候选仍须逐次核对大小。"""
+    global _selection
+    saved = _selection
+    if saved and saved[0] is rows and saved[1] is indexed and saved[2] == languages:
+        return saved[3]
+    candidates = tuple(
+        row
+        for row in rows
+        if (row[1] not in indexed if row[2] in languages else row[3] is not None)
+    )
+    if isinstance(indexed, frozenset):
+        _selection = (rows, indexed, languages, candidates)
+    return candidates
 
 
 def _classified(

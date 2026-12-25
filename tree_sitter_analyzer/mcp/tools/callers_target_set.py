@@ -66,7 +66,9 @@ def sole_definition_file(graph: Any, cache: Any, name: str) -> str | None:
     try:
         refs = list(graph.resolve_targets(member))
         declaring = cache.symbol_declaring_files(member) if cache is not None else None
-    except Exception:  # noqa: BLE001 — unreadable graph or index: keep the question as asked
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001 — 证据不可读时保留原有回退逻辑
         return None
     if len(refs) != 1:
         return None

@@ -19,7 +19,17 @@ def extract_call_edges(
 
     definitions, calls = walk_tree(tree.root_node, source_code, language)
     spans = _definition_spans(definitions)
-    return [_edge_for_call(call, spans) for call in calls]
+    edges = [_edge_for_call(call, spans) for call in calls]
+    if language == "java":
+        # 仅同行同名冲突组需要列号。首次出现的成员也必须标记，避免依赖遍历次序。
+        first: dict[tuple[int, str], int] = {}
+        for index, call in enumerate(calls):
+            key = (call["line"], call["name"])
+            previous = first.setdefault(key, index)
+            if previous != index:
+                edges[previous]["callee_column"] = calls[previous]["col"] + 1
+                edges[index]["callee_column"] = call["col"] + 1
+    return edges
 
 
 def _definition_spans(definitions: list[dict[str, Any]]) -> list[_DefinitionSpan]:

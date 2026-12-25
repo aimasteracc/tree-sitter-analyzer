@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -34,13 +35,16 @@ from .cached_annotated_binding import (
     parse_binding,
 )
 from .call_graph_kotlin_bare import kotlin_site, kotlin_targets
+from .call_graph_possible import CandidateKey
 from .call_graph_self_dispatch import (
     OWN_INSTANCE_QUALIFIERS,
     override_candidates,
     own_class_target,
 )
+from .call_graph_store import MIN_SHARED_TARGETS
 from .callee_resolution import CalleeResolver
 from .class_mro import ClassKey, Hierarchy
+from .languages.language_family import language_from_path, languages_compatible
 from .receiver_proof import receiver_type_name, split_receiver
 
 if TYPE_CHECKING:
@@ -66,7 +70,9 @@ _JSTS_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
 #: ``super`` 接收者：指向基类，而不是外围类自己的方法（#1635）。
 _SUPER_QUALIFIERS = frozenset({"super", "super()"})
 #: ``_static_targets`` 不读取的边字段（只描述调用方与调用点位置），不进入记忆键。
-_CALLER_ONLY_EDGE_FIELDS = frozenset({"caller_name", "caller_line", "callee_line"})
+_CALLER_ONLY_EDGE_FIELDS = frozenset(
+    {"caller_name", "caller_line", "callee_line", "callee_column"}
+)
 
 
 @dataclass(frozen=True)
@@ -123,16 +129,27 @@ class CachedEdgeResolver:
         self._static_memo: dict[tuple[Any, ...], EdgeTargets] | None = (
             {} if memoize else None
         )
+        self._wide_candidates: dict[CandidateKey, list[FunctionRef]] = {}
+        self._shared_ids: set[int] = set()
+        self._global_groups: dict[
+            tuple[str, str, bool],
+            tuple[dict[str | None, FunctionRef | None], EdgeTargets],
+        ] = {}
         #: #1763：定义是否嵌套在同文件另一个函数之内。
         self._nested_memo: dict[FunctionRef, bool] = {}
         #: #2003：Java 继承调用的类型索引，一次构图只建一次。
+        self.java_context_loader: Callable[[], tuple[Any, Any]] | None = None
         self._java_call_context: tuple[Any, Any] | None = None
         self._java_call_context_loaded = False
 
     def release_memos(self) -> None:
         """#1657：构图结束后释放记忆（全局兜底列表约占数十 MB），之后不再记忆。"""
         self._static_memo = None
+        self._global_groups.clear()
+        self._shared_ids.clear()
+        self._wide_candidates.clear()
         self._java_call_context = None
+        self.java_context_loader = None
         self._java_call_context_loaded = False
         self._resolver.release_global_memo()
 
@@ -154,6 +171,24 @@ class CachedEdgeResolver:
             edge.get("callee_name") or ""
         )
         qualifier, base_name = _split_qualifier(full_name)
+        # 本类静态方法的裸调用还要核对调用类。该信息不在静态记忆键中。
+        if (
+            not qualifier
+            and caller_class
+            and edge.get("language") == "java"
+            and edge.get("callee_resolution") == "local"
+            and edge.get("callee_resolved_file") == caller_file
+            and edge.get("java_static_method_line")
+        ):
+            local = self._persisted_targets(
+                base_name,
+                caller_class,
+                caller_file,
+                caller_file,
+                java_static_method_line=edge["java_static_method_line"],
+            )
+            if local is not None:
+                return local
         if (
             qualifier in _PY_OWN_QUALIFIERS
             and caller_file.endswith(_PY_SUFFIXES)
@@ -451,6 +486,9 @@ class CachedEdgeResolver:
         if self._java_call_context_loaded:
             return self._java_call_context
         self._java_call_context_loaded = True
+        if self.java_context_loader is not None:
+            self._java_call_context = self.java_context_loader()
+            return self._java_call_context
         subclasses = self._subclasses
         cache = getattr(subclasses, "_cache", None) if subclasses is not None else None
         getter = getattr(cache, "get_conn", None)
@@ -469,7 +507,7 @@ class CachedEdgeResolver:
         self, caller_file: str, caller_class: str, base_name: str
     ) -> FunctionRef | None:
         """#1677：外围类没有 `base_name` 时，完全已知的 MRO 中最近定义它的方法。"""
-        if self._hierarchy is None or not caller_file:
+        if self._hierarchy is None or not caller_file or caller_file.endswith(".java"):
             return None
         hierarchy = self._hierarchy()
         owner = ClassKey(caller_file, caller_class)
@@ -502,6 +540,18 @@ class CachedEdgeResolver:
             return self._static_targets(edge, caller_file)
         if cached is None:
             cached = self._static_targets(edge, caller_file)
+            # 不同文件的解析键仍各自保存确定目标和绑定，只共享有序候选。
+            # 池持有列表的强引用，释放时同步清空标识，已经共享的列表无需再次遍历。
+            if (
+                len(cached.possible) >= MIN_SHARED_TARGETS
+                and id(cached.possible) not in self._shared_ids
+            ):
+                shared = self._wide_candidates.setdefault(
+                    CandidateKey(cached.possible), cached.possible
+                )
+                self._shared_ids.add(id(shared))
+                if shared is not cached.possible:
+                    cached = EdgeTargets(cached.certain, shared, cached.binding)
             self._static_memo[key] = cached
         return cached
 
@@ -535,8 +585,23 @@ class CachedEdgeResolver:
                     return constructed
         if resolution in _PROJECT_RESOLUTIONS:
             resolved_file = str(edge.get("callee_resolved_file") or "")
+            # 旧索引的 Java 裸调用可能误绑到唯一的外语同名定义。
+            if (
+                edge.get("language") == "java"
+                and not qualifier
+                and not languages_compatible("java", language_from_path(resolved_file))
+            ):
+                return self._inferred_targets(full_name, qualifier, caller_file)
             persisted = self._persisted_targets(
-                base_name, qualifier, resolved_file, caller_file
+                base_name,
+                qualifier,
+                resolved_file,
+                caller_file,
+                java_static_method_line=(
+                    edge.get("java_static_method_line")
+                    if resolution == "project" and edge.get("language") == "java"
+                    else None
+                ),
             )
             if persisted is None:
                 persisted = self._reexported_targets(
@@ -544,7 +609,70 @@ class CachedEdgeResolver:
                 )
             if persisted is not None:
                 return persisted
+        if (
+            qualifier.startswith("new")
+            and edge.get("language") == "java"
+            and resolution in (None, "", "unknown")
+        ):
+            constructed_method = self._direct_new_method(
+                qualifier, base_name, caller_file
+            )
+            if constructed_method is not None:
+                return EdgeTargets(certain=[constructed_method])
         return self._inferred_targets(full_name, qualifier, caller_file)
+
+    def _direct_new_method(
+        self, qualifier: str, method: str, caller_file: str
+    ) -> FunctionRef | None:
+        """仅绑定直接构造的具体类自有方法。链式调用的中间返回值没有此证据。"""
+        match = re.fullmatch(r"new\s+([A-Za-z_]\w*)\(\s*\)", qualifier)
+        if not match:
+            return None
+        # 隐式 Object 不出现在项目继承表中，其方法也可能被重载。
+        if method in {
+            "equals",
+            "hashCode",
+            "toString",
+            "clone",
+            "finalize",
+            "getClass",
+            "notify",
+            "notifyAll",
+            "wait",
+        }:
+            return None
+        name = match[1]
+        bundle = self._java_resolution_context()
+        if bundle is None:
+            return None
+        index, ctx = bundle
+        if index.prepare_file is not None:
+            index.prepare_file(caller_file)
+        imported = ctx.simple_to_fqn_by_file.get(caller_file, {}).get(name)
+        package = ctx.file_package.get(caller_file)
+        fqn = imported or (f"{package}.{name}" if package else "")
+        path = ctx.fqn_to_file.get(fqn)
+        if (
+            not path
+            or fqn in ctx.ambiguous_types
+            or path.rsplit("/", 1)[-1] != f"{name}.java"
+            or (caller_file != path and name in index.classes.get(caller_file, {}))
+        ):
+            return None
+        from .synapse_resolver._java_typed import ancestor_may_declare
+
+        cls = (path, name)
+        positions = index.methods_for(cls).get(method, ())
+        if len(positions) != 1 or ancestor_may_declare(cls, method, ctx, index):
+            return None
+        matches = [
+            ref
+            for ref in self._functions_by_name.get(method, ())
+            if ref.receiver == name
+            and ref.file_path == path
+            and ref.start_line == positions[0][0]
+        ]
+        return matches[0] if len(matches) == 1 else None
 
     def _annotated_targets(
         self, edge: dict[str, Any], base_name: str, qualifier: str, caller_file: str
@@ -584,6 +712,8 @@ class CachedEdgeResolver:
         qualifier: str,
         resolved_file: str,
         caller_file: str = "",
+        *,
+        java_static_method_line: int | None = None,
     ) -> EdgeTargets | None:
         """持久化解析指向的文件中的同名函数；文件里没有同名函数时返回 ``None``。"""
         candidates = [
@@ -603,6 +733,18 @@ class CachedEdgeResolver:
         narrowed = _narrow_by_receiver(candidates, qualifier)
         if len(narrowed) == 1:
             return EdgeTargets(certain=narrowed, possible=hidden)
+        # 只用已证明的静态调用声明行区分同类重载，旧索引或同一行多条声明仍保留歧义。
+        if type(java_static_method_line) is int and java_static_method_line > 0:
+            owner = qualifier.rpartition(".")[2]
+            matches = [
+                ref
+                for ref in narrowed
+                if ref.language == "java"
+                and ref.receiver == owner
+                and ref.start_line == java_static_method_line
+            ]
+            if len(matches) == 1:
+                return EdgeTargets(certain=matches)
         inherited = self._class_receiver_target(narrowed, base_name, qualifier)
         if inherited is not None:
             return EdgeTargets(
@@ -699,6 +841,23 @@ class CachedEdgeResolver:
             )
         if hidden:
             return EdgeTargets(possible=hidden)
+        return self._global_targets(full_name, qualifier, caller_file)
+
+    def _global_targets(
+        self, full_name: str, qualifier: str, caller_file: str
+    ) -> EdgeTargets:
+        """本地与导入均未命中，才允许跨文件复用同一语言和测试范围的候选。"""
+        base_name = full_name.rsplit(".", 1)[-1]
+        if (
+            self._static_memo is not None
+            and qualifier
+            and qualifier not in _SELF_QUALIFIERS
+            and len(self._functions_by_name.get(base_name, ())) >= MIN_SHARED_TARGETS
+        ):
+            return self._wide_global_targets(
+                base_name, full_name, qualifier, caller_file
+            )
+        hidden: list[FunctionRef] = []
         globals_ = self._global_candidates(full_name, qualifier, caller_file)
         if not qualifier:
             globals_, hidden = self._split_nested(globals_, caller_file)
@@ -714,6 +873,26 @@ class CachedEdgeResolver:
                 self._possible_globals(full_name, qualifier, caller_file),
             )
         )
+
+    def _wide_global_targets(
+        self, base_name: str, full_name: str, qualifier: str, caller_file: str
+    ) -> EdgeTargets:
+        """显式接收者必须唯一命中所属类。重载保持歧义，测试替身仍计入可能目标。"""
+        key = (base_name, *self._resolver.global_scope(caller_file))
+        group = self._global_groups.get(key)
+        if group is None:
+            candidates = self._global_candidates(full_name, qualifier, caller_file)
+            unique: dict[str | None, FunctionRef | None] = {}
+            for ref in candidates:
+                unique[ref.receiver] = None if ref.receiver in unique else ref
+            possible = _merged(
+                candidates, self._possible_globals(full_name, qualifier, caller_file)
+            )
+            group = (unique, EdgeTargets(possible=possible))
+            self._global_groups[key] = group
+        owners, ambiguous = group
+        match = owners.get(_receiver_name(qualifier))
+        return EdgeTargets(certain=[match]) if match is not None else ambiguous
 
     def _split_nested(
         self, refs: list[FunctionRef], caller_file: str

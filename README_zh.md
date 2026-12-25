@@ -1,19 +1,20 @@
 # 🌳 Tree-sitter Analyzer
 
-**[English](README.md)** | **[日本語](README_ja.md)** | **简体中文**
+**[English](README.md)** | **[日本語](README_ja.md)** | **简体中文** | **[Español](README.es-ES.md)**
 
 [![PyPI](https://img.shields.io/pypi/v/tree-sitter-analyzer.svg)](https://pypi.org/project/tree-sitter-analyzer/) [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://python.org) [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE) [![Coverage](https://codecov.io/gh/aimasteracc/tree-sitter-analyzer/branch/main/graph/badge.svg)](https://codecov.io/gh/aimasteracc/tree-sitter-analyzer) [![Stars](https://img.shields.io/github/stars/aimasteracc/tree-sitter-analyzer.svg?style=social)](https://github.com/aimasteracc/tree-sitter-analyzer) [![适配 Claude Code · Cursor · MCP](https://img.shields.io/badge/适配-Claude%20Code%20%C2%B7%20Cursor%20%C2%B7%20MCP-6f42c1.svg)](#supported-agents)
 
-**AI agent 可以信赖的代码情报** — 在[受支持的语言清单](#支持的语言)范围内保持正确的跨语言结构，为 agent 原生设计（MCP + CLI）。
+**改函数前，先查谁在调用它。改完后，知道该跑哪些测试。**
 
-TSA 使用 tree-sitter 索引代码库，向 AI 编程 agent 提供调用图、符号搜索与结构查询 — **8 个 MCP 工具（另加 `set_project_path`）** + CLI，完全本地运行，零遥测。
+Tree-sitter Analyzer（TSA）在本地为代码建立索引。开发者可以用 CLI 查定义、引用和调用关系，AI 编程助手也能通过 8 个 MCP 工具（另加 `set_project_path`）查询同一份代码。分析在本地完成，无遥测。
 
-**为什么不同：**
-* **跨语言绑定由语言族门控。** 仅凭名称匹配不会产生跨语言边；执行这一约束的是测试，而不是约定。
-* **为 agent 原生设计。** **8 个 MCP 工具（另加 `set_project_path`）**提供结构化 JSON 输出与 verdict 信封，也可通过 CLI 和精选工作流使用。
-* **广度与正确性兼备。** 13 种语言为 `pipeline_registered`（管线注册态，非 E2E）。这只是注册与接线证据，不代表已验证的跨文件调用解析。详见[自动生成的支持深度清单](#支持的语言)。
+> **拿本仓库试一次。** 如果要修改 `parse_node_id` 对 Rust 限定名 `Foo::bar` 的解析，哪些代码会受影响？
 
-> 从 v1.x 升级？见 [docs/MIGRATION.md](docs/MIGRATION.md)。
+- **建立索引。** 在仓库根目录运行 `tree-sitter-analyzer --full-index`。[升级到 v3.3.0](CHANGELOG.md) 后需重建一次索引。
+- **核对调用点。** 运行 `tree-sitter-analyzer --callers parse_node_id --format json`，打开 [`_bfs_call_edges`](https://github.com/aimasteracc/tree-sitter-analyzer/blob/v3.2.0/tree_sitter_analyzer/graph/edge_store.py#L924-L925)，就能看到它如何读取调用双方的节点。判断是否还有其他调用方前，先看 `completeness`。[各语言的支持范围](#支持的语言)有所不同。
+- **验证改动。** 在暂存修改前运行 `tree-sitter-analyzer --change-impact --format json`，查看 `verification_command` 为这次改动推荐的验证命令。
+
+💖 [赞助 TSA](https://github.com/sponsors/aimasteracc) · [从 v1.x 迁移](docs/MIGRATION.md)
 
 ---
 
@@ -331,6 +332,8 @@ MCP 客户端配置（容器内的项目根目录是挂载点 `/work`）：
 ---
 
 ## 支持的语言
+
+13 种语言为 `pipeline_registered`（管线注册态，非 E2E）。这只是注册与接线证据，跨文件的调用关系还需单独验证。
 
 <!-- BEGIN GENERATED LANGUAGE SUPPORT INVENTORY -->
 由运行时 registry 生成。**22 个语言插件**；13 个为 `pipeline_registered`（非 E2E），3 个为 `index_admitted`，0 个为 `call_dispatch_only`，5 个 data/markup，1 个脚手架。注册状态不保证跨文件正向绑定。

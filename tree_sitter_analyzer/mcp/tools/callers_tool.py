@@ -12,6 +12,7 @@ import contextvars
 import os
 import sqlite3
 from collections.abc import Callable
+from copy import deepcopy
 from typing import Any
 
 from ...graph.edge_store import direct_callers_memo
@@ -62,6 +63,7 @@ from .callers_cross_file import cross_file_unresolved_sites
 from .callers_dispatch import narrow_to_target
 from .callers_external_producers import drop_external_producers
 from .callers_graph_bindings import drop_graph_bound, graph_bindings
+from .callers_java_dispatch import attach_dispatch, dispatch_sites
 from .callers_name_only import (
     name_only_fields,
     name_only_lines_exact,
@@ -170,7 +172,9 @@ def _sibling_methods(
         return []
     try:
         refs = _same_name_definitions(graph, func_name, file_path)
-    except Exception:  # noqa: BLE001 — unreadable graph: the check did not run
+    except MemoryError:
+        raise
+    except Exception:  # noqa: BLE001 — 证据不可读时保留原有回退逻辑
         return None
     return sorted(
         {
@@ -244,6 +248,28 @@ def _declaring_file_excluded(
     if declaring is None:
         return None
     return _collect_sites(cache, declaring, "excluded_call_sites_in_file", limit)
+
+
+def _declaring_site_pair(
+    cache: Any, name: str, file_path: str | None, graph: Any = None
+) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None]:
+    """两种分类在同一个查询作用域内读取同一份调用点。"""
+    from contextlib import nullcontext
+
+    from ...query_scope import in_scope, query_scope
+
+    with nullcontext() if in_scope() else query_scope():
+        manifest = getattr(graph, "_navigation_calls", None)
+        if isinstance(manifest, dict) and manifest:
+            from ...graph.edge_store import call_site_reader
+            from ...navigation_call_inputs import read
+
+            conn = cache.get_conn()
+            call_site_reader(conn, lambda path: read(conn, path, manifest.get(path)))
+        return (
+            _declaring_file_unresolved(cache, name, file_path),
+            _declaring_file_excluded(cache, name, file_path),
+        )
 
 
 def _declaring_files(
@@ -345,6 +371,27 @@ def _describe_sites(sites: list[dict[str, Any]] | None) -> str:
     if remaining > 0:
         parts.append(f"and {remaining} more")
     return "; ".join(parts)
+
+
+def _view_fact(
+    graph: Any,
+    slot: str,
+    key: tuple[Any, ...],
+    read: Callable[[], Any],
+    *,
+    copy_hit: Callable[[Any], Any] = deepcopy,
+) -> Any:
+    """每个一跳视图按证据种类只留一组索引结果。读取失败和源码判断不进缓存。"""
+    memo = getattr(graph, "_navigation_evidence", None)
+    if not isinstance(memo, dict):
+        return read()
+    saved = memo.get(slot)
+    if saved is not None and saved[0] == key:
+        return copy_hit(saved[1])
+    value = read()
+    if value is not None and not (isinstance(value, tuple) and None in value):
+        memo[slot] = (key, deepcopy(value))
+    return value
 
 
 class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
@@ -491,9 +538,11 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                     with certified_index_read(self.project_root) as owner:
                         certification_timeouts.record(
                             self.project_root,
-                            None
-                            if owner is not None
-                            else _certified_index_read_reason(),
+                            (
+                                None
+                                if owner is not None
+                                else _certified_index_read_reason()
+                            ),
                         )
                         if owner is not None:
                             bound = await self._answer_all(
@@ -530,7 +579,11 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         ``fallible``：认证绑定下单个输入的读取失败记为 ``None``，由调用方按单次
         ``execute`` 的规则改走未认证回退，其余输入不受影响。
         """
-        token = _BATCH_GRAPH.set(_QueryGraph(lambda: self._graph_for(bound_cache)))
+        token = _BATCH_GRAPH.set(
+            _QueryGraph(lambda: self._graph_for(bound_cache))
+            if len(requests) > 1
+            else None
+        )
         answers: list[dict[str, Any] | None] = []
         try:
             for arguments in requests:
@@ -594,7 +647,9 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                 else self._graph_for(bound_cache)
             )[0]
             refs = _same_name_definitions(graph, func_name, file_path)
-        except Exception:  # noqa: BLE001 — unreadable graph: keep the bare path
+        except MemoryError:
+            raise
+        except Exception:  # noqa: BLE001 — 证据不可读时保留原有回退逻辑
             return func_name
         if len(refs) != 1:
             return func_name
@@ -614,7 +669,9 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         """The declaring file of ``func_name``'s only definition, else ``None``."""
         try:
             graph = query_graph.get()[0]
-        except Exception:  # noqa: BLE001 — unreadable graph: keep the question as asked
+        except MemoryError:
+            raise
+        except Exception:  # noqa: BLE001 — 证据不可读时保留原有回退逻辑
             return None
         return sole_definition_file(graph, cache, func_name)
 
@@ -671,10 +728,19 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         # keeps the union path below (#1740), never more confident than any one.
         # #1774：本次查询只取一次调用图，裸名改写与下方两条路径共用它。
         # 批量回答时同一绑定下的输入共用一张图（见 ``_answer_all``）。
-        query_graph = _BATCH_GRAPH.get() or _QueryGraph(
-            lambda: self._graph_for(bound_cache)
-        )
         cache = bound_cache if bound_cache is not None else self._try_get_cache()
+
+        def for_name(name: str = func_name) -> tuple[Any, str]:
+            from ...navigation_graph import relation_graph
+
+            scoped = relation_graph(self.project_root, cache, name)
+            return (
+                (scoped, "cache")
+                if scoped is not None
+                else self._graph_for(bound_cache)
+            )
+
+        query_graph = _BATCH_GRAPH.get() or _QueryGraph(for_name)
         # #1798: a name with one definition in the project, asked without
         # `file_path`, is the same question as asked with its declaring file —
         # scope it so both go through the same rewrite and the same target set.
@@ -773,7 +839,12 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             )
             # RFC-0040: the cache-built graph drops module-level edges without a
             # call line, so this path used to fix the count at 0 without looking.
-            unattributed_call_sites = unattributed_sites(cache, target)
+            unattributed_call_sites = _view_fact(
+                graph,
+                "unattributed",
+                (target.count_name, target.file_path),
+                lambda: unattributed_sites(cache, target),
+            )
             # #981 defense-in-depth: the built marker can be a false-negative
             # (e.g. cleared while the index actually holds 125K call edges).
             # Trust an actual edge probe in addition to the marker so a missing
@@ -840,8 +911,14 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         # `target.publish` 这类接收者未知的调用可能指向任何同名方法。
         count_name = target.count_name
         # #1706：计数由调用点得出，答复同时点名它们（按接近程度排序后截断）。
-        unresolved_inbound, unresolved_list = read_unresolved_inbound(
-            cache, count_name, file_path, bound_targets
+        scope_key = (count_name, file_path, bound_targets)
+        unresolved_inbound, unresolved_list = _view_fact(
+            graph,
+            "inbound",
+            scope_key,
+            lambda: read_unresolved_inbound(
+                cache, count_name, file_path, bound_targets
+            ),
         )
         if unresolved_list is not None:
             # #1936：其他文件里的未解析同名调用（占位目标在调用方文件中）同样是入边。
@@ -859,7 +936,10 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                 unresolved_list = unresolved_list + cross_file
                 unresolved_inbound = len(unresolved_list)
         if unresolved_list:
-            unresolved_list = rank_sites(cache, unresolved_list, func_name, file_path)
+            unresolved_list = rank_sites(
+                cache, unresolved_list, func_name, file_path, graph=graph
+            )
+
         # RFC-0028 §1.2 scope guard.  A computed dispatch site is recorded under
         # its source text (`HANDLERS[name]`, `getattr(self, name)`), so it names
         # no symbol and the per-symbol count above cannot see it.  An unresolved
@@ -878,21 +958,28 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         # over `{e: getattr(self, "handle_" + e)}` reaches `Handler.handle_open`
         # without naming it, yet the qualified answer was `complete, 0` while the
         # bare one was (correctly) `unknown`.
-        declaring_sites = _declaring_file_unresolved(cache, count_name, file_path)
-        # The complement of the sites above: what was ruled out, and on what
-        # grounds. Without it, "this file is not a census" cannot be checked
-        # against "this file is a browser asset full of builtin attribute calls".
-        excluded_sites = _declaring_file_excluded(cache, count_name, file_path)
-        declaring_sites = drop_bound_sites(declaring_sites, bound_targets)
-        graph_bound_inbound: list[dict[str, Any]] = []
-        # #1596 / #1643：非调用引用门（#1593）会扫描别名与回调，守卫只需计入
-        # 可能点名目标的调用点（同名或计算式分发）。该门对有无调用方都运行，
-        # 因此收窄也不再限于 0 调用方。
-        if self.project_root:
-            declaring_sites, excluded_sites = narrow_to_target(
-                declaring_sites, excluded_sites, count_name
+        def declaring_evidence() -> tuple[
+            list[dict[str, Any]] | None, list[dict[str, Any]] | None
+        ]:
+            unresolved, excluded = _declaring_site_pair(
+                cache, count_name, file_path, graph
             )
-            # #1759：项目外函数产出的可调用对象不经点名到达不了项目内的目标。
+            remaining = drop_bound_sites(unresolved, bound_targets)
+            if self.project_root:
+                return narrow_to_target(remaining, excluded, count_name)
+            return remaining, excluded
+
+        declaring_sites, excluded_sites = _view_fact(
+            graph,
+            "declaring",
+            scope_key,
+            declaring_evidence,
+            # 后续筛选与 SCIP 只读已排除的行，合并时另建列表。
+            # 未决行仍深拷贝，排除行仅在公开样本时深拷贝。
+            copy_hit=lambda pair: (deepcopy(pair[0]), pair[1].copy()),
+        )
+        graph_bound_inbound: list[dict[str, Any]] = []
+        if self.project_root:
             declaring_sites, excluded_sites = drop_external_producers(
                 cache, self.project_root, declaring_sites, excluded_sites
             )
@@ -909,9 +996,11 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                 func_name if is_qualified else count_name,
                 file_path,
                 qualified=is_qualified,
-                declaring=None
-                if is_qualified or cache is None
-                else _declaring_files(cache, count_name, file_path),
+                declaring=(
+                    None
+                    if is_qualified or cache is None
+                    else _declaring_files(cache, count_name, file_path)
+                ),
                 listed=all_listed,
             )
             declaring_sites, excluded_sites, _moved = drop_graph_bound(
@@ -927,13 +1016,22 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         )
         # #1672：同名入边的证据——调用点取自调用边的行号，按调用方范围归属。
         name_only_lines = (
-            call_edge_lines(cache, count_name)
+            _view_fact(
+                graph,
+                "call_lines",
+                (count_name,),
+                lambda: call_edge_lines(cache, count_name),
+                # 文件路径和行号集合均不可变，只需隔离外层字典。
+                copy_hit=dict.copy,
+            )
             if possible_callers and cache is not None
             else None
         )
         name_only_list = name_only_sites(possible_callers, name_only_lines)
         # #1706：截断前先把声明文件与导入了目标的文件排在前面。
-        name_only_list = rank_sites(cache, name_only_list, func_name, file_path)
+        name_only_list = rank_sites(
+            cache, name_only_list, func_name, file_path, graph=graph
+        )
         # 可选的 SCIP 证据层（仅 TS/JS，需显式开启）：只为上面已列出的调用点分类。
         scip = (
             open_layer(
@@ -973,6 +1071,7 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                 name_only_sites(possible_callers, name_only_lines),
                 func_name,
                 file_path,
+                graph=graph,
             )
             scip_callers = with_confidence(applied.callers)
             all_listed = all_listed + scip_callers
@@ -1043,19 +1142,21 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             verdict=(
                 "INFO"
                 if callers or total_callers
-                else "REVIEW"
-                # #1969 / #2015：符号已定义，但证据只剩未解析、仅同名或未归属的调用点。
-                # 这不是「符号不存在」。没有任何这类证据时仍是 NOT_FOUND。
-                if (
-                    defined is True
-                    and completeness != "complete"
-                    and (
-                        unattributed_call_sites
-                        or unresolved_inbound
-                        or name_only_inbound
+                else (
+                    "REVIEW"
+                    # #1969 / #2015：符号已定义，但证据只剩未解析、仅同名或未归属的调用点。
+                    # 这不是「符号不存在」。没有任何这类证据时仍是 NOT_FOUND。
+                    if (
+                        defined is True
+                        and completeness != "complete"
+                        and (
+                            unattributed_call_sites
+                            or unresolved_inbound
+                            or name_only_inbound
+                        )
                     )
+                    else "NOT_FOUND"
                 )
-                else "NOT_FOUND"
             ),
             warnings=warnings_list or None,
             data_source=data_source,
@@ -1105,7 +1206,7 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             # The negative space, auditable. `excluded_by_reason` is the summary a
             # caller reads to decide whether "not a census" is alarming; the list
             # is the detail behind it.
-            result["excluded_sites"] = excluded_sites[:_UNRESOLVED_SITES_CAP]
+            result["excluded_sites"] = deepcopy(excluded_sites[:_UNRESOLVED_SITES_CAP])
             result["excluded_sites_total"] = len(excluded_sites)
             by_reason: dict[str, int] = {}
             for site in excluded_sites:
@@ -1116,6 +1217,11 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             result["excluded_sites"] = None
             result["excluded_sites_total"] = None
             result["excluded_by_reason"] = None
+        java_sites = (
+            dispatch_sites(graph, cache, func_name, file_path, name_only_list)
+            if name_only_list and is_qualified
+            else []
+        )
         if completeness == "unknown":
             # PR-4：列出的调用点是否就是阻止 complete 的全部证据。调用边层先判定时
             # 复核门没有运行，界限只在它们也补跑过之后才算穷尽。
@@ -1136,6 +1242,7 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                         "complete",
                         0,
                         evidence,
+                        dispatch_bound_only=bool(java_sites),
                     )
                 ),
             )
@@ -1305,6 +1412,7 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             "next_step": as_next_step,
         }
         apply_source_evidence(result, evidence, stale_files)
+        attach_dispatch(result, java_sites)
         # RFC-0044: certify only after freshness is known — a stale answer
         # never carries a proven certificate.
         certificate = absence_certificate(
@@ -1395,8 +1503,16 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             return callers
         sites: dict[tuple[str, str, int], int] = {}
         edges = graph.call_edges() if graph is not None else ()
+        owner, _, member = func_name.rpartition(".")
         for caller, callee, line in edges:
-            if callee.name != func_name:
+            # Java 限定名的类与方法分别存放。同一调用方可能还调用了别处的同名方法。
+            if callee.name != func_name and not (
+                owner
+                and callee.name == member
+                and callee.language == "java"
+                and callee.receiver == owner
+                and (not file_path or callee.file_path == file_path)
+            ):
                 continue
             # Codex P2：同文件同名方法（A.run / B.run）是不同调用方，
             # 定义行必须进入键，否则两者会共享同一个 call_site_line。

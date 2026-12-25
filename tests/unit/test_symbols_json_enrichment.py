@@ -180,8 +180,11 @@ class TestExtractorVersionBump:
         # v58：C# new 记下类型路径和实参个数（#2030）。
         # v59：两条 v58 合并，旧索引必须重抽。
         # v60：Java 类型引用、对象创建、类字面量写入 references 边（#2002）。
-        assert ast_cache._AST_CACHE_EXTRACTOR_VERSION == 60
-        assert _ast_cache_indexer._AST_CACHE_EXTRACTOR_VERSION == 60
+        # v61：Kotlin 调用点记录形参与 when 类型证据。
+        # v62：Java 静态重载增加形参与实参个数证据。
+        # v63：Java 同行同名调用按方法名的字节列区分。
+        assert ast_cache._AST_CACHE_EXTRACTOR_VERSION == 63
+        assert _ast_cache_indexer._AST_CACHE_EXTRACTOR_VERSION == 63
 
 
 def test_python_star_imported_loader_fails_closed() -> None:

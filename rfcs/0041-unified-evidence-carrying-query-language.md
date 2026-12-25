@@ -98,10 +98,25 @@ all consume these; none re-splits query text.
 | `symbol(n)` | Hyphae `#n[class=..][file=..]` | the same source gate; a 0-row answer is `complete` only if the absence scan passes |
 | `callers(depth=k)` | `nav action=callers` per expanded node (BFS) | worst of every node's `completeness`, consumed verbatim (reason codes pass through). Missing field → `unknown` `PRODUCER_COVERAGE_MISSING`; failed call → `unknown` `RELATION_ERROR`; listed < counted → `incomplete` `RELATION_LIMIT`; node budget (400 calls) → `incomplete` `RELATION_NODE_BUDGET`. The depth bound is the question, not a gap. |
 | `impact(depth=d)` | same BFS, closure semantics | as `callers`, plus an unexpanded frontier at the cap → `incomplete` `RELATION_DEPTH_LIMIT`; rows tagged `caller` / `test`, plus a `files` list |
-| `tests()` | `nav action=callers` (input, then each test-file helper) | `test_map`'s definition (test entry points directly or via one helper), but derived from callers so it carries their coverage; a helper called by another helper → `incomplete` `TEST_HELPER_DEPTH` |
+| `tests()` | Retain test entries from caller rows, then use `nav action=callers` for remaining inputs and each test-file helper | Use the `test_map` entry predicate and carry the coverage of each lookup. A helper called by another helper produces `incomplete` with `TEST_HELPER_DEPTH`. |
 | `callees()` | `nav action=callees` | lists callees resolved to a project definition — cross-file (`callee_resolution: "project"`) and same-file (`"local"`, #1814), each with a resolved file; never `complete` (the producer makes no claim): `incomplete` `CALLEE_UNRESOLVED` when some callees did not resolve, else `unknown` `CALLEES_COVERAGE_UNREPORTED` |
 | `filter` / `exclude` / `take` / `sort` | chain's `filter_symbols` predicates | no gap of their own |
-| `untested()` / `tested()` | `tests()` per row | rows whose tests are not a census are kept and flagged `?` (`untested`) or dropped (`tested`); stage → `unknown` / `incomplete` `MEMBERSHIP_UNKNOWN` |
+| `untested()` / `tested()` | `tests()` per row | A known entry decides membership. When there is no entry and the search is inconclusive, keep the row with `?` (`untested`) or drop it (`tested`) and report `unknown` / `incomplete` with `MEMBERSHIP_UNKNOWN`. |
+
+**Test entries already reached by callers.** After `callers()` or `impact()`,
+including after refinements, a retained caller that meets the same test-file
+and entry-point checks as `test_map` ends that path. A test runner can invoke
+it without a source-level caller. Return it once with `role="test"`, zero
+additional hops (`depth=0`) and its original `via`. Prefer this path when
+another lookup finds the same file, line and name. Do not prefetch callers
+of these entries, charge them against the node budget or invent navigation
+requests in `inputs`. The same rows pass `tested()` and fail `untested()`.
+
+This rule applies only to rows reached as callers. A test selected by name
+can still be queried for tests calling it. Production callers and test
+helpers still require evidence. A gap at any upstream stage or remaining
+lookup still propagates. These associations describe static paths and do
+not establish runtime coverage.
 
 A stage's **effective** coverage folds in the stage before it
 (`UPSTREAM_INCOMPLETE` / `UPSTREAM_UNKNOWN`); the query total is the last
@@ -135,7 +150,16 @@ next_cursor}`, and — only for inputs whose coverage was not `complete` — up 
 three `evidence[]` handles: the exact `nav` request that was sent, so the full
 producer evidence (unresolved sites, excluded sites, ...) is one call away.
 `detail="full"` returns structured rows with `depth` / `via` provenance and
-every examined input.
+every examined input. For an unresolved input the full response points to
+`stages[].inputs[].nav` so the caller can replay that lookup.
+
+**Conditional rechecks.** `if_none_match` may return `unchanged` only for a
+successful answer with the same index generation and the same projected
+content. Requesting the evidence behind an `unknown` test association with
+`detail="full"` must return that evidence even with the compact answer's
+ETag. A new page, different rows, changed completeness, reasons or evidence
+must also invalidate the tag at a constant row count. Elapsed time has no
+effect. Query errors retain their typed error payload on a retry.
 
 Paging is across groups in output order (`limit` 1..500, default 50 — owner
 decision 2026-10-24); every response reports `page.total` and `page.next_cursor`

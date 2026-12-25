@@ -1,4 +1,5 @@
 """Contract tests split from the former agent workflow monolith."""
+
 # ruff: noqa: F401
 
 from __future__ import annotations
@@ -281,9 +282,10 @@ print(json.dumps(asyncio.run(run())))
 """
 
 _CLI_VERSION_PROBE = """
-import json, sys
+import importlib, json, sys
+module, function = sys.argv[1].split(":")
 sys.argv = ["tree-sitter-analyzer", "--version"]
-from tree_sitter_analyzer.cli_main import main
+main = getattr(importlib.import_module(module), function)
 try:
     main()
 except SystemExit as exc:
@@ -298,16 +300,8 @@ _CLI_VERSION_TSA_MODULES = {
     # Import-light (argparse/difflib/os/sys only): the short help and the
     # program name shared by the fast path and the full parser.
     "tree_sitter_analyzer.cli.agent_help",
-    "tree_sitter_analyzer.cli.argument_validator",
-    "tree_sitter_analyzer.cli_main",
-    "tree_sitter_analyzer.output_manager",
-    "tree_sitter_analyzer.query_loader",
-    "tree_sitter_analyzer.utils",
-    "tree_sitter_analyzer.utils._logging_helpers",
-    "tree_sitter_analyzer.utils._tree_sitter_compat_helpers",
-    "tree_sitter_analyzer.utils.logging",
-    "tree_sitter_analyzer.utils.text_utils",
-    "tree_sitter_analyzer.utils.tree_sitter_compat",
+    "tree_sitter_analyzer.resident",
+    "tree_sitter_analyzer.resident.client",
 }
 
 
@@ -345,7 +339,11 @@ def mcp_initialize_modules(tmp_path_factory: pytest.TempPathFactory) -> list[str
 @pytest.fixture(scope="module")
 def cli_version_result() -> dict[str, object]:
     """``tree-sitter-analyzer --version`` 子进程的退出码与已加载模块。"""
-    return json.loads(_run_probe(_CLI_VERSION_PROBE))
+    project = tomllib.loads(
+        (PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    )
+    entry = project["project"]["scripts"]["tree-sitter-analyzer"]
+    return json.loads(_run_probe(_CLI_VERSION_PROBE, entry))
 
 
 def test_mcp_initialize_loads_no_analysis_stack(

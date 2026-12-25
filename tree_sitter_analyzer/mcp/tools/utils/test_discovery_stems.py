@@ -172,6 +172,22 @@ def test_paths_have_compatible_package_scope(
     )
 
 
+def unique_package_entry(source: str, importers: set[str]) -> str | None:
+    """只接受子包直接上级目录中唯一的同包公开 Python 入口。"""
+    package = Path(source).parent
+    entries = [
+        module
+        for module in importers
+        if package.name
+        and (path := Path(module)).parent == package.parent
+        and path.suffix == ".py"
+        and path.stem.isidentifier()
+        and not path.stem.startswith("_")
+        and test_paths_have_compatible_package_scope(module, source)
+    ]
+    return entries[0] if len(entries) == 1 else None
+
+
 def test_file_subject_stem(test_file: str) -> str:
     """Return the source-module subject encoded by a runnable test filename."""
     return _normalize_module_identifier(raw_test_file_subject_stem(test_file))
