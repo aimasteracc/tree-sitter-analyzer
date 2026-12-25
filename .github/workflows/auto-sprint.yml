@@ -1,11 +1,11 @@
-## Auto-Sprint: dogfood the analyzer against itself, file a sprint plan as an
-## issue every day. Discovers work — does NOT write code.
+## Auto-Sprint: dogfood the analyzer against itself and write a sprint plan to
+## the run summary every day. Discovers work — does NOT write code.
 ##
 ## Safety design:
 ##   - read-only across the repo working tree
 ##   - never commits or pushes
 ##   - never passes --dangerously-skip-permissions or --no-verify
-##   - uses `gh issue` with the default GITHUB_TOKEN (issue:write only)
+##   - read-only GITHUB_TOKEN; the plan goes to the run summary and artifact
 ##
 ## Manual trigger: workflow_dispatch (recommended for first runs).
 ## Cron: 02:00 UTC daily.
@@ -24,7 +24,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: auto-sprint
@@ -113,23 +112,11 @@ jobs:
           name: auto-review-plan
           path: artifacts/
 
-      - name: Upsert sprint-plan issue
+      # The plan goes to the run page, not to an issue: a daily report is a
+      # record, not a task (owner decision 2026-12-26; real defects get their own issue).
+      - name: Write sprint plan to the run summary
         if: steps.review.outputs.rc == '1'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          TITLE="Auto-Sprint: daily backlog ($(date -u +%Y-%m-%d))"
-          BODY_FILE="artifacts/auto-review.md"
-          # Reuse a single open 'auto-sprint' issue if one exists; else open a new one.
-          EXISTING=$(gh issue list --label auto-sprint --state open --json number --jq '.[0].number' || true)
-          if [ -n "${EXISTING:-}" ]; then
-            gh issue comment "$EXISTING" --body-file "$BODY_FILE"
-            gh issue edit "$EXISTING" --title "$TITLE"
-          else
-            gh label create auto-sprint --description "Auto-generated sprint plans" --color FBCA04 --force || true
-            gh issue create --title "$TITLE" --label auto-sprint --body-file "$BODY_FILE"
-          fi
+        run: cat artifacts/auto-review.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: No work found
         if: steps.review.outputs.rc == '0'

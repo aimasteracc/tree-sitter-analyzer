@@ -3,8 +3,8 @@
 ## Reads the daily sprint plan (or an explicitly-specified work-item index),
 ## generates a Claude Code brief via scripts/auto_sprint_brief.py, then:
 ##
-##   * mode=brief         — uploads the brief as a workflow artifact + posts
-##                          it to the auto-sprint issue. Operator copies it
+##   * mode=brief         — uploads the brief as a workflow artifact + writes
+##                          it to the run summary. Operator copies it
 ##                          into their local Claude Code session. Zero cost.
 ##                          (Level 1.5)
 ##
@@ -103,22 +103,10 @@ jobs:
           name: auto-sprint-brief
           path: artifacts/
 
-      - name: Post brief to auto-sprint issue
+      # The brief goes to the run page, not to an issue (owner decision 2026-12-26).
+      - name: Write brief to the run summary
         if: steps.review.outputs.has_work == 'true' && github.event.inputs.mode == 'brief'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          EXISTING=$(gh issue list --label auto-sprint --state open --json number --jq '.[0].number' || true)
-          if [ -z "${EXISTING:-}" ]; then
-            gh label create auto-sprint --description "Auto-generated sprint plans" --color FBCA04 --force || true
-            gh issue create \
-                --title "Auto-Sprint brief ($(date -u +%Y-%m-%d))" \
-                --label auto-sprint \
-                --body "Brief produced — see comment(s) below."
-            EXISTING=$(gh issue list --label auto-sprint --state open --json number --jq '.[0].number')
-          fi
-          gh issue comment "$EXISTING" --body-file artifacts/brief.md
+        run: cat artifacts/brief.md >> "$GITHUB_STEP_SUMMARY"
 
   agent:
     name: Run Claude Code (mode=claude-code)
