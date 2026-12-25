@@ -11,7 +11,7 @@ Tree-sitter Analyzer (TSA) gives developers and coding agents a local index of d
 
 > **Try it in this repository.** Suppose you change how `parse_node_id` handles Rust names like `Foo::bar`. Which code depends on that decision?
 
-- **Build the index** from the checkout root with `tree-sitter-analyzer --full-index`. After [upgrading to v3.2.0](CHANGELOG.md), rebuild the index once.
+- **Build the index** from the checkout root with `tree-sitter-analyzer --full-index`. After [upgrading to v3.3.0](CHANGELOG.md), rebuild the index once.
 - **Check the evidence** with `tree-sitter-analyzer --callers parse_node_id --format json`. Open [`_bfs_call_edges`](https://github.com/aimasteracc/tree-sitter-analyzer/blob/v3.2.0/tree_sitter_analyzer/graph/edge_store.py#L924-L925) to see how it reads both ends of a call. Check `completeness` before ruling out other callers. [Coverage varies by language](#supported-languages).
 - **Verify the edit** before staging it. Run `tree-sitter-analyzer --change-impact --format json` and review the suggested `verification_command` for your diff.
 
