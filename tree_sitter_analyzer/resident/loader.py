@@ -49,6 +49,7 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -121,6 +122,10 @@ _DEPENDENCIES: tuple[str, ...] = (
     "tree_sitter_analyzer.synapse_resolver._typescript_imports",
     "tree_sitter_analyzer.temp_cleanup",
     *PRELOAD_MODULES,
+    # Issue #2154: on Python 3.14+, ``pathlib.Path.as_uri`` (read-only SQLite
+    # URIs, e.g. ``index_rebuild_signal``) imports ``urllib.request`` lazily,
+    # which pulls in ``http.client`` and the ``email`` package.
+    *(("urllib.request",) if sys.version_info >= (3, 14) else ()),
 )
 
 
