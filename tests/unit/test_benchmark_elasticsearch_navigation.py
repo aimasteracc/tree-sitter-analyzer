@@ -360,12 +360,40 @@ def test_cold_phases_split_a_probe_run_into_the_spec_phases() -> None:
     }
 
 
-def test_first_read_is_the_evicted_minus_the_warm_execute_time() -> None:
-    assert cold_record(_cold(1250), _cold(650))["first_read_ms"] == 600.0
+# #2180 评审：这是请求逐出后与复跑的 execute 耗时差，不等于首次物理读盘耗时。
+GAP = "evicted_minus_rerun_execute_ms"
+
+
+def test_execute_gap_is_the_evicted_minus_the_rerun_execute_time() -> None:
+    assert cold_record(_cold(1250), _cold(650))[GAP] == 600.0
+
+
+def test_execute_gap_keeps_its_sign_when_the_rerun_is_slower() -> None:
+    assert cold_record(_cold(650), _cold(1250))[GAP] == -600.0
+
+
+def test_execute_gap_is_kept_when_execute_read_no_bytes() -> None:
+    evicted = _cold(1250, read=(1000, 1000))
+    assert cold_record(evicted, _cold(650))[GAP] == 600.0
+
+
+def test_execute_gap_is_kept_without_the_storage_counter() -> None:
+    evicted = _cold(1250, read=(None, None))
+    assert cold_record(evicted, _cold(650))[GAP] == 600.0
+
+
+def test_cold_record_names_no_first_read_field() -> None:
+    record = cold_record(_cold(1250), _cold(650))
+    assert set(record) == {"evicted_ms", "warm_ms", GAP, "evicted_read_bytes"}
 
 
 def test_cold_record_reports_the_bytes_read_during_execute() -> None:
     assert cold_record(_cold(1250), _cold(650))["evicted_read_bytes"] == 8192
+
+
+def test_cold_record_reports_zero_bytes_when_execute_read_nothing() -> None:
+    evicted = _cold(1250, read=(1000, 1000))
+    assert cold_record(evicted, _cold(650))["evicted_read_bytes"] == 0
 
 
 def test_cold_record_reports_no_bytes_without_the_storage_counter() -> None:

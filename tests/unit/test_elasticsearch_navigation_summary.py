@@ -381,20 +381,21 @@ COLD_MS = {
 RESIDENT_KEYS = (
     "interpreter client ipc server_query server_serialize output other total".split()
 )
+GAP_KEY = "evicted_minus_rerun_execute_ms"  # #2180：不叫首次读盘
 
 
-def _cold(evicted: dict[str, float], first: float, read: int | None) -> dict[str, Any]:
+def _cold(evicted: dict[str, float], gap: float, read: int | None) -> dict[str, Any]:
     """一个方法的冷查询分项中汇总要读的字段。"""
-    return {"evicted_ms": evicted, "first_read_ms": first, "evicted_read_bytes": read}
+    return {"evicted_ms": evicted, GAP_KEY: gap, "evicted_read_bytes": read}
 
 
-def _phases(first: float, base: int) -> dict[str, Any]:
+def _phases(gap: float, base: int, shard_read: int | None) -> dict[str, Any]:
     """benchmark run() 写下的分项中汇总要读的字段（#2081）。
     常驻样本第 i 个阶段为 100 i + base + k，k = 0..9。"""
     return {
         "cold": {
-            "createIndex": _cold(COLD_MS, first, 8192),
-            "createShard": _cold(dict(COLD_MS, total=2400.0), first / 2, None),
+            "createIndex": _cold(COLD_MS, gap, 8192),
+            "createShard": _cold(dict(COLD_MS, total=2400.0), gap / 2, shard_read),
         },
         "resident_cli_ms": [
             {key: float(100 * i + base + k) for i, key in enumerate(RESIDENT_KEYS)}
@@ -403,9 +404,12 @@ def _phases(first: float, base: int) -> dict[str, Any]:
     }
 
 
-PROBED_1 = dict(ROUND_1, phases=_phases(600.0, 0))
-PROBED_2 = dict(ROUND_2, phases=_phases(800.0, 10))
-COLD_INTRO = "冷查询（逐出数据库页后的探针运行，首次读盘见规格）："
+PROBED_1 = dict(ROUND_1, phases=_phases(600.0, 0, None))  # #2180：读盘计数器缺失
+PROBED_2 = dict(ROUND_2, phases=_phases(-800.0, 10, 0))  # #2180：复跑更慢、零字节
+COLD_INTRO = (
+    "冷查询（请求逐出数据库页后的探针运行）。execute 耗时差是请求逐出后与复跑的"
+    " execute 耗时差，带符号，不归因为读盘；首次物理读盘耗时未验证："
+)
 
 
 def _phase_section(text: str) -> list[str]:
@@ -420,17 +424,17 @@ def _table_after(text: str, intro: str) -> list[str]:
 
 
 def test_cold_phase_table_lists_each_method_and_round(tmp_path: Path) -> None:
-    # #2081：分开报首次读盘、客户端启动、查询与序列化。
+    # #2081：分开报客户端启动、查询与序列化。#2180：耗时差带符号，缺计数记“不可用”。
     text = render(_results(tmp_path, BUILD_OK, {1: PROBED_1, 2: PROBED_2}), 2)
     cold = "40.0 | 210.0 | 150.0 | 850.0 | 12.5 | 137.5"
     assert _table_after(text, COLD_INTRO) == [
         "| 方法 | 轮 | 解释器启动 | 客户端启动 | 索引打开 | 查询 | 序列化 | 其余 "
-        "| 合计 | 首次读盘 | 读盘字节 |",
+        "| 合计 | execute 耗时差 | 读盘字节 |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         f"| createIndex | 1 | {cold} | 1,400.0 | 600.0 | 8,192 |",
-        f"| createIndex | 2 | {cold} | 1,400.0 | 800.0 | 8,192 |",
-        f"| createShard | 1 | {cold} | 2,400.0 | 300.0 | — |",
-        f"| createShard | 2 | {cold} | 2,400.0 | 400.0 | — |",
+        f"| createIndex | 2 | {cold} | 1,400.0 | -800.0 | 8,192 |",
+        f"| createShard | 1 | {cold} | 2,400.0 | 300.0 | 不可用 |",
+        f"| createShard | 2 | {cold} | 2,400.0 | -400.0 | 0 |",
     ]
 
 

@@ -258,13 +258,18 @@ def cold_phases(record: Mapping[str, Any]) -> dict[str, float]:
 
 
 def cold_record(evicted: Mapping[str, Any], warm: Mapping[str, Any]) -> dict[str, Any]:
-    """逐出后与未逐出的一对探针运行。首次读盘是两次 execute 耗时之差。"""
+    """请求逐出后与紧接着复跑的一对探针运行。
+
+    耗时差是两次 execute 耗时之差，带符号（复跑更慢时为负），不归因为读盘：
+    逐出只是请求，首次物理读盘耗时未验证。读盘字节读不到计数器时为 None。
+    """
     execute = _event(evicted, "execute")
     start, end = execute["read_bytes_start"], execute["read_bytes_end"]
+    gap_ns = _span(evicted, "execute") - _span(warm, "execute")
     return {
         "evicted_ms": cold_phases(evicted),
         "warm_ms": cold_phases(warm),
-        "first_read_ms": (_span(evicted, "execute") - _span(warm, "execute")) / 1e6,
+        "evicted_minus_rerun_execute_ms": gap_ns / 1e6,
         "evicted_read_bytes": None if start is None or end is None else end - start,
     }
 

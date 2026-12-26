@@ -141,12 +141,12 @@ def _answers(value: Any) -> tuple[tuple[str, int, int], ...]:
 
 
 def _cold_cells(item: Any) -> tuple[str, ...]:
-    """冷查询一行的数值格：逐出后的各项、首次读盘与读盘字节。"""
+    """冷查询一行的数值格：逐出后的各项、execute 耗时差（带符号）与读盘字节。"""
     read = item["evicted_read_bytes"]
     return (
         *(f"{float(item['evicted_ms'][key]):,.1f}" for key, _ in COLD_PHASES),
-        f"{float(item['first_read_ms']):,.1f}",
-        EMPTY if read is None else f"{int(read):,}",
+        f"{float(item['evicted_minus_rerun_execute_ms']):,.1f}",
+        "不可用" if read is None else f"{int(read):,}",
     )
 
 
@@ -405,10 +405,12 @@ def _phases_section(rounds: Sequence[Round]) -> list[str]:
     return [
         *lines,
         "",
-        "冷查询（逐出数据库页后的探针运行，首次读盘见规格）：",
+        "冷查询（请求逐出数据库页后的探针运行）。execute 耗时差是请求逐出后与复跑的"
+        " execute 耗时差，带符号，不归因为读盘；首次物理读盘耗时未验证：",
         "",
         _row(
-            ["方法", "轮", *(label for _, label in COLD_PHASES), "首次读盘", "读盘字节"]
+            ["方法", "轮", *(label for _, label in COLD_PHASES)]
+            + ["execute 耗时差", "读盘字节"]
         ),
         "|---|" + "---:|" * (len(COLD_PHASES) + 3),
         *(_row([name, str(index), *cells]) for name, index, cells in cold),
