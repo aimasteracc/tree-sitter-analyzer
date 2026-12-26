@@ -1,0 +1,353 @@
+"""汇总 Elasticsearch 导航延迟的 CI 测量结果，输出 Markdown（#2081、#1993）。
+
+只读工作流写下的 JSON：``build.json``（建库耗时、退出码、最大 RSS）、
+``machine.json``（机器事实）和 ``round-<i>.json``（每轮
+``scripts/benchmark_elasticsearch_navigation.py`` 的 ``run()`` 结果）。
+口径见 ``docs/specs/navigation-latency.md``。
+
+本模块只用标准库，不导入 ``tree_sitter_analyzer``：汇总步骤在 ``if: always()``
+下运行，此时项目环境可能没有装好。目标未达标仍以 0 退出，这是测量，不是门禁。
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+COLD_LIMIT_MS = 10_000.0
+HOT_P95_LIMIT_MS = 500.0
+PEAK_LIMIT_MIB = 512.0
+SPEC = "docs/specs/navigation-latency.md"
+EMPTY = "—"
+RSS_NOTE = "（GNU time；取已回收进程中最大的一个，不是总和）"
+
+
+@dataclass(frozen=True)
+class Machine:
+    """工作流记录的机器事实。"""
+
+    cpu_model: str
+    nproc: int
+    mem_total_mib: int
+    disk_mount: str
+    disk_total_bytes: int
+    disk_avail_bytes: int
+
+
+@dataclass(frozen=True)
+class Build:
+    """一次空库建库的结果。``max_rss_kib`` 为 None 表示 GNU time 没有给出读数。"""
+
+    exit_code: int
+    elapsed_s: float
+    timeout_s: float
+    max_rss_kib: int | None
+
+    @property
+    def timed_out(self) -> bool:
+        """失败且耗时达到预算即为超时：timeout 返回 124，强杀后返回 137。"""
+        return self.exit_code != 0 and self.elapsed_s >= self.timeout_s
+
+
+@dataclass(frozen=True)
+class Round:
+    """一轮基准结果中汇总要用的字段。"""
+
+    index: int
+    create_index_ms: float
+    create_shard_ms: float
+    cli_p95_ms: float
+    mcp_p95_ms: float
+    cli_samples_ms: tuple[float, ...]
+    mcp_samples_ms: tuple[float, ...]
+    peak_mib: float
+    index_bytes: int
+
+
+@dataclass(frozen=True)
+class RoundFailure:
+    """没有可用结果的一轮，``reason`` 说明原因。"""
+
+    index: int
+    reason: str
+
+
+def nearest_rank_p95(samples: Sequence[float]) -> float:
+    """最近秩 P95，与 benchmark 的 ``_stats`` 同一规则。"""
+    return sorted(samples)[math.ceil(0.95 * len(samples)) - 1]
+
+
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _samples(value: Any) -> tuple[float, ...]:
+    samples = tuple(float(item) for item in value)
+    if not samples:
+        raise ValueError("空样本")
+    return samples
+
+
+def load_machine(path: Path) -> Machine | str:
+    """读机器事实；读不到时返回原因。"""
+    if not path.is_file():
+        return f"缺少 {path.name}"
+    try:
+        data = _read_json(path)
+        return Machine(
+            cpu_model=str(data["cpu_model"]),
+            nproc=int(data["nproc"]),
+            mem_total_mib=int(data["mem_total_mib"]),
+            disk_mount=str(data["disk_mount"]),
+            disk_total_bytes=int(data["disk_total_bytes"]),
+            disk_avail_bytes=int(data["disk_avail_bytes"]),
+        )
+    except (ValueError, KeyError, TypeError):
+        return f"{path.name} 无法解析"
+
+
+def load_build(path: Path) -> Build | str:
+    """读建库结果；读不到时返回原因。"""
+    if not path.is_file():
+        return f"缺少 {path.name}，建库未运行"
+    try:
+        data = _read_json(path)
+        rss = data["max_rss_kib"]
+        return Build(
+            exit_code=int(data["exit_code"]),
+            elapsed_s=float(data["elapsed_s"]),
+            timeout_s=float(data["timeout_s"]),
+            max_rss_kib=None if rss is None else int(rss),
+        )
+    except (ValueError, KeyError, TypeError):
+        return f"{path.name} 无法解析"
+
+
+def load_round(path: Path, index: int) -> Round | RoundFailure:
+    """读一轮结果。文件缺失、不是 JSON 或字段不全都记为失败轮，不中止汇总。"""
+    if not path.is_file():
+        return RoundFailure(index, f"缺少 {path.name}")
+    try:
+        data = _read_json(path)
+    except (ValueError, UnicodeDecodeError):
+        return RoundFailure(index, f"{path.name} 无法解析")
+    try:
+        cold = data["cold_cli_after_db_evict_request_ms"]
+        cli = data["cli_resident"]
+        mcp = data["mcp_in_process"]
+        return Round(
+            index=index,
+            create_index_ms=float(cold["createIndex"]),
+            create_shard_ms=float(cold["createShard"]),
+            cli_p95_ms=float(cli["p95_ms"]),
+            mcp_p95_ms=float(mcp["p95_ms"]),
+            cli_samples_ms=_samples(cli["samples_ms"]),
+            mcp_samples_ms=_samples(mcp["samples_ms"]),
+            peak_mib=float(data["peak_process_mib"]),
+            index_bytes=int(data["index_bytes"]),
+        )
+    except (ValueError, KeyError, TypeError):
+        return RoundFailure(index, f"{path.name} 缺少字段或类型不符")
+
+
+def _machine_line(machine: Machine | str) -> str:
+    if isinstance(machine, str):
+        return f"- 机器：{machine}"
+    gib = 1024**3
+    return (
+        f"- 机器：{machine.cpu_model}，{machine.nproc} 个逻辑核，"
+        f"内存 {machine.mem_total_mib:,} MiB，工作盘 {machine.disk_mount} "
+        f"可用 {machine.disk_avail_bytes / gib:.1f} GiB，"
+        f"共 {machine.disk_total_bytes / gib:.1f} GiB"
+    )
+
+
+def _build_line(build: Build) -> str:
+    if build.exit_code == 0:
+        status = "成功"
+    elif build.timed_out:
+        status = f"超时（预算 {build.timeout_s:,.0f} s）"
+    else:
+        status = "失败"
+    if build.max_rss_kib is None:
+        rss = "最大单进程 RSS 未知"
+    else:
+        rss = f"最大单进程 RSS {build.max_rss_kib / 1024:,.1f} MiB{RSS_NOTE}"
+    line = f"- 建库：{status}，退出码 {build.exit_code}，用时 {build.elapsed_s:,.3f} s，{rss}"
+    if build.exit_code != 0:
+        line += "。没有可用索引，未测量查询。"
+    return line
+
+
+def _row(cells: Sequence[str]) -> str:
+    return "| " + " | ".join(cells) + " |"
+
+
+def _round_row(outcome: Round | RoundFailure) -> str:
+    if isinstance(outcome, RoundFailure):
+        return _row([str(outcome.index), f"失败：{outcome.reason}", *[EMPTY] * 5])
+    return _row(
+        [
+            str(outcome.index),
+            f"{outcome.create_index_ms / 1000:,.3f}",
+            f"{outcome.create_shard_ms / 1000:,.3f}",
+            f"{outcome.cli_p95_ms:,.1f}",
+            f"{outcome.mcp_p95_ms:,.1f}",
+            f"{outcome.peak_mib:,.1f}",
+            f"{outcome.index_bytes:,}",
+        ]
+    )
+
+
+@dataclass(frozen=True)
+class Pooled:
+    """有效轮次合并后的读数。"""
+
+    cold_ms: tuple[float, ...]
+    create_index_max_ms: float
+    create_shard_max_ms: float
+    cli_samples: int
+    mcp_samples: int
+    cli_p95_ms: float
+    mcp_p95_ms: float
+    peak_max_mib: float
+
+
+def pool(rounds: Sequence[Round]) -> Pooled:
+    """合并有效轮次：冷查询取全部读数，P95 取全部样本，峰值取最大。"""
+    cli = [sample for item in rounds for sample in item.cli_samples_ms]
+    mcp = [sample for item in rounds for sample in item.mcp_samples_ms]
+    return Pooled(
+        cold_ms=tuple(
+            value
+            for item in rounds
+            for value in (item.create_index_ms, item.create_shard_ms)
+        ),
+        create_index_max_ms=max(item.create_index_ms for item in rounds),
+        create_shard_max_ms=max(item.create_shard_ms for item in rounds),
+        cli_samples=len(cli),
+        mcp_samples=len(mcp),
+        cli_p95_ms=nearest_rank_p95(cli),
+        mcp_p95_ms=nearest_rank_p95(mcp),
+        peak_max_mib=max(item.peak_mib for item in rounds),
+    )
+
+
+def _verdict(met: bool) -> str:
+    return "达标" if met else "未达标"
+
+
+def _pooled_section(pooled: Pooled, valid: int, expected: int) -> list[str]:
+    under = sum(1 for value in pooled.cold_ms if value < COLD_LIMIT_MS)
+    total = len(pooled.cold_ms)
+    lines = [
+        _row(
+            [
+                f"合并（{valid}/{expected} 轮有效）",
+                f"{pooled.create_index_max_ms / 1000:,.3f}",
+                f"{pooled.create_shard_max_ms / 1000:,.3f}",
+                f"{pooled.cli_p95_ms:,.1f}",
+                f"{pooled.mcp_p95_ms:,.1f}",
+                f"{pooled.peak_max_mib:,.1f}",
+                EMPTY,
+            ]
+        ),
+        "",
+        f"- 冷查询共 {total} 次，{under} 次低于 10 s，"
+        f"最大 {max(pooled.cold_ms) / 1000:,.3f} s。",
+        "- 合并行的冷查询列取各方法最大值；P95 取全部样本"
+        f"（CLI {pooled.cli_samples} 个，MCP {pooled.mcp_samples} 个）的最近秩 P95。",
+        "- 峰值是基准进程自身的 ru_maxrss（RUSAGE_SELF，最大常驻集）。"
+        "该进程在进程内托管常驻服务和 MCP 工具，不含 CLI 子进程。",
+        "",
+        f"### 判定（对照 {SPEC}）",
+        "",
+        f"- 冷查询每次 < {COLD_LIMIT_MS:,.0f} ms：{_verdict(under == total)}"
+        f"（{under}/{total} 次）",
+        f"- CLI 常驻 P95 ≤ {HOT_P95_LIMIT_MS:,.0f} ms："
+        f"{_verdict(pooled.cli_p95_ms <= HOT_P95_LIMIT_MS)}"
+        f"（合并 {pooled.cli_p95_ms:,.1f} ms）",
+        f"- MCP 进程内 P95 ≤ {HOT_P95_LIMIT_MS:,.0f} ms："
+        f"{_verdict(pooled.mcp_p95_ms <= HOT_P95_LIMIT_MS)}"
+        f"（合并 {pooled.mcp_p95_ms:,.1f} ms）",
+        f"- 峰值 ≤ {PEAK_LIMIT_MIB:,.0f} MiB："
+        f"{_verdict(pooled.peak_max_mib <= PEAK_LIMIT_MIB)}"
+        f"（最大 {pooled.peak_max_mib:,.1f} MiB）",
+    ]
+    if valid < expected:
+        lines.append(f"- 只有 {valid}/{expected} 轮有效，判定只覆盖有效轮次。")
+    return lines
+
+
+def _rounds_section(results_dir: Path, expected: int) -> list[str]:
+    outcomes = [
+        load_round(results_dir / f"round-{index}.json", index)
+        for index in range(1, expected + 1)
+    ]
+    lines = [
+        "",
+        "### 每轮",
+        "",
+        _row(
+            [
+                "轮",
+                "createIndex 冷查询 s",
+                "createShard 冷查询 s",
+                "CLI P95 ms",
+                "MCP P95 ms",
+                "峰值 MiB",
+                "索引字节",
+            ]
+        ),
+        "|---:|---:|---:|---:|---:|---:|---:|",
+        *(_round_row(outcome) for outcome in outcomes),
+    ]
+    valid = [outcome for outcome in outcomes if isinstance(outcome, Round)]
+    if not valid:
+        return [*lines, "", f"### 判定（对照 {SPEC}）", "", "- 无有效轮次，不作判定。"]
+    return [*lines, *_pooled_section(pool(valid), len(valid), expected)]
+
+
+def render(results_dir: Path, expected_rounds: int) -> str:
+    """把结果目录渲染成 Markdown。建库未成功时只报告建库，不给出查询数字。"""
+    lines = [
+        "## Elasticsearch 导航延迟测量",
+        "",
+        f"测量口径见 {SPEC}。目标未达标不会让作业失败；建库或某轮运行失败会。",
+        "",
+        _machine_line(load_machine(results_dir / "machine.json")),
+    ]
+    build = load_build(results_dir / "build.json")
+    if isinstance(build, str):
+        return "\n".join([*lines, f"- 建库：{build}。未测量查询。"])
+    lines.append(_build_line(build))
+    if build.exit_code != 0:
+        return "\n".join(lines)
+    return "\n".join([*lines, *_rounds_section(results_dir, expected_rounds)])
+
+
+def _positive(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("轮数必须是正整数")
+    return number
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """打印汇总。目标未达标也返回 0。"""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("results_dir", type=Path, help="工作流写结果 JSON 的目录")
+    parser.add_argument("--rounds", type=_positive, default=3, help="计划运行的轮数")
+    args = parser.parse_args(argv)
+    print(render(args.results_dir, args.rounds))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
