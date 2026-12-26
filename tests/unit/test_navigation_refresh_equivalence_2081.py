@@ -96,6 +96,8 @@ _QUERIES = ("IndicesService.removeIndex", "IndicesService.createIndex")
 _SURFACES = ("cli", "mcp")
 _STATES = ("original", "same_length_edit", "new_file", "degraded_fallback")
 _AN_HOUR_NS = 3600 * 1_000_000_000
+#: 每次提问的（入口，查询）键，顺序与 ``_ask`` 相同。
+_KEYS = tuple((surface, query) for query in _QUERIES for surface in _SURFACES)
 
 # --------------------------------------------------------------------------- #
 # 状态：建库、预热、改动、刷新、提问，再求基准
@@ -104,11 +106,13 @@ _AN_HOUR_NS = 3600 * 1_000_000_000
 
 @dataclass(frozen=True)
 class _State:
+    """答案与逐次观测：每个（入口，查询）各自记下认证读与一跳视图的结果。"""
+
     answers: dict[tuple[str, str], dict[str, Any]]
     oracle: dict[str, dict[str, Any]]
-    certified_reads: list[bool]
-    subject_views: list[bool]
-    oracle_views: list[bool]
+    certified_reads: dict[tuple[str, str], list[bool]]
+    subject_views: dict[tuple[str, str], list[bool]]
+    oracle_views: dict[str, list[bool]]
 
 
 def _write_project(root: Path) -> None:
@@ -167,21 +171,39 @@ def _cli(root: Path, query: str) -> dict[str, Any]:
     return printed[0]
 
 
-def _ask(root: Path, facade: Any) -> dict[tuple[str, str], dict[str, Any]]:
-    answers = {}
-    for query in _QUERIES:
-        answers["cli", query] = _cli(root, query)
-        answers["mcp", query] = asyncio.run(
-            facade.execute(
-                {
-                    "action": "callers",
-                    "function_name": query,
-                    "file_path": SERVICE,
-                    "include_bodies": False,
-                }
-            )
-        )
-    return answers
+_Events = list[tuple[str, bool]]
+
+
+def _args(query: str) -> dict[str, Any]:
+    return {"function_name": query, "file_path": SERVICE, "include_bodies": False}
+
+
+def _mcp(facade: Any, query: str) -> dict[str, Any]:
+    return asyncio.run(facade.execute({"action": "callers", **_args(query)}))
+
+
+def _direct(root: Path, query: str) -> dict[str, Any]:
+    return asyncio.run(CodeGraphCallersTool(str(root)).execute(_args(query)))
+
+
+def _observe(
+    events: _Events, ask: Callable[[Any, str], dict[str, Any]], handle: Any, query: str
+) -> tuple[dict[str, Any], list[bool], list[bool]]:
+    """问一次：返回答案，以及这一次新增的认证读与一跳视图记录。"""
+    start = len(events)
+    answer = ask(handle, query)
+    added = events[start:]
+    reads = [ok for kind, ok in added if kind == "read"]
+    return answer, reads, [ok for kind, ok in added if kind == "view"]
+
+
+def _ask(root: Path, facade: Any, events: _Events) -> tuple[dict[Any, Any], ...]:
+    """每个（入口，查询）各问一次：答案与逐次的认证读、一跳视图记录。"""
+    answers, reads, views = {}, {}, {}
+    for key in _KEYS:
+        ask, handle = (_cli, root) if key[0] == "cli" else (_mcp, facade)
+        answers[key], reads[key], views[key] = _observe(events, ask, handle, key[1])
+    return answers, reads, views
 
 
 def _clear_memos() -> None:
@@ -190,49 +212,46 @@ def _clear_memos() -> None:
     certification_timeouts.clear()
 
 
-def _spy(patch: pytest.MonkeyPatch) -> tuple[list[bool], list[bool]]:
-    """记下每次认证读是否拿到快照，以及每次一跳视图是否建成。"""
-    reads: list[bool] = []
-    views: list[bool] = []
+def _spy(patch: pytest.MonkeyPatch) -> _Events:
+    """按发生顺序记下每次认证读是否拿到快照（read），每次一跳视图是否建成（view）。"""
+    events: _Events = []
     certified = index_snapshot.certified_index_read
     relation = navigation_graph.relation_graph
 
     @contextlib.contextmanager
     def read(project_root: str) -> Iterator[Any]:
         with certified(project_root) as owner:
-            reads.append(owner is not None)
+            events.append(("read", owner is not None))
             yield owner
 
     def view(root: str | None, cache: Any, function: str) -> Any:
         graph = relation(root, cache, function)
-        views.append(graph is not None)
+        events.append(("view", graph is not None))
         return graph
 
     patch.setattr(index_snapshot, "certified_index_read", read)
     patch.setattr(navigation_graph, "relation_graph", view)
-    return reads, views
+    return events
 
 
-def _oracle(source: Path, target: Path) -> dict[str, dict[str, Any]]:
-    """同一份源码在新目录强制全量重建，再用全图（不走一跳视图）回答。"""
+def _oracle(
+    source: Path, target: Path, events: _Events
+) -> tuple[dict[str, dict[str, Any]], dict[str, list[bool]]]:
+    """同一份源码在新目录强制全量重建，再用全图回答；另返回逐查询的视图记录。"""
     shutil.copytree(source, target, ignore=shutil.ignore_patterns(".ast-cache"))
     _clear_memos()
     assert _full_index(target, "full")["published"] is True
-    return {
-        query: asyncio.run(
-            CodeGraphCallersTool(str(target)).execute(
-                {"function_name": query, "file_path": SERVICE, "include_bodies": False}
-            )
-        )
-        for query in _QUERIES
-    }
+    answers, views = {}, {}
+    for query in _QUERIES:
+        answers[query], _reads, views[query] = _observe(events, _direct, target, query)
+    return answers, views
 
 
 def _build(base: Path, state: str, refresh: Callable[[Path], None]) -> _State:
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv(certification_timeouts.DIR_ENV, str(base / "timeouts"))
         _clear_memos()
-        reads, views = _spy(patch)
+        events = _spy(patch)
         patch.setattr(navigation_graph, "MIN_INDEX_BYTES", 1)
         ruled_out = callers_tool._certification_ruled_out
         if state == "degraded_fallback":
@@ -241,20 +260,16 @@ def _build(base: Path, state: str, refresh: Callable[[Path], None]) -> _State:
         _write_project(root)
         assert _full_index(root, "full")["published"] is True
         facade = build_nav_facade(str(root))
-        _ask(root, facade)  # 预热：如同一直在跑的会话
+        _ask(root, facade, events)  # 预热：如同一直在跑的会话
         _change(root, state)
         refresh(root)
-        reads.clear()
-        views.clear()
-        answers = _ask(root, facade)
-        subject_reads, subject_views = list(reads), list(views)
+        answers, reads, views = _ask(root, facade, events)
         # 基准与降级无关：恢复认证判定，并改用全图。
         patch.setattr(callers_tool, "_certification_ruled_out", ruled_out)
         patch.setattr(navigation_graph, "MIN_INDEX_BYTES", 2**62)
-        views.clear()
-        oracle = _oracle(root, base / "oracle")
+        oracle, oracle_views = _oracle(root, base / "oracle", events)
         _clear_memos()
-        return _State(answers, oracle, subject_reads, subject_views, list(views))
+        return _State(answers, oracle, reads, views, oracle_views)
 
 
 @pytest.fixture(scope="module")
@@ -344,24 +359,31 @@ def test_new_file_caller_is_visible(states) -> None:
     )
 
 
-def test_degraded_fallback_never_enters_the_certified_read(states) -> None:
-    # #2081：降级状态的答案全部来自未认证回退（认证读一次也没进入）。
-    assert states("degraded_fallback").certified_reads == []
+#: 每次提问的认证读记录（实测）：降级状态一次也不进入，其余状态各拿到一次快照。
+_READS = {
+    "original": [True],
+    "same_length_edit": [True],
+    "new_file": [True],
+    "degraded_fallback": [],
+}
 
 
-def test_other_states_answer_from_the_certified_read(states) -> None:
-    # #2081：其余状态每次认证读都拿到快照，降级状态确实走了另一条路径。
-    assert {state: set(states(state).certified_reads) for state in _STATES[:3]} == {
-        state: {True} for state in _STATES[:3]
-    }
+@pytest.mark.parametrize("state", _STATES)
+def test_each_call_takes_the_expected_certified_read(states, state: str) -> None:
+    # #2081：逐个（入口，查询）核对认证读，降级状态确实走未认证回退。
+    assert states(state).certified_reads == dict.fromkeys(_KEYS, _READS[state])
 
 
-def test_subject_uses_the_one_hop_view_and_the_oracle_does_not(states) -> None:
-    # #2081：被测答案都来自一跳视图（Elasticsearch 的路径），基准都来自全图。
-    assert {
-        state: (set(states(state).subject_views), set(states(state).oracle_views))
-        for state in _STATES
-    } == {state: ({True}, {False}) for state in _STATES}
+@pytest.mark.parametrize("state", _STATES)
+def test_each_call_answers_from_the_one_hop_view(states, state: str) -> None:
+    # #2081：逐个（入口，查询）核对：每次提问恰好建成一次一跳视图（Elasticsearch 的路径）。
+    assert states(state).subject_views == dict.fromkeys(_KEYS, [True])
+
+
+@pytest.mark.parametrize("state", _STATES)
+def test_each_oracle_query_answers_from_the_full_graph(states, state: str) -> None:
+    # #2081：基准的每个查询恰好试一次一跳视图且未建成，答案来自全图。
+    assert states(state).oracle_views == dict.fromkeys(_QUERIES, [False])
 
 
 def test_checker_reports_an_order_only_difference() -> None:
