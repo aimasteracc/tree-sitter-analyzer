@@ -152,6 +152,11 @@ def test_rejects_comment_on_pull_request_including_forks() -> None:
     assert _decide(_event(issue={"pull_request": pull})) == _rejected("pull-request")
 
 
+def test_rejects_issue_opened_by_someone_else() -> None:
+    event = _event(issue={"user": {"login": "contributor", "type": "User"}})
+    assert _decide(event) == _rejected("issue-not-maintainer")
+
+
 def test_rejects_closed_issue() -> None:
     assert _decide(_event(issue={"state": "closed"})) == _rejected("issue-closed")
 

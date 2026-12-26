@@ -187,6 +187,7 @@ trade that away. Level 4 makes more sense for closed/private projects.
 | 评论作者和发件人都是 `aimasteracc` | `not-maintainer` |
 | `author_association` 是 `OWNER` | `not-owner` |
 | 评论在 Issue 上，不在 PR 上（含 fork 的 PR） | `pull-request` |
+| Issue 由维护者本人打开（正文是任务范围） | `issue-not-maintainer` |
 | Issue 未关闭 | `issue-closed` |
 | 第一行不是 `tsa-claude` 回复 | `claude-reply` |
 | 第一行恰好是派工标记（N、K 为不带前导零的正整数） | `malformed-marker`、`lead-note`、`marker-not-first-line`、`no-marker` |

@@ -116,6 +116,10 @@ def _event_reason(event: Mapping[str, Any], repo: str) -> str | None:
     # PR 上的评论（含 fork PR）也走 issue_comment，issue 里带 pull_request。
     if "pull_request" in issue:
         return "pull-request"
+    # Issue 正文是任务范围的一部分：只接维护者自己开的 Issue，外人不能借正文下指令。
+    opener = _mapping(issue.get("user"))
+    if opener.get("login") != MAINTAINER or opener.get("type") != "User":
+        return "issue-not-maintainer"
     if issue.get("state") != "open":
         return "issue-closed"
     return None
