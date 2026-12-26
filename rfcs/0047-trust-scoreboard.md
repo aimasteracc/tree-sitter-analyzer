@@ -1,10 +1,10 @@
 # RFC-0047: Trust scoreboard — measure "trust TSA over grep" for `nav callers` in CI
 
-- **Status**: draft
+- **Status**: accepted (2026-12-26; the open questions are resolved at the end; phase 1 next)
 - **Author(s)**: @aimasteracc (drafted with an agent session)
 - **Created**: 2026-12-26
 - **Last updated**: 2026-12-26
-- **Tracking issue**: TBD
+- **Tracking issue**: none; this RFC's PR (#2159) and the three phase PRs (§7) link to each other
 - **Builds on**: RFC-0028 §1 (honesty invariant), RFC-0040 (proof-carrying completeness),
   RFC-0044 (absence certificates). Numbered 0047 because draft PR #2108 already uses "RFC-0046".
 - **Affected source paths** (pin them — reviewers watch for drift here):
@@ -284,11 +284,11 @@ None new. Each tier reuses its runner's existing process model.
   the repository (`candidates.py:142-150`), the case where same-named symbols are rare. Noise is
   measured mainly by the known-answer cases (#1766, #1798) and the labelled repos.
 - **Exact pins churn.** Every answer-shape change needs a re-pin. A nightly mismatch arrives after
-  the merge that caused it (open question 1).
+  the merge that caused it (resolved question 1).
 - **Two coverage rules coexist.** `scorer.listed_callers` trusts the answer's `end_line` when present
   (`scorer.py:111-113`); the callers gate never does (`callers-gate.md:321-323`). The board reuses
   the scorer unchanged for consistency with the PR assertions; a too-wide `end_line` could hide a
-  miss (open question 6).
+  miss (resolved question 6).
 - **Labelling cost.** 13 release labels need human reading time; AI-drafted labels would repeat
   #1933.
 - **CI time.** PR tier: scoring only, no extra index build (to be measured in phase 1). Nightly: two
@@ -337,8 +337,8 @@ None new. Each tier reuses its runner's existing process model.
   - Adopted: the verified-vs-name split as a reported split (`false_callers_proven` vs the rest),
     and the revision stamp as a recorded field (TSA's analogue is `source_evidence.freshness`).
   - Diverged: this board publishes measured numbers against grep, which SpannerCG does not.
-  - Not adopted here: test-fixture exclusion (TSA's #1772 case covers one form of it; open
-    question 4).
+  - Not adopted here: test-fixture exclusion (TSA's #1772 case covers one form of it;
+    resolved question 4).
 
 ## Test plan (RED-first)
 
@@ -408,19 +408,59 @@ and record a verdict per identity in the phase-2 PR (USE + MEASURE, CLAUDE.md §
 - No model-backed agent benchmark (RFC-0021).
 - No public "better than grep" claim; the board reports numbers.
 
-## Open questions
+## Resolved questions (2026-12-26)
 
-1. Should the sweep also run on PRs that touch `tree_sitter_analyzer/mcp/tools/callers_*.py`, so a
-   re-pin lands in the PR that causes it (cost: up to two 60-minute jobs per such PR)?
-2. Who writes and who reviews the 13 release labels? Do `ai_drafted` labels count as
-   `measured_labels`, or stay a separate status until reviewed?
-3. Should the nightly tier add a second sampler that draws names with several definitions, so noise
-   is not under-measured?
-4. Should the record split counts by test and non-test paths (SpannerCG's fixture point, #1772)?
-5. Should TS / JS also get an oracle-sampled nightly repo? `sweep.py` accepts only `py` and `java`
-   (`sweep.py:189`) although the token oracle handles TS / JS (`token_oracle.py:34`).
-6. Should coverage use answer-independent caller spans (the gate's innermost-definition rule) instead
-   of the answer's `end_line`?
-7. Should `tsa_bytes` also be measured for the compact form (#1853)?
-8. Is a structural `next_step` check enough for honest uncertainty, or should the board also check
-   that a non-enumerated answer's `next_step` names a text search (a prose check)?
+The owner accepted this RFC on 2026-12-26 and delegated the open questions to the agent session
+("decide and carry it out"). Each answer gives its reason. A later RFC may change any of them with
+measurements.
+
+1. **Should the sweep also run on PRs that touch `callers_*.py`? No, not automatically.** The PR tier
+   already scores 38 answers on every PR. Two more 60-minute jobs on every callers PR would make the
+   most frequent kind of change much slower. For a risky change, the author can dispatch the nightly
+   workflow on the branch, since it already accepts `workflow_dispatch` (`wrong-complete-oracle.yml:15-27`).
+2. **Who writes and reviews the 13 release labels? The agent drafts them and a person reviews them;
+   `ai_drafted` labels are scored, with the source shown.**
+   - The agent drafts each label by reading every `git grep -n -w -C1` hit at the pin, and marks it
+     `source: ai_drafted`.
+   - Drafted labels are scored as `measured_labels`. The table prints the source next to every count,
+     so no reader mistakes a draft for reviewed truth.
+   - A label becomes `human` only in a PR where a person (the owner, or someone the owner names) has
+     reviewed it. #1933 showed that an AI review alone cannot promote a label.
+   - When an `ai_drafted` group fails, the label is checked before the answer.
+3. **Should the nightly tier add a sampler for names with several definitions? Yes, after phase 2.**
+   Noise is one of the three properties, and today's sampler draws exactly the names where noise is
+   rarest (`candidates.py:142-150`). A second sampler, for names with two or more definitions, lands
+   as its own PR with its own pinned baseline rows.
+4. **Should counts be split by test and non-test paths? Yes, as a reported split, not as an
+   exclusion.**
+   - Each `missed` and `false` identity carries `in_test_path`, and the aggregate reports how many
+     of each are in tests.
+   - The path rule lives in `scoreboard.py`, which imports nothing from `tree_sitter_analyzer`.
+   - TSA answers do not change. Excluding fixtures from name resolution would change answers, so it
+     would need its own RFC.
+   - This lands in its own PR after phase 1.
+5. **Should TS / JS get an oracle-sampled nightly repo? Yes, together with question 3.**
+   - `sweep.py` learns `ts` and `js`, which the token oracle already handles (`token_oracle.py:34`).
+   - hono is sampled by the oracle as well as scored by its labels.
+   - Both changes alter the sampler, so they land in one PR.
+6. **Should coverage use answer-independent caller spans? Yes, in its own PR after phase 1.**
+   - A judge must not trust the answer it judges: a `end_line` that is too wide could hide a miss.
+   - Phase 1 keeps the scorer unchanged, so that its first numbers agree with today's known-answer
+     assertions.
+   - The follow-up switches `scorer.listed_callers` to the gate's innermost-definition rule
+     (`callers-gate.md:321-323`), re-pins, and puts the before and after numbers in its PR body.
+7. **Should `tsa_bytes` also be measured for the compact form? No.**
+   - The compact form lists the same callers as the full form, with the same verdict or a more
+     cautious one (`test_callers_known_answer.py:18,214-220`, #1853). So it raises no new trust
+     question.
+   - Measuring the full form compares grep with the answer that carries every evidence field the
+     scoring uses.
+   - Revisit this only if a group's bytes relation is strict-xfailed.
+8. **Is a structural `next_step` check enough, or should the board also check the prose? Structural
+   only.**
+   - A prose check would pin wording. Every rewording of `next_step` would then break exact pins,
+     although an agent could do nothing different.
+   - The phase-2 dogfood reads every `missed` and `false` identity by hand, and it reads the
+     `next_step` of every uncertain answer too.
+   - If that reading finds a `next_step` that does not lead to a check, a prose rule is proposed
+     then, with that case as its first test.
