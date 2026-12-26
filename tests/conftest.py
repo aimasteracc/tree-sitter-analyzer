@@ -21,6 +21,7 @@ from tests import (  # noqa: E402
     pytest_crash_guard,
     pytest_failure_summary,
     pytest_hang_watchdog,
+    pytest_seal_busy_report,
     pytest_shard,
     pytest_tool_response_guard,
 )
@@ -122,6 +123,9 @@ def pytest_configure(config):
     # Every MCP tool response produced in a test is checked against the
     # envelope contract; a violation fails the test that produced it.
     pytest_tool_response_guard.install(config)
+    # #1904: a seal that falls back to a byte copy logs its holder evidence; a
+    # passing test hides that log, so the session lists every such warning.
+    pytest_seal_busy_report.install(config)
 
     # Suppress SQLite connection finalizer warnings that fire when gc.collect()
     # in one xdist worker collects objects from other workers. These are benign
