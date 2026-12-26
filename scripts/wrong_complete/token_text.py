@@ -93,9 +93,11 @@ def brace_span_end(text: str, line: int) -> int:
                 parens += 1
             elif ch == ")":
                 parens = max(parens - 1, 0)
-            elif ch == "<" and (tail[-1:].isalnum() or tail[-1:] in ("_", "$")):
-                angles += 1  # 名字后的 ``<`` 是泛型参数表
-            elif ch == ">" and angles and tail[-1:] != "=":
+            elif ch == "<" and parens == 0 and _ends_with_name(tail):
+                # 圆括号外、名字后的 ``<`` 是泛型参数表；圆括号里的 ``<`` 可能是比较
+                # （默认值 ``x = 1 < 2``），那里的花括号本来就不算定义体，不必区分。
+                angles += 1
+            elif ch == ">" and parens == 0 and angles and tail[-1:] != "=":
                 angles -= 1
             elif ch == "{" and ((parens == 0 and angles == 0) or tail == "=>"):
                 depth = 1
@@ -108,6 +110,11 @@ def brace_span_end(text: str, line: int) -> int:
             if depth == 0:
                 return line_of(code, index)
     return line
+
+
+def _ends_with_name(tail: str) -> bool:
+    """最近的非空白字符是否是名字的一部分（字母、数字、``_``、``$``）。"""
+    return bool(tail) and (tail[-1].isalnum() or tail[-1] in ("_", "$"))
 
 
 def line_of(text: str, offset: int) -> int:

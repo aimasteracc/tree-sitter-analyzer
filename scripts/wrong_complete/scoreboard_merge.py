@@ -10,7 +10,7 @@
     python3 -m scripts.wrong_complete.scoreboard_merge groups/ \\
         --out trust-scoreboard-nightly.json --tsa-commit "$GITHUB_SHA" \\
         [--baseline scripts/wrong_complete/scoreboard_baseline/nightly.json] \\
-        [--pin-out nightly-pin.json] [--expect rich gson hono zod]
+        --expect rich gson hono zod [--pin-out nightly-pin.json]
 """
 
 from __future__ import annotations
@@ -69,8 +69,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tsa-commit", default=None)
     parser.add_argument("--baseline", default=None)
     parser.add_argument("--pin-out", default=None)
+    # 必填：可省略时，空目录也会以 0 退出并写出空的 pin（2026-12-27 #2181 Codex P2）。
     parser.add_argument(
-        "--expect", nargs="+", default=[], help="板上必须有的组（扫描矩阵的 label）"
+        "--expect", nargs="+", required=True, help="板上必须有的组（扫描矩阵的 label）"
     )
     args = parser.parse_args(argv)
     board = board_of(load_groups(Path(args.groups)), args.tsa_commit)

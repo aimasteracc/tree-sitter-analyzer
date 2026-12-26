@@ -140,6 +140,17 @@ def test_a_ts_caller_span_skips_braces_in_a_generic_constraint() -> None:
     assert callers == [ListedCaller("src/l.ts", "len", 1, 3)]
 
 
+def test_a_ts_caller_span_reads_a_less_than_in_a_default_as_a_comparison() -> None:
+    # 2026-12-27 #2181 Codex P2：默认值里的比较 ``1 < 2`` 不是泛型尖括号；误当泛型时
+    # 函数体的 ``{`` 被跳过，区间缩成第 1 行。
+    text = "function caller(x = 1 < 2) {\n  run();\n}\n"
+    callers = listed_callers(
+        _answer("complete", callers=[_caller(1, None, "caller", "src/d.ts")]),
+        {"src/d.ts": text},
+    )
+    assert callers == [ListedCaller("src/d.ts", "caller", 1, 3)]
+
+
 def test_a_ts_arrow_caller_inside_call_arguments_spans_its_own_body() -> None:
     # 2026-12-27 #2181：``=>`` 后的 ``{`` 是箭头函数体，即使它写在 ``.check(`` 的实参里。
     text = "guard\n  .check((p) => {\n    use(p);\n  })\n  .done();\n"

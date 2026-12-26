@@ -45,7 +45,11 @@ def _groups_dir(tmp_path: Path, *groups: dict[str, Any]) -> Path:
 
 
 def _merge(tmp_path: Path, directory: Path, *extra: str) -> tuple[int, dict[str, Any]]:
+    # --expect 必填；测试没指定时，要求的组就是目录里已有的组（缺组由专门的用例测）。
     out = tmp_path / "trust-scoreboard-nightly.json"
+    if "--expect" not in extra:
+        repos = [g["repo"] for g in merge.load_groups(directory)]
+        extra = ("--expect", *repos, *extra)
     code = merge.main([str(directory), "--out", str(out), *extra])
     return code, json.loads(out.read_text(encoding="utf-8"))
 
@@ -127,6 +131,15 @@ def test_merge_fails_and_never_pins_when_an_expected_group_is_missing(
         1,
         ["SCOREBOARD zod: expected group missing from the board (no group written)"],
     )
+
+
+def test_merge_refuses_to_run_without_the_expected_groups(tmp_path: Path) -> None:
+    # 2026-12-27 #2181 Codex P2（第二次）：--expect 可省略时，空目录照样以 0 退出并写出
+    # groups 为空的 pin。要求的组必须给出，缺了参数就拒绝运行（argparse 退出码 2）。
+    out = tmp_path / "trust-scoreboard-nightly.json"
+    with pytest.raises(SystemExit) as raised:
+        merge.main([str(_groups_dir(tmp_path)), "--out", str(out)])
+    assert raised.value.code == 2
 
 
 def test_merge_writes_no_pin_when_an_expected_group_is_missing(tmp_path: Path) -> None:
