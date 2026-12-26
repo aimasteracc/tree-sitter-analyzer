@@ -249,16 +249,9 @@ _LABEL = {
 _EXTERNAL = {**_LABEL, "external": "JDK supertype override"}
 
 
-def _caller(
-    file: str, name: str, line: int, end_line: int, tier: str = "proven"
-) -> dict[str, Any]:
-    return {
-        "file": file,
-        "name": name,
-        "line": line,
-        "end_line": end_line,
-        "confidence_tier": tier,
-    }
+def _caller(file: str, name: str, line: int, end: int, tier: str = "proven") -> Any:
+    keys = ("file", "name", "line", "end_line", "confidence_tier")
+    return dict(zip(keys, (file, name, line, end, tier), strict=True))
 
 
 #: 两个调用方，分别覆盖标注的调用（app.ts:10）与引用（main.ts:4）。
@@ -485,3 +478,23 @@ def test_label_mode_scores_every_labelled_target_with_the_bare_grep_cost(
         )
         for mode in sweep.MODES
     ]
+
+
+_TWO = "class C:\n    def solo_call(self):\n        return 1\n\n    def other_call(self):\n        return 2\n\n\ndef go(c: C):\n    return c.solo_call() + c.other_call()\n"
+
+
+@pytest.mark.slow_ok  # 真实全量索引
+def test_the_seeds_picks_are_united_and_each_target_is_scored_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # RFC-0047 §3：多个种子一次跑完（一次索引）。种子 1、2 抽中 other_call，5 抽中 solo_call。
+    (tmp_path / "m.py").write_text(_TWO, encoding="utf-8")
+    monkeypatch.setattr(sweep, "tracked_files", lambda _repo: ["m.py"])
+    args = argparse.Namespace(repo=str(tmp_path), lang="py", label="m", labels=None)
+    args.seed, args.count, args.exclusions = [1, 5, 2], 1, None
+    cases = [
+        (r["case"], r["mode"])
+        for r in asyncio.run(sweep._run(args))["group"]["records"]
+    ]
+    names = ("other_call", "solo_call")
+    assert cases == [(f"m.py::C.{n}", m) for n in names for m in sweep.MODES]

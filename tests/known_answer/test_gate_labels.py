@@ -56,6 +56,12 @@ def test_own_definition_lines_find_the_method_header_in_the_label_file() -> None
     ]
 
 
+def test_a_file_outside_the_token_languages_has_no_own_definition_lines() -> None:
+    # token 判定器只认 C 系文件；别的文件不扣定义行，grep 噪声按全部非真实命中计。
+    text = "class App:\n    def run(self):\n        return 1\n"
+    assert gate_labels.own_definition_lines("src/app.py", text, _TARGET) == []
+
+
 def test_the_versioned_labels_ask_86_answers_over_hono_and_zod() -> None:
     # RFC-0047 §3：hono 21 个标注名（其中一个对应两个限定名，共 22 个目标）、zod 21 个，
     # 两种模式各问一次：44 + 42 个答复（2026-12-26 数 corpus_data/ 得出）。

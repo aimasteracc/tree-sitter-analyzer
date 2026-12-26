@@ -261,7 +261,7 @@ def _oracle_jobs(
     oracle = build_oracle(args.lang, sources)
     picked: dict[Target, Candidate] = {}
     for seed in args.seed:
-        for candidate in sample(repo, args.lang, seed, args.count):
+        for candidate in sample(repo, args.lang, seed, args.count, sources.files):
             picked.setdefault(candidate.target, candidate)
     return [
         _Job(
