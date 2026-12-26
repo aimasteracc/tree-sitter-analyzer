@@ -15,6 +15,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from typing import Any
 
+from ...call_graph_binding import caller_file_key
 from ...graph.edge_store import direct_callers_memo
 from ...member_names import unquote_member_name
 from ...module_scope_caller import is_module_caller, module_caller_entry
@@ -826,6 +827,8 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
                     graph.possible_callers_of(method, file_path),
                     callers + possible_callers,
                 )
+            # 裸名会合并 SQL 与调用图的结果，两者的写入顺序都不能决定首页。
+            callers.sort(key=caller_file_key)
             name_only_inbound = len(possible_callers)
         else:
             graph, data_source = query_graph.get()

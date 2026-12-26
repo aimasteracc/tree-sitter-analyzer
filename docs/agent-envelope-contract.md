@@ -388,9 +388,13 @@ name has several definitions.
 The tier is presentation only. It never enters the RFC-0040 checks: an
 unconfirmed call site still counts as unresolved evidence, and
 `completeness` / `completeness_reasons` are the same whatever the order or
-folding. `order=confidence` (opt-in; the default `order=index` keeps the
-existing order) sorts proven, then inferred, then unconfirmed, stable within a
-tier, before the `limit` cut. `format=compact` uses `order=confidence` and folds
+folding. The default `order=index` groups callers by project-relative directory.
+Within a directory, shorter filenames come first, with case-sensitive lexical
+order for equal lengths. Callers in the same file retain their index order.
+An existing index may show a different first page after the upgrade because
+the order no longer depends on which file was indexed last.
+`order=confidence` (opt-in) sorts proven, then inferred, then unconfirmed,
+preserving this order within a tier, before the `limit` cut. `format=compact` uses `order=confidence` and folds
 the `unconfirmed_receiver` callers of the page into one line,
 `+N unconfirmed-receiver candidates (include_unconfirmed=true to list)`, with the
 same number in `unconfirmed_collapsed`; `include_unconfirmed=true` lists them.

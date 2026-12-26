@@ -32,7 +32,12 @@ from . import (
 from .cache import graph_input_rows, index_file_facts
 from .cached_edge_resolution import CachedEdgeResolver
 from .cached_reexport_binding import PackageReexportBinder
-from .call_graph_binding import RefIdentity, pick_caller_ref, ref_identity
+from .call_graph_binding import (
+    RefIdentity,
+    caller_file_key,
+    pick_caller_ref,
+    ref_identity,
+)
 from .call_graph_possible import PossibleEdgesMixin, share_wide_candidates
 from .call_graph_self_dispatch import SubclassIndex
 from .callee_resolution import CalleeResolver
@@ -487,6 +492,8 @@ class CallGraph(PossibleEdgesMixin):
                 if key not in seen:
                     seen.add(key)
                     result.append(caller.to_dict())
+        # 增量写入会改变边的行号。只排列当前结果，不改共享图或调用点顺序。
+        result.sort(key=caller_file_key)
         return result
 
     def _record_edge_binding(
