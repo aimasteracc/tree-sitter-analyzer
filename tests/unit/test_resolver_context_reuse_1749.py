@@ -445,7 +445,10 @@ def test_context_projects_only_requested_callee_groups(monkeypatch) -> None:
     assert (by_file.call_count, by_name.call_count) == (1, 1)
 
 
-def test_patching_projects_no_cold_groups_and_drops_old_ids(monkeypatch) -> None:
+@pytest.mark.parametrize("new_name", ["renamed", "helper"])
+def test_patching_projects_no_cold_groups_and_drops_old_ids(
+    monkeypatch, new_name
+) -> None:
     """#1993：新状态只共享未改动的热分组；旧状态保留原来的答案。"""
     import sqlite3
     from contextlib import closing
@@ -466,9 +469,11 @@ def test_patching_projects_no_cold_groups_and_drops_old_ids(monkeypatch) -> None
             """
         )
         old = _memory_state(conn)
-        before = [dict(row) for row in old.functions_by_name["helper"]]
+        # 同名重建时两个键都不会消失，先预热两组，才能抓到只按键复用的旧编号。
+        assert [row["id"] for row in old.functions_by_name["helper"]] == [1]
+        assert [row["id"] for row in old.functions_by_file["A.java"]] == [1]
         unchanged = old.functions_by_file["B.java"]
-        conn.execute("UPDATE ast_symbol_rows SET name='renamed', id=3 WHERE id=1")
+        conn.execute("UPDATE ast_symbol_rows SET name=?, id=3 WHERE id=1", (new_name,))
         full = _memory_state(conn)
         evidence, ordered = inputs.read_evidence(conn)
         named = Mock(wraps=inputs._named)
@@ -476,8 +481,9 @@ def test_patching_projects_no_cold_groups_and_drops_old_ids(monkeypatch) -> None
         patched = patch_context_state(conn, old, evidence, ordered, {"A.java"})
         assert named.call_count == 0
         assert patched.functions_by_file["B.java"] is unchanged
-        assert "helper" not in patched.functions_by_name
-        assert patched.functions_by_name["renamed"] == full.functions_by_name["renamed"]
-        assert old.functions_by_name["helper"] == before
+        assert [row["id"] for row in patched.functions_by_name[new_name]] == [3]
+        assert [row["id"] for row in patched.functions_by_file["A.java"]] == [3]
+        assert [row["id"] for row in old.functions_by_name["helper"]] == [1]
+        assert [row["id"] for row in old.functions_by_file["A.java"]] == [1]
         assert dict(patched.functions_by_name) == dict(full.functions_by_name)
         assert dict(patched.functions_by_file) == dict(full.functions_by_file)
