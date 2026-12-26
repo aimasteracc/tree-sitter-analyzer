@@ -11,7 +11,8 @@
   <div id="app">
     <header class="topbar">
       <div class="brand"><span class="logo"></span><strong>TSA Graph Studio</strong></div>
-      <input id="command" class="command" type="search" placeholder="Search file, class, method, or paste a symbol id">
+      <input id="command" class="command" type="search" aria-label="Search code" placeholder="Search a function, file, class or symbol ID · Enter">
+      <div id="searchHits" hidden></div>
       <div class="status">
         <span>backend <b id="backend">...</b></span>
         <span>view <b id="viewCount">0 / 0</b></span>
@@ -20,6 +21,29 @@
     </header>
 
     <aside class="sidebar">
+
+      <!-- 调用追踪 -->
+      <section class="accordion-section">
+        <button class="accordion-toggle" data-target="blast-body">
+          <span>Call trace</span><span class="accordion-arrow">▾</span>
+        </button>
+        <div id="blast-body" class="accordion-body">
+          <label>Direction
+            <select id="blastMode">
+              <option value="downstream">Callees</option>
+              <option value="upstream" selected>Callers</option>
+              <option value="both">Both</option>
+            </select>
+          </label>
+          <label><span>Depth · <span id="blastDepthDisplay">2</span></span>
+            <input id="blastDepth" type="range" min="1" max="6" value="2">
+          </label>
+          <div class="actions">
+            <button id="blastHighlight">Trace calls</button>
+            <button id="blastClear">Clear</button>
+          </div>
+        </div>
+      </section>
 
       <!-- Accordion: Folder Tree -->
       <section class="accordion-section">
@@ -74,29 +98,6 @@
         </div>
       </section>
 
-      <!-- Accordion: Blast Radius -->
-      <section class="accordion-section">
-        <button class="accordion-toggle" data-target="blast-body">
-          <span>Blast Radius</span><span class="accordion-arrow">▸</span>
-        </button>
-        <div id="blast-body" class="accordion-body collapsed">
-          <label>Mode
-            <select id="blastMode">
-              <option value="downstream">Downstream</option>
-              <option value="upstream">Upstream</option>
-              <option value="both">Both</option>
-            </select>
-          </label>
-          <label>Depth <span id="blastDepthDisplay">2</span>
-            <input id="blastDepth" type="range" min="1" max="6" value="2">
-          </label>
-          <div class="actions">
-            <button id="blastHighlight">Highlight</button>
-            <button id="blastClear">Clear</button>
-          </div>
-        </div>
-      </section>
-
       <!-- Accordion: Metrics -->
       <section class="accordion-section">
         <button class="accordion-toggle" data-target="metrics-body">
@@ -128,8 +129,11 @@
         </div>
       </section>
 
+      <div id="traceError" role="alert"></div>
+      <section id="traceStatus" role="status"></section>
       <section id="details" class="details"><p>Select a node or choose a file.</p></section>
 
+      <section id="traceSites" aria-label="Call sites"></section>
       <!-- Node Details panel (shown when a node is selected) -->
       <section id="nodeDetails" class="node-details" style="display:none">
         <h2>Node Details</h2>
@@ -165,9 +169,9 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
   <script>
-    mermaid.initialize({startOnLoad:false, theme:'dark', maxTextSize:200000});
+    window.addEventListener('DOMContentLoaded', () => window.mermaid?.initialize({startOnLoad:false, theme:'dark', maxTextSize:200000}));
   </script>
   <script src="/static/app.js"></script>
 </body>
