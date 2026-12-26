@@ -114,7 +114,7 @@ corpus changes `corpus_data/`, and the gate root follows on the next `setup`.
 | code | meaning |
 |---|---|
 | 0 | PASS: no failure, nothing to review |
-| 3 | REVIEW: no failure, but residual items need a human, or the run was PARTIAL (`--repos` subset without `--allow-partial`) |
+| 3 | REVIEW: no failure, but residual items need a human (unjudgeable labelled calls included, see Oracles), or the run was PARTIAL (`--repos` subset without `--allow-partial`) |
 | 1 | FAIL: a forbidden change, a GT2 / label / compact miss, or an oracle failure |
 | 2 | ERROR: the gate could not run (corpus drift, index build failure, server crash, ...). Never a pass. |
 
@@ -321,10 +321,27 @@ changed `complete -> complete` rows alike) is checked:
 - **Hand labels** (hono, zod, kotlinpoet): every labelled call of a `complete`
   must be inside a listed caller; the oracle decides that by innermost
   definition (below), never by the answer's `end_line`. A label marked
-  `external` fails every `complete` (`label_external_complete`). A labelled
-  site inside a parse error is never covered (the Kotlin grammar does not
-  parse some kotlinpoet files fully), so a `complete` for such a target fails
-  until the grammar improves: fail closed.
+  `external` fails every `complete` (`label_external_complete`). The oracle
+  returns one of three states per labelled site: `covered`, `miss`, or
+  `unjudgeable` (#1933). A site is `unjudgeable` when the oracle cannot see its
+  owner: its file has no grammar, or no occurrence on the line is provably
+  outside a listed caller but one lies inside a parse error. The Kotlin grammar
+  does not parse some kotlinpoet files fully: a nested `class Builder` whose
+  `internal constructor` and supertypes follow on the next lines wraps the
+  enclosing class body in an ERROR node, so 6 real calls (in `TypeSpec.kt`,
+  `FileSpec.kt`, `ParameterSpec.kt`, `PropertySpec.kt`) used to fail every
+  correct `complete`. An unjudgeable site is neither covered nor a miss. On a
+  new or changed row it is a residual item (class `unjudgeable`, with the
+  reason), so the run is at best REVIEW, never a silent PASS. On a row
+  identical to the reference base it is pre-existing
+  (`label_call_unjudgeable (info)`). A real miss on the same row still fails.
+  `report.md` states how many residual items are unjudgeable, and
+  `truth_stats.label_sites_unjudgeable` in `report.json` counts every such
+  site. A labelled line outside the file, or a position with no syntax node,
+  stays a `miss`: that is a label error. The line is checked against the
+  file's real line count before the grammar, so a label past the end of a file
+  with no grammar is a `miss` too, not `unjudgeable`. The enumerated `open_sites` check
+  reads the same three states.
 - **Compact form** (every head row, regardless of the base): a compact
   `complete` must be confirmed by the full answer (`compact_unconfirmed_complete`)
   and list exactly the full answer's callers, with the same count

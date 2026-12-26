@@ -11,7 +11,8 @@
   site -- the PR-4 soundness check;
 * labelled calls on a ``complete`` must be listed callers; whether a site is
   inside a listed caller comes from the grep oracle (innermost definition, see
-  :mod:`.oracle_scope`), never from the answer's ``end_line``;
+  :mod:`.oracle_scope`), never from the answer's ``end_line``；预言机无法判断的点
+  （语法错误、无法解析的文件）既不算覆盖也不算遗漏，而是留给人判断的剩余项（#1933）；
 * a label marked ``external`` (code outside the project calls the target, e.g.
   an override of a JDK interface method, #1930) fails every ``complete``;
 * a compact ``complete`` must be confirmed by the full answer and list exactly
@@ -33,6 +34,24 @@ COMPACT_CALLER = re.compile(
     r"^(?P<name>.+?)\s{2,}(?P<file>\S+):(?P<line>\d+)\s{2,}\S+$"
 )
 COMPACT_HEADER = re.compile(r"^callers of .*: (?P<count>\d+)$")
+#: 覆盖预言机对一个已标注点的判定是 ``[state, why]``（``oracle_grep.site_cover``）。
+#: ``unjudgeable``：预言机看不到该点的所属定义（语法错误、无法解析的文件），
+#: 因此既不算覆盖也不算遗漏，由人判断（#1933）。
+COVERED, MISS, UNJUDGEABLE = "covered", "miss", "unjudgeable"
+COVER_STATES = (COVERED, MISS, UNJUDGEABLE)
+Cover = dict[tuple[Key, str, int], tuple[str, str]]
+
+
+def cover_verdict(value: Any) -> tuple[str, str]:
+    """取出一条覆盖判定的 ``(state, why)``；其他任何形状一律拒收。"""
+    if (
+        isinstance(value, list)
+        and len(value) == 2
+        and value[0] in COVER_STATES
+        and isinstance(value[1], str)
+    ):
+        return value[0], value[1]
+    raise ValueError(f"malformed cover verdict: {value!r}")
 
 
 def gt2_rows(gt2: dict[str, Any]) -> dict[str, list[tuple[Any, ...]]]:
@@ -112,22 +131,27 @@ def label_sites(
 def label_misses(
     row: dict[str, Any],
     lab: dict[str, Any],
-    cover: dict[tuple[Key, str, int], bool],
+    cover: Cover,
     *,
     allow_open: bool,
-) -> tuple[list[Any], list[Any]]:
-    """(uncovered labelled calls, uncovered labelled refs). Unknown coverage = uncovered."""
+) -> tuple[list[Any], list[Any], list[Any]]:
+    """（遗漏的已标注调用，未覆盖的已标注引用，无法判断的调用）。
+
+    覆盖情况未知 = 遗漏。预言机无法判断的调用不算遗漏，单独以 ``[file, line, why]`` 返回（#1933）。
+    """
     key = (row["mode"], row["file"], row["qual"])
     opened = open_set(row["full"]) if allow_open else set()
 
-    def missed(sites: list[Any]) -> list[Any]:
-        return [
-            s
-            for s in sites
-            if tuple(s) not in opened and not cover.get((key, s[0], int(s[1])), False)
-        ]
+    def state(site: list[Any]) -> tuple[str, str]:
+        return cover.get((key, site[0], int(site[1])), (MISS, "no oracle verdict"))
 
-    return missed(lab.get("calls", [])), missed(lab.get("refs", []))
+    calls = [s for s in lab.get("calls", []) if tuple(s) not in opened]
+    refs = [s for s in lab.get("refs", []) if tuple(s) not in opened]
+    return (
+        [s for s in calls if state(s)[0] not in (COVERED, UNJUDGEABLE)],
+        [s for s in refs if state(s)[0] != COVERED],
+        [[*s, state(s)[1]] for s in calls if state(s)[0] == UNJUDGEABLE],
+    )
 
 
 def enumerated(full: dict[str, Any]) -> bool:
@@ -187,7 +211,7 @@ def check_rows(
     gt2: dict[str, Any] | None,
     labels: dict[str, Any] | None,
     changed: set[Key] | None = None,
-    label_cover: dict[tuple[Key, str, int], bool] | None = None,
+    label_cover: Cover | None = None,
 ) -> dict[str, Any]:
     """Failures (new/changed rows), pre-existing findings, residual items and counters."""
     failures: list[dict[str, Any]] = []
@@ -198,6 +222,7 @@ def check_rows(
         "open_sites_checked": 0,
         "labels_checked": 0,
         "gt2_open_sites_checked": 0,
+        "label_sites_unjudgeable": 0,
     }
     rows = gt2_rows(gt2) if gt2 is not None else {}
     defined = gt2_defined(gt2) if gt2 is not None else set()
@@ -214,6 +239,30 @@ def check_rows(
             "detail": detail,
         }
         (preexisting if key in unchanged else failures).append(entry)
+
+    def unjudged(row: dict[str, Any], sites: list[Any]) -> None:
+        """预言机无法判断的已标注调用交给人判断，既不算通过也不算遗漏。"""
+        if not sites:
+            return
+        stats["label_sites_unjudgeable"] += len(sites)
+        if (row["mode"], row["file"], row["qual"]) in unchanged:
+            report(row, "label_call_unjudgeable (info)", sites)
+            return
+        residual.extend(
+            {
+                "repo": repo,
+                "target": row["qual"],
+                "target_file": row["file"],
+                "mode": row["mode"],
+                "file": file,
+                "line": line,
+                "class": UNJUDGEABLE,
+                "why": f"the oracle cannot judge this labelled call ({why}); "
+                "a human decides whether a listed caller holds it",
+                "text": "labelled call",
+            }
+            for file, line, why in sites
+        )
 
     for row in head:
         full = row["full"]
@@ -234,10 +283,11 @@ def check_rows(
                 residual.extend(gt2_open_residual(repo, row, gt2))
         lab = label_for(row, labels) if labels is not None else None
         if lab is not None and complete:
-            calls, _refs = label_misses(row, lab, cover, allow_open=False)
+            calls, _refs, unsure = label_misses(row, lab, cover, allow_open=False)
             stats["labels_checked"] += 1
             if calls:
                 report(row, "label_call_miss", calls)
+            unjudged(row, unsure)
             if lab.get("external"):
                 # The label says code outside the project calls the target
                 # (an override of a JDK / library supertype, #1930): no list of
@@ -248,10 +298,11 @@ def check_rows(
             if gt2 is not None and (miss := gt2_misses(row, rows, allow_open=True)):
                 report(row, "open_sites_gt2_miss", miss[:10])
             if lab is not None:
-                calls, refs = label_misses(row, lab, cover, allow_open=True)
+                calls, refs, unsure = label_misses(row, lab, cover, allow_open=True)
                 stats["labels_checked"] += 1
                 if calls:
                     report(row, "open_sites_label_call_miss", calls)
+                unjudged(row, unsure)
                 if refs:
                     preexisting.append(
                         {

@@ -11,7 +11,7 @@ import pytest
 
 from benchmarks.callers_gate import answers, corpus, gitutil, index_store
 from benchmarks.callers_gate.layout import GATE_FORMAT, REPOS, Layout
-from benchmarks.callers_gate.oracle_truth import check_rows
+from benchmarks.callers_gate.oracle_truth import check_rows, cover_verdict
 
 ROWS = [
     {
@@ -225,13 +225,31 @@ def test_label_misses_on_complete_and_enumerated_answers() -> None:
         )
     ]
     # coverage comes from the grep oracle (innermost definition), not from end_line
-    cover = {(("bare", "a.py", "A.f"), "c.ts", 5): True}
+    cover = {(("bare", "a.py", "A.f"), "c.ts", 5): ("covered", "")}
     assert check_rows("hono", ok, set(), gt2=None, labels=labels)["failures"] != []
     assert (
         check_rows("hono", ok, set(), gt2=None, labels=labels, label_cover=cover)[
             "failures"
         ]
         == []
+    )
+
+
+@pytest.mark.parametrize(
+    "verdict",
+    [True, False, None, ["covered"], ["maybe", ""], ["miss", 3]],
+)
+def test_1933_a_malformed_cover_verdict_is_refused(verdict: Any) -> None:
+    # Issue #1933：旧预言机返回的裸布尔值不能被读成已覆盖
+    with pytest.raises(ValueError, match="malformed cover verdict"):
+        cover_verdict(verdict)
+
+
+def test_1933_an_unjudgeable_cover_verdict_keeps_its_reason() -> None:
+    # Issue #1933
+    assert cover_verdict(["unjudgeable", "parse error"]) == (
+        "unjudgeable",
+        "parse error",
     )
 
 
