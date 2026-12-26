@@ -260,6 +260,7 @@ def relation_source_evidence(
     files: Iterable[str],
     *,
     absence: bool,
+    verify_content: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
     """复核答案所依据的索引戳记与磁盘源码，返回 (证据, 已变更文件)。"""
     if cache is None or not project_root:
@@ -272,11 +273,41 @@ def relation_source_evidence(
     except (sqlite3.Error, AttributeError, OSError):
         return _evidence("unknown", UNKNOWN_REASON), []
     changed = _changed_files(project_root, rows, deadline if absence else None)
+    if verify_content and changed == []:
+        changed = _changed_contents(project_root, scoped, deadline)
     if changed is None:
         return _evidence("unknown", UNKNOWN_REASON), []
     if changed:
         return _evidence("stale", STALE_REASON), changed
     return _evidence("unknown", SCOPED_REASON), []
+
+
+def _changed_contents(
+    root: str, rows: list[tuple[str, int, int, str]], deadline: float
+) -> list[str] | None:
+    """#2183：仅复核声明和调用方的内容。全仓戳记匹配也不能代替这一项。"""
+    from ...indexing_snapshot import (
+        _INDEX_SOURCE_BYTE_LIMIT,
+        decode_index_source,
+        index_source_content_hash,
+    )
+    from ...source_oracle import SourceOracleError, safe_index_source_path
+
+    changed: list[str] = []
+    try:
+        for path, _, _, expected in sorted(rows):
+            current = safe_index_source_path(
+                root, path, deadline=deadline, limit=_INDEX_SOURCE_BYTE_LIMIT
+            )
+            if current.kind != "file" or current.data is None:
+                return changed or None
+            if index_source_content_hash(decode_index_source(current.data)) != expected:
+                changed.append(path)
+                if len(changed) == _NAMED_FILES:
+                    break
+    except (OSError, ValueError, SourceOracleError):
+        return changed or None
+    return changed
 
 
 def _scoped_rows(conn: Any, files: Iterable[str]) -> list[tuple[str, int, int, str]]:

@@ -14,7 +14,7 @@
 （``\\0`` 不属于 :data:`_WORD_BYTE`，拼接不会造出跨词的出现）。名字含有该集合
 之外的字节时，这条等价不成立，照常读取文件。
 
-* **键**：每条记录绑定读取时的 stat 证据 ``(size, mtime_ns, ctime_ns, ino, dev)``，
+* **键**：每条记录绑定读取时的 stat 证据 ``(size, mtime_ns, 变更时间, ino, dev)``，
   与 ``evidence_file_cache`` 完全相同；取用前**重新 stat**，任一不同即照常读取
   （RFC-0030：绝不以“仅路径”判定为未变）。
 * **竞争窗口**：只有 mtime 早于记录时刻 ``RACY_WINDOW_NS``（5 s）的读取才被记录，
@@ -40,7 +40,7 @@ from . import walk_evidence_store
 from .evidence_file_cache import RACY_WINDOW_NS, StatKey, _stat_key
 
 #: 文件格式版本。
-FORMAT = 1
+FORMAT = 2
 _PREFIX = "vocab-"
 _MARSHAL_VERSION = 4
 #: 保留的词表文件数（当前代码与上一版代码各一份）。
@@ -222,7 +222,7 @@ def _current_stamp(path: str) -> StatKey | None:
     from ...query_scope import scoped_stats
 
     info = scoped_stats((path,))[0]
-    return None if info is None else _stat_key(info)
+    return None if info is None else _stat_key(path, info)
 
 
 _LOCK = threading.Lock()

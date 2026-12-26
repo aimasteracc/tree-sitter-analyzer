@@ -863,8 +863,9 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         evidence, stale_files = relation_source_evidence(
             cache,
             self.project_root,
-            relation_files(cache, func_name, callers),
+            relation_files(cache, func_name, callers + possible_callers),
             absence=not callers,
+            verify_content=True,
         )
 
         warnings_list: list[str] = []

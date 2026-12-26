@@ -9,9 +9,8 @@ dogfood 第 8 轮：刷新前，在既不是声明文件、也不是既有调用
 
 扫描已经为每个命中文件取得了字节与 stat 证据（#1651 的 ``FILE_CACHE`` 本就按
 stat 键控），这里只把命中引用的文件与它们的索引戳记比对：一次按主键的 SQL 查询，
-不再 stat、不遍历全树。比对规则与 ``relation_freshness._changed_files`` 相同：
-大小不同即变更；大小与 mtime 都相同视为未变；仅 mtime 不同时比较归一化摘要，
-避免 touch 误报。
+不再 stat、不遍历全树。大小不同即变更。#2183：即使 mtime 相同也要核对
+归一化摘要，避免遗漏保留戳记的改写。
 """
 
 from __future__ import annotations
@@ -75,11 +74,13 @@ def _differs(
     if stamp is not None:
         if stamp[0] != size:
             return True
-        if stamp[1] == mtime_ns:
-            return False
         # #1707：只有 mtime 变化、已在刷新时核对过内容的文件，由 stat 证据作证。
-        if evidence and stat_evidence.vouches(
-            evidence, rel_path, (stamp[1], stamp[0]), (size, content_hash)
+        if (
+            stamp[1] != mtime_ns
+            and evidence
+            and stat_evidence.vouches(
+                evidence, rel_path, (stamp[1], stamp[0]), (size, content_hash)
+            )
         ):
             return False
     try:

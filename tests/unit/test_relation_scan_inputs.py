@@ -267,3 +267,148 @@ def test_extra_root_stays_out_of_unindexed_but_in_config(published, tmp_path):
     result = project_files(published, str(tmp_path), frozenset({"python"}))
     assert result.unindexed == []
     assert ".github/job.py" in result.config
+
+
+@pytest.mark.parametrize("original_count", [0, 1])
+@pytest.mark.asyncio
+async def test_new_equal_stamp_call_in_an_unrelated_file(tmp_path, original_count):
+    # #2183：预热词表内原先没有此名字，改写后不刷新，避免按旧词表给出缺席证明。
+    import os
+    import time
+
+    from tree_sitter_analyzer.mcp.tools.callers_tool import CodeGraphCallersTool
+    from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
+
+    initial = "def target(): return 1\ndef before(): return 2\n"
+    name = "target" if original_count else "before"
+    (tmp_path / "lib.py").write_text(
+        initial + f"def use(): return {name}()\n", encoding="utf-8"
+    )
+    other = tmp_path / "other.py"
+    other.write_bytes(b"import lib\ndef run(): return lib.before()\n")
+    old = time.time_ns() - 3_600_000_000_000
+    os.utime(other, ns=(old, old))
+    indexed = await CodeGraphFullIndexTool(str(tmp_path)).execute({"mode": "full"})
+    assert indexed["published"] is True
+    tool = CodeGraphCallersTool(str(tmp_path))
+    args = {"function_name": "target", "include_bodies": False}
+    warm = await tool.execute(args)
+    assert (warm["caller_count"], warm["completeness"]) == (original_count, "complete")
+    stamp = other.stat()
+    other.write_bytes(other.read_bytes().replace(b"lib.before", b"lib.target"))
+    os.utime(other, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    result = await tool.execute(args)
+    assert result["source_evidence"]["freshness"] == "stale"
+    assert result["source_evidence"]["reason"] == "SOURCE_INDEX_MISMATCH"
+    assert result["stale_reference_files"] == ["other.py"]
+    assert result["completeness"] != "complete"
+
+
+@pytest.mark.parametrize("changed", [42, None])
+def test_file_and_vocabulary_distrust_old_change_time(tmp_path, monkeypatch, changed):
+    # 模拟 Windows 保留创建时间且能读取或无法取得 NTFS ChangeTime。
+    import os
+    from types import SimpleNamespace
+
+    from tree_sitter_analyzer import file_change_time, query_scope
+    from tree_sitter_analyzer.mcp.tools import evidence_file_cache, reference_vocab
+
+    target = tmp_path / "source.py"
+    path = str(target)
+    target.write_bytes(b"before()")
+    os.utime(path, ns=(0, 0))
+    original = target.stat()
+    monkeypatch.setattr(file_change_time, "change_time_ns", lambda p, info: 24)
+    cache = evidence_file_cache.EvidenceFileCache()
+    vocab = reference_vocab.ReferenceVocabulary(str(tmp_path), {})
+    data, stamp = cache.read_stamped(path)
+    sources = evidence_file_cache.SourceReads()
+    sources.record(path, stamp)
+    assert sources.unchanged() is True
+    vocab.learn(path, data, stamp)
+    assert vocab.lacks(path, b"target") is True
+    target.write_bytes(b"target()")
+    os.utime(path, ns=(0, 0))
+    monkeypatch.setattr(file_change_time, "change_time_ns", lambda p, info: changed)
+
+    monkeypatch.setattr(
+        evidence_file_cache, "os", SimpleNamespace(stat=lambda p: original)
+    )
+    monkeypatch.setattr(query_scope, "scoped_stats", lambda paths: [original])
+    assert sources.unchanged() is False
+    assert vocab.lacks(path, b"target") is False
+    assert cache.read_bytes(path) == b"target()"
+    assert len(cache) == (1 if changed else 0)
+
+
+@pytest.mark.parametrize("absence", [True, False])
+def test_rechecks_only_scoped_files_even_after_all_stamps_match(
+    published, tmp_path, monkeypatch, absence
+):
+    import os
+
+    from tree_sitter_analyzer import source_oracle
+
+    reads = []
+    original = source_oracle.safe_index_source_path
+
+    def tracked(root, path, **kwargs):
+        reads.append(path)
+        return original(root, path, **kwargs)
+
+    monkeypatch.setattr(source_oracle, "safe_index_source_path", tracked)
+
+    def answer():
+        return fresh.relation_source_evidence(
+            published,
+            str(tmp_path),
+            ["a.py", "a.py"],
+            absence=absence,
+            verify_content=True,
+        )
+
+    path = tmp_path / "a.py"
+    stamp = path.stat()
+    assert answer()[0]["reason"] == fresh.SCOPED_REASON
+    path.write_text("def c(): pass\n", encoding="utf-8")
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    evidence, changed = answer()
+    assert (evidence["reason"], changed) == (fresh.STALE_REASON, ["a.py"])
+    path.write_text("def a(): pass\n", encoding="utf-8")
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert answer()[0]["reason"] == fresh.SCOPED_REASON
+    assert reads == ["a.py"] * 3
+
+
+def test_timeout_does_not_claim_a_match(published, tmp_path, monkeypatch):
+    from tree_sitter_analyzer import source_oracle
+
+    def interrupted(*args, **kwargs):
+        raise source_oracle.SourceOracleError("DIFF_SNAPSHOT_TIMEOUT")
+
+    monkeypatch.setattr(source_oracle, "safe_index_source_path", interrupted)
+    evidence, changed = fresh.relation_source_evidence(
+        published, str(tmp_path), ["a.py"], absence=True, verify_content=True
+    )
+    assert (evidence["reason"], changed) == (fresh.UNKNOWN_REASON, [])
+
+
+def test_scoped_read_losing_a_file_is_not_confirmation(tmp_path):
+    assert (
+        fresh._changed_contents(
+            str(tmp_path), [("lost.py", 0, 1, "wrong")], float("inf")
+        )
+        is None
+    )
+
+
+def test_scoped_read_limits_reported_mismatches(tmp_path):
+    rows = []
+    for name in ("d.py", "a.py", "c.py", "b.py"):
+        (tmp_path / name).write_text("pass\n", encoding="utf-8")
+        rows.append((name, 0, 5, "wrong"))
+    assert fresh._changed_contents(str(tmp_path), rows, float("inf")) == [
+        "a.py",
+        "b.py",
+        "c.py",
+    ]
