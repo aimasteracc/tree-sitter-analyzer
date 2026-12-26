@@ -2790,6 +2790,24 @@ RFC-0047 阶段 1 的记分板（#2164）在 `score_answer` 里把完整的 `cal
 `test_a_failed_incremental_certification_leaves_the_old_index_stale`（读者不把旧版本判为新鲜）与
 `test_a_retry_after_a_failed_incremental_certification_equals_a_rebuild`（重试须发布并等于强制重建）。
 
+## 2026-12 — 画布只加载一层，不能用它回答多层调用关系
+
+### Context
+
+#2170 在 TSA 的一段两跳路径上复现。只加载一跳再把前端高亮调到六跳，
+仍看不到第二层。索引里同一个函数的两处调用带有不同的调用行，不能拿调用行拼定义 ID。
+双向逐层遍历还会把共用同一个依赖的另一个函数误当作路径上的调用方。
+
+### Lessons learned
+
+1. 从同一份索引沿已绑定的定义 ID 和调用方声明查找，单独保存每个调用行和列。
+2. 分别追溯调用者和被调用者后取并集。可见范围、预算截断和完整性是三个独立条件。
+
+### Required guardrail
+
+`tests/unit/test_graph_studio_trace.py` 在 HTTP 层验证第二跳与重复调用，
+并用共享依赖的分叉图阻止路径中途掉头。
+
 ## 2026-12 — 自动接单入口的每一路输入和每一条必需命令都要单独核对
 
 ### Context

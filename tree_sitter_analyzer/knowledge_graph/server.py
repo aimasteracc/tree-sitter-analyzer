@@ -321,6 +321,25 @@ def _make_handler(service: KnowledgeGraphService) -> type[BaseHTTPRequestHandler
                             limit=_int_param(query, "limit", 80),
                         )
                     )
+                elif parsed.path == "/api/definitions":
+                    from .trace import definitions
+
+                    self._write_json(
+                        definitions(service.project_root, _first(query, "q", ""))
+                    )
+                elif parsed.path == "/api/trace":
+                    from .trace import call_trace
+
+                    self._write_json(
+                        call_trace(
+                            service.project_root,
+                            _first(query, "id", ""),
+                            direction=_first(query, "direction", "upstream"),
+                            depth=_int_param(query, "depth", 2),
+                            max_nodes=_int_param(query, "max_nodes", 150),
+                            max_edges=_int_param(query, "max_edges", 500),
+                        )
+                    )
                 elif parsed.path == "/api/neighborhood":
                     self._write_json(
                         service.neighborhood(

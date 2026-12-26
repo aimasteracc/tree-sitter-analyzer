@@ -87,3 +87,35 @@ relationships, package dependencies, component/file/doc dependencies, or a call
 sequence diagram from `calls` edges. Use `--knowledge-graph-lod
 package|file|symbol|docs` to control level of detail and
 `--knowledge-graph-focus TEXT` for focused subgraphs.
+
+### Trace calls from a definition
+
+Run `uv run python -m tree_sitter_analyzer --knowledge-graph-serve` at the
+repository root. Search for an exact function or method name and press Enter.
+Choose the file and definition line if several declarations share that name.
+Try `parse_node_id` in TSA. With **Callers** and depth 2, the path through
+`_bfs_call_edges` reaches `query_callers`. Select a call site on the right to
+focus its caller and copy the source location. **Clear** restores the root's
+local graph. Use the wheel to zoom, drag to pan and **Fit** to reset the view.
+
+**Callers** walks incoming calls, **Callees** walks outgoing calls and **Both**
+takes their union without changing direction mid-path. Arrows always point
+from caller to callee. One arrow can represent multiple source locations.
+For example, two calls from the same function appear as two sites on one
+arrow. Compare the distinct callers with CLI `--callers` and MCP
+`nav action=callers`, which can list a caller only once.
+
+The amber point is the root. The trace reads the SQLite index independently
+of the overview backend and the current canvas. It shows only bound function
+and method calls. It cannot certify source freshness, coverage, test results
+or absence of callers. Unbound calls may have no target ID at all and cannot
+be counted from the incoming side. Use `--callers` for the completeness checks.
+
+The local UI uses `/api/definitions?q=NAME` for up to 50 exact matches and
+`/api/trace?id=SYMBOL_ID&direction=upstream&depth=2` for Graphology data.
+Directions are `upstream`, `downstream` and `both`. Depth ranges from 1 to 6.
+The default limits are 150 nodes and 500 sites. The server caps requests at
+300 nodes and 1,000 sites. It examines at most four times the requested site
+budget, plus an overflow probe. `attributes.truncated` flags budget omissions.
+`stats.unbound_sites` counts only the skipped sites encountered during this
+walk. The trace always reports `completeness=unknown` and `freshness=unchecked`.

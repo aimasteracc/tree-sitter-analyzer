@@ -13,32 +13,38 @@ const state = {
   nodes: [], edges: [], byKey: new Map(), adjacent: new Map(), files: [], fileTotal: 0,
   selected: null, activeFile: null, hover: null, dragging: false, dragNode: null,
   scale: 1, ox: 0, oy: 0, lastX: 0, lastY: 0, alpha: 0,
-  blastHighlighted: new Set(),
+  request: 0, inspection: 0,
 };
 
 // ── Node / Edge color palettes ────────────────────────────────────────────────
 const colors = {
   package:"#38bdf8", file:"#10b981", markdown:"#f5a524", class:"#9b7cff",
-  interface:"#b9a2ff", method:"#fb4667", function:"#fb4667", symbol:"#c4b5fd",
+  interface:"#b9a2ff", method:"#9b96ff", function:"#57c7fa", symbol:"#c4b5fd",
 };
 const edgeColors = {
-  calls:"#fb4667", imports:"#38bdf8", extends:"#9b7cff",
+  calls:"#57c7fa", imports:"#55d6ae", extends:"#9b7cff",
   implements:"#b9a2ff", doc_links:"#f5a524", contains:"#64748b",
 };
 
 // ── Data loading ──────────────────────────────────────────────────────────────
+// 同一次操作只接受最后发起的查找或视图请求。
+function beginRequest() {
+  $("searchHits").hidden = true;
+  $("traceError").textContent = "";
+  state.inspection++;
+  return ++state.request;
+}
 async function loadOverview() {
-  state.view = "overview";
-  syncViewButtons();
+  const request = beginRequest();
   const graph = await fetchJson(`/api/graph?${qs({lod:state.lod, focus:$("command").value, max_nodes:1200, max_edges:3600})}`);
-  setGraph(graph);
+  if (request === state.request) setGraph(graph, "overview");
 }
 async function loadLocal(id) {
   if (!id) return;
-  state.view = "local";
-  syncViewButtons();
+  const request = beginRequest();
   const graph = await fetchJson(`/api/neighborhood?${qs({id, depth:state.depth, edge_kind:state.edge, max_nodes:650, max_edges:1800})}`);
-  setGraph(graph);
+  if (request !== state.request) return;
+  setGraph(graph, "local");
   applyLocalLayout(id);
   fit(); heat(); draw();
   if (state.byKey.has(id)) inspect(id);
@@ -47,10 +53,29 @@ async function searchCommand() {
   const q = $("command").value.trim();
   if (!q) return loadOverview();
   if (state.byKey.has(q)) return loadLocal(q);
-  const result = await fetchJson(`/api/search?${qs({q, limit:1})}`);
-  const hit = result.matches?.[0];
-  if (hit) return loadLocal(hit.id);
-  return loadOverview();
+  const request = beginRequest();
+  const list = $("searchHits");
+  list.replaceChildren();
+  try {
+    const exact = await fetchJson(`/api/definitions?${qs({q})}`);
+    if (request !== state.request) return;
+    const result = exact.matches.length ? exact : await fetchJson(`/api/search?${qs({q, limit:50})}`);
+    if (request !== state.request) return;
+    const choose = n => exact.matches.length ? loadTrace(n.id) : loadLocal(n.id);
+    if (result.matches.length === 1) return choose(result.matches[0]);
+    if (!result.matches.length) list.textContent = "No matches. Try a different name.";
+    if (result.truncated || result.matches.length === 50) list.textContent = "Showing the first 50 matches.";
+    for (const n of result.matches) {
+      const button = document.createElement("button");
+      button.textContent = `${n.label} · ${n.kind}\n${n.file_path || n.id}${n.metadata?.line ? ":" + n.metadata.line : ""}`;
+      button.onclick = () => choose(n);
+      list.append(button);
+    }
+  } catch {
+    if (request !== state.request) return;
+    list.textContent = "Search unavailable. Check the local index.";
+  }
+  list.hidden = false;
 }
 async function loadExplorer() {
   const result = await fetchJson(`/api/files?${qs({q:$("fileFilter").value, limit:5000})}`);
@@ -62,7 +87,22 @@ async function loadExplorer() {
 }
 
 // ── Graph state management ────────────────────────────────────────────────────
-function setGraph(graph) {
+function clearSelection() {
+  state.inspection++;
+  state.selected = null;
+  $("selectionTitle").textContent = "No selection";
+  $("details").textContent = "Choose a node or search for a function.";
+  $("nodeDetails").style.display = "none";
+  syncSelectionActions();
+}
+function setGraph(graph, view) {
+  state.view = view;
+  state.hover = null;
+  $("hoverPill").textContent = "hover none";
+  $("traceSites").replaceChildren();
+  $("traceStatus").textContent = "";
+  syncViewButtons();
+  clearSelection();
   state.graph = graph; state.nodes = graph.nodes || []; state.edges = graph.edges || [];
   state.byKey = new Map(state.nodes.map(n => [n.key, n]));
   state.adjacent = new Map();
@@ -71,7 +111,6 @@ function setGraph(graph) {
     if (!state.adjacent.has(e.target)) state.adjacent.set(e.target, new Set());
     state.adjacent.get(e.source).add(e.target); state.adjacent.get(e.target).add(e.source);
   }
-  state.blastHighlighted.clear();
   layout(); renderFolderTree(); renderMetrics(); renderLegend(); resize(); fit(); heat();
 }
 
@@ -150,8 +189,10 @@ function renderMetrics() {
   const s = state.graph?.stats || {}, a = state.graph?.attributes || {};
   $("backend").textContent = a.backend || s.backend || "sqlite";
   $("viewCount").textContent = `${state.nodes.length} / ${state.edges.length}`;
-  $("modePill").textContent = `${state.view} · ${state.lod}`;
-  $("metrics").innerHTML = metric("nodes", state.nodes.length) + metric("edges", state.edges.length) + metric("total nodes", s.node_count || 0) + metric("total edges", s.edge_count || 0);
+  $("modePill").textContent = state.view === "trace"
+    ? `${s.direction} · ${s.depth} hop${s.depth === 1 ? "" : "s"}`
+    : `${state.view} · ${state.lod}`;
+  $("metrics").innerHTML = metric("nodes", state.nodes.length) + metric("edges", state.edges.length) + (state.view === "trace" ? "" : metric("total nodes", s.node_count || 0) + metric("total edges", s.edge_count || 0));
 }
 function metric(k, v) { return `<div class="metric"><span>${esc(k)}</span><b>${esc(v)}</b></div>`; }
 function syncViewButtons() {
@@ -160,6 +201,8 @@ function syncViewButtons() {
 function syncSelectionActions() {
   $("openLocal").disabled = !state.selected;
   $("copyId").disabled = !state.selected;
+  $("blastHighlight").disabled = !["function","method"].includes(attr(state.byKey.get(state.selected) || {}).kind);
+  $("blastClear").disabled = state.view !== "trace";
 }
 
 // ── Accordion controls ────────────────────────────────────────────────────────
@@ -184,7 +227,45 @@ function hashFloat(value) {
   for (let i = 0; i < value.length; i++) h = Math.imul(h ^ value.charCodeAt(i), 16777619);
   return (h >>> 0) / 4294967295;
 }
+// 同一对符号的多处调用共用箭头，原始边全部留给证据面板。
+function layoutTrace() {
+  const pairs = new Map();
+  for (const edge of state.edges) pairs.set(JSON.stringify([edge.source, edge.target]), edge);
+  state.traceLinks = [...pairs.values()];
+  const root = state.byKey.get(state.graph.attributes.focus);
+  if (!root) return;
+  // 仅用首次发现的父节点分配扇区，绘制时仍保留环、自调用和跨层边。
+  const children = new Map(state.nodes.map(n => [n.key, []]));
+  for (const n of state.nodes) {
+    const parent = [...state.adjacent.get(n.key) || []].find(id =>
+      state.byKey.has(id) && attr(state.byKey.get(id)).distance === attr(n).distance - 1);
+    if (n !== root) children.get(parent ?? root.key).push(n);
+  }
+  const weights = new Map();
+  function weight(n) {
+    const total = children.get(n.key).reduce((sum, child) => sum + weight(child), 0);
+    weights.set(n.key, Math.max(1,total));
+    return weights.get(n.key);
+  }
+  weight(root);
+  function place(n, angle, span) {
+    const a = attr(n), distance = n === root ? 0 : a.distance;
+    const x = distance ? 134 * distance * Math.cos(angle) : 0;
+    const y = distance ? 134 * distance * Math.sin(angle) : 0;
+    Object.assign(a, {x, y, pinned:true, r:distance ? 6 : 10});
+    const branch = children.get(n.key);
+    let start = angle - span/2;
+    for (const child of branch) {
+      // 叶子多的分支需要更多空间，同时保留同层相邻节点间的最小夹角。
+      const step = span * (.4/branch.length + .6*weights.get(child.key)/weights.get(n.key));
+      place(child, start + step/2, Math.min(step, 2.5));
+      start += step;
+    }
+  }
+  place(root, -.46, 2*Math.PI);
+}
 function layout() {
+  if (state.view === "trace") return layoutTrace();
   const groups = new Map();
   for (const n of state.nodes) { const k = groupKey(n); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(n); }
   const ordered = [...groups.values()].sort((a,b)=>b.length-a.length);
@@ -259,9 +340,24 @@ function tick() {
   for (const n of nodes) { const a = attr(n); if (!a.pinned) { a.x += (a.vx||0); a.y += (a.vy||0); } a.vx = (a.vx||0)*.72; a.vy = (a.vy||0)*.72; }
   state.alpha *= .95;
 }
-function heat() { state.alpha = Math.max(state.alpha, .55); }
+let animationFrame = 0;
+function heat() {
+  cancelAnimationFrame(animationFrame);
+  const trace = state.view === "trace";
+  const animate = !state.dragging && state.nodes.length && state.nodes.length < 500 &&
+    !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const start = performance.now();
+  if (!animate) { state.alpha=0; draw(); return; }
+  state.alpha = 1;
+  function frame() {
+    if (trace) state.alpha = Math.max(0, 1 - (performance.now() - start) / 850);
+    else tick();
+    draw();
+    if (state.alpha >= .01) animationFrame = requestAnimationFrame(frame);
+  }
+  frame();
+}
 
-// ── Canvas drawing ────────────────────────────────────────────────────────────
 function resize() {
   const r = canvas.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
   canvas.width = Math.max(1, Math.floor(r.width*dpr)); canvas.height = Math.max(1, Math.floor(r.height*dpr)); ctx.setTransform(dpr,0,0,dpr,0,0); draw();
@@ -270,57 +366,141 @@ function fit() {
   if (!state.nodes.length) return;
   const xs = state.nodes.map(n=>attr(n).x), ys = state.nodes.map(n=>attr(n).y);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  state.scale = Math.min(canvas.clientWidth/Math.max(1,maxX-minX), canvas.clientHeight/Math.max(1,maxY-minY))*.74;
-  state.ox = -((minX+maxX)/2)*state.scale; state.oy = -((minY+maxY)/2)*state.scale;
+  const trace = state.view === "trace";
+  const width = trace ? 2*Math.max(-minX,maxX) : maxX-minX;
+  const height = trace ? 2*Math.max(-minY,maxY) : maxY-minY;
+  state.scale = Math.min(1.85, canvas.clientWidth/Math.max(1,width)*.78, canvas.clientHeight/Math.max(1,height)*.78);
+  state.ox = trace ? 0 : -((minX+maxX)/2)*state.scale;
+  state.oy = trace ? 0 : -((minY+maxY)/2)*state.scale;
 }
 function screen(x,y){ return [x*state.scale+state.ox+canvas.clientWidth/2, y*state.scale+state.oy+canvas.clientHeight/2]; }
 function world(x,y){ return [(x-state.ox-canvas.clientWidth/2)/state.scale, (y-state.oy-canvas.clientHeight/2)/state.scale]; }
 
-function draw() {
-  ctx.clearRect(0,0,canvas.clientWidth,canvas.clientHeight);
-  drawGrid();
-  const focus = state.selected || state.hover, peers = focus ? state.adjacent.get(focus) || new Set() : new Set();
-  const labeledPeers = focus ? nearestPeers(focus, 10) : new Set();
-  for (const e of state.edges) {
-    const s=state.byKey.get(e.source), t=state.byKey.get(e.target); if(!s||!t) continue;
-    const a=attr(s), b=attr(t), [x1,y1]=screen(a.x,a.y), [x2,y2]=screen(b.x,b.y), active=!focus||e.source===focus||e.target===focus;
-    ctx.globalAlpha = focus ? (active ? .62 : .045) : (state.edges.length > 1600 ? .12 : .28);
-    ctx.strokeStyle = edgeColors[attr(e).kind] || "#64748b"; ctx.lineWidth = active ? 1.35 : .8;
-    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+function circle(x,y,r) {
+  ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2);
+}
+function traceArrow(a,b,dense) {
+  const dx=b.x-a.x, dy=b.y-a.y, length=Math.hypot(dx,dy);
+  ctx.save();
+  ctx.translate(a.x,a.y);
+  ctx.beginPath();
+  if (a===b) {
+    ctx.arc(0,-a.r-9,10,Math.PI*.75, Math.PI*2.25);
+    ctx.stroke();
+    ctx.translate(7,-a.r-2); ctx.rotate(.75*Math.PI);
+  } else {
+    ctx.rotate(Math.atan2(dy,dx));
+    const end = Math.max(length*.5, length-b.r-3);
+    ctx.moveTo(0,0); ctx.lineTo(end,0); ctx.stroke();
+    ctx.translate(end*.68,0);
+    if (dense) ctx.scale(.72,.72);
   }
-  ctx.globalAlpha = 1;
+  ctx.fillStyle=ctx.strokeStyle;
+  ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(-7,-3.5); ctx.lineTo(-7,3.5); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+function draw() {
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  ctx.clearRect(0,0,width,height);
+  const trace = state.view === "trace", focus = state.hover || state.selected;
+  const root = trace && state.graph?.attributes.focus;
+  const dense = state.nodes.length > 90 && state.scale < 1.6;
+  if (trace && state.byKey.has(root)) {
+    const [cx,cy] = screen(0,0);
+    ctx.strokeStyle = "#8ebcee26"; ctx.lineWidth = 1;
+    ctx.setLineDash([2,6]);
+    for (const d of new Set(state.nodes.map(n => attr(n).distance))) {
+      if (d > 0) { circle(cx,cy,d*134*state.scale); ctx.stroke(); }
+    }
+    ctx.setLineDash([]);
+  }
+  const peers = state.adjacent.get(focus);
+  const points = new Map();
+  const labels = [];
   for (const n of state.nodes) {
-    const a=attr(n), [x,y]=screen(a.x,a.y), active=n.key===state.selected||n.key===state.hover||peers.has(n.key);
-    const isBlast = state.blastHighlighted.has(n.key);
-    const r=Math.max(3.5,(a.r||5)*Math.sqrt(state.scale));
-    ctx.globalAlpha = focus && !active ? .24 : 1;
-    ctx.fillStyle = isBlast ? "#ffcc00" : (colors[a.kind] || "#94a3b8");
-    ctx.strokeStyle = n.key===state.selected ? "#fff" : (isBlast ? "#ff9900" : "#071015");
-    ctx.lineWidth = active ? 2.6 : (isBlast ? 2.0 : 1.2);
-    ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill(); ctx.stroke();
-    const showLabel = n.key===state.selected || n.key===state.hover || labeledPeers.has(n.key) || (!focus && state.nodes.length < 180 && state.scale > .38);
-    if (showLabel) {
-      ctx.fillStyle = (n.key===state.selected || n.key===state.hover) ? "#fff" : "#cbd5e1";
-      ctx.font = (n.key===state.selected || n.key===state.hover) ? "700 12px system-ui" : "11px system-ui";
-      ctx.fillText(String(a.label||n.key).slice(0,64), x+r+5, y+4);
+    const a = attr(n), [x,y] = screen(a.x,a.y);
+    const baseRadius = dense && n.key !== root ? 2.4 : (a.r || 5);
+    const r = Math.min(15, Math.max(1.9,baseRadius*Math.sqrt(state.scale)));
+    const selected = n.key === state.selected, hover = n.key === state.hover;
+    const priority = hover ? 4 : selected ? 3 : n.key === root ? 2 : peers?.has(n.key) ? 1 : 0;
+    const point = {x,y,r,priority,selected,color:n.key === root ? "#ffc576" : (colors[a.kind] || "#94a3b8")};
+    points.set(n.key,point);
+    if (priority || trace || (!focus && state.nodes.length < 180 && state.scale > .38)) {
+      labels.push({...point,text:String(a.label || n.key)});
     }
   }
-  ctx.globalAlpha = 1;
+  for (const e of trace ? state.traceLinks || [] : state.edges) {
+    const a = points.get(e.source), b = points.get(e.target);
+    if (!a || !b) continue;
+    const active = e.source === focus || e.target === focus;
+    ctx.strokeStyle = edgeColors[attr(e).kind] || "#64748b";
+    ctx.lineWidth = dense ? .88 : active ? 1.65 : 1;
+    if (trace) {
+      ctx.globalAlpha = active ? .94 : (state.hover ? .20 : dense ? .38 : .61);
+      traceArrow(a,b,dense);
+    } else {
+      ctx.globalAlpha = focus ? (active ? .74 : .06) : (state.edges.length > 1600 ? .12 : .34);
+      ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+    }
+  }
+  for (const [key,p] of points) {
+    const {x,y,r,priority,selected,color} = p;
+    if (x<-50 || y<-50 || x>width+50 || y>height+50) continue;
+    const dim = !priority && (trace ? state.hover : focus);
+    if (priority || trace || state.nodes.length < 180) {
+      const glow = ctx.createRadialGradient(x,y,0,x,y,4*r);
+      glow.addColorStop(0,color); glow.addColorStop(1,color+"00");
+      ctx.globalAlpha = dim ? .09 : priority >= 2 ? .66 : .32;
+      ctx.fillStyle=glow; ctx.fillRect(x-4*r,y-4*r,8*r,8*r);
+    }
+    ctx.globalAlpha = dim ? .33 : 1;
+    ctx.fillStyle=color; circle(x,y,r); ctx.fill();
+    if (priority || trace) {
+      ctx.fillStyle="#eafaff"; circle(x,y,r*.46); ctx.fill();
+    }
+    if (selected || key === state.hover || key === root) {
+      ctx.lineWidth=1.5; ctx.strokeStyle="#cbf1ff"; circle(x,y,r+4); ctx.stroke();
+    }
+    if (trace && state.alpha && !state.dragging) {
+      const t=(1-state.alpha)*7-attr(state.byKey.get(key)).distance;
+      if (t>0 && t<1) {
+        ctx.globalAlpha = 1-t; ctx.strokeStyle=color; ctx.lineWidth=2;
+        circle(x,y,r+6+t*22); ctx.stroke();
+      }
+    }
+  }
+  ctx.globalAlpha=1;
+  drawLabels(labels,width,height,points);
 }
-function nearestPeers(focus, limit) {
-  const center = state.byKey.get(focus);
-  if (!center) return new Set();
-  const c = attr(center);
-  return new Set([...state.adjacent.get(focus) || []]
-    .map(key => state.byKey.get(key)).filter(Boolean)
-    .sort((a,b) => Math.hypot(attr(a).x-c.x, attr(a).y-c.y) - Math.hypot(attr(b).x-c.x, attr(b).y-c.y))
-    .slice(0, limit).map(node => node.key));
-}
-function drawGrid() {
-  const step = Math.max(30, Math.min(90, 54*state.scale)); ctx.strokeStyle="rgba(148,163,184,.07)"; ctx.lineWidth=1; ctx.beginPath();
-  for (let x=state.ox%step; x<canvas.clientWidth; x+=step) { ctx.moveTo(x,0); ctx.lineTo(x,canvas.clientHeight); }
-  for (let y=state.oy%step; y<canvas.clientHeight; y+=step) { ctx.moveTo(0,y); ctx.lineTo(canvas.clientWidth,y); }
-  ctx.stroke();
+
+function drawLabels(labels,width,height,points) {
+  const boxes = [];
+  ctx.font = "12px ui-monospace, monospace";
+  ctx.textAlign = "center";
+  for (const {x,y,r,text,priority} of labels.sort((a,b)=>b.priority-a.priority)) {
+    if (x<0 || x>width || y<0 || y>height) continue;
+    const label = text.length > 30 ? text.slice(0,27)+"…" : text;
+    const w = Math.min(width,ctx.measureText(label).width+12);
+    const cx = Math.max(w/2,Math.min(width-w/2,x));
+    const cy = [y+r+18,y-r-18].find(row=>{
+      if (row<12 || row>height-12) return false;
+      if (boxes.some(b=>Math.abs(b.x-cx)<(b.w+w)/2+3 && Math.abs(b.y-row)<22)) return false;
+      if (priority>=2) return true;
+      for (const p of points.values()) {
+        if (Math.abs(p.x-cx)<w/2+p.r && Math.abs(p.y-row)<12+p.r) return false;
+      }
+      return true;
+    });
+    if (cy===undefined) continue;
+    ctx.fillStyle = priority >= 2 ? "#17374e" : "#081525dd";
+    ctx.fillRect(cx-w/2,cy-10,w,20);
+    ctx.fillStyle = priority >= 2 ? "#ffffff" : "#c8dce8";
+    ctx.fillText(label,Math.round(cx),Math.round(cy)+4,Math.max(1,w-12));
+    boxes.push({x:cx,y:cy,w});
+    if (boxes.length===48) break;
+  }
+  ctx.textAlign = "start";
 }
 function pick(cx, cy) {
   const [wx,wy]=world(cx,cy); let best=null, bd=Infinity;
@@ -338,7 +518,9 @@ function centerOn(id) {
 
 // ── Node inspect & details panel ──────────────────────────────────────────────
 async function inspect(id) {
-  const data = await fetchJson(`/api/node?${qs({id, limit:80})}`); if (!data.found) return;
+  if (state.view === "trace") return selectTraceNode(id);
+  const request = ++state.inspection;
+  const data = await fetchJson(`/api/node?${qs({id, limit:80})}`); if (!data.found || request !== state.inspection) return;
   state.selected = id;
   const a = data.node;
   $("selectionTitle").textContent = a.label || id;
@@ -420,27 +602,66 @@ async function showUmlPopup(nodeId, diagramType) {
   }
 }
 
-// ── Blast Radius ──────────────────────────────────────────────────────────────
-function highlightBlastRadius(nodeId, mode, depth) {
-  state.blastHighlighted.clear();
-  if (!nodeId) { draw(); return; }
-  const visited = new Set([nodeId]);
-  const queue = [[nodeId, 0]];
-  while (queue.length) {
-    const [cur, d] = queue.shift();
-    if (d >= depth) continue;
+// 追踪从服务端重新读取，不能依赖当前画布中碰巧已加载的边。
+async function loadTrace(id) {
+  if (!id) return;
+  const request = beginRequest();
+  const direction = $("blastMode").value, depth = $("blastDepth").value;
+  try {
+    const graph = await fetchJson(`/api/trace?${qs({id, direction, depth})}`);
+    if (request !== state.request) return;
+    setGraph(graph, "trace");
+    const s = graph.stats;
+    const warnings = ["Indexed bindings only · completeness and freshness unverified."];
+    if (s.truncated) warnings.unshift("Truncated · reduce depth or choose a closer node.");
+    if (s.unbound_sites) warnings.push(`${s.unbound_sites} scanned site(s) omitted.`);
+    if (!state.edges.length) warnings.unshift("No bound calls in this view.");
+    $("traceStatus").textContent = warnings.join("\n");
+    const sites = $("traceSites");
+    const title = document.createElement("h2");
+    title.textContent = `Call sites · ${state.edges.length}`;
+    sites.append(title);
     for (const e of state.edges) {
-      let next = null;
-      if (mode === "downstream" || mode === "both") {
-        if (e.source === cur) next = e.target;
-      }
-      if (mode === "upstream" || mode === "both") {
-        if (e.target === cur) next = e.source;
-      }
-      if (next && !visited.has(next)) { visited.add(next); queue.push([next, d+1]); }
+      const a = attr(e), caller = attr(state.byKey.get(e.source)), target = attr(state.byKey.get(e.target));
+      const button = document.createElement("button");
+      button.className = "trace-site";
+      button.textContent = `${caller.label} → ${target.label}\n${caller.file_path}:${a.line}${a.callee_column != null ? ":" + a.callee_column : ""}`;
+      button.onclick = () => { beginRequest(); selectTraceNode(e.source, e); };
+      sites.append(button);
     }
+    selectTraceNode(graph.attributes.focus);
+    document.querySelector(".inspector").scrollTop = 0;
+  } catch {
+    if (request !== state.request) return;
+    $("traceError").textContent = "Trace unavailable. Previous view retained. Search for an indexed definition.";
   }
-  visited.forEach(id => state.blastHighlighted.add(id));
+}
+function selectTraceNode(id, edge) {
+  const a = attr(state.byKey.get(id));
+  state.selected = id;
+  $("selectionTitle").textContent = a.label;
+  const line = edge ? attr(edge).line : a.line;
+  const info = edge ? `Call · ${attr(edge).provenance} · ${attr(edge).confidence_tier}` : "Definition";
+  const column = edge ? attr(edge).callee_column : null;
+  const location = `${a.file_path}:${line}${column != null ? ":" + column : ""}`;
+  $("details").textContent = `${info} · ${location}`;
+  const copy = document.createElement("button");
+  copy.className = "small-btn";
+  copy.textContent = "Copy location";
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(location);
+      copy.textContent = "Copied";
+    } catch {
+      copy.textContent = "Clipboard unavailable";
+    }
+  };
+  $("details").append(document.createElement("br"), copy);
+  syncSelectionActions();
+  if (edge) {
+    centerOn(id);
+    document.querySelector(".inspector").scrollTop = 0;
+  }
   draw();
 }
 
@@ -479,16 +700,14 @@ canvas.addEventListener("mousemove", e => {
 });
 canvas.addEventListener("click", e => {
   const [x,y]=pointer(e), n=pick(x,y);
+  beginRequest();
   if (n) {
     inspect(n.key);
     // Show UML panel for clicked node
     const umlType = $("umlType");
-    if (umlType) loadUml(n.key, umlType.value);
+    if (umlType && state.view !== "trace") loadUml(n.key, umlType.value);
   } else {
-    state.selected=null; syncSelectionActions();
-    $("selectionTitle").textContent="No selection";
-    $("details").innerHTML="<p>Select a node or choose a file.</p>";
-    const nd = $("nodeDetails"); if (nd) nd.style.display = "none";
+    clearSelection();
     draw();
   }
 });
@@ -501,6 +720,11 @@ $("fitGraph").onclick = () => { fit(); draw(); };
 $("openLocal").onclick = () => state.selected && loadLocal(state.selected);
 $("copyId").onclick = () => state.selected && navigator.clipboard?.writeText(state.selected);
 $("command").addEventListener("keydown", e => { if(e.key==="Enter") searchCommand(); });
+$("command").addEventListener("input", beginRequest);
+document.addEventListener("keydown", e => { if (e.key === "Escape") beginRequest(); });
+document.addEventListener("click", e => {
+  if (!e.target.closest("#searchHits, #command")) $("searchHits").hidden = true;
+});
 $("edgeKind").onchange = e => { state.edge = e.target.value; if(state.view==="local" && state.selected) loadLocal(state.selected); };
 $("depth").oninput = e => { state.depth = Number(e.target.value); };
 $("fileFilter").addEventListener("input", renderFolderTree);
@@ -510,8 +734,7 @@ $("collapseAll").onclick = collapseAll;
 
 $("viewMode").onclick = e => {
   const b=e.target.closest("button[data-view]"); if(!b) return;
-  state.view=b.dataset.view; syncViewButtons();
-  state.view==="overview" ? loadOverview() : (state.selected && loadLocal(state.selected));
+  b.dataset.view==="overview" ? loadOverview() : (state.selected && loadLocal(state.selected));
 };
 $("lodMode").onclick = e => {
   const b=e.target.closest("button[data-lod]"); if(!b) return;
@@ -536,27 +759,13 @@ const umlModalClose = $("umlModalClose");
 if (umlModalClose) umlModalClose.onclick = () => { $("uml-modal").style.display = "none"; };
 $("uml-modal").addEventListener("click", e => { if (e.target === $("uml-modal")) $("uml-modal").style.display = "none"; });
 
-// ── Blast Radius handlers ─────────────────────────────────────────────────────
-const blastDepthInput = $("blastDepth");
-const blastDepthDisplay = $("blastDepthDisplay");
-if (blastDepthInput && blastDepthDisplay) {
-  blastDepthInput.oninput = () => { blastDepthDisplay.textContent = blastDepthInput.value; };
-}
-const blastHighlightBtn = $("blastHighlight");
-if (blastHighlightBtn) blastHighlightBtn.onclick = () => {
-  const mode = $("blastMode")?.value || "downstream";
-  const depth = parseInt($("blastDepth")?.value || "2", 10);
-  highlightBlastRadius(state.selected, mode, depth);
-};
-const blastClearBtn = $("blastClear");
-if (blastClearBtn) blastClearBtn.onclick = () => {
-  state.blastHighlighted.clear(); draw();
-};
+$("blastDepth").oninput = e => { $("blastDepthDisplay").textContent = e.target.value; };
+$("blastHighlight").onclick = () => loadTrace(state.selected);
+$("blastClear").onclick = () => loadLocal(state.graph.attributes.focus);
 
 // ── Window resize & animation loop ───────────────────────────────────────────
 window.addEventListener("resize", resize);
-function frame(){ tick(); draw(); requestAnimationFrame(frame); }
 
 // ── Boot ──────────────────────────────────────────────────────────────────────
-loadExplorer(); loadOverview(); frame();
+loadExplorer(); loadOverview();
 syncSelectionActions();
