@@ -15,13 +15,20 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import Enum
+from functools import lru_cache, partial
 from typing import Any, cast
 
 from ..cached_annotated_binding import ANNOTATED_RECEIVER
 from .alias_edges import alias_call_rows, import_alias_of
 from .edge_metadata import compact_metadata
 from .es_import_sites import imported_unresolved_rows, row_ids
-from .path_ids import decode_node_id, encode_node_id, token_for
+from .path_ids import (
+    decode_node_id,
+    encode_node_id,
+    encode_with_lookup,
+    intern_path,
+    token_for,
+)
 
 
 class EdgeKind(str, Enum):
@@ -342,17 +349,25 @@ class EdgeStore:
     def upsert_edges(self, edges: list[Edge]) -> None:
         if not edges:
             return
+        # #1993：编号仅在当前连接的事务里有效。缓存限于这一次参数准备，
+        # 既不挂在连接上，也不把调用点列号并入共享目标。
+        encode: Callable[[str], str]
+        if self._conn.in_transaction:
+            lookup = lru_cache(maxsize=128)(partial(intern_path, self._conn))
+            encode = lru_cache(maxsize=512)(partial(encode_with_lookup, lookup=lookup))
+        else:
+            encode = partial(encode_node_id, self._conn, create=True)
         params = []
         for edge in edges:
             real_columns = _edge_real_columns(edge)
-            target = encode_node_id(self._conn, edge.target_node_id, create=True)
+            target = encode(edge.target_node_id)
             # 只为冲突调用的落盘键加列号，读出时还原公共节点，保留独立行号与符号绑定。
             column = edge.metadata.get("callee_column")
             if column is not None:
                 target = f"{target}@{column}"
             params.append(
                 (
-                    encode_node_id(self._conn, edge.source_node_id, create=True),
+                    encode(edge.source_node_id),
                     target,
                     edge.normalized_kind(),
                     edge.line,

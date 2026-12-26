@@ -19,9 +19,9 @@ from __future__ import annotations
 
 import sqlite3
 import sys
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 from ._imports import ImportEntry
 
@@ -60,6 +60,43 @@ ModuleMapBuilder = Callable[[list[str]], dict[str, str]]
 StarTarget = Callable[[ImportEntry, str, dict[str, str]], str]
 
 
+_Row = TypeVar("_Row")
+_FunctionList = list[dict[str, Any]]
+
+
+class _FunctionGroups(Mapping[str, _FunctionList], Generic[_Row]):
+    """#1993：需要通用解析时才把一个文件或名称的符号组投影成字典。"""
+
+    def __init__(
+        self,
+        rows: dict[str, list[_Row]],
+        project: Callable[[str, list[_Row]], _FunctionList],
+        previous: Mapping[str, _FunctionList] | None = None,
+    ) -> None:
+        self._rows = rows
+        self._project = project
+        self._ready: dict[str, _FunctionList] = {}
+        # 修补只替换改动组的列表。旧上下文可能仍在被查询，先复制已物化的键值。
+        if isinstance(previous, _FunctionGroups):
+            for key, group in previous._ready.copy().items():
+                if rows.get(key) is previous._rows[key]:
+                    self._ready[key] = group
+
+    def __getitem__(self, key: str) -> _FunctionList:
+        if key in self._ready:
+            return self._ready[key]
+        return self._ready.setdefault(key, self._project(key, self._rows[key]))
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._rows)
+
+    def __len__(self) -> int:
+        return len(self._rows)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._rows
+
+
 @dataclass(frozen=True)
 class ContextState:
     """解析上下文的全部输入与派生映射（只读；修补总是产生新对象）。"""
@@ -79,8 +116,8 @@ class ContextState:
     module_to_file: dict[str, str]
     name_to_source: dict[str, dict[str, str]]
     alias_target: dict[str, dict[str, str]]
-    functions_by_name: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
-    functions_by_file: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    functions_by_name: Mapping[str, _FunctionList] = field(default_factory=dict)
+    functions_by_file: Mapping[str, _FunctionList] = field(default_factory=dict)
     combined_sources: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
@@ -300,7 +337,7 @@ def patch_state(
         name_to_source=name_to_source,
         alias_target=alias_target,
     )
-    return _patch_callee_parts(old, state, changed, touched, callers)
+    return _patch_callee_parts(old, state, callers)
 
 
 def _replace_files(
@@ -374,58 +411,39 @@ def _combined(state: ContextState, path: str) -> dict[str, str]:
 
 
 def _with_callee_parts(state: ContextState) -> ContextState:
-    by_file = {
-        path: functions
-        for path, symbols in state.file_symbols.items()
-        if (functions := _functions_for(path, symbols))
-    }
-    by_name = {
-        name: _named(name, entries) for name, entries in state.global_name_table.items()
-    }
     combined: dict[str, dict[str, str]] = {}
     for path in [*state.name_to_source, *state.alias_target]:
         if path not in combined:
             combined[path] = _combined(state, path)
-    return _replace(state, by_name, by_file, combined)
+    return _replace(state, combined)
 
 
 def _patch_callee_parts(
     old: ContextState,
     state: ContextState,
-    changed: set[str],
-    touched: set[str],
     callers: set[str],
 ) -> ContextState:
-    by_file = {p: v for p, v in old.functions_by_file.items() if p not in changed}
-    for path in changed:
-        functions = _functions_for(path, state.file_symbols.get(path, []))
-        if functions:
-            by_file[path] = functions
-    by_name = dict(old.functions_by_name)
-    for name in touched:
-        entries = state.global_name_table.get(name)
-        if entries:
-            by_name[name] = _named(name, entries)
-        else:
-            by_name.pop(name, None)
     combined = {p: v for p, v in old.combined_sources.items() if p not in callers}
     for path in callers:
         if path in state.name_to_source or path in state.alias_target:
             combined[path] = _combined(state, path)
-    return _replace(state, by_name, by_file, combined)
+    return _replace(state, combined, old)
 
 
 def _replace(
     state: ContextState,
-    by_name: dict[str, list[dict[str, Any]]],
-    by_file: dict[str, list[dict[str, Any]]],
     combined: dict[str, dict[str, str]],
+    old: ContextState | None = None,
 ) -> ContextState:
     from dataclasses import replace
 
     return replace(
         state,
-        functions_by_name=by_name,
-        functions_by_file=by_file,
+        functions_by_name=_FunctionGroups(
+            state.global_name_table, _named, old.functions_by_name if old else None
+        ),
+        functions_by_file=_FunctionGroups(
+            state.file_symbols, _functions_for, old.functions_by_file if old else None
+        ),
         combined_sources=combined,
     )

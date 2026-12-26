@@ -393,3 +393,91 @@ def test_an_unreadable_scoped_edge_read_falls_back_to_the_full_read() -> None:
     conn = sqlite3.connect(":memory:")  # 没有 edges 表
     scope = BackfillScope(frozenset({"a.py"}), frozenset({"f"}), frozenset())
     assert _scoped_call_edges(conn, scope) is None
+
+
+def test_context_projects_only_requested_callee_groups(monkeypatch) -> None:
+    """#1993：建 Java 上下文时不为通用解析器提前复制全部符号。"""
+    import sqlite3
+    from contextlib import closing
+    from unittest.mock import Mock
+
+    from tree_sitter_analyzer.synapse_resolver import _context_inputs as inputs
+
+    by_file = Mock(wraps=inputs._functions_for)
+    by_name = Mock(wraps=inputs._named)
+    monkeypatch.setattr(inputs, "_functions_for", by_file)
+    monkeypatch.setattr(inputs, "_named", by_name)
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.execute("CREATE TABLE ast_index (file_path TEXT, language TEXT)")
+        conn.execute(
+            "CREATE TABLE ast_symbol_rows (id INTEGER PRIMARY KEY, name TEXT, "
+            "kind TEXT, file_path TEXT, line INTEGER)"
+        )
+        conn.executemany(
+            "INSERT INTO ast_index VALUES (?, 'java')",
+            [("B.java",), ("A.java",), ("C.java",)],
+        )
+        conn.executemany(
+            "INSERT INTO ast_symbol_rows VALUES (?, ?, 'method', ?, 1)",
+            [(1, "run", "B.java"), (2, "run", "A.java"), (3, "start", "B.java")],
+        )
+        conn.execute(
+            "INSERT INTO ast_symbol_rows VALUES (4, 'ignored', 'import', 'C.java', 1)"
+        )
+        state = _memory_state(conn)
+    # 连接关闭后仍可以从这份快照取候选，未命中与键枚举不物化任何候选。
+    assert list(state.functions_by_file) == ["A.java", "B.java"]
+    assert len(state.functions_by_file) == 2
+    assert "C.java" not in state.functions_by_file
+    assert "ignored" not in state.functions_by_name
+    assert len(state.functions_by_name) == 2
+    assert "start" in state.functions_by_name
+    assert state.functions_by_file.get("C.java") is None
+    assert (by_file.call_count, by_name.call_count) == (0, 0)
+    for _ in range(2):
+        assert state.functions_by_name["run"] == [
+            {"file": "A.java", "name": "run", "id": 2},
+            {"file": "B.java", "name": "run", "id": 1},
+        ]
+        assert state.functions_by_file["A.java"] == [
+            {"file": "A.java", "name": "run", "kind": "method", "id": 2}
+        ]
+    assert (by_file.call_count, by_name.call_count) == (1, 1)
+
+
+def test_patching_projects_no_cold_groups_and_drops_old_ids(monkeypatch) -> None:
+    """#1993：新状态只共享未改动的热分组；旧状态保留原来的答案。"""
+    import sqlite3
+    from contextlib import closing
+    from unittest.mock import Mock
+
+    from tree_sitter_analyzer.synapse_resolver import _context_inputs as inputs
+    from tree_sitter_analyzer.synapse_resolver._context import patch_context_state
+
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE ast_index (file_path TEXT, language TEXT, content_hash TEXT, extractor_version INTEGER);
+            CREATE TABLE ast_symbol_rows (id INTEGER PRIMARY KEY, name TEXT, kind TEXT, file_path TEXT, line INTEGER);
+            CREATE TABLE ast_imports (id INTEGER PRIMARY KEY, file_path TEXT, language TEXT, module_path TEXT,
+                local_name TEXT, is_relative INTEGER, is_star INTEGER, alias_of TEXT, line INTEGER);
+            INSERT INTO ast_index VALUES ('A.java', 'java', 'a', 1), ('B.java', 'java', 'b', 1);
+            INSERT INTO ast_symbol_rows VALUES (1, 'helper', 'method', 'A.java', 1), (2, 'run', 'method', 'B.java', 1);
+            """
+        )
+        old = _memory_state(conn)
+        before = [dict(row) for row in old.functions_by_name["helper"]]
+        unchanged = old.functions_by_file["B.java"]
+        conn.execute("UPDATE ast_symbol_rows SET name='renamed', id=3 WHERE id=1")
+        full = _memory_state(conn)
+        evidence, ordered = inputs.read_evidence(conn)
+        named = Mock(wraps=inputs._named)
+        monkeypatch.setattr(inputs, "_named", named)
+        patched = patch_context_state(conn, old, evidence, ordered, {"A.java"})
+        assert named.call_count == 0
+        assert patched.functions_by_file["B.java"] is unchanged
+        assert "helper" not in patched.functions_by_name
+        assert patched.functions_by_name["renamed"] == full.functions_by_name["renamed"]
+        assert old.functions_by_name["helper"] == before
+        assert dict(patched.functions_by_name) == dict(full.functions_by_name)
+        assert dict(patched.functions_by_file) == dict(full.functions_by_file)

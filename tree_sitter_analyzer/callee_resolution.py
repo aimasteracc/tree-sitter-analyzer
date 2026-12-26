@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Hashable
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,8 +23,8 @@ class CalleeResolver:
     def __init__(
         self,
         *,
-        functions_by_name: dict[str, list[Any]],
-        functions_by_file: dict[str, list[Any]],
+        functions_by_name: Mapping[str, list[Any]],
+        functions_by_file: Mapping[str, list[Any]],
         name_to_source: dict[str, dict[str, str]],
         memoize_global: bool = False,
     ) -> None:
