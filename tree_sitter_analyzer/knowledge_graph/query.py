@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from collections import deque
+from collections.abc import Iterable
 from typing import Any, Protocol
 
 from tree_sitter_analyzer.cache.generation_routing import resolve_index_path
 
+from . import first_screen
 from .builder import KnowledgeGraphBuilder
 from .exporters import to_graphology
 from .models import KnowledgeEdge, KnowledgeGraphSnapshot, KnowledgeNode
@@ -98,20 +101,53 @@ class SQLiteKnowledgeGraphQuery:
     backend_name = "sqlite"
 
     def __init__(self, project_root: str) -> None:
-        self.snapshot = KnowledgeGraphBuilder(project_root).build()
-        try:
-            self.snapshot.stats["mtime_ns"] = os.stat(
-                str(resolve_index_path(project_root))
-            ).st_mtime_ns
-        except OSError:
-            pass
-        self.nodes_by_id = {node.id: node for node in self.snapshot.nodes}
-        self.edges = list(self.snapshot.edges)
+        self.project_root = project_root
+        # 打开服务时不构建全项目快照（#2176）：默认首屏与文件列表按需读取，
+        # 其他视图第一次需要时才构建，之后复用。
+        self._snapshot: KnowledgeGraphSnapshot | None = None
+        self._build_lock = threading.Lock()
+        self.nodes_by_id: dict[str, KnowledgeNode] = {}
+        self.edges: list[KnowledgeEdge] = []
         self.incoming: dict[str, list[KnowledgeEdge]] = {}
         self.outgoing: dict[str, list[KnowledgeEdge]] = {}
-        for edge in self.edges:
-            self.outgoing.setdefault(edge.source, []).append(edge)
-            self.incoming.setdefault(edge.target, []).append(edge)
+
+    @property
+    def snapshot(self) -> KnowledgeGraphSnapshot:
+        """全项目快照；第一次读取时构建。"""
+        return self._full()
+
+    def _index_mtime_ns(self) -> int | None:
+        """当前索引文件的修改时间。每次读取前重取：同步可能换掉索引文件（#2176 评审）。
+
+        在读索引之前取值，读到的数据不会比这个时间戳旧；中途有发布时，下一次轮询会看到更新。
+        """
+        try:
+            return os.stat(str(resolve_index_path(self.project_root))).st_mtime_ns
+        except OSError:
+            return None
+
+    def _full(self) -> KnowledgeGraphSnapshot:
+        with self._build_lock:
+            if self._snapshot is None:
+                # 快照固定构建时读到的索引的时间戳。
+                mtime_ns = self._index_mtime_ns()
+                snapshot = KnowledgeGraphBuilder(self.project_root).build()
+                if mtime_ns is not None:
+                    snapshot.stats["mtime_ns"] = mtime_ns
+                self.nodes_by_id = {node.id: node for node in snapshot.nodes}
+                self.edges = list(snapshot.edges)
+                for edge in self.edges:
+                    self.outgoing.setdefault(edge.source, []).append(edge)
+                    self.incoming.setdefault(edge.target, []).append(edge)
+                self._snapshot = snapshot
+            return self._snapshot
+
+    def status(self) -> dict[str, Any]:
+        """状态轮询用的统计；快照未构建时只报告索引的修改时间，不触发构建。"""
+        if self._snapshot is not None:
+            return self._snapshot.stats
+        mtime_ns = self._index_mtime_ns()
+        return {} if mtime_ns is None else {"mtime_ns": mtime_ns}
 
     def graph(
         self,
@@ -121,8 +157,17 @@ class SQLiteKnowledgeGraphQuery:
         max_nodes: int,
         max_edges: int,
     ) -> dict[str, Any]:
+        if lod == "symbol" and not focus:
+            # 默认总览走按需读取：结果是完整图在遍历节点集合上的导出子图。
+            payload = first_screen.overview(
+                self.project_root,
+                max_nodes=max_nodes,
+                max_edges=max_edges,
+                mtime_ns=self._index_mtime_ns(),
+            )
+            return _with_backend(payload, self.backend_name)
         payload = to_graphology(
-            self.snapshot,
+            self._full(),
             lod=lod if lod in _LOD_KINDS else "file",
             focus=focus or None,
             max_nodes=max(1, max_nodes),
@@ -134,7 +179,7 @@ class SQLiteKnowledgeGraphQuery:
         q = query.strip().lower()
         matches: list[dict[str, Any]] = []
         if q:
-            for node in self.snapshot.nodes:
+            for node in self._full().nodes:
                 haystack = " ".join(
                     [node.id, node.label, node.file_path, node.language, node.kind]
                 ).lower()
@@ -145,31 +190,18 @@ class SQLiteKnowledgeGraphQuery:
         return {"backend": self.backend_name, "query": query, "matches": matches}
 
     def files(self, query: str, *, limit: int) -> dict[str, Any]:
-        q = query.strip().lower()
-        all_files = [
-            node
-            for node in self.snapshot.nodes
-            if node.kind in {"file", "markdown"}
-            and not _excluded_explorer_path(node.file_path or node.label or node.id)
-            and (
-                not q
-                or q in node.id.lower()
-                or q in node.label.lower()
-                or q in node.file_path.lower()
-            )
-        ]
-        files = sorted(
-            all_files, key=lambda node: node.file_path or node.label or node.id
-        )[: max(1, limit)]
-        return {
-            "backend": self.backend_name,
-            "query": query,
-            "returned": len(files),
-            "total_matches": len(all_files),
-            "files": [node.to_dict() for node in files],
-        }
+        with self._build_lock:
+            built = self._snapshot
+        # 快照未构建时只读文件节点需要的行（#2176），结果与快照里的文件节点相同。
+        nodes = (
+            built.nodes
+            if built is not None
+            else first_screen.explorer_nodes(self.project_root)
+        )
+        return _files_payload(nodes, query, limit, self.backend_name)
 
     def node(self, node_id: str, *, limit: int) -> dict[str, Any]:
+        self._full()
         node = self.nodes_by_id.get(node_id)
         if node is None:
             return {"backend": self.backend_name, "found": False, "id": node_id}
@@ -198,6 +230,7 @@ class SQLiteKnowledgeGraphQuery:
         max_nodes: int,
         max_edges: int,
     ) -> dict[str, Any]:
+        self._full()
         if node_id not in self.nodes_by_id:
             return _empty_graph(node_id, self.backend_name)
         allowed_edge_kind = edge_kind if edge_kind in _EDGE_KINDS else "all"
@@ -341,6 +374,35 @@ def _nullable_line(raw: Any) -> int | None:
     if raw is None or int(raw) < 0:
         return None
     return int(raw)
+
+
+def _files_payload(
+    nodes: Iterable[KnowledgeNode], query: str, limit: int, backend: str
+) -> dict[str, Any]:
+    """资源管理器的文件列表：过滤、按路径排序、截取 ``limit`` 条。"""
+    q = query.strip().lower()
+    all_files = [
+        node
+        for node in nodes
+        if node.kind in {"file", "markdown"}
+        and not _excluded_explorer_path(node.file_path or node.label or node.id)
+        and (
+            not q
+            or q in node.id.lower()
+            or q in node.label.lower()
+            or q in node.file_path.lower()
+        )
+    ]
+    files = sorted(all_files, key=lambda node: node.file_path or node.label or node.id)[
+        : max(1, limit)
+    ]
+    return {
+        "backend": backend,
+        "query": query,
+        "returned": len(files),
+        "total_matches": len(all_files),
+        "files": [node.to_dict() for node in files],
+    }
 
 
 def _excluded_explorer_path(path: str) -> bool:
