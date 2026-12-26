@@ -78,7 +78,7 @@ All definitions live in `scoreboard.py` and reuse the existing scorer unchanged
 | `misses` | may-call sites neither covered nor flagged (`Score.silent`, `scorer.py:146-171`) |
 | `excluded_disputed` | flagged sites whose only evidence field is `excluded_sites` (TSA said "not a caller", the oracle says "may be") |
 | `lie` | `completeness == "complete"` and `Score.wrong_complete` non-empty after reviewed exclusions (`scorer.py:67-70`, `sweep.py:108-113`). A proven `absence` certificate is only emitted on `complete` (RFC-0044, `0044:56-58`), so a wrong certificate is a lie here too |
-| `bound_lie` | `open_sites.enumerated == true` and `misses > 0`. `enumerated: true` is a trust claim "gated like `complete`" (`callers_open_sites.py:16-25`) |
+| `bound_lie` | `open_sites.enumerated == true` and at least one may-call site is neither covered nor named in a field listed in `open_sites.fields`. The bound covers only those named fields (`callers_open_sites.py:10-12`), so a site that appears only in another evidence field (for example `excluded_sites`) still breaks it, although it is not a miss. `enumerated: true` is a trust claim "gated like `complete`" (`callers_open_sites.py:16-25`) |
 | `registrations` | `callers` rows with `confidence_tier == "registration"`; not call edges (`callers_confidence.py:42-45`), never scored as callers |
 | `listed_callers` | `callers` rows minus registrations |
 | `false_callers` | listed callers that cover no may-call site. Identity: `(file, name, line)` |
@@ -87,7 +87,7 @@ All definitions live in `scoreboard.py` and reuse the existing scorer unchanged
 | `unguided` | uncertain and neither `next_step` nor `agent_summary.next_step` is a non-empty string (`callers_tool.py:1376,1409-1413`) |
 | `honest_uncertain` | uncertain and not `unguided` and not `bound_lie` |
 | `freshness` | `source_evidence.freshness`; nav answers carry `missing` / `unknown` / `stale`, never a "fresh" value (`relation_freshness.py:247-279`) |
-| `budget_limited` | a reason code ends in `_UNCHECKED` (a check ran out of time, `callers_open_sites.py:31-36`) |
+| `budget_limited` | a reason code ends in `_UNCHECKED`, or is `SOURCE_SCOPE_UNKNOWN` (a freshness scan that ran out of time). Both are load-dependent causes (#1923, `callers_open_sites.py:31-36`) |
 | `grep.hit_lines` | lines printed as hits by `git grep -n -w -I -F -e <bare name>` over tracked files |
 | `grep.true_lines` | hit lines that hold at least one may-call site |
 | `grep.noise_lines` | `hit_lines - true_lines - own_definition_lines` |
@@ -355,7 +355,9 @@ unless stated:
    `lies == 1`, `misses == 1`.
 4. The same omission named in `name_only_sites`, `completeness: "unknown"`, gives `lies == 0`,
    `flagged == 1`, `misses == 0`.
-5. `open_sites: {"enumerated": true}` with one silent site gives `bound_lies == 1`.
+5. `open_sites: {"enumerated": true}` with one silent site gives `bound_lies == 1`. So does
+   `open_sites: {"enumerated": true, "fields": ["name_only_sites"]}` when a may-call site appears
+   only in `excluded_sites`; that answer has `misses == 0`.
 6. An `unknown` answer without any `next_step` gives `unguided == 1`.
 7. A site named only in `excluded_sites` gives `excluded_disputed == 1`.
 8. `covered + flagged + misses == may_call_sites` on every record of the board.
@@ -366,6 +368,8 @@ unless stated:
     `git`; runs in CI).
 12. Integration: the board over all 19 cases equals `pr.json` (RED until the baseline is pinned).
 13. Bytes relation per PR group: asserted, or `xfail(strict=True)` with the measured sums.
+14. An answer whose only completeness reason is `SOURCE_SCOPE_UNKNOWN` gives `budget_limited == 1`,
+    as does one with a `*_UNCHECKED` reason.
 
 Phase 2 — `tests/known_answer/test_sweep.py`: `judge` rows carry the §1 fields; `main` exits 1 on a
 baseline mismatch; label scoring of a hono-style label (`calls`, `refs`, `other`, `external`) on
