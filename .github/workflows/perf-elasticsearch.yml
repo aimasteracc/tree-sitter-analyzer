@@ -147,6 +147,9 @@ jobs:
         shell: bash
         timeout-minutes: 295
         run: |
+          # shell: bash 默认带 -e（bash -eo pipefail）。必须显式关掉，
+          # 建库失败或超时时才能走到 status=$? 并留下 build.json 与日志尾部。
+          set +e
           set -uo pipefail
           test -x /usr/bin/time || { sudo apt-get update && sudo apt-get install -y time; }
           log="$RUNNER_TEMP/build.log"
