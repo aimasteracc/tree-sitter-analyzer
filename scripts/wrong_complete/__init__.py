@@ -11,5 +11,8 @@ token 扫描得出“哪些调用点可能调用目标”，再由 ``scorer`` �
 * ``py_model`` / ``py_oracle``：Python ``ast`` 判定器；
 * ``token_oracle``：Java / TypeScript / JavaScript 的 token 扫描判定器；
 * ``scorer``：把一次回答与判定器结果比对，给出错误 ``complete``；
+* ``scoreboard`` / ``scoreboard_record``：RFC-0047 信任记分板（记录、聚合、与基线
+  ``scoreboard_baseline/<tier>.json`` 精确比较、Markdown 表）；
+* ``grep_cost``：grep 成本（命中行、噪声行、``git grep -C1`` 字节）的唯一定义；
 * ``sweep``：夜间真实仓库扫描的命令行入口。
 """

@@ -1,0 +1,1441 @@
+{
+  "schema": "tsa-trust-scoreboard/1",
+  "tier": "pr",
+  "groups": [
+    {
+      "repo": "known_answer",
+      "language": "python",
+      "status": "measured_oracle",
+      "truth": {
+        "kind": "oracle",
+        "source": "unconfirmed"
+      },
+      "answers": 24,
+      "verdicts": {
+        "complete": 4,
+        "incomplete": 6,
+        "unknown": 14
+      },
+      "freshness": {
+        "unknown": 24,
+        "stale": 0,
+        "missing": 0
+      },
+      "may_call_sites": 32,
+      "covered": 12,
+      "flagged": 20,
+      "misses": 0,
+      "excluded_disputed": 0,
+      "listed_callers": 12,
+      "registrations": 0,
+      "false_callers": 0,
+      "false_callers_proven": 0,
+      "uncertain": 20,
+      "honest_uncertain": 20,
+      "unguided": 0,
+      "grep": {
+        "hit_lines": 78,
+        "true_lines": 32,
+        "noise_lines": 22
+      },
+      "records": [
+        {
+          "case": "py-1740-local-class-alias",
+          "target": {
+            "file": "rich/style.py",
+            "qualified": "Style.from_color",
+            "line": 3
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "incomplete",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 2,
+          "covered": 1,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 1,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 2,
+            "noise_lines": 0
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1740-local-class-alias",
+          "target": {
+            "file": "rich/style.py",
+            "qualified": "Style.from_color",
+            "line": 3
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "incomplete",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 2,
+          "covered": 1,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 1,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 2,
+            "noise_lines": 0
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1740-untyped-attribute-receiver",
+          "target": {
+            "file": "rich/console.py",
+            "qualified": "Console.set_alt_screen",
+            "line": 2
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "incomplete",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 2,
+          "covered": 1,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 1,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 2,
+            "noise_lines": 0
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1740-untyped-attribute-receiver",
+          "target": {
+            "file": "rich/console.py",
+            "qualified": "Console.set_alt_screen",
+            "line": 2
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "incomplete",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 2,
+          "covered": 1,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 1,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 2,
+            "noise_lines": 0
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1758-unresolved-receiver-other-file-override",
+          "target": {
+            "file": "rich/live.py",
+            "qualified": "Live.process_renderables",
+            "line": 5
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "unknown",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 0,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 0,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 1,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1758-unresolved-receiver-other-file-override",
+          "target": {
+            "file": "rich/live.py",
+            "qualified": "Live.process_renderables",
+            "line": 5
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "unknown",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 0,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 0,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 1,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1759-computed-call-in-declaring-file",
+          "target": {
+            "file": "rich/control.py",
+            "qualified": "Control.alt_screen",
+            "line": 5
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "complete",
+          "reasons": [],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 1,
+          "flagged": 0,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 1,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": false,
+          "honest_uncertain": false,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 2,
+            "true_lines": 1,
+            "noise_lines": 0
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1759-computed-call-in-declaring-file",
+          "target": {
+            "file": "rich/control.py",
+            "qualified": "Control.alt_screen",
+            "line": 5
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "complete",
+          "reasons": [],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 1,
+          "flagged": 0,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 1,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": false,
+          "honest_uncertain": false,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 2,
+            "true_lines": 1,
+            "noise_lines": 0
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1772-protocol-stub-test-shadow-typed-module",
+          "target": {
+            "file": "tests/test_plugins.py",
+            "qualified": "Plugin1.new_validator",
+            "line": 5
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "unknown",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 0,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 0,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 1,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1772-protocol-stub-test-shadow-typed-module",
+          "target": {
+            "file": "tests/test_plugins.py",
+            "qualified": "Plugin1.new_validator",
+            "line": 5
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "unknown",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 0,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 0,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 1,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1772-protocol-stub-test-shadow-typed-nested",
+          "target": {
+            "file": "tests/test_plugins.py",
+            "qualified": "Plugin1.new_validator",
+            "line": 6
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "unknown",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 0,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 0,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 1,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1772-protocol-stub-test-shadow-typed-nested",
+          "target": {
+            "file": "tests/test_plugins.py",
+            "qualified": "Plugin1.new_validator",
+            "line": 6
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "unknown",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 0,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 0,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 1,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1772-protocol-stub-test-shadow-untyped-module",
+          "target": {
+            "file": "tests/test_plugins.py",
+            "qualified": "Plugin1.new_validator",
+            "line": 5
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "unknown",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 0,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 0,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 1,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1772-protocol-stub-test-shadow-untyped-module",
+          "target": {
+            "file": "tests/test_plugins.py",
+            "qualified": "Plugin1.new_validator",
+            "line": 5
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "unknown",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 0,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 0,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 1,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1772-protocol-stub-test-shadow-untyped-nested",
+          "target": {
+            "file": "tests/test_plugins.py",
+            "qualified": "Plugin1.new_validator",
+            "line": 6
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "unknown",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 0,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 0,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 1,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1772-protocol-stub-test-shadow-untyped-nested",
+          "target": {
+            "file": "tests/test_plugins.py",
+            "qualified": "Plugin1.new_validator",
+            "line": 6
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "unknown",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 0,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 0,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 1,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1773-overload-stubs",
+          "target": {
+            "file": "pydantic/pipeline.py",
+            "qualified": "_Pipeline.constrain",
+            "line": 11
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "complete",
+          "reasons": [],
+          "freshness": "unknown",
+          "may_call_sites": 2,
+          "covered": 2,
+          "flagged": 0,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 2,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": false,
+          "honest_uncertain": false,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 5,
+            "true_lines": 2,
+            "noise_lines": 2
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1773-overload-stubs",
+          "target": {
+            "file": "pydantic/pipeline.py",
+            "qualified": "_Pipeline.constrain",
+            "line": 11
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "complete",
+          "reasons": [],
+          "freshness": "unknown",
+          "may_call_sites": 2,
+          "covered": 2,
+          "flagged": 0,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 2,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": false,
+          "honest_uncertain": false,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 5,
+            "true_lines": 2,
+            "noise_lines": 2
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1798-unique-name-scope-parity",
+          "target": {
+            "file": "rich/text.py",
+            "qualified": "Text.join",
+            "line": 2
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "incomplete",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 2,
+          "covered": 1,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 1,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 5,
+            "true_lines": 2,
+            "noise_lines": 2
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1798-unique-name-scope-parity",
+          "target": {
+            "file": "rich/text.py",
+            "qualified": "Text.join",
+            "line": 2
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "incomplete",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 2,
+          "covered": 1,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 1,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 5,
+            "true_lines": 2,
+            "noise_lines": 2
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1834-ambiguous-base-reexported",
+          "target": {
+            "file": "docs_src/tut/tutorial001.py",
+            "qualified": "HTTPBearer403.make_not_authenticated_error",
+            "line": 5
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "unknown",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 0,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 0,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 1,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1834-ambiguous-base-reexported",
+          "target": {
+            "file": "docs_src/tut/tutorial001.py",
+            "qualified": "HTTPBearer403.make_not_authenticated_error",
+            "line": 5
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "unknown",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 0,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 0,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 1,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1834-ambiguous-base-unbound",
+          "target": {
+            "file": "docs_src/tut/tutorial001.py",
+            "qualified": "HTTPBearer403.make_not_authenticated_error",
+            "line": 5
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "unknown",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 0,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 0,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 1,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "py-1834-ambiguous-base-unbound",
+          "target": {
+            "file": "docs_src/tut/tutorial001.py",
+            "qualified": "HTTPBearer403.make_not_authenticated_error",
+            "line": 5
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "unknown",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 0,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 0,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 1,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        }
+      ]
+    },
+    {
+      "repo": "known_answer",
+      "language": "java",
+      "status": "measured_oracle",
+      "truth": {
+        "kind": "oracle",
+        "source": "unconfirmed"
+      },
+      "answers": 6,
+      "verdicts": {
+        "complete": 0,
+        "incomplete": 4,
+        "unknown": 2
+      },
+      "freshness": {
+        "unknown": 6,
+        "stale": 0,
+        "missing": 0
+      },
+      "may_call_sites": 12,
+      "covered": 6,
+      "flagged": 6,
+      "misses": 0,
+      "excluded_disputed": 0,
+      "listed_callers": 6,
+      "registrations": 0,
+      "false_callers": 0,
+      "false_callers_proven": 0,
+      "uncertain": 6,
+      "honest_uncertain": 6,
+      "unguided": 0,
+      "grep": {
+        "hit_lines": 22,
+        "true_lines": 12,
+        "noise_lines": 4
+      },
+      "records": [
+        {
+          "case": "java-1740-1743-cast-and-typed-receivers",
+          "target": {
+            "file": "src/com/google/gson/Gson.java",
+            "qualified": "Gson.getDelegateAdapter",
+            "line": 4
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "incomplete",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 3,
+          "covered": 2,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 2,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 4,
+            "true_lines": 3,
+            "noise_lines": 0
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "java-1740-1743-cast-and-typed-receivers",
+          "target": {
+            "file": "src/com/google/gson/Gson.java",
+            "qualified": "Gson.getDelegateAdapter",
+            "line": 4
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "incomplete",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 3,
+          "covered": 2,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 2,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 4,
+            "true_lines": 3,
+            "noise_lines": 0
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "java-1743-supertype-receiver-virtual-dispatch",
+          "target": {
+            "file": "src/a/FooAdapter.java",
+            "qualified": "FooAdapter.write",
+            "line": 5
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "incomplete",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 2,
+          "covered": 1,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 1,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 4,
+            "true_lines": 2,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "java-1743-supertype-receiver-virtual-dispatch",
+          "target": {
+            "file": "src/a/FooAdapter.java",
+            "qualified": "FooAdapter.write",
+            "line": 5
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "incomplete",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 2,
+          "covered": 1,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 1,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 4,
+            "true_lines": 2,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "java-1743-interface-receiver",
+          "target": {
+            "file": "src/b/FileSink.java",
+            "qualified": "FileSink.accept",
+            "line": 5
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "unknown",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 0,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 0,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 1,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "java-1743-interface-receiver",
+          "target": {
+            "file": "src/b/FileSink.java",
+            "qualified": "FileSink.accept",
+            "line": 5
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "unknown",
+          "reasons": [
+            "NAME_ONLY_INBOUND"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 0,
+          "flagged": 1,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 0,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 3,
+            "true_lines": 1,
+            "noise_lines": 1
+          },
+          "bytes_within_grep": false
+        }
+      ]
+    },
+    {
+      "repo": "known_answer",
+      "language": "typescript-javascript",
+      "status": "measured_oracle",
+      "truth": {
+        "kind": "oracle",
+        "source": "unconfirmed"
+      },
+      "answers": 8,
+      "verdicts": {
+        "complete": 2,
+        "incomplete": 6,
+        "unknown": 0
+      },
+      "freshness": {
+        "unknown": 8,
+        "stale": 0,
+        "missing": 0
+      },
+      "may_call_sites": 14,
+      "covered": 14,
+      "flagged": 0,
+      "misses": 0,
+      "excluded_disputed": 0,
+      "listed_callers": 14,
+      "registrations": 0,
+      "false_callers": 0,
+      "false_callers_proven": 0,
+      "uncertain": 6,
+      "honest_uncertain": 6,
+      "unguided": 0,
+      "grep": {
+        "hit_lines": 30,
+        "true_lines": 10,
+        "noise_lines": 12
+      },
+      "records": [
+        {
+          "case": "ts-1762-string-literal-element-access",
+          "target": {
+            "file": "src/types.ts",
+            "qualified": "ZodType.\"~validate\"",
+            "line": 8
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "incomplete",
+          "reasons": [
+            "NON_CALL_REFERENCES"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 1,
+          "flagged": 0,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 1,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 2,
+            "true_lines": 1,
+            "noise_lines": 0
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "ts-1762-string-literal-element-access",
+          "target": {
+            "file": "src/types.ts",
+            "qualified": "ZodType.\"~validate\"",
+            "line": 8
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "incomplete",
+          "reasons": [
+            "NON_CALL_REFERENCES"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 1,
+          "flagged": 0,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 1,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 2,
+            "true_lines": 1,
+            "noise_lines": 0
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "ts-1766-arrow-const-false-callers",
+          "target": {
+            "file": "src/cors.ts",
+            "qualified": "cors",
+            "line": 1
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "incomplete",
+          "reasons": [
+            "NON_CALL_REFERENCES"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 1,
+          "flagged": 0,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 1,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 4,
+            "true_lines": 1,
+            "noise_lines": 2
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "ts-1766-arrow-const-false-callers",
+          "target": {
+            "file": "src/cors.ts",
+            "qualified": "cors",
+            "line": 1
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "incomplete",
+          "reasons": [
+            "NON_CALL_REFERENCES"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 1,
+          "flagged": 0,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 1,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 4,
+            "true_lines": 1,
+            "noise_lines": 2
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "ts-1764-es-module-imports",
+          "target": {
+            "file": "src/jwt/jws.ts",
+            "qualified": "verifying",
+            "line": 1
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "incomplete",
+          "reasons": [
+            "NON_CALL_REFERENCES"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 4,
+          "covered": 4,
+          "flagged": 0,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 4,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 8,
+            "true_lines": 3,
+            "noise_lines": 4
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "ts-1764-es-module-imports",
+          "target": {
+            "file": "src/jwt/jws.ts",
+            "qualified": "verifying",
+            "line": 1
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "incomplete",
+          "reasons": [
+            "NON_CALL_REFERENCES"
+          ],
+          "freshness": "unknown",
+          "may_call_sites": 4,
+          "covered": 4,
+          "flagged": 0,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 4,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": true,
+          "honest_uncertain": true,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 8,
+            "true_lines": 3,
+            "noise_lines": 4
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "ts-1768-renamed-default-import",
+          "target": {
+            "file": "src/jws.ts",
+            "qualified": "signer",
+            "line": 1
+          },
+          "mode": "bare",
+          "surface": "mcp",
+          "completeness": "complete",
+          "reasons": [],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 1,
+          "flagged": 0,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 1,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": false,
+          "honest_uncertain": false,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 1,
+            "true_lines": 0,
+            "noise_lines": 0
+          },
+          "bytes_within_grep": false
+        },
+        {
+          "case": "ts-1768-renamed-default-import",
+          "target": {
+            "file": "src/jws.ts",
+            "qualified": "signer",
+            "line": 1
+          },
+          "mode": "qualified",
+          "surface": "mcp",
+          "completeness": "complete",
+          "reasons": [],
+          "freshness": "unknown",
+          "may_call_sites": 1,
+          "covered": 1,
+          "flagged": 0,
+          "misses": 0,
+          "excluded_disputed": 0,
+          "listed_callers": 1,
+          "registrations": 0,
+          "false_callers": 0,
+          "false_callers_proven": 0,
+          "uncertain": false,
+          "honest_uncertain": false,
+          "unguided": false,
+          "missed": [],
+          "false": [],
+          "grep": {
+            "hit_lines": 1,
+            "true_lines": 0,
+            "noise_lines": 0
+          },
+          "bytes_within_grep": false
+        }
+      ]
+    }
+  ]
+}
