@@ -17,7 +17,12 @@ def _category(reason: str) -> str:
         return "budget"
     if "from pytest-timeout" in reason:
         return "timeout"
-    if "AssertionError" in reason or "E   assert " in reason:
+    # pytest 简短摘要里被改写的断言只写 ``assert ...``（#2160 的 Codex 审查）。
+    if (
+        "AssertionError" in reason
+        or "E   assert " in reason
+        or reason.startswith("assert ")
+    ):
         return "assertion"
     return "other"
 

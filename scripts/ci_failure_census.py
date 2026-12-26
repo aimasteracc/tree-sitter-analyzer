@@ -36,8 +36,10 @@ from tests.pytest_failure_summary import _category  # noqa: E402
 
 _BAD = frozenset({"failure", "cancelled", "timed_out", "startup_failure"})
 _OS = re.compile(r"^(ubuntu|macos|windows)-")
+# 节点名的参数部分（方括号内）可以含空格，取到与原因分隔的 `` - `` 为止。
 _FAILURE_LINE = re.compile(
-    r"\d{4}-\d\d-\d\dT[\d:.]+Z (?:FAILED|ERROR) (?P<node>\S+)(?: - (?P<reason>.*))?$"
+    r"\d{4}-\d\d-\d\dT[\d:.]+Z (?:FAILED|ERROR) "
+    r"(?P<node>[^\s\[]+(?:\[.*?\])?)(?: - (?P<reason>.*))?$"
 )
 
 
@@ -66,13 +68,26 @@ def parse_job_name(name: str) -> tuple[str, str, str, str]:
 
 
 def parse_failures(lines: Sequence[str]) -> list[tuple[str, str]]:
-    """日志中的 pytest ``FAILED`` / ``ERROR`` 行 -> ``(nodeid, 原因)``，保持原序。"""
+    """日志中的 pytest ``FAILED`` / ``ERROR`` 行 -> ``(nodeid, 原因)``，保持原序。
+
+    覆盖率作业先打印耗时段之后的内容、失败时再打印全文（``reusable-test.yml``），
+    同一节点会出现两次，因此每个节点只取第一次。
+    """
     out: list[tuple[str, str]] = []
+    seen: set[str] = set()
     for line in lines:
         match = _FAILURE_LINE.search(line.rstrip())
-        if match:
+        if match and match["node"] not in seen:
+            seen.add(match["node"])
             out.append((match["node"], (match["reason"] or "").strip()))
     return out
+
+
+def needs_inspection(run: Mapping[str, Any]) -> bool:
+    """只有首次尝试就成功的运行可以跳过；取消、失败和重试过的运行都逐个作业检查。"""
+    return not (
+        run.get("conclusion") == "success" and int(run.get("run_attempt") or 1) == 1
+    )
 
 
 def classify_attempts(
@@ -182,9 +197,9 @@ def collect(repo: str, workflow: str, branch: str, event: str, limit: int) -> st
     conclusions = Counter(str(run.get("conclusion")) for run in runs)
     records: list[Record] = []
     for run in runs:
-        last = int(run.get("run_attempt") or 1)
-        if run.get("conclusion") != "failure" and last == 1:
+        if not needs_inspection(run):
             continue
+        last = int(run.get("run_attempt") or 1)
         attempts: dict[int, list[dict[str, Any]]] = {}
         annotations: dict[int, list[str]] = {}
         logs: dict[int, list[str]] = {}

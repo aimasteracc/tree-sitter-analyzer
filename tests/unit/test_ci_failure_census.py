@@ -8,6 +8,7 @@ from scripts.ci_failure_census import (
     Record,
     aggregate,
     classify_attempts,
+    needs_inspection,
     parse_failures,
     parse_job_name,
     render,
@@ -75,6 +76,48 @@ def test_parse_failures_reads_failed_and_error_lines() -> None:
         ),
         ("tests/unit/test_x.py::test_y", "OSError: No space left on device"),
     ]
+
+
+def test_parse_failures_keeps_a_node_id_with_spaces_whole() -> None:
+    # #2160 的 Codex 审查：参数化 ID 含空格时，节点名不能在空格处截断或整行丢失。
+    line = (
+        "2026-12-22T05:35:06.3584648Z FAILED tests/test_x.py::test_y[hello world]"
+        " - AssertionError: x"
+    )
+    assert parse_failures([line]) == [
+        ("tests/test_x.py::test_y[hello world]", "AssertionError: x")
+    ]
+
+
+def test_a_failure_replayed_in_one_job_log_is_counted_once() -> None:
+    # #2160 的 Codex 审查：reusable-test.yml 先用 sed 打印耗时段之后的内容，
+    # 失败时再 cat 全文，同一条 FAILED 行在一个作业日志里出现两次。
+    attempts = {1: [_job(FULL_WIN, "failure", job_id=5)]}
+    records = classify_attempts(
+        run_id=9, attempts=attempts, annotations={}, logs={5: LOG + LOG}
+    )
+    assert len(records) == 3
+
+
+def test_a_short_summary_assert_is_an_assertion() -> None:
+    # #2160 的 Codex 审查：简短摘要里被改写的断言只写 ``assert 1 == 2``。
+    line = "2026-12-22T05:35:06.3584648Z FAILED tests/test_x.py::test_y - assert 1 == 2"
+    attempts = {1: [_job(FULL_WIN, "failure", job_id=5)]}
+    records = classify_attempts(
+        run_id=9, attempts=attempts, annotations={}, logs={5: [line]}
+    )
+    assert [r.category for r in records] == ["assertion"]
+
+
+def test_only_a_first_attempt_success_is_skipped() -> None:
+    # #2160 的 Codex 审查：只尝试一次就被取消的运行也要逐个作业检查。
+    runs = [
+        {"conclusion": "success", "run_attempt": 1},
+        {"conclusion": "success", "run_attempt": 2},
+        {"conclusion": "cancelled", "run_attempt": 1},
+        {"conclusion": "failure", "run_attempt": 1},
+    ]
+    assert [needs_inspection(run) for run in runs] == [False, True, True, True]
 
 
 def test_a_stranded_job_is_a_runner_record() -> None:
