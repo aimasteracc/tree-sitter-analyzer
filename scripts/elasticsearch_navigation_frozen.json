@@ -1,0 +1,770 @@
+{
+  "createShard": {
+    "caller_count": 0,
+    "callers": [],
+    "completeness": "unknown",
+    "completeness_reasons": [
+      "NAME_ONLY_INBOUND",
+      "UNRESOLVED_INBOUND",
+      "UNRESOLVED_IN_DECLARING_FILE"
+    ],
+    "java_dispatch_sites": [
+      {
+        "caller": "IndicesClusterStateService.createShardWhenLockAvailable",
+        "declaration_file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "declaration_line": 1475,
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 900,
+        "receiver_type": "AllocatedIndices",
+        "static_target": "AllocatedIndices.createShard",
+        "type_source": "field"
+      }
+    ],
+    "java_dispatch_sites_truncated": false,
+    "name_only_sites": [
+      {
+        "caller": "IndicesService.createShard",
+        "file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "line": 991
+      },
+      {
+        "caller": "IndicesClusterStateService.createShardWhenLockAvailable",
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 900
+      },
+      {
+        "caller": "IndexModuleTests.testIndexCommitListenerIsBound",
+        "file": "server/src/test/java/org/elasticsearch/index/IndexModuleTests.java",
+        "line": 773
+      },
+      {
+        "caller": "IndicesLifecycleListenerSingleNodeTests.testStartDeleteIndexEventCallback",
+        "file": "server/src/test/java/org/elasticsearch/indices/IndicesLifecycleListenerSingleNodeTests.java",
+        "line": 126
+      },
+      {
+        "caller": "IndicesLifecycleListenerSingleNodeTests.testAfterRecoveryCallbackTriggeredWhileStillInRecoveryState",
+        "file": "server/src/test/java/org/elasticsearch/indices/IndicesLifecycleListenerSingleNodeTests.java",
+        "line": 173
+      },
+      {
+        "caller": "MockIndicesService.createShard",
+        "file": "test/framework/src/main/java/org/elasticsearch/indices/cluster/AbstractIndicesClusterStateServiceTestCase.java",
+        "line": 276
+      }
+    ],
+    "name_only_sites_total": 6,
+    "stale": null,
+    "unresolved_sites": [
+      {
+        "bound_to": {
+          "file": "server/src/main/java/org/elasticsearch/index/IndexService.java",
+          "line": 478
+        },
+        "callee": "indexService.createShard",
+        "classification": "unresolved",
+        "file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "line": 991,
+        "mechanism": "module_or_object_attribute",
+        "resolution": "annotated_receiver"
+      },
+      {
+        "bound_to": {
+          "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+          "line": 1475
+        },
+        "callee": "indicesService.createShard",
+        "classification": "unresolved",
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 900,
+        "mechanism": "module_or_object_attribute",
+        "resolution": "annotated_receiver"
+      },
+      {
+        "bound_to": {
+          "file": "test/framework/src/main/java/org/elasticsearch/indices/cluster/AbstractIndicesClusterStateServiceTestCase.java",
+          "line": 328
+        },
+        "callee": "indexService.createShard",
+        "classification": "unresolved",
+        "file": "test/framework/src/main/java/org/elasticsearch/indices/cluster/AbstractIndicesClusterStateServiceTestCase.java",
+        "line": 276,
+        "mechanism": "module_or_object_attribute",
+        "resolution": "annotated_receiver"
+      }
+    ],
+    "unresolved_sites_total": 3
+  },
+  "createIndex": {
+    "caller_count": 10,
+    "callers": [
+      {
+        "call_site_line": 251,
+        "callee_resolution": "project",
+        "callee_resolved_file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "confidence": 0.8,
+        "confidence_tier": "inferred",
+        "end_line": 268,
+        "file": "server/src/main/java/org/elasticsearch/cluster/metadata/MetadataIndexAliasesService.java",
+        "language": "java",
+        "line": 237,
+        "name": "validateFilter",
+        "receiver": "MetadataIndexAliasesService",
+        "receiver_type": "IndicesService",
+        "resolution_kind": "annotated_receiver",
+        "type_source": "field"
+      },
+      {
+        "call_site_line": 251,
+        "callee_resolution": "project",
+        "callee_resolved_file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "confidence": 0.8,
+        "confidence_tier": "inferred",
+        "end_line": 314,
+        "file": "server/src/test/java/org/elasticsearch/cluster/metadata/DataStreamLifecycleWithRetentionWarningsTests.java",
+        "language": "java",
+        "line": 248,
+        "name": "testValidateLifecycleInComponentTemplate",
+        "receiver": "DataStreamLifecycleWithRetentionWarningsTests",
+        "receiver_type": "IndicesService",
+        "resolution_kind": "annotated_receiver",
+        "type_source": "local"
+      },
+      {
+        "call_site_line": 738,
+        "callee_resolution": "project",
+        "callee_resolved_file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "confidence": 0.8,
+        "confidence_tier": "inferred",
+        "end_line": 745,
+        "file": "server/src/test/java/org/elasticsearch/indices/IndicesServiceTests.java",
+        "language": "java",
+        "line": 720,
+        "name": "testGetEngineFactory",
+        "receiver": "IndicesServiceTests",
+        "receiver_type": "IndicesService",
+        "resolution_kind": "annotated_receiver",
+        "type_source": "local"
+      },
+      {
+        "call_site_line": 764,
+        "callee_resolution": "project",
+        "callee_resolved_file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "confidence": 0.8,
+        "confidence_tier": "inferred",
+        "end_line": 769,
+        "file": "server/src/test/java/org/elasticsearch/indices/IndicesServiceTests.java",
+        "language": "java",
+        "line": 747,
+        "name": "testConflictingEngineFactories",
+        "receiver": "IndicesServiceTests",
+        "receiver_type": "IndicesService",
+        "resolution_kind": "annotated_receiver",
+        "type_source": "local"
+      },
+      {
+        "call_site_line": 959,
+        "callee_resolution": "project",
+        "callee_resolved_file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "confidence": 0.8,
+        "confidence_tier": "inferred",
+        "end_line": 965,
+        "file": "server/src/test/java/org/elasticsearch/indices/IndicesServiceTests.java",
+        "language": "java",
+        "line": 952,
+        "name": "testWithTempIndexServiceHandlesExistingIndex",
+        "receiver": "IndicesServiceTests",
+        "receiver_type": "IndicesService",
+        "resolution_kind": "annotated_receiver",
+        "type_source": "local"
+      },
+      {
+        "call_site_line": 976,
+        "callee_resolution": "project",
+        "callee_resolved_file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "confidence": 0.8,
+        "confidence_tier": "inferred",
+        "end_line": 1000,
+        "file": "server/src/test/java/org/elasticsearch/indices/IndicesServiceTests.java",
+        "language": "java",
+        "line": 970,
+        "name": "testMapperServiceForValidationReusesExistingDocumentMapper",
+        "receiver": "IndicesServiceTests",
+        "receiver_type": "IndicesService",
+        "resolution_kind": "annotated_receiver",
+        "type_source": "local"
+      },
+      {
+        "call_site_line": 1011,
+        "callee_resolution": "project",
+        "callee_resolved_file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "confidence": 0.8,
+        "confidence_tier": "inferred",
+        "end_line": 1035,
+        "file": "server/src/test/java/org/elasticsearch/indices/IndicesServiceTests.java",
+        "language": "java",
+        "line": 1005,
+        "name": "testMapperServiceForValidationChecksMapping",
+        "receiver": "IndicesServiceTests",
+        "receiver_type": "IndicesService",
+        "resolution_kind": "annotated_receiver",
+        "type_source": "local"
+      },
+      {
+        "call_site_line": 1045,
+        "callee_resolution": "project",
+        "callee_resolved_file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "confidence": 0.8,
+        "confidence_tier": "inferred",
+        "end_line": 1074,
+        "file": "server/src/test/java/org/elasticsearch/indices/IndicesServiceTests.java",
+        "language": "java",
+        "line": 1040,
+        "name": "testDeprecationsWarningsDoNotEscape",
+        "receiver": "IndicesServiceTests",
+        "receiver_type": "IndicesService",
+        "resolution_kind": "annotated_receiver",
+        "type_source": "local"
+      },
+      {
+        "call_site_line": 117,
+        "callee_resolution": "project",
+        "callee_resolved_file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "confidence": 0.8,
+        "confidence_tier": "inferred",
+        "end_line": 141,
+        "file": "server/src/test/java/org/elasticsearch/indices/IndicesLifecycleListenerSingleNodeTests.java",
+        "language": "java",
+        "line": 47,
+        "name": "testStartDeleteIndexEventCallback",
+        "receiver": "IndicesLifecycleListenerSingleNodeTests",
+        "receiver_type": "IndicesService",
+        "resolution_kind": "annotated_receiver",
+        "type_source": "local"
+      },
+      {
+        "call_site_line": 165,
+        "callee_resolution": "project",
+        "callee_resolved_file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "confidence": 0.8,
+        "confidence_tier": "inferred",
+        "end_line": 186,
+        "file": "server/src/test/java/org/elasticsearch/indices/IndicesLifecycleListenerSingleNodeTests.java",
+        "language": "java",
+        "line": 143,
+        "name": "testAfterRecoveryCallbackTriggeredWhileStillInRecoveryState",
+        "receiver": "IndicesLifecycleListenerSingleNodeTests",
+        "receiver_type": "IndicesService",
+        "resolution_kind": "annotated_receiver",
+        "type_source": "local"
+      }
+    ],
+    "completeness": "incomplete",
+    "completeness_reasons": [
+      "NAME_ONLY_INBOUND",
+      "UNRESOLVED_INBOUND",
+      "UNRESOLVED_IN_DECLARING_FILE"
+    ],
+    "java_dispatch_sites": [
+      {
+        "caller": "IndicesClusterStateService.createIndicesAndUpdateShards",
+        "declaration_file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "declaration_line": 1411,
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 717,
+        "receiver_type": "AllocatedIndices",
+        "static_target": "AllocatedIndices.createIndex",
+        "type_source": "field"
+      }
+    ],
+    "java_dispatch_sites_truncated": false,
+    "name_only_sites": [
+      {
+        "caller": "MetadataCreateIndexServiceIT.testRequestTemplateIsRespected",
+        "file": "server/src/internalClusterTest/java/org/elasticsearch/cluster/metadata/MetadataCreateIndexServiceIT.java",
+        "line": 82
+      },
+      {
+        "caller": "TransportCreateIndexAction.masterOperation",
+        "file": "server/src/main/java/org/elasticsearch/action/admin/indices/create/TransportCreateIndexAction.java",
+        "line": 156
+      },
+      {
+        "caller": "TransportResizeAction.masterOperation",
+        "file": "server/src/main/java/org/elasticsearch/action/admin/indices/shrink/TransportResizeAction.java",
+        "line": 148
+      },
+      {
+        "caller": "IndicesClusterStateService.createIndicesAndUpdateShards",
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 717
+      },
+      {
+        "caller": "TransportCreateIndexActionTests.testSystemIndicesCannotBeCreatedUnhidden",
+        "file": "server/src/test/java/org/elasticsearch/action/admin/indices/create/TransportCreateIndexActionTests.java",
+        "line": 161
+      },
+      {
+        "caller": "TransportCreateIndexActionTests.testSystemIndicesCreatedHiddenByDefault",
+        "file": "server/src/test/java/org/elasticsearch/action/admin/indices/create/TransportCreateIndexActionTests.java",
+        "line": 187
+      },
+      {
+        "caller": "DataLoader.load",
+        "file": "x-pack/plugin/eql/qa/common/src/main/java/org/elasticsearch/test/eql/DataLoader.java",
+        "line": 155
+      },
+      {
+        "caller": "FieldExtractorTestCase.testIncompatibleTypes",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 753
+      },
+      {
+        "caller": "FieldExtractorTestCase.testIncompatibleTypes",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 756
+      },
+      {
+        "caller": "FieldExtractorTestCase.testDistinctInEachIndex",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 791
+      },
+      {
+        "caller": "FieldExtractorTestCase.testDistinctInEachIndex",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 794
+      },
+      {
+        "caller": "FieldExtractorTestCase.testMergeKeywordAndObject",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 827
+      },
+      {
+        "caller": "FieldExtractorTestCase.testMergeKeywordAndObject",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 830
+      },
+      {
+        "caller": "FieldExtractorTestCase.testIntegerDocValuesConflict",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 989
+      },
+      {
+        "caller": "FieldExtractorTestCase.testIntegerDocValuesConflict",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 992
+      },
+      {
+        "caller": "FieldExtractorTestCase.testLongIntegerConflict",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 1018
+      },
+      {
+        "caller": "FieldExtractorTestCase.testLongIntegerConflict",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 1021
+      },
+      {
+        "caller": "FieldExtractorTestCase.testIntegerShortConflict",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 1061
+      },
+      {
+        "caller": "FieldExtractorTestCase.testIntegerShortConflict",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 1064
+      },
+      {
+        "caller": "CsvTestsDataLoader.load",
+        "file": "x-pack/plugin/esql/qa/testFixtures/src/main/java/org/elasticsearch/xpack/esql/CsvTestsDataLoader.java",
+        "line": 841
+      }
+    ],
+    "name_only_sites_total": 30,
+    "stale": null,
+    "unresolved_sites": [
+      {
+        "bound_to": {
+          "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+          "line": 1411
+        },
+        "callee": "indicesService.createIndex",
+        "classification": "unresolved",
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 717,
+        "mechanism": "module_or_object_attribute",
+        "resolution": "annotated_receiver"
+      },
+      {
+        "callee": "((CheckedFunction<IndexService, ?, ?>) invocationOnMock.getArguments()[1]).apply",
+        "classification": "unresolved",
+        "file": "server/src/test/java/org/elasticsearch/indices/cluster/ClusterStateChanges.java",
+        "line": 216,
+        "mechanism": "string_keyed_dispatch"
+      },
+      {
+        "bound_to": {
+          "file": "x-pack/plugin/eql/qa/common/src/main/java/org/elasticsearch/test/eql/DataLoader.java",
+          "line": 259
+        },
+        "callee": "indexCreator.createIndex",
+        "classification": "unresolved",
+        "file": "x-pack/plugin/eql/qa/common/src/main/java/org/elasticsearch/test/eql/DataLoader.java",
+        "line": 155,
+        "mechanism": "module_or_object_attribute",
+        "resolution": "annotated_receiver"
+      },
+      {
+        "callee": "keywordTest().createIndex",
+        "classification": "unresolved",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 753,
+        "mechanism": "expression"
+      },
+      {
+        "callee": "longTest().createIndex",
+        "classification": "unresolved",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 756,
+        "mechanism": "expression"
+      },
+      {
+        "callee": "keywordTest().createIndex",
+        "classification": "unresolved",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 791,
+        "mechanism": "expression"
+      },
+      {
+        "callee": "keywordTest().createIndex",
+        "classification": "unresolved",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 794,
+        "mechanism": "expression"
+      },
+      {
+        "callee": "keywordTest().createIndex",
+        "classification": "unresolved",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 827,
+        "mechanism": "expression"
+      },
+      {
+        "callee": "intTest().sourceMode(SourceMode.DEFAULT).storeAndDocValues(null, true).createIndex",
+        "classification": "unresolved",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 989,
+        "mechanism": "expression"
+      },
+      {
+        "callee": "intTest().sourceMode(SourceMode.DEFAULT).storeAndDocValues(null, false).createIndex",
+        "classification": "unresolved",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 992,
+        "mechanism": "expression"
+      },
+      {
+        "callee": "longTest().sourceMode(SourceMode.DEFAULT).createIndex",
+        "classification": "unresolved",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 1018,
+        "mechanism": "expression"
+      },
+      {
+        "callee": "intTest().sourceMode(SourceMode.DEFAULT).createIndex",
+        "classification": "unresolved",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 1021,
+        "mechanism": "expression"
+      },
+      {
+        "callee": "intTest().sourceMode(SourceMode.DEFAULT).createIndex",
+        "classification": "unresolved",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 1061,
+        "mechanism": "expression"
+      },
+      {
+        "callee": "shortTest().sourceMode(SourceMode.DEFAULT).createIndex",
+        "classification": "unresolved",
+        "file": "x-pack/plugin/esql/qa/server/src/main/java/org/elasticsearch/xpack/esql/qa/rest/FieldExtractorTestCase.java",
+        "line": 1064,
+        "mechanism": "expression"
+      },
+      {
+        "bound_to": {
+          "file": "x-pack/plugin/esql/qa/testFixtures/src/main/java/org/elasticsearch/xpack/esql/CsvTestsDataLoader.java",
+          "line": 1456
+        },
+        "callee": "indexCreator.createIndex",
+        "classification": "unresolved",
+        "file": "x-pack/plugin/esql/qa/testFixtures/src/main/java/org/elasticsearch/xpack/esql/CsvTestsDataLoader.java",
+        "line": 841,
+        "mechanism": "module_or_object_attribute",
+        "resolution": "annotated_receiver"
+      }
+    ],
+    "unresolved_sites_total": 15
+  },
+  "removeIndex": {
+    "caller_count": 4,
+    "callers": [
+      {
+        "call_site_line": 221,
+        "callee_resolution": "project",
+        "callee_resolved_file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "confidence": 0.8,
+        "confidence_tier": "inferred",
+        "end_line": 230,
+        "file": "server/src/main/java/org/elasticsearch/cluster/metadata/MetadataIndexAliasesService.java",
+        "language": "java",
+        "line": 101,
+        "name": "applyAliasActions",
+        "receiver": "MetadataIndexAliasesService",
+        "receiver_type": "IndicesService",
+        "resolution_kind": "annotated_receiver",
+        "type_source": "field"
+      },
+      {
+        "call_site_line": 446,
+        "callee_resolution": "local",
+        "callee_resolved_file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "confidence_tier": "proven",
+        "end_line": 464,
+        "file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "language": "java",
+        "line": 429,
+        "name": "doStop",
+        "receiver": "IndicesService"
+      },
+      {
+        "call_site_line": 115,
+        "callee_resolution": "project",
+        "callee_resolved_file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "confidence": 0.8,
+        "confidence_tier": "inferred",
+        "end_line": 141,
+        "file": "server/src/test/java/org/elasticsearch/indices/IndicesLifecycleListenerSingleNodeTests.java",
+        "language": "java",
+        "line": 47,
+        "name": "testStartDeleteIndexEventCallback",
+        "receiver": "IndicesLifecycleListenerSingleNodeTests",
+        "receiver_type": "IndicesService",
+        "resolution_kind": "annotated_receiver",
+        "type_source": "local"
+      },
+      {
+        "call_site_line": 163,
+        "callee_resolution": "project",
+        "callee_resolved_file": "server/src/main/java/org/elasticsearch/indices/IndicesService.java",
+        "confidence": 0.8,
+        "confidence_tier": "inferred",
+        "end_line": 186,
+        "file": "server/src/test/java/org/elasticsearch/indices/IndicesLifecycleListenerSingleNodeTests.java",
+        "language": "java",
+        "line": 143,
+        "name": "testAfterRecoveryCallbackTriggeredWhileStillInRecoveryState",
+        "receiver": "IndicesLifecycleListenerSingleNodeTests",
+        "receiver_type": "IndicesService",
+        "resolution_kind": "annotated_receiver",
+        "type_source": "local"
+      }
+    ],
+    "completeness": "incomplete",
+    "completeness_reasons": [
+      "NAME_ONLY_INBOUND",
+      "UNRESOLVED_INBOUND",
+      "UNRESOLVED_IN_DECLARING_FILE"
+    ],
+    "java_dispatch_sites": [
+      {
+        "caller": "IndicesClusterStateService.doApplyClusterState",
+        "declaration_file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "declaration_line": 1445,
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 353,
+        "receiver_type": "AllocatedIndices",
+        "static_target": "AllocatedIndices.removeIndex",
+        "type_source": "field"
+      },
+      {
+        "caller": "IndicesClusterStateService.deleteIndices",
+        "declaration_file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "declaration_line": 1445,
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 454,
+        "receiver_type": "AllocatedIndices",
+        "static_target": "AllocatedIndices.removeIndex",
+        "type_source": "field"
+      },
+      {
+        "caller": "IndicesClusterStateService.removeIndicesAndShards",
+        "declaration_file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "declaration_line": 1445,
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 558,
+        "receiver_type": "AllocatedIndices",
+        "static_target": "AllocatedIndices.removeIndex",
+        "type_source": "field"
+      },
+      {
+        "caller": "IndicesClusterStateService.createIndicesAndUpdateShards",
+        "declaration_file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "declaration_line": 1445,
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 725,
+        "receiver_type": "AllocatedIndices",
+        "static_target": "AllocatedIndices.removeIndex",
+        "type_source": "field"
+      },
+      {
+        "caller": "IndicesClusterStateService.updateIndices",
+        "declaration_file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "declaration_line": 1445,
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 780,
+        "receiver_type": "AllocatedIndices",
+        "static_target": "AllocatedIndices.removeIndex",
+        "type_source": "field"
+      }
+    ],
+    "java_dispatch_sites_truncated": false,
+    "name_only_sites": [
+      {
+        "caller": "IndexAliasesIT.testAliasActionRemoveIndex",
+        "file": "server/src/internalClusterTest/java/org/elasticsearch/aliases/IndexAliasesIT.java",
+        "line": 1358
+      },
+      {
+        "caller": "IndexAliasesIT.testAliasActionRemoveIndex",
+        "file": "server/src/internalClusterTest/java/org/elasticsearch/aliases/IndexAliasesIT.java",
+        "line": 1365
+      },
+      {
+        "caller": "IndexAliasesIT.testAliasActionRemoveIndex",
+        "file": "server/src/internalClusterTest/java/org/elasticsearch/aliases/IndexAliasesIT.java",
+        "line": 1371
+      },
+      {
+        "caller": "IndexAliasesIT.testRemoveIndexAndReplaceWithAlias",
+        "file": "server/src/internalClusterTest/java/org/elasticsearch/aliases/IndexAliasesIT.java",
+        "line": 1382
+      },
+      {
+        "caller": "IndicesClusterStateService.doApplyClusterState",
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 353
+      },
+      {
+        "caller": "IndicesClusterStateService.deleteIndices",
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 454
+      },
+      {
+        "caller": "IndicesClusterStateService.removeIndicesAndShards",
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 558
+      },
+      {
+        "caller": "IndicesClusterStateService.createIndicesAndUpdateShards",
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 725
+      },
+      {
+        "caller": "IndicesClusterStateService.updateIndices",
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 780
+      },
+      {
+        "caller": "SystemIndexMigrator.setAliasAndRemoveOldIndex",
+        "file": "x-pack/plugin/migrate/src/main/java/org/elasticsearch/system_indices/task/SystemIndexMigrator.java",
+        "line": 570
+      },
+      {
+        "caller": "SearchableSnapshotsBlobStoreCacheMaintenanceIntegTests.migrateTheSystemIndex",
+        "file": "x-pack/plugin/searchable-snapshots/src/internalClusterTest/java/org/elasticsearch/xpack/searchablesnapshots/cache/blob/SearchableSnapshotsBlobStoreCacheMaintenanceIntegTests.java",
+        "line": 353
+      },
+      {
+        "caller": "IndexAliasesTests.testRemoveIndex",
+        "file": "x-pack/plugin/security/src/internalClusterTest/java/org/elasticsearch/xpack/security/authz/IndexAliasesTests.java",
+        "line": 903
+      },
+      {
+        "caller": "IndexAliasesTests.testRemoveIndex",
+        "file": "x-pack/plugin/security/src/internalClusterTest/java/org/elasticsearch/xpack/security/authz/IndexAliasesTests.java",
+        "line": 907
+      },
+      {
+        "caller": "TransformOldTransformsIT.testMigratedTransformIndex",
+        "file": "x-pack/plugin/transform/src/internalClusterTest/java/org/elasticsearch/xpack/transform/integration/TransformOldTransformsIT.java",
+        "line": 294
+      }
+    ],
+    "name_only_sites_total": 14,
+    "stale": null,
+    "unresolved_sites": [
+      {
+        "bound_to": {
+          "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+          "line": 1445
+        },
+        "callee": "indicesService.removeIndex",
+        "classification": "unresolved",
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 353,
+        "mechanism": "module_or_object_attribute",
+        "resolution": "annotated_receiver"
+      },
+      {
+        "bound_to": {
+          "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+          "line": 1445
+        },
+        "callee": "indicesService.removeIndex",
+        "classification": "unresolved",
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 454,
+        "mechanism": "module_or_object_attribute",
+        "resolution": "annotated_receiver"
+      },
+      {
+        "bound_to": {
+          "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+          "line": 1445
+        },
+        "callee": "indicesService.removeIndex",
+        "classification": "unresolved",
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 558,
+        "mechanism": "module_or_object_attribute",
+        "resolution": "annotated_receiver"
+      },
+      {
+        "bound_to": {
+          "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+          "line": 1445
+        },
+        "callee": "indicesService.removeIndex",
+        "classification": "unresolved",
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 725,
+        "mechanism": "module_or_object_attribute",
+        "resolution": "annotated_receiver"
+      },
+      {
+        "bound_to": {
+          "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+          "line": 1445
+        },
+        "callee": "indicesService.removeIndex",
+        "classification": "unresolved",
+        "file": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+        "line": 780,
+        "mechanism": "module_or_object_attribute",
+        "resolution": "annotated_receiver"
+      }
+    ],
+    "unresolved_sites_total": 5
+  }
+}
