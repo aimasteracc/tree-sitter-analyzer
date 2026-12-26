@@ -2790,6 +2790,24 @@ RFC-0047 阶段 1 的记分板（#2164）在 `score_answer` 里把完整的 `cal
 `test_a_failed_incremental_certification_leaves_the_old_index_stale`（读者不把旧版本判为新鲜）与
 `test_a_retry_after_a_failed_incremental_certification_equals_a_rebuild`（重试须发布并等于强制重建）。
 
+## 2026-12 — 画布只加载一层，不能用它回答多层调用关系
+
+### Context
+
+#2170 在 TSA 的一段两跳路径上复现。只加载一跳再把前端高亮调到六跳，
+仍看不到第二层。索引里同一个函数的两处调用带有不同的调用行，不能拿调用行拼定义 ID。
+双向逐层遍历还会把共用同一个依赖的另一个函数误当作路径上的调用方。
+
+### Lessons learned
+
+1. 从同一份索引沿已绑定的定义 ID 和调用方声明查找，单独保存每个调用行和列。
+2. 分别追溯调用者和被调用者后取并集。可见范围、预算截断和完整性是三个独立条件。
+
+### Required guardrail
+
+`tests/unit/test_graph_studio_trace.py` 在 HTTP 层验证第二跳与重复调用，
+并用共享依赖的分叉图阻止路径中途掉头。
+
 ## 2026-12 — 自动接单入口的每一路输入和每一条必需命令都要单独核对
 
 ### Context
@@ -2880,6 +2898,39 @@ tree-sitter-kotlin 1.1.0）解析不了 kotlinpoet 里 `public class Builder` �
 `tests/unit/callers_gate/test_callers_gate_report.py::test_1933_label_cover_carries_each_state_from_the_oracle_subprocess`
 与 `tests/unit/callers_gate/test_callers_gate_fail_closed.py::test_1933_a_malformed_cover_verdict_is_refused`
 （均引用 #1933）。
+
+## 2026-12 — “与完整视图一致”要在真实索引上做差分，小样例只覆盖它含有的形状
+
+### Context
+
+#2176 让 Graph Studio 在 SQLite 上打开时不构建全项目快照，首屏与资源管理器改为按需读取，
+承诺结果与完整视图一致。小样例（5 个文件、15 个节点）上的测试全部通过后，在本仓库的索引
+（3,078 个索引文件，完整图 303,201 个节点）上把首屏与完整构建逐项比对，资源管理器的
+3,524 行集合相同、顺序却有 216 处不同：有 155 组路径相同的两行（文档节点 `doc:X.md` 与
+另一篇文档链接建出的 `file:X.md`），完整视图按 id 排序后再按路径做稳定排序，首屏按插入顺序，
+平局时先后相反。小样例里没有“一篇文档链接另一篇文档”的形状，所以看不见。另外，事先在
+#2176 发布的设计说明写了“首屏不含占位节点”，按存储的真实形状核对后发现调用边的目标都是
+调用点占位（如 `pkg/a.py:helper:6`），导入边的目标是 `module:` 占位，照说明做会丢掉几乎全部
+调用与导入边，已在 Issue 上更正。本地的 `scripts/check_patch_coverage.py` 第一次在新模块提交前
+运行，读的是 `git diff`，看不见未跟踪的新文件而空过；提交后同一命令报出 8 处未覆盖。
+
+### Lessons learned
+
+1. 声称“与完整视图一致”的按需读取，要用同一份真实索引把两边的节点、属性、边和顺序全部比对。
+   小样例只证明它含有的形状；差分找到的每一类差异，再补成一个小样例测试。
+2. 稳定排序在平局时继承输入顺序。两条路径的插入顺序不同，就先按同一个全序键（这里是 id）
+   排好，再做界面上的排序。
+3. 设计规则对外发布前，先用存储里的真实行核对它依赖的形状（目标是占位还是定义），
+   不要从名字推断。
+4. 本地补丁覆盖检查读的是已提交的差异；新文件提交前运行会空过，先提交再运行。
+
+### Required guardrail
+
+`tests/unit/test_knowledge_graph_first_screen.py::test_explorer_breaks_path_ties_in_the_full_graph_order`
+（一篇文档链接另一篇文档，平局顺序须与完整视图相同）、
+`tests/unit/test_knowledge_graph_first_screen.py::test_explorer_lists_the_same_files_as_the_full_graph`
+与 `tests/unit/test_knowledge_graph_first_screen.py::test_the_first_screen_edges_are_the_full_graph_edges_among_its_nodes`
+（期望值都取自同一索引的完整构建，均引用 #2176）。补丁覆盖在 PR 上由 Codecov 按提交后的差异检查。
 
 ## 2026-12 — 文档计数和旧提交不能反复占用跨平台 CI
 

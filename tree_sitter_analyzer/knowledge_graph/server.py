@@ -57,6 +57,11 @@ class KnowledgeGraphService:
         """Return a selected node and capped incoming/outgoing relationships."""
         return self.backend.node(node_id, limit=limit)
 
+    def status(self) -> dict[str, Any]:
+        """状态轮询的统计；由后端决定，读取它不会构建全项目快照（#2176）。"""
+        status = getattr(self.backend, "status", None)
+        return status() if callable(status) else {}
+
     def neighborhood(
         self,
         node_id: str,
@@ -321,6 +326,25 @@ def _make_handler(service: KnowledgeGraphService) -> type[BaseHTTPRequestHandler
                             limit=_int_param(query, "limit", 80),
                         )
                     )
+                elif parsed.path == "/api/definitions":
+                    from .trace import definitions
+
+                    self._write_json(
+                        definitions(service.project_root, _first(query, "q", ""))
+                    )
+                elif parsed.path == "/api/trace":
+                    from .trace import call_trace
+
+                    self._write_json(
+                        call_trace(
+                            service.project_root,
+                            _first(query, "id", ""),
+                            direction=_first(query, "direction", "upstream"),
+                            depth=_int_param(query, "depth", 2),
+                            max_nodes=_int_param(query, "max_nodes", 150),
+                            max_edges=_int_param(query, "max_edges", 500),
+                        )
+                    )
                 elif parsed.path == "/api/neighborhood":
                     self._write_json(
                         service.neighborhood(
@@ -346,9 +370,7 @@ def _make_handler(service: KnowledgeGraphService) -> type[BaseHTTPRequestHandler
                         )
                     )
                 elif parsed.path == "/api/status":
-                    snapshot = getattr(service.backend, "snapshot", None)
-                    stats = snapshot.stats if snapshot else {}
-                    self._write_json({"stats": stats})
+                    self._write_json({"stats": service.status()})
                 elif parsed.path == "/api/uml":
                     node_id = _first(query, "node_id", "")
                     diagram_type = _first(query, "diagram_type", "class")
