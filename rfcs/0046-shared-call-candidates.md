@@ -1,9 +1,9 @@
 # RFC-0046 — Share repeated call candidates without changing reachability
 
-- **Status**: draft
+- **Status**: implemented (2026-12-26, PRs #2115, #2116)
 - **Author(s)**: TSA contributors
 - **Created**: 2026-12-20
-- **Last updated**: 2026-12-22
+- **Last updated**: 2026-12-26
 - **Tracking issue**: [#2081](https://github.com/aimasteracc/tree-sitter-analyzer/issues/2081)
 - **Affected source paths**
   - `tree_sitter_analyzer/call_graph_store.py`

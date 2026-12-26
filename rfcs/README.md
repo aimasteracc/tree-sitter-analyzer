@@ -102,7 +102,7 @@ number; if two RFCs collide on a number in flight, the later-merged one renames.
 | [0043](0043-warm-callers-after-resident-graph.md) | Warm `nav callers` after the resident graph — measured cost and next steps | draft (#1855; opt-in prototype) |
 | [0044](0044-absence-certificates.md) | Absence certificates — answer "it is not there" with proof | implemented (#1939) |
 | [0045](0045-backfill-retry-budget.md) | Retry budget for the self-healing backfill pass | superseded (record lifecycle fixed it) |
-| [0046](0046-shared-call-candidates.md) | Share repeated call candidates without changing reachability | draft (#2081) |
+| [0046](0046-shared-call-candidates.md) | Share repeated call candidates without changing reachability | implemented (#2115, #2116) |
 
 ## Roadmap
 
