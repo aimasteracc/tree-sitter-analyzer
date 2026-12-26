@@ -498,3 +498,82 @@ def test_module_does_not_import_tree_sitter_analyzer() -> None:
         timeout=60,
     )
     assert result.stdout == "[]\n"
+
+
+def _observed(row: dict[str, Any], start: float = 100.0) -> dict[str, Any]:
+    return dict(
+        row,
+        mcp_stdio={"samples_ms": _series(start)},
+        cold_io={
+            "createIndex": {"pages_before": 0, "pages_after": 155, "read_bytes": 4096},
+            "createShard": {"pages_before": 2, "pages_after": 33, "read_bytes": None},
+        },
+    )
+
+
+def test_cold_page_evidence_does_not_imply_a_physical_disk_read(tmp_path: Path) -> None:
+    text = render(_results(tmp_path, BUILD_OK, {1: _observed(ROUND_1)}), 1)
+    assert (
+        _line(text, "| createIndex | 1 | 0 |")
+        == "| createIndex | 1 | 0 | 155 | 4,096 | 已观测 |"
+    )
+    assert (
+        _line(text, "| createShard | 1 | 2 |")
+        == "| createShard | 1 | 2 | 33 | 不可用 | 未验证 |"
+    )
+
+
+@pytest.mark.parametrize(
+    "before,after,read",
+    [(None, 1, 42), (0, None, 42), (1, 1, 42), (0, 0, 42), (0, 1, None), (0, 1, 0)],
+)
+def test_missing_or_inconclusive_cold_sample_stays_unverified(
+    tmp_path: Path, before, after, read
+) -> None:
+    row = _observed(ROUND_1)
+    row["cold_io"]["createIndex"] = {
+        "pages_before": before,
+        "pages_after": after,
+        "read_bytes": read,
+    }
+    text = render(_results(tmp_path, BUILD_OK, {1: row}), 1)
+    assert len([line for line in text.splitlines() if line.endswith("未验证 |")]) == 2
+
+
+def test_stdio_all_samples_pooled_separately_from_in_process(tmp_path: Path) -> None:
+    rows = {1: _observed(ROUND_1), 2: _observed(ROUND_2, 500)}
+    text = render(_results(tmp_path, BUILD_OK, rows), 2)
+    assert (
+        _line(text, "- MCP stdio")
+        == "- MCP stdio 热查询 P95 ≤ 500 ms：未达标（40 个样本，517.0 ms）。"
+    )
+
+
+def test_missing_stdio_round_has_no_passing_verdict(tmp_path: Path) -> None:
+    text = render(_results(tmp_path, BUILD_OK, {1: _observed(ROUND_1), 2: ROUND_2}), 2)
+    assert _line(text, "- MCP stdio") == "- MCP stdio 数据不全（1/2 轮），不作判定。"
+
+
+@pytest.mark.parametrize("invalid", ["samples", "missing", "negative", "nan"])
+def test_invalid_transport_fields_fail_the_round(tmp_path: Path, invalid: str) -> None:
+    row = _observed(ROUND_1)
+    if invalid == "samples":
+        row["mcp_stdio"]["samples_ms"].pop()
+    elif invalid == "missing":
+        del row["cold_io"]
+    elif invalid == "negative":
+        row["cold_io"]["createIndex"]["read_bytes"] = -1
+    else:
+        row["mcp_stdio"]["samples_ms"][0] = float("nan")
+    text = render(_results(tmp_path, BUILD_OK, {1: row}), 1)
+    assert _line(text, "| 1 |") == (
+        "| 1 | 失败：round-1.json 缺少字段或类型不符 | — | — | — | — | — |"
+    )
+
+
+def test_stdio_p95_includes_500ms_boundary(tmp_path: Path) -> None:
+    text = render(_results(tmp_path, BUILD_OK, {1: _observed(ROUND_1, 482)}), 1)
+    assert (
+        _line(text, "- MCP stdio")
+        == "- MCP stdio 热查询 P95 ≤ 500 ms：达标（20 个样本，500.0 ms）。"
+    )
