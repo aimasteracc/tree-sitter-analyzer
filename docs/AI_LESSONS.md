@@ -2668,3 +2668,34 @@ Windows 上 29,521 项通过，1 项失败。测试直接记录刚创建的目�
 `tests/unit/test_walk_notifications.py` 使用生产逻辑收集证据，
 覆盖过新的目录、无通知时新文件失效，以及真实的新增、删除和改名。
 提交后运行 `scripts/check_loose_assertions.sh`，以目标分支为基线。
+
+## 2026-12 — CI 失败普查发布数字前先用真实日志核对口径
+
+### Context
+
+#2086 的普查脚本 `scripts/ci_failure_census.py` 第一版在 #2160 的描述里发布了 develop
+最近 30 次完成运行的数字（cancelled=18、failure=3、success=9，只有 2 条 pytest 失败）。
+Codex 审查用真实 pytest 输出复现了五处口径错误：只尝试一次就被取消的运行被整体跳过；
+参数 ID 含空格的节点整行丢失；覆盖率作业先 `sed` 再 `cat` 同一份输出
+（`reusable-test.yml:144,152`），同一失败记两次；简短摘要里的 `assert 1 == 2` 被归为
+other；读取早先尝试的作业日志时没有带 `--attempt`，gh 会按作业名取最新尝试的日志。
+修正后于 2026-12-26 重测（窗口后移一次运行：cancelled=17、failure=3、success=10），
+pytest 失败记录从 2 条变成 5 条，新增的是 macOS 3.12 分片 2 上 3 条未经重试的超时。
+
+### Lessons learned
+
+1. 解析 CI 日志的脚本，发布数字前至少拿覆盖率作业、重试过的运行和被取消的运行各一份
+   真实日志逐行核对。
+2. “跳过哪些运行”写成独立函数并测试：默认全部检查，只跳过有证据可跳过的运行。
+3. 两处共用分类函数时，核对两处输入的形式（简短摘要行与 `longrepr`）是否相同。
+4. 读取历史尝试的数据时显式带上尝试号；按名字匹配的工具会悄悄换成最新一次。
+
+### Required guardrail
+
+`tests/unit/test_ci_failure_census.py` 中引用 #2160 的回归测试：
+`test_parse_failures_keeps_a_node_id_with_spaces_whole`、
+`test_a_failure_replayed_in_one_job_log_is_counted_once`、
+`test_a_short_summary_assert_is_an_assertion`、
+`test_only_a_first_attempt_success_is_skipped`、
+`test_a_job_log_is_read_from_its_own_attempt`；
+以及 `tests/unit/test_pytest_failure_summary.py` 中 `assert 1 == 2` 的参数。

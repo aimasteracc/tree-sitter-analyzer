@@ -23,6 +23,8 @@ def _report(reason):
         ("Failed: Timeout (>30.0s) from pytest-timeout.", "timeout"),
         (BUDGET_FAILURE_PREFIX, "budget"),
         ("E AssertionError", "assertion"),
+        # #2160 的 Codex 审查：pytest 简短摘要中的断言原因只有 ``assert ...``。
+        ("assert 1 == 2", "assertion"),
         ("OSError: [Errno 28] No space left on device", "disk"),
         ("unknown", "other"),
     ],
