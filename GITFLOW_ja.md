@@ -288,9 +288,8 @@ gitGraph
 - **Quality Gate**: 最終的な集約ジョブ。**これがブランチ保護ルールで要求される唯一のチェックです。**
 
 #### 2. Develop 自動化 (`develop-automation.yml`)
-機能の継続的インテグレーションを促進します：
-- パッケージビルドの完全性を検証。
-- 標準化された `main` ブランチへのプルリクエストを自動作成。
+`develop` へのプッシュ時は `ci.yml` がパッケージのビルドを検証します。
+個別の develop ワークフローは手動実行専用です。`main` へのリリースには上記のリリースブランチ手順を使います。
 
 #### 3. Release & Hotfix デリバリー (`release-automation.yml`, `hotfix-automation.yml`)
 本番対応コードの安全なデリバリーを処理します：

@@ -2850,3 +2850,24 @@ tree-sitter-kotlin 1.1.0）解析不了 kotlinpoet 里 `public class Builder` �
 `tests/unit/callers_gate/test_callers_gate_report.py::test_1933_label_cover_carries_each_state_from_the_oracle_subprocess`
 与 `tests/unit/callers_gate/test_callers_gate_fail_closed.py::test_1933_a_malformed_cover_verdict_is_refused`
 （均引用 #1933）。
+
+## 2026-12 — 文档计数和旧提交不能反复占用跨平台 CI
+
+### Context
+
+#2175、#2178 和 #2169 在契约测试文件中只调整了一行教训计数，路径路由却因此
+额外选中 9 个 SQL 作业、2 个端到端作业和 1 个回归作业。#2175 的旧版原生安装验证
+在新一轮 CI 启动约 18 分钟后才开始旧版 uv 的 macOS 作业。提交 06c2b8c6 的
+两个工作流分别构建了同一个包。
+
+### Lessons learned
+
+1. 把需要同步的计数放在文档目录，仍由独立契约精确核对。不要放宽整个测试目录的路由。
+2. 主工作流的取消范围不会覆盖独立工作流。按工作流和 PR 分组，保留每次手动验证和推送的独立证据。
+3. 检查等待时间前先确认作业是否读取上游产物。独立作业可以并行，由同一门禁汇总。
+
+### Required guardrail
+
+用 `tests/governance/test_ci_routing_contract.py` 验证取代旧任务、原生验证取消和构建依赖，
+用 `tests/unit/test_ci_routing.py` 核对文档计数和实际代码路径的组合，
+用 `tests/contracts/test_agent_docs_contract.py` 核对精确条数和条目结构。

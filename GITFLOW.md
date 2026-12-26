@@ -275,9 +275,8 @@ Executed on every push and Pull Request. It orchestrates the following in parall
 - **Quality Gate**: The final aggregation job. **This is the only check required by branch protection rules.**
 
 #### 2. Develop Automation (`develop-automation.yml`)
-Facilitates the continuous integration of features:
-- Verifies package build integrity.
-- Automatically creates standardized Pull Requests to the `main` branch.
+On pushes to `develop`, `ci.yml` owns package verification. The separate develop workflow
+is manual only. For a release to `main`, follow the release branch procedure above.
 
 #### 3. Release & Hotfix Delivery (`release-automation.yml`, `hotfix-automation.yml`)
 Handles the secure delivery of production-ready code:

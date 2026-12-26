@@ -268,9 +268,6 @@ def test_cli_codemap_flag_count_matches_the_real_parser() -> None:
 
 _LESSONS_PATH = PROJECT_ROOT / "docs" / "AI_LESSONS.md"
 
-#: 合并资源生命周期、认证读取、索引遍历、信任路线图、约束容量与验证选择教训，只读连接不等于只读文件教训，以及导航图须绑定索引身份教训后实测为 23 条；#1631 版本保留上限教训后为 25 条；新增教训时必须同步更新。
-_LESSON_ENTRY_COUNT = 97
-
 _LESSON_SECTIONS = ("### Context", "### Lessons learned", "### Required guardrail")
 _LESSON_TITLE = re.compile(r"^## \d{4}-\d{2} — \S")
 
@@ -320,10 +317,12 @@ def test_agents_md_routes_agents_to_the_lessons_file() -> None:
 def test_the_lesson_survey_is_not_vacuous() -> None:
     """A parser that found nothing would make the checks below vacuous."""
     entries = _lesson_entries()
-    assert len(entries) == _LESSON_ENTRY_COUNT, (
-        f"expected {_LESSON_ENTRY_COUNT} lesson entries, parsed {len(entries)}; "
-        "update this constant when a lesson is added, otherwise the entry parser "
-        "no longer matches the file"
+    # 仅校准数量时改文档清单，真正的契约变更仍触发完整 CI。
+    expected = int(_LESSONS_PATH.with_suffix(".count").read_text(encoding="utf-8"))
+    assert expected != 0, "docs/AI_LESSONS.md must contain lessons"
+    assert len(entries) == expected, (
+        f"expected {expected} lesson entries, parsed {len(entries)}. "
+        "Check for duplicate headings and update docs/AI_LESSONS.count when adding lessons."
     )
     for heading in entries:
         assert _LESSON_TITLE.match(f"## {heading}"), (

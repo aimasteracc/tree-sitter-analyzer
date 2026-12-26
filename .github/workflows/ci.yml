@@ -111,6 +111,7 @@ jobs:
     uses: ./.github/workflows/reusable-quality.yml
     secrets: inherit  # pragma: allowlist secret
 
+  # 构建、审计、回归和 SQL 不读取矩阵产物，由最终门禁统一检查结果。
   test:
     name: Test Suite
     needs: [route, quality-check]
@@ -122,7 +123,7 @@ jobs:
 
   build:
     name: Build Verification
-    needs: [route, test]
+    needs: [route, quality-check]
     if: needs.route.outputs.run_build == 'true'
     uses: ./.github/workflows/reusable-build.yml
 
@@ -187,7 +188,7 @@ jobs:
 
   regression:
     name: Regression Tests
-    needs: [route, test]
+    needs: [route, quality-check]
     if: needs.route.outputs.run_regression == 'true'
     uses: ./.github/workflows/regression-tests.yml
     with:
@@ -195,13 +196,13 @@ jobs:
 
   sql-platform-compat:
     name: SQL Platform Compatibility
-    needs: [route, test]
+    needs: [route, quality-check]
     if: needs.route.outputs.run_sql_platform_compat == 'true'
     uses: ./.github/workflows/sql-platform-compat.yml
 
   test-quality-audit:
     name: Test Quality Audit
-    needs: [route, test]
+    needs: [route, quality-check]
     if: needs.route.outputs.run_test_matrix == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
