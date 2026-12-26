@@ -16,6 +16,7 @@ from types import ModuleType
 
 import pytest
 
+import scripts.navigation_phase_probe as probe
 from scripts.navigation_phase_probe import Finder, Recorder, main, read_bytes, run
 
 PACKAGE = "phase_probe_demo"
@@ -135,6 +136,17 @@ def test_the_timed_context_keeps_its_value_and_exit(recorder: Recorder) -> None:
     assert (handle, log) == ("handle", ["enter", "exit"])
 
 
+def test_the_wrapped_loader_delegates_other_attributes(recorder: Recorder) -> None:
+    # 包装加载器只改 exec_module；get_source 等由原加载器回答（回溯显示源码要用）。
+    loader = _module("target").__loader__
+    assert loader.get_source(f"{PACKAGE}.target") == FILES["target.py"]
+
+
+def test_the_finder_leaves_a_missing_target_to_the_import_system() -> None:
+    finder = Finder(Recorder(), {"phase_probe_absent": ()})
+    assert finder.find_spec("phase_probe_absent", None) is None
+
+
 def _run(out: Path) -> None:
     run(
         out,
@@ -201,6 +213,21 @@ def test_read_bytes_reads_the_storage_counter(tmp_path: Path) -> None:
     io = tmp_path / "io"
     io.write_text("rchar: 100\nread_bytes: 4096\nwrite_bytes: 0\n", encoding="ascii")
     assert read_bytes(io) == 4096
+
+
+def test_main_passes_the_output_path_and_the_arguments_after_the_separator(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[Path, list[str]]] = []
+    monkeypatch.setattr(probe, "run", lambda out, args: calls.append((out, args)))
+    main(["out.json", "--", "--callers", "x"])
+    assert calls == [(Path("out.json"), ["--callers", "x"])]
+
+
+def test_read_bytes_is_none_without_the_storage_line(tmp_path: Path) -> None:
+    io = tmp_path / "io"
+    io.write_text("rchar: 100\nwrite_bytes: 0\n", encoding="ascii")
+    assert read_bytes(io) is None
 
 
 def test_read_bytes_is_none_without_the_counter_file(tmp_path: Path) -> None:
