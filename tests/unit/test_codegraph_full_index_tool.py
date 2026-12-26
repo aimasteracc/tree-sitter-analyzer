@@ -683,6 +683,33 @@ class TestExecute:
             "OSError: injected cache construction failure"
         )
 
+    async def test_incremental_mode_shared_cache_failure_falls_back_to_phase_caches(
+        self, tmp_path
+    ):
+        # #1993：增量模式建不成共用缓存时，照旧由各阶段自建缓存，运行仍然发布。
+        import tree_sitter_analyzer.ast_cache as cache_module
+
+        (tmp_path / "app.py").write_text("value = 1\n", encoding="utf-8")
+        real_cache = cache_module.ASTCache
+        built: list[str] = []
+
+        def shared_fails(*args, **kwargs):
+            built.append("attempt")
+            if len(built) == 1:
+                raise OSError("injected cache construction failure")
+            return real_cache(*args, **kwargs)
+
+        with patch("tree_sitter_analyzer.ast_cache.ASTCache", side_effect=shared_fails):
+            result = await CodeGraphFullIndexTool(str(tmp_path)).execute(
+                {"mode": "incremental", "output_format": "json"}
+            )
+
+        assert (
+            result["success"],
+            result["published"],
+            result["phases"]["ast_cache"].get("error"),
+        ) == (True, True, None)
+
     async def test_full_mode_legacy_platform_reaches_incremental_phase(
         self, tmp_path, monkeypatch
     ):
