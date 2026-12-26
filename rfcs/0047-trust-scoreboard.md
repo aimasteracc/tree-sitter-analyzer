@@ -1,6 +1,9 @@
 # RFC-0047: Trust scoreboard — measure "trust TSA over grep" for `nav callers` in CI
 
-- **Status**: accepted (2026-12-26; the open questions are resolved at the end; phase 1 next)
+- **Status**: accepted (2026-12-26; the open questions are resolved at the end; phase 1 implemented
+  in #2164; phase 2 in progress: the sweep writes records and groups, the workflow scores the four
+  nightly repos and merges the board, and `nightly.json` waits for the first nightly run and its
+  dogfood review)
 - **Author(s)**: @aimasteracc (drafted with an agent session)
 - **Created**: 2026-12-26
 - **Last updated**: 2026-12-26

@@ -32,6 +32,9 @@ _EXCLUDED = "excluded_sites"
 #: 负载相关的原因（#1923）：新鲜度扫描超时，或某道检查本次没能运行。
 _BUDGET_REASON = "SOURCE_SCOPE_UNKNOWN"
 _UNCHECKED_SUFFIX = "_UNCHECKED"
+#: 预算受限的答复最多再问几次（RFC-0047 §4，同 ``benchmarks/callers_gate/runner.py:20-21``）。
+#: PR 档与夜间档共用这一处定义。
+MAX_BUDGET_RETRIES = 2
 
 #: 逐条记录相加的计数。
 SUMMED = (

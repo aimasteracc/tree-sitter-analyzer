@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 
 from scripts.wrong_complete import scoreboard as sb
+from scripts.wrong_complete.tsa_driver import callers_arguments
 from tests.known_answer import _scoreboard_pr as pr
 from tests.known_answer._cases import Case
 from tests.known_answer._runner import Observation
@@ -186,6 +187,17 @@ def test_the_answer_bytes_are_counted_after_the_success_envelope() -> None:
     # （2026-12-26 实测），所以 688 只能来自补过信封的文本。
     answer = strings_answer("proven")
     assert pr.wire_bytes(answer, pr.nav_arguments(JOIN, "bare")) == 688
+
+
+def test_callers_arguments_ask_the_full_unbounded_form() -> None:
+    # RFC-0047 §1：全量形式、不带函数体、limit 5000；PR 档与夜间档按同一组参数提问和量字节。
+    assert callers_arguments("Live.process_renderables", "rich/live.py") == {
+        "action": "callers",
+        "function_name": "Live.process_renderables",
+        "include_bodies": False,
+        "limit": 5000,
+        "file_path": "rich/live.py",
+    }
 
 
 # --- 测试 12：PR 档基线（逐用例形式） ----------------------------------------
