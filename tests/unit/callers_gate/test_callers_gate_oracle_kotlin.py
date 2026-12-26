@@ -19,7 +19,13 @@ from typing import Any
 
 import pytest
 
-from benchmarks.callers_gate.oracle_grep import Item, Repo, check_item, site_covered
+from benchmarks.callers_gate.oracle_grep import (
+    Item,
+    Repo,
+    check_item,
+    site_cover,
+    site_covered,
+)
 
 pytest.importorskip("tree_sitter_kotlin")
 pytestmark = pytest.mark.slow_ok  # real git repos + git grep subprocesses
@@ -382,3 +388,87 @@ def test_site_covered_uses_the_innermost_kotlin_fun(tmp_path: Path) -> None:
     owner = [{"file": "src/s/S.kt", "name": "owner", "line": 13, "end_line": 18}]
     assert site_covered(repo, "src/s/S.kt", 14, "make", owner)
     assert not site_covered(repo, "src/s/S.kt", 15, "make", owner)
+
+
+# -- #1933: a labelled site the oracle cannot judge is neither covered nor missed
+
+#: kotlinpoet ``ParameterSpec.kt:103-105``: a nested class whose ``internal
+#: constructor`` and supertypes follow on the next lines makes tree-sitter-kotlin
+#: 1.1.0 wrap the enclosing class body in an ERROR node, so the call at U.kt:5
+#: lies inside a parse error although ``emit`` holds it.
+UNPARSED = {
+    "src/u/U.kt": (
+        "package u\n"
+        "\n"
+        "class U {\n"
+        "  fun emit(d: D) {\n"
+        "    d.hasStatements()\n"
+        "  }\n"
+        "\n"
+        "  class Builder\n"
+        "  internal constructor(val name: String) :\n"
+        "    Base {\n"
+        "    fun go() = 1\n"
+        "  }\n"
+        "}\n"
+    ),
+    "src/u/V.kt": (
+        "package u\n"
+        "\n"
+        "class V {\n"
+        "  fun emit(d: D) {\n"
+        "    d.hasStatements()\n"
+        "  }\n"
+        "  fun other(d: D) = d.hasStatements()\n"
+        "}\n"
+    ),
+    "scripts/gen.groovy": "d.hasStatements()\n",
+}
+
+
+def _cover(tmp_path: Path, file: str, line: int) -> tuple[str, str]:
+    """The cover verdict with ``emit`` of ``file`` listed (no git: it reads files only)."""
+    for rel, body in UNPARSED.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(body, encoding="utf-8", newline="\n")
+    emit = [{"file": file, "name": "emit", "line": 4}]
+    return site_cover(Repo(tmp_path), file, line, "hasStatements", emit)
+
+
+def test_1933_a_labelled_call_inside_a_parse_error_is_unjudgeable(
+    tmp_path: Path,
+) -> None:
+    # Issue #1933: it was a miss, so a correct complete always failed the gate
+    assert _cover(tmp_path, "src/u/U.kt", 5) == (
+        "unjudgeable",
+        "parse error around the labelled call",
+    )
+
+
+def test_1933_a_labelled_call_in_a_file_the_oracle_cannot_parse_is_unjudgeable(
+    tmp_path: Path,
+) -> None:
+    # Issue #1933
+    assert _cover(tmp_path, "scripts/gen.groovy", 1) == (
+        "unjudgeable",
+        "file type the oracle cannot parse",
+    )
+
+
+def test_1933_a_clean_call_outside_every_listed_caller_is_still_a_miss(
+    tmp_path: Path,
+) -> None:
+    # Issue #1933: regression guard, the third state must not swallow a miss
+    assert _cover(tmp_path, "src/u/V.kt", 7) == ("miss", "not inside a listed caller")
+
+
+def test_1933_a_clean_call_inside_a_listed_caller_is_still_covered(
+    tmp_path: Path,
+) -> None:
+    # Issue #1933: regression guard
+    assert _cover(tmp_path, "src/u/V.kt", 5) == ("covered", "")
+
+
+def test_1933_a_labelled_line_outside_the_file_is_still_a_miss(tmp_path: Path) -> None:
+    # Issue #1933: a label error, not a parse problem: fail closed
+    assert _cover(tmp_path, "src/u/U.kt", 99) == ("miss", "line outside the file")

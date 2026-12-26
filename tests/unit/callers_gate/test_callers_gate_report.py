@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
 from typing import Any
+
+import pytest
 
 from benchmarks.callers_gate import report
 from benchmarks.callers_gate.query import split
@@ -88,6 +92,48 @@ def test_report_puts_residuals_first_and_dedupes_bare_and_qualified() -> None:
         < text.index("## Transitions")
     )
     assert "| gson | `A.f` | B.java:3 | bare name use | `f();` |" in text
+
+
+def test_1933_report_counts_unjudgeable_residual_items_apart() -> None:
+    # Issue #1933: the labelled calls the oracle cannot judge are a visible number
+    unjudged = {**HIT, "line": 4, "class": "unjudgeable", "why": "parse error"}
+    text = report.render(
+        {"seconds": {}}, [_repo(residual=[HIT, unjudged])], report.EXIT_REVIEW
+    )
+    assert text.splitlines()[2:5] == [
+        "## Residual items for human review (2)",
+        "",
+        "Unjudgeable labelled calls among them: 1 (the oracle cannot see their "
+        "owner: a parse error or a file it cannot parse; neither covered nor a "
+        "miss, #1933).",
+    ]
+
+
+@pytest.mark.slow_ok  # the oracle subprocess
+def test_1933_label_cover_carries_each_state_from_the_oracle_subprocess(
+    tmp_path: Path,
+) -> None:
+    # Issue #1933: oracle_grep (producer) and report (consumer) share [state, why]
+    pytest.importorskip("tree_sitter_kotlin")
+    files = {
+        "Bad.kt": "class Q {\n  fun f() { )) go() }\n}\n",
+        "Ok.kt": "fun emit() {\n  go()\n}\n",
+    }
+    for rel, body in files.items():
+        (tmp_path / rel).write_text(body, encoding="utf-8", newline="\n")
+    emit = [{"file": "Ok.kt", "name": "emit", "line": 1}]
+    full = {"completeness": "complete", "callers": emit}
+    row = {"mode": "bare", "file": "T.kt", "qual": "go", "full": full}
+    calls = [["Bad.kt", 2], ["Ok.kt", 2], ["Ok.kt", 9]]
+    labels = {"go": {"file": "T.kt", "calls": calls}}
+    python = Path(sys.executable)
+    cover = report.label_cover(python, tmp_path, [row], labels, tmp_path / "work")
+    key = ("bare", "T.kt", "go")
+    assert cover == {
+        (key, "Bad.kt", 2): ("unjudgeable", "parse error around the labelled call"),
+        (key, "Ok.kt", 2): ("covered", ""),
+        (key, "Ok.kt", 9): ("miss", "line outside the file"),
+    }
 
 
 def test_report_lists_errors_as_failures() -> None:

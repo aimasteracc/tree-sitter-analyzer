@@ -237,7 +237,7 @@ def test_label_coverage_comes_from_the_oracle_not_from_spans() -> None:
     # without an oracle verdict the site is not covered (fail closed)
     failed = check_rows("hono", [head], set(), gt2=None, labels=labels)
     assert [f["kind"] for f in failed["failures"]] == ["label_call_miss"]
-    cover = {(("bare", "src/a.ts", "A.m"), "c.ts", 5): True}
+    cover = {(("bare", "src/a.ts", "A.m"), "c.ts", 5): ("covered", "")}
     ok = check_rows("hono", [head], set(), gt2=None, labels=labels, label_cover=cover)
     assert ok["failures"] == []
 
@@ -259,6 +259,93 @@ def test_1930_a_label_marked_external_fails_every_complete() -> None:
     unknown = row({"completeness": "unknown", "callers": []}, {})
     quiet = check_rows("kotlinpoet", [unknown], set(), gt2=None, labels=labels)
     assert quiet["failures"] == [] and quiet["preexisting"] == []
+
+
+# -- #1933: a labelled call the cover oracle cannot judge goes to a human -----
+
+TWO_CALLS = {"m": {"file": "src/a.ts", "calls": [["c.kt", 5], ["d.kt", 7]]}}
+AM = ("bare", "src/a.ts", "A.m")
+PARSE_ERROR = "parse error around the labelled call"
+
+
+def _two_calls(d_kt: str, *, unchanged: bool = False, **full: Any) -> dict[str, Any]:
+    """check_rows on a complete (or ``full``) whose c.kt:5 is unjudgeable, d.kt:7 ``d_kt``."""
+    head = row({"completeness": "complete", "callers": [], **full}, {})
+    cover = {(AM, "c.kt", 5): ("unjudgeable", PARSE_ERROR), (AM, "d.kt", 7): (d_kt, "")}
+    return check_rows(
+        "kotlinpoet",
+        [head],
+        {AM} if unchanged else set(),
+        gt2=None,
+        labels=TWO_CALLS,
+        label_cover=cover,
+    )
+
+
+def test_1933_an_unjudgeable_labelled_call_is_a_residual_item_with_its_reason() -> None:
+    # Issue #1933: it was a label_call_miss, so a correct complete always failed
+    result = _two_calls("covered")
+    assert result["residual"] == [
+        {
+            "repo": "kotlinpoet",
+            "target": "A.m",
+            "target_file": "src/a.ts",
+            "mode": "bare",
+            "file": "c.kt",
+            "line": 5,
+            "class": "unjudgeable",
+            "why": f"the oracle cannot judge this labelled call ({PARSE_ERROR}); "
+            "a human decides whether a listed caller holds it",
+            "text": "labelled call",
+        }
+    ]
+
+
+def test_1933_an_unjudgeable_labelled_call_is_not_a_failure() -> None:
+    # Issue #1933: neither a miss nor a pass
+    assert _two_calls("covered")["failures"] == []
+
+
+def test_1933_an_unjudgeable_labelled_call_makes_the_run_review() -> None:
+    # Issue #1933: the row reaches a human, never a silent PASS
+    result = _two_calls("covered")
+    judged = {
+        "repo": "kotlinpoet",
+        "violations": [],
+        "truth_failures": result["failures"],
+        "residual": result["residual"],
+    }
+    assert report.exit_code([judged]) == report.EXIT_REVIEW
+
+
+def test_1933_unjudgeable_labelled_calls_are_counted_apart() -> None:
+    # Issue #1933: the gate's blind spot is a visible number
+    assert _two_calls("covered")["stats"]["label_sites_unjudgeable"] == 1
+
+
+def test_1933_a_real_miss_next_to_an_unjudgeable_call_still_fails() -> None:
+    # Issue #1933: an unjudgeable site must not hide a provable miss on its row
+    failures = _two_calls("miss")["failures"]
+    assert [(f["kind"], f["detail"]) for f in failures] == [
+        ("label_call_miss", [["d.kt", 7]])
+    ]
+
+
+def test_1933_an_unjudgeable_call_on_an_unchanged_row_is_preexisting_info() -> None:
+    # Issue #1933: like a pre-existing label miss, it is not blamed on the PR
+    result = _two_calls("covered", unchanged=True)
+    assert (result["residual"], [p["kind"] for p in result["preexisting"]]) == (
+        [],
+        ["label_call_unjudgeable (info)"],
+    )
+
+
+def test_1933_an_unjudgeable_call_on_an_enumerated_unknown_is_not_a_miss() -> None:
+    # Issue #1933: the open_sites soundness check reads the same verdict
+    bound = {"enumerated": True, "fields": ["name_only_sites"]}
+    result = _two_calls("covered", completeness="unknown", open_sites=bound)
+    found = [(r["file"], r["line"]) for r in result["residual"]]
+    assert (result["failures"], found) == ([], [("c.kt", 5)])
 
 
 def test_a_partial_run_is_never_a_plain_pass() -> None:

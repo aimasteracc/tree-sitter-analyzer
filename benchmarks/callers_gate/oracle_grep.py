@@ -56,8 +56,17 @@ from .oracle_classes import (
 from .oracle_kotlin import classify_kotlin
 from .oracle_scope import listed, owner_at
 from .oracle_syntax import CLASS_TYPES, Repo, chain, family, is_field, text, walk
+from .oracle_truth import COVERED, MISS, UNJUDGEABLE
 
-__all__ = ["CLASSES", "Item", "Repo", "check_item", "classify", "site_covered"]
+__all__ = [
+    "CLASSES",
+    "Item",
+    "Repo",
+    "check_item",
+    "classify",
+    "site_cover",
+    "site_covered",
+]
 
 CLASSES = (
     "caller",
@@ -475,34 +484,49 @@ def check_item(repo: Repo, item: Item) -> dict[str, Any]:
     return {"key": item.key, "name": item.name, "counts": counts, "hits": hits}
 
 
-def site_covered(
+def site_cover(
     repo: Repo, rel: str, line: int, name: str, callers: list[dict[str, Any]]
-) -> bool:
-    """A labelled call site (file, line) is inside a listed caller, by innermost owner.
+) -> tuple[str, str]:
+    """``(state, why)`` of a labelled call site (file, line), by innermost owner.
 
-    Every occurrence of ``name`` on the line must belong to a listed caller
-    (two definitions can share a line); without one, the line's first token
-    is used. Anything unparsable is not covered.
+    ``covered``: every occurrence of ``name`` on the line belongs to a listed
+    caller (two definitions can share a line); without one, the line's first
+    token is used. ``unjudgeable`` (#1933): the file cannot be parsed, or no
+    occurrence is provably outside a listed caller but one lies inside a parse
+    error, whose owner the oracle cannot see. Anything else is a ``miss``,
+    including a line outside the file or no syntax node there (label errors).
     """
     parsed = repo.tree(rel)
     if parsed is None:
-        return False
+        return UNJUDGEABLE, "file type the oracle cannot parse"
     tree, src, grammar = parsed
     lines = src.split(b"\n")
     if not 1 <= line <= len(lines):
-        return False
+        return MISS, "line outside the file"
     offset = sum(len(raw) + 1 for raw in lines[: line - 1])
     raw = lines[line - 1]
     positions = [offset + m.start() for m in _word(name).finditer(raw)]
     if not positions:
         positions = [offset + len(raw) - len(raw.lstrip())]
+    unjudgeable = False
     for pos in positions:
         node = tree.root_node.descendant_for_byte_range(pos, pos + max(1, len(name)))
-        if node is None or _in_parse_error(node):
-            return False
-        if not listed(callers, rel, owner_at(node, family(grammar), line)):
-            return False
-    return True
+        if node is None:
+            return MISS, "no syntax node at the labelled site"
+        if _in_parse_error(node):
+            unjudgeable = True
+        elif not listed(callers, rel, owner_at(node, family(grammar), line)):
+            return MISS, "not inside a listed caller"
+    if unjudgeable:
+        return UNJUDGEABLE, "parse error around the labelled call"
+    return COVERED, ""
+
+
+def site_covered(
+    repo: Repo, rel: str, line: int, name: str, callers: list[dict[str, Any]]
+) -> bool:
+    """Whether :func:`site_cover` proves the site inside a listed caller."""
+    return site_cover(repo, rel, line, name, callers)[0] == COVERED
 
 
 def main() -> None:
@@ -510,7 +534,7 @@ def main() -> None:
     repo = Repo(Path(request["root"]))
     if request.get("mode") == "cover":
         out: list[Any] = [
-            site_covered(repo, s["file"], s["line"], s["name"], s["callers"])
+            list(site_cover(repo, s["file"], s["line"], s["name"], s["callers"]))
             for s in request["sites"]
         ]
     else:
