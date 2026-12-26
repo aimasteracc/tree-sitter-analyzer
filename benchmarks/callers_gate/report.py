@@ -25,7 +25,14 @@ from typing import Any
 from . import corpus
 from .layout import LABEL_REPOS, REPOS, Layout
 from .mcp_client import SAFE_PATH_ENV
-from .oracle_truth import check_compact, check_rows, label_sites
+from .oracle_truth import (
+    UNJUDGEABLE,
+    Cover,
+    check_compact,
+    check_rows,
+    cover_verdict,
+    label_sites,
+)
 from .policy import Policy
 from .runner import RepoRun, budget_limited, check_missing
 from .transitions import KINDS, RepoDiff, RowSetMismatch, diff_repo, row_key
@@ -88,8 +95,8 @@ def label_cover(
     rows: list[dict[str, Any]],
     labels: dict[str, Any],
     work: Path,
-) -> dict[tuple[Key, str, int], bool]:
-    """Whether each labelled site is inside a listed caller (innermost definition)."""
+) -> Cover:
+    """每个已标注点的 ``(state, why)``：覆盖、遗漏或无法判断（#1933）。"""
     sites = label_sites(rows, labels)
     if not sites:
         return {}
@@ -103,7 +110,7 @@ def label_cover(
     }
     verdicts = _oracle(python, request, len(sites), work, "cover")
     return {
-        (key, f, ln): bool(v)
+        (key, f, ln): cover_verdict(v)
         for (key, f, ln, _n, _c), v in zip(sites, verdicts, strict=True)
     }
 
@@ -459,6 +466,13 @@ def render(meta: dict[str, Any], repos: list[dict[str, Any]], code: int) -> str:
     lines = [f"# Callers gate: {_verdict(code, meta)}", ""]
     residual = _dedupe_residual([x for r in repos for x in r.get("residual", [])])
     lines += [f"## Residual items for human review ({len(residual)})", ""]
+    if unjudged := sum(1 for x in residual if x["class"] == UNJUDGEABLE):
+        lines += [
+            f"Unjudgeable labelled calls among them: {unjudged} (the oracle cannot "
+            "see their owner: a parse error or a file it cannot parse; neither "
+            "covered nor a miss, #1933).",
+            "",
+        ]
     if residual:
         lines += ["| repo | target | hit | why | text |", "|---|---|---|---|---|"]
         lines += [
