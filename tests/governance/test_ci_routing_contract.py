@@ -533,3 +533,75 @@ def test_manual_validation_is_non_publishing_and_concurrency_isolated() -> None:
         "./.github/workflows/regression-tests.yml",
         "./.github/workflows/sql-platform-compat.yml",
     }
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        "benchmarks",
+        "gitflow-guard",
+        "grammar-coverage-guard",
+        "native-install-qualification",
+        "rfc0022-linux-write-authority",
+        "search-backend-qualification",
+        "windows-trust-diagnostics",
+    ],
+)
+def test_only_superseded_pr_runs_share_a_cancellation_group(workflow: str) -> None:
+    """同一 PR 取代前一次检查，手动、定时和分支推送各自独立。"""
+    # 2026-12-26：#2175 旧提交的原生验证在新一轮 CI 启动后仍申请 macOS。
+    import yaml
+
+    path = PROJECT_ROOT / ".github/workflows" / f"{workflow}.yml"
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    trigger = config[True]["pull_request"]
+    assert "synchronize" in trigger.get("types", ["synchronize"])
+    assert config.get("concurrency") == {
+        "group": "${{ github.workflow }}-${{ github.event_name }}-"
+        "${{ github.event.pull_request.number || github.run_id }}",
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+    }
+
+
+@pytest.mark.parametrize(
+    ("workflow", "stages"),
+    [
+        ("native-install-qualification", ["native-axis", "aggregate", "outdated-uv"]),
+        ("reusable-outdated-uv-qualification", ["outdated-aggregate"]),
+    ],
+)
+def test_native_evidence_survives_failures_but_stops_on_cancellation(
+    workflow: str, stages: list[str]
+) -> None:
+    """只在取消时终止后续作业，普通失败仍要收集跨平台证据。"""
+    # 2026-12-26：#2175 的旧轮次在主 CI 取消后仍启动旧版 uv 验证。
+    import yaml
+
+    path = PROJECT_ROOT / ".github/workflows" / f"{workflow}.yml"
+    jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+    assert {stage: jobs[stage]["if"] for stage in stages} == dict.fromkeys(
+        stages, "${{ !cancelled() }}"
+    )
+
+
+def test_independent_lanes_do_not_queue_behind_the_matrix() -> None:
+    """质量检查通过后并行执行，最终门禁仍收齐每个结果。"""
+    # 2026-12-26：#2175 的 SQL 检查直到上一轮 macOS 矩阵完成才排队。
+    import yaml
+
+    path = PROJECT_ROOT / ".github/workflows/ci.yml"
+    jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+    lanes = ["test", "build", "test-quality-audit", "regression", "sql-platform-compat"]
+    for lane in lanes:
+        assert jobs[lane]["needs"] == ["route", "quality-check"], lane
+        assert lane in jobs["quality-gate"]["needs"]
+
+
+def test_develop_push_builds_once() -> None:
+    """自动构建由统一 CI 负责，单独构建仍可手动启动。"""
+    # 2026-12-26：06c2b8c6 的 51934335801 和 51934335802 构建了相同的包。
+    from tests.integration.workflows.validate_develop_workflow import (
+        validate_develop_workflow,
+    )
+
+    assert validate_develop_workflow() is True

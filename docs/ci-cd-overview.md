@@ -106,20 +106,13 @@ upload-coverage: true    # Whether to upload coverage to Codecov
 
 ### Develop Branch Workflow
 
-**File**: `.github/workflows/develop-automation.yml`
+On a push to `develop`, `ci.yml` selects and validates the package build. The separate
+`develop-automation.yml` entry point runs a read-only manual build. Only release and
+hotfix branches can open a PR to `main`.
 
-**Triggers**:
-- Push to `develop` branch
-- Manual dispatch
-
-**Jobs**:
-1. **build**: Build verification (calls `reusable-build.yml`)
-2. **create-release-pr**: Creates the PR to main after the build passes
-
-This workflow deliberately has **no `test:` job** — the test suite is run by
-`ci.yml`, and `develop-automation.yml` only handles the transition to main.
-
-**Deployment**: None (develop branch does not deploy)
+A newer PR run supersedes older work for that PR in the same workflow. Native install
+checks still collect evidence after ordinary failures. Cancellation stops downstream jobs.
+Independent manual qualifications and trusted develop attestations retain their own run IDs.
 
 ### Release Branch Workflow
 
@@ -175,28 +168,13 @@ This workflow deliberately has **no `test:` job** — the test suite is run by
 
 ### Development Flow (develop branch)
 
-```
-Developer Push → develop branch
-    ↓
-Trigger develop-automation.yml
-    ↓
-Run reusable-test.yml
-    ├─ Install system dependencies
-    ├─ Setup Python environment
-    ├─ Install project dependencies (--all-extras)
-    ├─ Run quality checks (mypy, black, ruff, etc.)
-    ├─ Run test matrix (Python 3.10-3.13, ubuntu/windows/macos)
-    ├─ Upload coverage to Codecov
-    └─ Update README stats
-    ↓
-Tests Pass? ──No──> Workflow Fails, Notify Developer
-    │
-   Yes
-    ↓
-Create PR to main
-    ↓
-Workflow Complete
-```
+1. Route the changed files. A documentation-only change runs the documentation contracts,
+   including the exact count in `docs/AI_LESSONS.count`. Changing the contract code itself
+   still requests all checks.
+2. For code changes, run quality checks first. Then start the matrix, build and audit alongside
+   any selected regression, SQL and end-to-end tests.
+3. The Quality Gate requires success from every selected job. It rejects missing, skipped,
+   cancelled or failed results from those jobs.
 
 ### Release Flow (release/* branch)
 

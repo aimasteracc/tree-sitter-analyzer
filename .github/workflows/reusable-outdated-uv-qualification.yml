@@ -60,7 +60,7 @@ jobs:
           retention-days: 90
   outdated-aggregate:
     name: Aggregate outdated uv axes
-    if: always()
+    if: ${{ !cancelled() }}
     needs: outdated-axis
     runs-on: ubuntu-24.04
     timeout-minutes: 5
