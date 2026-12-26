@@ -37,6 +37,9 @@ FILES = {
         "    log.append('enter')\n"
         "    yield 'handle'\n"
         "    log.append('exit')\n"
+        "\n"
+        "def ruled_out(flag):\n"
+        "    return flag\n"
     ),
     # 与 cli_main 的写法相同：在导入时用 from 绑定被测函数。
     "user.py": "from phase_probe_demo.target import work\n",
@@ -52,6 +55,7 @@ TARGETS = {
         ("work", "work", "call"),
         ("fetch", "fetch", "async"),
         ("opened", "open", "enter"),
+        ("ruled_out", "ruled_out", "when_true"),
     )
 }
 
@@ -127,6 +131,30 @@ def test_enter_times_only_entering_the_context(recorder: Recorder) -> None:
         # 主体读一次时钟（30）；若退出时才记录，结束读数会是 40。
         recorder.clock()
     assert recorder.events == [_event("open", 10, 20)]
+
+
+def test_a_when_true_target_records_a_true_result(recorder: Recorder) -> None:
+    # #2180 Codex P2：认证被排除时记下标记，冷查询才能把索引打开记为跳过。
+    _module("target").ruled_out(True)
+    assert recorder.events == [_event("ruled_out", 10, 20)]
+
+
+def test_a_when_true_target_records_nothing_for_a_false_result(
+    recorder: Recorder,
+) -> None:
+    _module("target").ruled_out(False)
+    assert recorder.events == []
+
+
+def test_a_when_true_target_returns_the_original_result(recorder: Recorder) -> None:
+    assert _module("target").ruled_out(0) == 0
+
+
+def test_the_callers_tool_marks_a_ruled_out_certification() -> None:
+    assert probe.TARGETS["tree_sitter_analyzer.mcp.tools.callers_tool"] == (
+        ("CodeGraphCallersTool.execute", "execute", "async"),
+        ("_certification_ruled_out", "certification_ruled_out", "when_true"),
+    )
 
 
 def test_the_timed_context_keeps_its_value_and_exit(recorder: Recorder) -> None:

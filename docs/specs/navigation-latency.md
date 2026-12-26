@@ -44,7 +44,8 @@ SQL 追踪显示，热门方法的调用方与被调用方匹配，以及导入�
 探针 `scripts/navigation_phase_probe.py` 在子进程的第一条语句记下单调时钟，然后运行
 `python -m tree_sitter_analyzer`。被测模块执行完时，探针给四个函数包上计时：
 callers 工具的 `execute`、`certified_index_read`（只计进入）、`output_json`，
-以及常驻客户端的 `navigation.query`。导入成本留在原来的阶段。
+以及常驻客户端的 `navigation.query`；另给 callers 工具的 `_certification_ruled_out`
+包上记录，只在它返回真时记一次。导入成本留在原来的阶段。
 父进程在启动和回收子进程时各记一次单调时钟。Linux 的单调时钟跨进程可比。
 探针运行的答案证据须与正式答案一致，否则本轮失败。
 
@@ -52,8 +53,10 @@ callers 工具的 `execute`、`certified_index_read`（只计进入）、`output
 
 - 解释器启动：父进程启动子进程，到探针的第一条语句。
 - 客户端启动：探针的第一条语句，到工具 `execute` 开始。含导入、参数解析和工具构造。
-- 索引打开：`certified_index_read` 进入的耗时。
-- 查询：`execute` 的耗时减去索引打开。
+- 索引打开：`certified_index_read` 进入的耗时。认证被排除（索引的调用图标记不精确）时，
+  callers 工具不调用它，探针记下 `_certification_ruled_out` 返回真；这时索引打开记为跳过。
+  既没有索引打开也没有这个标记，算插桩缺失，本轮失败。
+- 查询：`execute` 的耗时减去索引打开；索引打开跳过时就是 `execute` 的耗时。
 - 序列化：`output_json` 的耗时，含 JSON 编码和写入标准输出。
 - 其余：合计减去以上各项。含答复信封、缓冲刷新和进程退出。
 - 合计：父进程启动子进程，到回收子进程。

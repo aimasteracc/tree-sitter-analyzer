@@ -28,13 +28,15 @@ from types import ModuleType  # noqa: E402
 from typing import Any  # noqa: E402
 
 #: （属性路径，事件名，计时方式）。call 计一次调用，async 计到 await 结束，
-#: enter 只计上下文管理器的进入。
+#: enter 只计上下文管理器的进入，when_true 只在返回真值时记一次调用。
 Target = tuple[str, str, str]
 
-#: 被测模块 → 要计时的函数。
+#: 被测模块 → 要计时的函数。认证被排除时 callers 工具不调用
+#: certified_index_read，靠 certification_ruled_out 标记与插桩缺失区分（#2180）。
 TARGETS: dict[str, tuple[Target, ...]] = {
     "tree_sitter_analyzer.mcp.tools.callers_tool": (
         ("CodeGraphCallersTool.execute", "execute", "async"),
+        ("_certification_ruled_out", "certification_ruled_out", "when_true"),
     ),
     "tree_sitter_analyzer.index_snapshot": (
         ("certified_index_read", "index_open", "enter"),
@@ -108,6 +110,17 @@ class Recorder:
                     yield value
 
             return entered
+        if kind == "when_true":
+
+            @functools.wraps(func)
+            def flagged(*args: Any, **kwargs: Any) -> Any:
+                started = self.stamp()
+                result = func(*args, **kwargs)
+                if result:
+                    self.record(name, started)
+                return result
+
+            return flagged
 
         @functools.wraps(func)
         def called(*args: Any, **kwargs: Any) -> Any:

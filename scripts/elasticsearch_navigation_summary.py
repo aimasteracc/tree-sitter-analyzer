@@ -141,10 +141,14 @@ def _answers(value: Any) -> tuple[tuple[str, int, int], ...]:
 
 
 def _cold_cells(item: Any) -> tuple[str, ...]:
-    """冷查询一行的数值格：逐出后的各项、execute 耗时差（带符号）与读盘字节。"""
-    read = item["evicted_read_bytes"]
+    """冷查询一行的数值格：逐出后的各项、execute 耗时差（带符号）与读盘字节。
+    分项为 None 表示这一步没有发生（认证被排除时的索引打开），记“跳过”。"""
+    read, cold = item["evicted_read_bytes"], item["evicted_ms"]
     return (
-        *(f"{float(item['evicted_ms'][key]):,.1f}" for key, _ in COLD_PHASES),
+        *(
+            "跳过" if cold[key] is None else f"{float(cold[key]):,.1f}"
+            for key, _ in COLD_PHASES
+        ),
         f"{float(item['evicted_minus_rerun_execute_ms']):,.1f}",
         "不可用" if read is None else f"{int(read):,}",
     )

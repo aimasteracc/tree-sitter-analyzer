@@ -382,6 +382,7 @@ RESIDENT_KEYS = (
     "interpreter client ipc server_query server_serialize output other total".split()
 )
 GAP_KEY = "evicted_minus_rerun_execute_ms"  # #2180：不叫首次读盘
+SHARD_MS = dict(COLD_MS, index_open=None, total=2400.0)  # #2180 Codex P2：认证被排除
 
 
 def _cold(evicted: dict[str, float], gap: float, read: int | None) -> dict[str, Any]:
@@ -395,7 +396,7 @@ def _phases(gap: float, base: int, shard_read: int | None) -> dict[str, Any]:
     return {
         "cold": {
             "createIndex": _cold(COLD_MS, gap, 8192),
-            "createShard": _cold(dict(COLD_MS, total=2400.0), gap / 2, shard_read),
+            "createShard": _cold(SHARD_MS, gap / 2, shard_read),
         },
         "resident_cli_ms": [
             {key: float(100 * i + base + k) for i, key in enumerate(RESIDENT_KEYS)}
@@ -424,7 +425,6 @@ def _table_after(text: str, intro: str) -> list[str]:
 
 
 def test_cold_phase_table_lists_each_method_and_round(tmp_path: Path) -> None:
-    # #2081：分开报客户端启动、查询与序列化。#2180：耗时差带符号，缺计数记“不可用”。
     text = render(_results(tmp_path, BUILD_OK, {1: PROBED_1, 2: PROBED_2}), 2)
     cold = "40.0 | 210.0 | 150.0 | 850.0 | 12.5 | 137.5"
     assert _table_after(text, COLD_INTRO) == [
@@ -433,8 +433,8 @@ def test_cold_phase_table_lists_each_method_and_round(tmp_path: Path) -> None:
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         f"| createIndex | 1 | {cold} | 1,400.0 | 600.0 | 8,192 |",
         f"| createIndex | 2 | {cold} | 1,400.0 | -800.0 | 8,192 |",
-        f"| createShard | 1 | {cold} | 2,400.0 | 300.0 | 不可用 |",
-        f"| createShard | 2 | {cold} | 2,400.0 | -400.0 | 0 |",
+        "| createShard | 1 | 40.0 | 210.0 | 跳过 | 850.0 | 12.5 | 137.5 | 2,400.0 | 300.0 | 不可用 |",
+        "| createShard | 2 | 40.0 | 210.0 | 跳过 | 850.0 | 12.5 | 137.5 | 2,400.0 | -400.0 | 0 |",
     ]
 
 

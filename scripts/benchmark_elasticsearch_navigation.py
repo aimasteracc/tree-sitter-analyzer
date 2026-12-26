@@ -241,20 +241,33 @@ def _with_rest(record: Mapping[str, Any], phases: dict[str, int]) -> dict[str, f
     return {name: value / 1e6 for name, value in parts.items()}
 
 
-def cold_phases(record: Mapping[str, Any]) -> dict[str, float]:
+def _index_open(record: Mapping[str, Any]) -> int | None:
+    """索引打开的耗时；认证被排除、没有这一步时为 None（跳过）。
+
+    只有同时记下 certification_ruled_out 才算合法跳过（#2180 Codex P2）；
+    缺 index_open 又没有这个标记，是插桩缺失，照常报错。重复的也报错。
+    """
+    names = [event["name"] for event in record["events"]]
+    if "index_open" not in names and "certification_ruled_out" in names:
+        return None
+    return _span(record, "index_open")
+
+
+def cold_phases(record: Mapping[str, Any]) -> dict[str, float | None]:
     """一次冷查询探针运行的分项（毫秒）。口径见规格的“分项口径（#2081）”。"""
     execute = _event(record, "execute")
-    opened = _span(record, "index_open")
-    return _with_rest(
+    opened = _index_open(record)
+    phases = _with_rest(
         record,
         {
             "interpreter": record["started_ns"] - record["spawned_ns"],
             "client": execute["start_ns"] - record["started_ns"],
-            "index_open": opened,
-            "query": _span(record, "execute") - opened,
+            "index_open": opened or 0,
+            "query": _span(record, "execute") - (opened or 0),
             "serialize": _span(record, "output_json"),
         },
     )
+    return {**phases, "index_open": None} if opened is None else {**phases}
 
 
 def cold_record(evicted: Mapping[str, Any], warm: Mapping[str, Any]) -> dict[str, Any]:

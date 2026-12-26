@@ -417,7 +417,37 @@ def test_resident_phases_split_ipc_from_the_host_timings() -> None:
     }
 
 
+def _ruled_out_cold() -> Any:
+    """认证读取被排除的冷查询（#2180 Codex P2）：有排除标记，没有 index_open。"""
+    record = _cold(1250)
+    opened = next(e for e in record["events"] if e["name"] == "index_open")
+    opened["name"] = "certification_ruled_out"
+    return record
+
+
+def test_cold_phases_mark_a_ruled_out_index_open_as_skipped() -> None:
+    # 不调用 certified_index_read 是合法路径：本轮照常报告，查询即 execute 全程。
+    assert cold_phases(_ruled_out_cold()) == {
+        "interpreter": 40.0,
+        "client": 210.0,
+        "index_open": None,
+        "query": 1000.0,
+        "serialize": 12.5,
+        "other": 137.5,
+        "total": 1400.0,
+    }
+
+
+def test_a_ruled_out_mark_does_not_excuse_a_duplicated_index_open() -> None:
+    record = _cold(1250)
+    opened = next(e for e in record["events"] if e["name"] == "index_open")
+    record["events"] += [dict(opened, name="certification_ruled_out"), dict(opened)]
+    with pytest.raises(ValueError, match="index_open 应恰有 1 个，实际 2 个"):
+        cold_phases(record)
+
+
 def test_a_missing_probe_event_is_named() -> None:
+    # #2180：没有认证排除标记时，缺 index_open 仍算插桩缺失。
     record = _cold(1250)
     record["events"] = [e for e in record["events"] if e["name"] != "index_open"]
     with pytest.raises(ValueError, match="index_open 应恰有 1 个，实际 0 个"):
