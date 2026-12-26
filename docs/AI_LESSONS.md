@@ -2789,3 +2789,33 @@ RFC-0047 阶段 1 的记分板（#2164）在 `score_answer` 里把完整的 `cal
 增量刷新后的内容与新鲜度须等于强制重建。认证失败之后的恢复：
 `test_a_failed_incremental_certification_leaves_the_old_index_stale`（读者不把旧版本判为新鲜）与
 `test_a_retry_after_a_failed_incremental_certification_equals_a_rebuild`（重试须发布并等于强制重建）。
+
+## 2026-12 — 自动接单入口的每一路输入和每一条必需命令都要单独核对
+
+### Context
+
+#2165 的派工入口（PR #2169）在评审中被指出两个门禁假设错误。第一，去重时把任何人发的
+`tsa-claude:ack` 文字都当作在办记录：初稿认为“伪造的 ack 只会挡住派工，不会启动派工”，
+但本仓库公开，任何人抢先发一条同文评论就能让维护者的合法派工被拒（负责人与 Codex
+都指出）。派工事件本身校验了发件人，去重事实却是另一路输入，没有校验作者。第二，
+`--permission-mode default` 只允许列表中的命令，而列表漏掉了 AGENTS.md 要求推送前运行的
+补丁覆盖率检查，被派工的会话改 Python 源码时无法完成规定的验证流程（Codex 指出）。
+
+### Lessons learned
+
+1. 接单入口的每一路输入（事件、去重事实、提示词素材）都要单独确认来源可信；
+   只校验触发事件的发件人，不能推出其他输入也可信。
+2. “只会多拒绝、不会多接受”的输入仍然是攻击面：在公开仓库里，它可以让合法请求被拒。
+   可信来源按数字 id 与类型判断，不按登录名或文字判断。
+3. 给自动会话配严格的工具允许列表时，先把 AGENTS.md 与 CLAUDE.md 规定的每一条必需命令
+   列出来，逐条确认在列表里，并用测试钉住。
+
+### Required guardrail
+
+`tests/unit/test_tsa_lead_handoff.py` 的
+`test_outside_users_ack_text_does_not_block_the_dispatch`、
+`test_ack_with_spoofed_maintainer_login_does_not_block` 与
+`test_rejects_issue_opened_by_someone_else`；
+`tests/unit/test_tsa_lead_handoff_workflow.py` 的
+`test_both_fact_fetches_keep_each_comments_author` 与
+`test_live_job_allows_only_the_required_patch_coverage_script`（引用 #2165、PR #2169）。
