@@ -423,6 +423,53 @@ def test_freeze_deadline_uses_selected_files_not_the_requested_cap(
 
 
 @pytest.mark.skipif(os.name != "posix", reason="GH-1993")
+def test_freeze_and_first_verification_share_the_original_deadline(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # #1993：用一个文件模拟 25 秒复制预算，首次复核不能从写完时重新计时。
+    import tree_sitter_analyzer.indexing_candidate_materialization as m
+    import tree_sitter_analyzer.source_oracle as oracle
+
+    source = tmp_path / "app.py"
+    source.write_text("value = 1\n", encoding="utf-8")
+    snapshot = build_index_candidate_snapshot(
+        str(tmp_path),
+        max_files=1,
+        exclude_patterns=frozenset(),
+        walk_fn=lambda _root: (str(source),),
+        language_fn=lambda _path: "python",
+    )
+    start = 100.0
+    now = start
+    clock = SimpleNamespace(monotonic=lambda: now)
+    write = m._write_private_file
+
+    def delayed_write(root_fd, name, data):
+        nonlocal now
+        identity = write(root_fd, name, data)
+        now = start + 24.0
+        return identity
+
+    monkeypatch.setattr(m, "_COPY_FILES_PER_SECOND", 1 / 25)
+    monkeypatch.setattr(m, "_write_private_file", delayed_write)
+    monkeypatch.setattr(m, "time", clock)
+    monkeypatch.setattr(oracle, "time", clock)
+    frozen = m.materialize_index_candidate_snapshot(snapshot)
+    try:
+        assert (frozen.frozen_error, now, frozen.frozen_read_deadline) == (
+            None,
+            start + 24.0,
+            start + 35.0,
+        )
+        leaf = Path(frozen.selected_entries[0].frozen_path or "")
+        assert leaf.read_bytes() == source.read_bytes()
+        now = start + 36.0
+        assert m.index_candidate_snapshot_is_materialized(frozen) is False
+    finally:
+        m.cleanup_index_candidate_snapshot(frozen)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="GH-1993")
 def test_freeze_rejects_overrun_while_writing_last_file(
     tmp_path: Path, monkeypatch
 ) -> None:
