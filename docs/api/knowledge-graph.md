@@ -101,6 +101,10 @@ local graph. Use the wheel to zoom, drag to pan and **Fit** to reset the view.
 **Callers** walks incoming calls, **Callees** walks outgoing calls and **Both**
 takes their union without changing direction mid-path. Arrows always point
 from caller to callee. One arrow can represent multiple source locations.
+For example, two calls from the same function appear as two sites on one
+arrow. Compare the distinct callers with CLI `--callers` and MCP
+`nav action=callers`, which can list a caller only once.
+
 The amber point is the root. The trace reads the SQLite index independently
 of the overview backend and the current canvas. It shows only bound function
 and method calls. It cannot certify source freshness, coverage, test results

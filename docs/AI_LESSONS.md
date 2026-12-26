@@ -2748,6 +2748,48 @@ RFC-0047 阶段 1 的记分板（#2164）在 `score_answer` 里把完整的 `cal
 `test_a_registration_row_does_not_cover_a_site` 与
 `test_a_complete_answer_covering_a_site_only_by_registration_is_a_lie`（引用 PR #2164）。
 
+## 2026-12 — 连接私有的认证武装必须与盖章在同一连接上
+
+### Context
+
+#1993 的评论称：编辑一个文件后，每次增量 `--full-index` 都退回完整认证（Elasticsearch
+上每次 110–140 秒）。2026-12-26 用真实的两次 `--full-index` 复现：第二次盖章的决定是
+`("full", "NOT_ARMED")`。原因：增量模式下 `codegraph_full_index` 的每个阶段各建一个
+`ASTCache`（各自一个连接）。第一阶段 `index_project` 在自己的连接上武装（TEMP 触发器
+记脏组），写入后关闭连接，脏组随之消失；第二阶段 `sync` 的新连接看到持久 stale 标记，
+得到 `WRITTEN_SINCE_STAMP`，结束时又因不盖章而撤销武装；最后由
+`_collect_final_stats` 的第三个连接盖章，从未武装。单元测试都只在一个连接上调用
+`arm()` 与 `commitment()`，看不到这一点。各阶段改为共用一个连接后，又暴露出第二阶段
+的 `arm()` 以 `WRITES_BEFORE_ARMING` 冲掉第一阶段记下的脏组。
+
+### Lessons learned
+
+1. TEMP 表、TEMP 触发器、`total_changes`、`data_version` 都只属于一个连接。用它们证明
+   “这次写入之后可以增量”的机制，必须从武装到盖章都在同一连接上；分阶段的流程要么共用
+   连接，要么把证据持久化。
+2. 认证路径的回归测试要走真实入口（CLI/MCP 的完整流程），断言盖章的决定
+   （mode 与 reason），不能只在单个连接上调用内部函数。
+3. 用插桩记下每个连接的 init、arm、disarm、stamp，比读代码推断快，也更可靠：
+   一次运行就能看出是哪一个连接在盖章。
+4. 跑临时脚本时确认导入的是哪份源码：从 worktree 外运行的脚本会导入 venv 里可编辑安装
+   指向的主仓库。
+5. 等价门通过不等于走到了被测路径。#1671 的夹具含一个稳定失败文件，`--full-index`
+   因此从不盖章；给等价门加新路线后，先记下每个用例的盖章决定，确认真的走了增量认证。
+
+### Required guardrail
+
+`tests/unit/test_certification_tracking_1718.py` 中引用 #1993 的
+`test_an_incremental_full_index_after_one_edit_certifies_incrementally`（真实的两次
+`--full-index`，断言第二次为 `("incremental", "DEPENDENCIES_TRACKED")`，完整重算核对开启）、
+`test_a_missed_write_in_an_incremental_full_index_publishes_nothing`、
+`test_a_later_phase_rearming_the_same_connection_keeps_earlier_writes`，以及
+两次武装之间别的连接提交时仍为 `OTHER_CONNECTION_COMMITTED` 的参数用例。
+`tests/unit/test_refresh_equivalence_1671.py` 与
+`tests/unit/test_refresh_equivalence_edit_kinds_1737.py` 的 `full_index` 路线：
+增量刷新后的内容与新鲜度须等于强制重建。认证失败之后的恢复：
+`test_a_failed_incremental_certification_leaves_the_old_index_stale`（读者不把旧版本判为新鲜）与
+`test_a_retry_after_a_failed_incremental_certification_equals_a_rebuild`（重试须发布并等于强制重建）。
+
 ## 2026-12 — 画布只加载一层，不能用它回答多层调用关系
 
 ### Context

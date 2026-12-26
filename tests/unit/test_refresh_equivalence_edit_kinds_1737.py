@@ -16,9 +16,11 @@ import pytest
 from tests.unit._index_canonical_dump import dump_differences
 from tests.unit.test_refresh_equivalence_1671 import (
     _FILES,
-    _index_project,
+    _REBUILD,
+    _REFRESH,
+    _freshness,
+    _prepare,
     _published_dump,
-    _sync,
     _wipe_index,
     _write,
     root,  # noqa: F401 - 复用同一夹具（含稳定失败文件）
@@ -83,23 +85,27 @@ _KINDS = [
 
 # slow_ok：每个用例做三次真实刷新（含一次全新重建）并转储两份完整索引。
 @pytest.mark.slow_ok
-@pytest.mark.parametrize("route", ["index_project", "sync"])
+@pytest.mark.parametrize("route", ["index_project", "sync", "full_index"])
 @pytest.mark.parametrize("kind", _KINDS)
 def test_refresh_after_each_edit_kind_equals_a_fresh_rebuild(
     root,  # noqa: F811
     route,
     kind,
 ) -> None:
-    refresh = _index_project if route == "index_project" else _sync
+    refresh = _REFRESH[route]
+    _prepare(root, route)
     refresh(root)
     refresh(root)  # 父版本带稳定失败记录，零变化判定可用
     _apply(root, kind)
     refresh(root)
     refreshed = _published_dump(root)
+    refreshed_freshness = _freshness(root)
 
     _wipe_index(root)
-    refresh(root)
+    _REBUILD[route](root)
     rebuilt = _published_dump(root)
 
     assert dump_differences(refreshed, rebuilt) == {}
     assert refreshed["ast_index"]
+    # #1993：读者的新鲜度判定也与重建一致。
+    assert refreshed_freshness == _freshness(root)
