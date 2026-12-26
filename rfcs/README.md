@@ -104,6 +104,7 @@ number; if two RFCs collide on a number in flight, the later-merged one renames.
 | [0045](0045-backfill-retry-budget.md) | Retry budget for the self-healing backfill pass | superseded (record lifecycle fixed it) |
 | [0046](0046-shared-call-candidates.md) | Share repeated call candidates without changing reachability | implemented (#2115, #2116) |
 | [0047](0047-trust-scoreboard.md) | Trust scoreboard — measure "trust TSA over grep" for `nav callers` in CI | accepted (2026-12-26; phase 1 next) |
+| [0048](0048-graph-studio-evidence.md) | Graph Studio call traces and reproducible change verification | draft (#2170) |
 
 ## Roadmap
 
