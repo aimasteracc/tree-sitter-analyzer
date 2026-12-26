@@ -38,6 +38,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-once:
     name: Build candidate wheel once
@@ -94,7 +98,7 @@ jobs:
   native-axis:
     name: Native ${{ matrix.axis }} Python 3.10
     needs: build-once
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     permissions:
@@ -150,7 +154,7 @@ jobs:
 
   aggregate:
     name: Aggregate exact native axes
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [build-once, native-axis]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -224,7 +228,7 @@ jobs:
 
   outdated-uv:
     name: Qualify real outdated uv on native axes
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [build-once, native-axis, aggregate]
     permissions:
       contents: read

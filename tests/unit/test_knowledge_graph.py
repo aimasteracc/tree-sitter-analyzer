@@ -1485,10 +1485,11 @@ def test_studio_sqlite_builds_only_the_query_snapshot(
     ) as build:
         ensure_knowledge_graph_ready(root)
         service = KnowledgeGraphService(root)
+        # #2176：打开时不构建；搜索第一次需要全图时构建这唯一的一份。
+        name = "changed_name" if state == "edited" else "original"
+        labels = [n["label"] for n in service.search(name)["matches"]]
 
-    assert build.call_count == 1
-    name = "changed_name" if state == "edited" else "original"
-    assert [n["label"] for n in service.search(name)["matches"]] == [name]
+    assert (build.call_count, labels) == (1, [name])
 
 
 @pytest.mark.parametrize(

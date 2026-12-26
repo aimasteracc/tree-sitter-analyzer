@@ -192,7 +192,7 @@ function renderMetrics() {
   $("modePill").textContent = state.view === "trace"
     ? `${s.direction} · ${s.depth} hop${s.depth === 1 ? "" : "s"}`
     : `${state.view} · ${state.lod}`;
-  $("metrics").innerHTML = metric("nodes", state.nodes.length) + metric("edges", state.edges.length) + (state.view === "trace" ? "" : metric("total nodes", s.node_count || 0) + metric("total edges", s.edge_count || 0));
+  $("metrics").innerHTML = metric("nodes", state.nodes.length) + metric("edges", state.edges.length) + (state.view === "trace" ? "" : metric("total nodes", s.node_count ?? "n/a") + metric("total edges", s.edge_count ?? "n/a"));
 }
 function metric(k, v) { return `<div class="metric"><span>${esc(k)}</span><b>${esc(v)}</b></div>`; }
 function syncViewButtons() {
