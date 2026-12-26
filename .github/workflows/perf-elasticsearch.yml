@@ -1,0 +1,226 @@
+# Elasticsearch 导航延迟测量（#2081、#1993；口径见 docs/specs/navigation-latency.md）
+#
+# 在 GitHub 托管的 Linux 机器（ubuntu-latest）上，对固定版本的 Elasticsearch
+# 从空库建全仓索引，再把 scripts/benchmark_elasticsearch_navigation.py 连续运行若干轮。
+#
+# 触发方式：
+#   - 把要测的提交推到 perf/elasticsearch-* 分支。本文件还没进入 main 时也能用。
+#   - 本文件进入 main 之后，可以手动触发（workflow_dispatch），输入轮数 rounds（默认 3）。
+#   - 不在 pull_request 上运行。
+#
+# 只测本次运行所在的提交，还没有“基线对比改动”模式：托管机器上全量建库要多久尚未
+# 实测（已有记录相差很大：#2140 为 9 vCPU 6,864.91 s，docs/full-index-cold-cost.md
+# 为 4 vCPU 492.3 s），两次建库能否放进单个作业 6 小时的上限要等首次测量。
+# 在那之前要对比两个提交，请分别推送，再比较两份产物。
+#
+# 这是测量，不是门禁：目标未达标时作业仍为绿色；建库失败、超时或某轮基准
+# 运行失败时作业为红色。所有 JSON 与日志尾部都上传为产物。
+
+name: Perf Elasticsearch Navigation
+
+on:
+  push:
+    branches:
+      - "perf/elasticsearch-*"
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: "基准轮数（1 到 10）"
+        type: number
+        required: false
+        default: 3
+
+permissions:
+  contents: read
+
+# 同一分支上的新测量排队等待，不取消正在运行的测量。
+concurrency:
+  group: perf-elasticsearch-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    name: Elasticsearch navigation latency
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    env:
+      ROUNDS: ${{ inputs.rounds || 3 }}
+      SAMPLES: "20"
+      # 建库预算留出余量，让后面的基准、汇总和上传仍在 360 分钟内完成。
+      BUILD_TIMEOUT_MINUTES: "290"
+      # Elasticsearch 约有 29,908 个可索引文件，上限必须高于它，范围才完整。
+      FULL_INDEX_MAX_FILES: "60000"
+      UV_PYTHON: "3.12"
+    steps:
+      - name: Validate inputs and set paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 先写路径，后面 if: always() 的汇总步骤才能找到结果目录。
+          {
+            echo "RESULTS_DIR=$RUNNER_TEMP/perf-results"
+            echo "ES_DIR=$RUNNER_TEMP/elasticsearch"
+          } >> "$GITHUB_ENV"
+          if ! [[ "$ROUNDS" =~ ^([1-9]|10)$ ]]; then
+            echo "::error::rounds must be an integer from 1 to 10 (got: $ROUNDS)"
+            exit 1
+          fi
+
+      - name: Free runner disk
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h
+          # 删掉本测量用不到的大型预装工具链，为源码和约 6 GB 的索引腾出空间。
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+            /usr/share/swift
+          df -h
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        with:
+          version: "0.12.3"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install locked project environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Java 语法包是核心依赖，不需要额外的 extra。预编译字节码，
+          # 避免第一轮 CLI 进程替依赖包编译 .pyc。
+          uv sync --frozen --compile-bytecode
+          uv run --no-sync python -VV
+
+      - name: Record machine facts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RESULTS_DIR"
+          cpu_model="$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -n 1)"
+          mem_total_mib="$(free -m | awk '/^Mem:/ { print $2 }')"
+          read -r disk_mount disk_total disk_avail \
+            < <(df -B1 --output=target,size,avail "$RUNNER_TEMP" | tail -n 1)
+          jq -n \
+            --arg cpu_model "$cpu_model" \
+            --argjson nproc "$(nproc)" \
+            --argjson mem_total_mib "$mem_total_mib" \
+            --arg disk_mount "$disk_mount" \
+            --argjson disk_total_bytes "$disk_total" \
+            --argjson disk_avail_bytes "$disk_avail" \
+            '{cpu_model: $cpu_model, nproc: $nproc, mem_total_mib: $mem_total_mib,
+              disk_mount: $disk_mount, disk_total_bytes: $disk_total_bytes,
+              disk_avail_bytes: $disk_avail_bytes}' \
+            > "$RESULTS_DIR/machine.json"
+          cat "$RESULTS_DIR/machine.json"
+
+      - name: Fetch pinned Elasticsearch source
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 版本号只在 scripts/verify_elasticsearch_dispatch.py 维护一处。
+          es_sha="$(sed -n 's/^REVISION = "\([0-9a-f]\{40\}\)"$/\1/p' \
+            scripts/verify_elasticsearch_dispatch.py)"
+          if ! [[ "$es_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::cannot read REVISION from scripts/verify_elasticsearch_dispatch.py"
+            exit 1
+          fi
+          git init --quiet "$ES_DIR"
+          git -C "$ES_DIR" fetch --quiet --depth 1 \
+            https://github.com/elastic/elasticsearch.git "$es_sha"
+          git -C "$ES_DIR" checkout --quiet --detach FETCH_HEAD
+          head_sha="$(git -C "$ES_DIR" rev-parse HEAD)"
+          if [ "$head_sha" != "$es_sha" ]; then
+            echo "::error::Elasticsearch HEAD is $head_sha, expected $es_sha"
+            exit 1
+          fi
+          echo "Elasticsearch checked out at $head_sha"
+          df -h "$ES_DIR"
+
+      - name: Build full index from an empty cache
+        shell: bash
+        timeout-minutes: 295
+        run: |
+          # shell: bash 默认带 -e（bash -eo pipefail）。必须显式关掉，
+          # 建库失败或超时时才能走到 status=$? 并留下 build.json 与日志尾部。
+          set +e
+          set -uo pipefail
+          test -x /usr/bin/time || { sudo apt-get update && sudo apt-get install -y time; }
+          log="$RUNNER_TEMP/build.log"
+          start="$(date +%s.%N)"
+          # timeout 超时后先发 TERM，2 分钟后强杀；GNU time 记录最大 RSS。
+          /usr/bin/time -v -o "$RESULTS_DIR/build-time.txt" \
+            timeout --kill-after=2m "${BUILD_TIMEOUT_MINUTES}m" \
+            uv run --no-sync python -m tree_sitter_analyzer \
+              --project-root "$ES_DIR" \
+              --full-index --full-index-mode full \
+              --full-index-max-files "$FULL_INDEX_MAX_FILES" \
+              --format json \
+            > "$RESULTS_DIR/build-result.json" 2> "$log"
+          status=$?
+          end="$(date +%s.%N)"
+          tail -n 200 "$log" > "$RESULTS_DIR/build-log-tail.txt"
+          elapsed_s="$(awk -v s="$start" -v e="$end" 'BEGIN { printf "%.3f", e - s }')"
+          max_rss_kib="$(awk -F': ' '/Maximum resident set size/ { print $2 }' \
+            "$RESULTS_DIR/build-time.txt")"
+          jq -n \
+            --argjson exit_code "$status" \
+            --argjson elapsed_s "$elapsed_s" \
+            --argjson timeout_s "$((BUILD_TIMEOUT_MINUTES * 60))" \
+            --arg max_rss_kib "$max_rss_kib" \
+            '{exit_code: $exit_code, elapsed_s: $elapsed_s, timeout_s: $timeout_s,
+              max_rss_kib: (if $max_rss_kib == "" then null
+                            else ($max_rss_kib | tonumber) end)}' \
+            > "$RESULTS_DIR/build.json"
+          cat "$RESULTS_DIR/build.json"
+          tail -n 20 "$log"
+          df -h "$ES_DIR"
+          exit "$status"
+
+      - name: Run navigation benchmark rounds
+        shell: bash
+        timeout-minutes: 40
+        run: |
+          set -uo pipefail
+          failed=0
+          for i in $(seq 1 "$ROUNDS"); do
+            echo "::group::round $i"
+            if uv run --no-sync python -m scripts.benchmark_elasticsearch_navigation \
+                "$ES_DIR" --samples "$SAMPLES" \
+                > "$RUNNER_TEMP/round-$i.out" 2> "$RUNNER_TEMP/round-$i.err"; then
+              # 只有成功的一轮才留下 round-<i>.json；失败轮由汇总列为失败。
+              mv "$RUNNER_TEMP/round-$i.out" "$RESULTS_DIR/round-$i.json"
+            else
+              echo "::error::benchmark round $i failed"
+              failed=1
+            fi
+            tail -n 100 "$RUNNER_TEMP/round-$i.err" \
+              | tee "$RESULTS_DIR/round-$i-stderr-tail.txt"
+            echo "::endgroup::"
+          done
+          exit "$failed"
+
+      - name: Write measurement summary
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RESULTS_DIR"
+          # 汇总脚本只用标准库，环境没装好时也能运行。
+          python3 scripts/elasticsearch_navigation_summary.py "$RESULTS_DIR" \
+            --rounds "$ROUNDS" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload measurement evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf-elasticsearch-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
+          path: ${{ env.RESULTS_DIR }}
+          if-no-files-found: warn
+          retention-days: 90
