@@ -43,6 +43,13 @@ _EDGE_SELECT = (
 # 与完整构建读边的顺序相同，占位节点因此取同一行的语言。
 _EDGE_ORDER = " ORDER BY kind, source_node_id, target_node_id, line"
 _SYMBOL_KINDS = _LOD_KINDS["symbol"]
+# 两个范围都走覆盖索引（源：唯一索引；目标：idx_edges_target_kind）。
+_FILE_ENDPOINTS = (
+    "SELECT source_node_id FROM edges "
+    "WHERE source_node_id >= 'file:' AND source_node_id < 'file;' "
+    "UNION SELECT target_node_id FROM edges "
+    "WHERE target_node_id >= 'file:' AND target_node_id < 'file;'"
+)
 
 
 def overview(
@@ -100,17 +107,7 @@ def explorer_nodes(project_root: str) -> list[KnowledgeNode]:
                     language=row["language"],
                 ),
             )
-        paths = load_batch_paths(conn)
-        # 未索引的文件端点在完整构建里由它第一次出现的边行建成占位节点。
-        rows = conn.execute(
-            _EDGE_SELECT
-            + "WHERE (source_node_id >= 'file:' AND source_node_id < 'file;') "
-            "OR (target_node_id >= 'file:' AND target_node_id < 'file;')" + _EDGE_ORDER
-        )
-        for row in rows:
-            for node_id in _endpoints(conn, row, paths):
-                if node_id.startswith("file:") and node_id not in nodes:
-                    builder._add_placeholder_node(nodes, node_id, row["language"])
+        _add_edge_only_files(builder, conn, nodes)
     finally:
         cache.close()
     builder._add_markdown_links(
@@ -121,6 +118,29 @@ def explorer_nodes(project_root: str) -> list[KnowledgeNode]:
         (node for node in nodes.values() if node.kind in ("file", "markdown")),
         key=lambda node: node.id,
     )
+
+
+def _add_edge_only_files(
+    builder: KnowledgeGraphBuilder, conn: Any, nodes: dict[str, KnowledgeNode]
+) -> None:
+    """补上只在边行里出现、没有索引行的文件端点，与完整构建建成的占位节点相同。
+
+    写入的文件端点都是被索引文件自身，索引一致时没有这样的端点；先用覆盖索引取
+    不重复的端点核对（本仓库 2,942 个，约 6 ms），有缺口时才按完整构建的顺序读边行，
+    让占位节点取同一行的语言。
+    """
+    paths = load_batch_paths(conn)
+    stored = conn.execute(_FILE_ENDPOINTS).fetchall()
+    if all(decode_node_id(conn, str(row[0]), paths=paths) in nodes for row in stored):
+        return
+    rows = conn.execute(
+        _EDGE_SELECT + "WHERE (source_node_id >= 'file:' AND source_node_id < 'file;') "
+        "OR (target_node_id >= 'file:' AND target_node_id < 'file;')" + _EDGE_ORDER
+    )
+    for row in rows:
+        for node_id in _endpoints(conn, row, paths):
+            if node_id.startswith("file:") and node_id not in nodes:
+                builder._add_placeholder_node(nodes, node_id, row["language"])
 
 
 def _endpoints(conn: Any, row: Any, paths: dict[int, str] | None) -> tuple[str, str]:

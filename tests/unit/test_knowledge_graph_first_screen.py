@@ -18,7 +18,11 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.unit._ast_cache_helpers import legacy_cache
 from tree_sitter_analyzer.cache.generation_routing import resolve_index_path
+from tree_sitter_analyzer.graph import path_ids
+from tree_sitter_analyzer.graph.edge_store import Edge, EdgeStore
+from tree_sitter_analyzer.knowledge_graph import first_screen
 from tree_sitter_analyzer.knowledge_graph.builder import KnowledgeGraphBuilder
 from tree_sitter_analyzer.knowledge_graph.query import SQLiteKnowledgeGraphQuery
 from tree_sitter_analyzer.knowledge_graph.server import (
@@ -186,6 +190,51 @@ def test_first_screen_nodes_carry_the_full_graph_attributes_except_degrees(
     assert got == want
 
 
+def test_a_cut_walk_keeps_edges_from_nodes_of_files_it_did_not_reach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #2176：README 链接的 z.py 先进入 K，遍历在 m.py 截断而没走到 z.py；
+    # z.py 导入 shared 的边两端都在 K 里，导出子图仍要含这条边
+    monkeypatch.setattr(
+        LadybugKnowledgeGraphStore, "available", staticmethod(lambda: False)
+    )
+    for rel, body in {
+        "README.md": "See [z](z.py).\n",
+        "a.py": "import shared\n",
+        "m.py": "def g():\n    return 1\n",
+        "z.py": "import shared\n\n\ndef h():\n    return 2\n",
+    }.items():
+        (tmp_path / rel).write_text(body, encoding="utf-8", newline="\n")
+    root = str(tmp_path)
+    ensure_knowledge_graph_ready(root)
+    payload = _first_screen(root, max_nodes=5)
+    kept = set(_keys(payload))
+    full = KnowledgeGraphBuilder(root).build()
+    expected = [e.id for e in full.edges if e.source in kept and e.target in kept]
+    assert [edge["key"] for edge in payload["edges"]] == expected
+
+
+def test_a_project_past_the_path_table_budget_gives_the_same_first_screen(
+    project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #2176：路径表超过一次载入的上限时逐项还原 id，首屏不变
+    expected = _first_screen(project)
+    monkeypatch.setattr(path_ids, "_MAX_BATCH_PATHS", 0)
+    payload = _first_screen(project)
+    assert (_keys(payload), [e["key"] for e in payload["edges"]]) == (
+        _keys(expected),
+        [e["key"] for e in expected["edges"]],
+    )
+
+
+def test_an_unknown_index_mtime_is_left_out_of_the_stats(project: str) -> None:
+    # Issue #2176：读不到索引的修改时间时不报告，与完整视图的统计一致
+    stats = first_screen.overview(project, max_nodes=10, max_edges=10, mtime_ns=None)[
+        "stats"
+    ]
+    assert "mtime_ns" not in stats
+
+
 @pytest.mark.parametrize("max_nodes", [1, 6, 14, 15])
 def test_a_node_budget_keeps_a_prefix_of_the_walk(project: str, max_nodes: int) -> None:
     # Issue #2176：节点预算截断的是遍历，不是全局 id 顺序
@@ -282,6 +331,34 @@ def test_explorer_breaks_path_ties_in_the_full_graph_order(
     assert [f["id"] for f in bounded["files"]] == [
         f["id"] for f in _full_files(root, "", 5000)["files"]
     ]
+
+
+def test_explorer_lists_a_file_known_only_from_edge_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #2176：边行的文件端点没有索引行时，完整视图从边行建出文件占位节点，
+    # 资源管理器也要列出，语言取同一行
+    monkeypatch.setattr(
+        LadybugKnowledgeGraphStore, "available", staticmethod(lambda: False)
+    )
+    cache = legacy_cache(str(tmp_path))
+    try:
+        conn = cache.get_conn()
+        conn.execute(
+            "INSERT INTO ast_index (file_path, content_hash, language, mtime_ns, "
+            "file_size, extractor_version, symbols_json, imports_json, "
+            "structure_json, indexed_at) VALUES "
+            "('a.py', '', 'python', 0, 0, 0, '{\"symbols\": []}', '[]', '{}', 'test')"
+        )
+        EdgeStore(conn).upsert_edges(
+            [Edge("file:gone.go", "module:x", "imports", 1, "test", {})]
+        )
+        conn.commit()
+    finally:
+        cache.close()
+    root = str(tmp_path)
+    bounded = SQLiteKnowledgeGraphQuery(root).files("", limit=5000)
+    assert _file_rows(bounded) == _file_rows(_full_files(root, "", 5000))
 
 
 def test_explorer_filter_and_limit_match_the_full_graph(project: str) -> None:
