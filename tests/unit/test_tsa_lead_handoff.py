@@ -1,6 +1,7 @@
-"""派工入口门禁的判定、命令行与工作流约定（scripts/tsa_lead_handoff.py，#2165）。
+"""派工入口门禁的判定与命令行（scripts/tsa_lead_handoff.py，#2165）。
 
 用例只用本地构造的事件和事实：不访问网络、不调用模型、不写仓库、不接触凭据。
+工作流文件的约定在 tests/unit/test_tsa_lead_handoff_workflow.py。
 """
 
 from __future__ import annotations
@@ -13,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 
 from scripts.tsa_lead_handoff import (
     Decision,
@@ -24,13 +24,14 @@ from scripts.tsa_lead_handoff import (
     main,
 )
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "tsa-lead-handoff.yml"
 REPO = "aimasteracc/tree-sitter-analyzer"
 DISPATCH = "<!-- tsa-lead:dispatch:v1 issue=2165 version=1 -->"
 BRANCH = "feature/tsa-lead-2165-v1"
 ACK_ID = "dispatch:2165:v1"
-ACTION_SHA = "bbf0250c9672175517039bce8e01e0ec1dfc7b23"
+ACK = f"<!-- tsa-claude:ack:{ACK_ID} -->\r\n已收到派工。"
+# 用 gh api users/<login> 查到的账号（2026-12-26）：维护者与发 ack 的 Actions 机器人。
+MAINTAINER = {"id": 190050735, "login": "aimasteracc", "type": "User"}
+ACTIONS_BOT = {"id": 41898282, "login": "github-actions[bot]", "type": "Bot"}
 
 # 按 GitHub issue_comment（created）webhook 的字段构造；网页发的评论以 \r\n 换行。
 BASE_EVENT: dict[str, Any] = {
@@ -246,10 +247,40 @@ def test_pull_request_fact_matches_head_ref_in_any_state() -> None:
     ],
 )
 def test_ack_fact_reads_only_the_first_line(body: str, found: bool) -> None:
-    facts = dict(NO_FACTS, comments=[{"body": body}])
+    facts = dict(NO_FACTS, comments=[{"body": body, "user": MAINTAINER}])
     assert existing_from_facts(facts, branch=BRANCH, ack_id=ACK_ID) == Existing(
         ack=found
     )
+
+
+def _decide_after_ack_by(user: object) -> Decision:
+    """没有分支和 PR，只有一条在办记录（作者为 user）时的判定。"""
+    facts = dict(NO_FACTS, comments=[{"body": ACK, "user": user}])
+    existing = existing_from_facts(facts, branch=BRANCH, ack_id=ACK_ID)
+    return decide(_event(), repo=REPO, existing=existing)
+
+
+def test_outside_users_ack_text_does_not_block_the_dispatch() -> None:
+    # PR #2169 评审：外人照抄 ack 文字，不能挡住维护者的派工。
+    outsider = {"id": 1234567, "login": "outsider", "type": "User"}
+    assert _decide_after_ack_by(outsider) == ACCEPTED
+
+
+def test_maintainers_ack_blocks_the_dispatch() -> None:
+    assert _decide_after_ack_by(MAINTAINER) == _duplicate("ack-exists")
+
+
+def test_actions_bots_ack_blocks_the_dispatch() -> None:
+    assert _decide_after_ack_by(ACTIONS_BOT) == _duplicate("ack-exists")
+
+
+def test_ack_with_spoofed_maintainer_login_does_not_block() -> None:
+    spoof = {"id": 7654321, "login": "aimasteracc", "type": "User"}
+    assert _decide_after_ack_by(spoof) == ACCEPTED
+
+
+def test_ack_without_a_user_object_does_not_block() -> None:
+    assert _decide_after_ack_by(None) == ACCEPTED
 
 
 def test_malformed_facts_raise() -> None:
@@ -384,117 +415,22 @@ def test_cli_fails_closed_on_malformed_facts(
     assert (tmp_path / "output.txt").exists() is False
 
 
-# ---- 工作流约定（.github/workflows/tsa-lead-handoff.yml）---------------------
-
-
-def _workflow() -> dict[Any, Any]:
-    data = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    assert isinstance(data, dict)
-    return data
-
-
-def _steps() -> list[dict[str, Any]]:
-    return [step for job in _workflow()["jobs"].values() for step in job["steps"]]
-
-
-def _claude_step() -> dict[str, Any]:
-    (step,) = [s for s in _steps() if s.get("uses", "").startswith("anthropics/")]
-    return step
-
-
-def test_workflow_triggers_only_on_created_comments() -> None:
-    workflow = _workflow()
-    # PyYAML 把裸的 on 读成 True。
-    assert workflow.get("on", workflow.get(True)) == {
-        "issue_comment": {"types": ["created"]}
-    }
-
-
-def test_workflow_grants_no_default_permissions() -> None:
-    assert _workflow()["permissions"] == {}
-
-
-def test_workflow_stays_off_unless_the_mode_variable_opts_in() -> None:
-    jobs = _workflow()["jobs"]
-    assert {name: job["if"] for name, job in jobs.items()} == {
-        "gate": "(vars.TSA_LEAD_HANDOFF_MODE == 'dry-run' || vars.TSA_LEAD_HANDOFF_MODE == 'live') && startsWith(github.event.comment.body, '<!-- tsa-lead:dispatch:')",
-        "live": "vars.TSA_LEAD_HANDOFF_MODE == 'live' && needs.gate.outputs.accept == 'true'",
-    }
-
-
-def test_gate_job_is_read_only_and_secret_free() -> None:
-    gate = _workflow()["jobs"]["gate"]
-    assert gate["permissions"] == {
-        "contents": "read",
-        "issues": "read",
-        "pull-requests": "read",
-    }
-    assert "secrets." not in yaml.safe_dump(gate)
-
-
-def test_live_job_runs_one_dispatch_at_a_time() -> None:
-    live = _workflow()["jobs"]["live"]
-    assert live["concurrency"] == {
-        "group": "tsa-lead-handoff",
-        "cancel-in-progress": False,
-    }
-
-
-def test_every_job_has_a_timeout() -> None:
-    jobs = _workflow()["jobs"]
-    assert {name: job["timeout-minutes"] for name, job in jobs.items()} == {
-        "gate": 5,
-        "live": 60,
-    }
-
-
-def test_workflow_never_references_the_separately_billed_key() -> None:
-    assert "ANTHROPIC_API_KEY" not in WORKFLOW.read_text(encoding="utf-8")
-
-
-def test_workflow_pins_every_action_by_commit_sha() -> None:
-    uses = [step["uses"] for step in _steps() if "uses" in step]
-    assert [
-        u for u in uses if not re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", u)
-    ] == []
-
-
-def test_live_job_uses_the_reviewed_claude_action_commit() -> None:
-    assert _claude_step()["uses"] == f"anthropics/claude-code-action@{ACTION_SHA}"
-
-
-def test_live_job_authenticates_with_the_subscription_token_only() -> None:
-    inputs = _claude_step()["with"]
-    assert sorted(inputs) == [
-        "base_branch",
-        "claude_args",
-        "claude_code_oauth_token",
-        "github_token",
-        "prompt",
-    ]
-    assert inputs["claude_code_oauth_token"] == "${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}"
-
-
-def test_live_job_caps_turns_and_denies_unlisted_tools() -> None:
-    args = _claude_step()["with"]["claude_args"].split()
-    flags = {args[i]: args[i + 1] for i in (0, 2)}
-    assert flags == {"--max-turns": "60", "--permission-mode": "default"}
-
-
-def test_live_job_pushes_only_the_dispatch_branch() -> None:
-    args = _claude_step()["with"]["claude_args"]
-    assert re.findall(r"Bash\(git push[^)]*\)", args) == [
-        "Bash(git push -u origin ${{ needs.gate.outputs.branch }})"
-    ]
-
-
-def test_run_steps_never_interpolate_expressions() -> None:
-    assert [s["name"] for s in _steps() if "${{" in s.get("run", "")] == []
-
-
-def test_live_job_reports_a_failure_once_without_retry() -> None:
-    last = _workflow()["jobs"]["live"]["steps"][-1]
-    assert (last["if"], "<!-- tsa-claude:report:%s -->" in last["run"]) == (
-        "failure()",
-        True,
+def test_cli_recheck_rejects_a_trusted_ack_that_appeared_inside_the_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # live 作业锁内复查（带 --prompt 的第二次判定）：拒绝且不输出提示词，模型不会被调用。
+    facts = dict(NO_FACTS, comments=[{"body": ACK, "user": ACTIONS_BOT}])
+    code = _run_cli(tmp_path, monkeypatch, "--prompt", facts=facts)
+    lines = (tmp_path / "output.txt").read_text(encoding="utf-8").splitlines()
+    assert (code, lines) == (
+        0,
+        [
+            "accept=false",
+            "reason=ack-exists",
+            "issue=2165",
+            "version=1",
+            f"branch={BRANCH}",
+            f"ack_id={ACK_ID}",
+            "via_app=none",
+        ],
     )

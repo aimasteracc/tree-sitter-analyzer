@@ -195,7 +195,7 @@ trade that away. Level 4 makes more sense for closed/private projects.
 | 已查过去重事实（没查就不接单） | `dedup-unchecked` |
 | 分支 `feature/tsa-lead-N-vK` 不存在 | `branch-exists` |
 | 没有以该分支为 head 的 PR（开或关） | `pull-request-exists` |
-| 没有 `tsa-claude:ack:dispatch:N:vK` 评论 | `ack-exists` |
+| 没有第一行是 `tsa-claude:ack:dispatch:N:vK` 的在办记录。只认维护者（id 190050735，`User`）或本工作流的 Actions 机器人（`github-actions[bot]`，id 41898282，`Bot`）发的，按数字 id 与类型认；外人照抄这行文字不算 | `ack-exists` |
 
 失败不会自动重试，`live` 作业只发一条失败回报。要重做，用新的 `version` 重新派工。
 

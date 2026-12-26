@@ -51,6 +51,7 @@ jobs:
       - name: Check the event
         id: event
         run: python3 scripts/tsa_lead_handoff.py --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY"
+      # 评论连作者（id、login、type）一起取：去重只认维护者或 Actions 机器人发的 ack。
       - name: Fetch dedup facts (read-only)
         if: steps.event.outputs.reason == 'dedup-unchecked'
         env:
@@ -63,7 +64,7 @@ jobs:
           mkdir -p "$dir"
           gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$BRANCH" > "$dir/refs.json"
           gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&head=$GITHUB_REPOSITORY_OWNER:$BRANCH&per_page=100" > "$dir/pulls.json"
-          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments?per_page=100" --jq '.[] | {body}' > "$dir/comments.jsonl"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments?per_page=100" --jq '.[] | {body, user: {id: .user.id, login: .user.login, type: .user.type}}' > "$dir/comments.jsonl"
           jq -n --slurpfile refs "$dir/refs.json" --slurpfile pulls "$dir/pulls.json" \
             --slurpfile comments "$dir/comments.jsonl" \
             '{refs: $refs[0], pulls: $pulls[0], comments: $comments}' > "$RUNNER_TEMP/facts.json"
@@ -109,7 +110,7 @@ jobs:
           mkdir -p "$dir"
           gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$BRANCH" > "$dir/refs.json"
           gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&head=$GITHUB_REPOSITORY_OWNER:$BRANCH&per_page=100" > "$dir/pulls.json"
-          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments?per_page=100" --jq '.[] | {body}' > "$dir/comments.jsonl"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments?per_page=100" --jq '.[] | {body, user: {id: .user.id, login: .user.login, type: .user.type}}' > "$dir/comments.jsonl"
           jq -n --slurpfile refs "$dir/refs.json" --slurpfile pulls "$dir/pulls.json" \
             --slurpfile comments "$dir/comments.jsonl" \
             '{refs: $refs[0], pulls: $pulls[0], comments: $comments}' > "$RUNNER_TEMP/facts.json"

@@ -36,6 +36,13 @@ from typing import Any
 #: 唯一能派工的账号（仓库所有者）。
 MAINTAINER = "aimasteracc"
 
+#: 去重时只认这两个账号发的在办记录（ack），按数字 id 与类型认，不按登录名。
+#: 用 gh api users/<login> 查得（2026-12-26）：维护者本人；以及用 GITHUB_TOKEN
+#: 发本工作流 ack 的 github-actions[bot]。外人照抄 ack 文字不能挡住派工（PR #2169 评审）。
+MAINTAINER_ID = 190050735
+ACTIONS_BOT_ID = 41898282
+TRUSTED_ACK_AUTHORS = frozenset({(MAINTAINER_ID, "User"), (ACTIONS_BOT_ID, "Bot")})
+
 #: 派工标记：必须是评论第一行的全部内容；N、K 为不带前导零的正整数。
 DISPATCH_RE = re.compile(
     r"<!-- tsa-lead:dispatch:v1 issue=([1-9][0-9]*) version=([1-9][0-9]*) -->"
@@ -181,6 +188,15 @@ def _records(facts: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
     return value
 
 
+def _trusted_author(comment: Mapping[str, Any]) -> bool:
+    """作者的数字 id 与类型在 TRUSTED_ACK_AUTHORS 里。缺 user 对象或 id 不是整数时不可信。"""
+    user = _mapping(comment.get("user"))
+    user_id = user.get("id")
+    if type(user_id) is not int:  # bool 是 int 的子类，也排除
+        return False
+    return (user_id, user.get("type")) in TRUSTED_ACK_AUTHORS
+
+
 def existing_from_facts(
     facts: Mapping[str, Any], *, branch: str, ack_id: str
 ) -> Existing:
@@ -188,10 +204,13 @@ def existing_from_facts(
     refs = _records(facts, "refs")
     pulls = _records(facts, "pulls")
     comments = _records(facts, "comments")
+    marker = ack_marker(ack_id)
     return Existing(
         branch=any(r.get("ref") == f"refs/heads/{branch}" for r in refs),
         pull_request=any(_mapping(p.get("head")).get("ref") == branch for p in pulls),
-        ack=any(first_line(c.get("body")) == ack_marker(ack_id) for c in comments),
+        ack=any(
+            first_line(c.get("body")) == marker and _trusted_author(c) for c in comments
+        ),
     )
 
 
