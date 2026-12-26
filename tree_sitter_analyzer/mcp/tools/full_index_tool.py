@@ -497,12 +497,16 @@ class CodeGraphFullIndexTool(BaseMCPTool):
 
             if mode == "full":
                 mark_dirty(self.project_root)
-                try:
-                    from ...ast_cache import ASTCache
+            try:
+                from ...ast_cache import ASTCache
 
-                    shared_cache = ASTCache(self.project_root or ".")
-                except Exception as exc:
+                # #1993：增量模式也让各阶段共用一个缓存（同一写者连接）：第一阶段
+                # 武装时记下的脏组留到最后的盖章，认证才能只重算被改动的组。
+                shared_cache = ASTCache(self.project_root or ".")
+            except Exception as exc:
+                if mode == "full":
                     shared_cache_error = exc
+                # 增量模式建不成共用缓存时，照旧由各阶段自建（原行为）。
 
             if shared_cache_error is not None:
                 ast_phase = _phase_error(

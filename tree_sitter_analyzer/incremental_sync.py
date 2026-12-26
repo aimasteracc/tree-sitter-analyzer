@@ -505,8 +505,9 @@ class IncrementalSync:
 
                 clear_call_graph_built_strict(conn)
                 conn.commit()
-        if not stamped:
+        if not stamped and certify_manifest:
             # 不盖章：撤销本轮的增量认证武装（TEMP 触发器不留到之后的写入）。
+            # #1993：盖章交给调用方（certify_manifest=False）时保留武装，供它使用。
             certification_tracking.disarm(conn)
         # 不盖清单的调用（``index action=full`` 的分阶段运行）只能签发带失败的
         # 记录：stamped 为假时 issue_after_run 拒绝无失败的记录。
