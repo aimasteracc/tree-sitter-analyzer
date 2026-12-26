@@ -11,6 +11,7 @@ import os
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from collections import Counter
 from collections.abc import Mapping
@@ -41,12 +42,13 @@ NON_SEMANTIC_FIELDS = frozenset(
 ORDERED_FIELDS = frozenset({"callers"})
 
 
-def _cli(root: Path, name: str, *, cold: bool) -> tuple[float, dict[str, Any]]:
-    env = dict(os.environ, TSA_RESIDENT="off" if cold else "first-use")
-    argv = [
-        sys.executable,
-        "-m",
-        "tree_sitter_analyzer",
+#: 探针子进程以仓库根为工作目录，``-m scripts.navigation_phase_probe`` 才能找到探针。
+REPO = Path(__file__).resolve().parents[1]
+
+
+def _arguments(root: Path, name: str) -> list[str]:
+    """CLI 参数，正式运行与探针运行共用。"""
+    return [
         "--project-root",
         str(root),
         "--callers",
@@ -54,8 +56,24 @@ def _cli(root: Path, name: str, *, cold: bool) -> tuple[float, dict[str, Any]]:
         "--format",
         "json",
     ]
+
+
+def _env(*, cold: bool) -> dict[str, str]:
+    return dict(os.environ, TSA_RESIDENT="off" if cold else "first-use")
+
+
+def _evict(path: Path) -> None:
+    """请求操作系统逐出数据库页。只是建议，不清除全机缓存。"""
+    with path.open("rb") as db:
+        os.posix_fadvise(db.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+
+
+def _cli(root: Path, name: str, *, cold: bool) -> tuple[float, dict[str, Any]]:
+    argv = [sys.executable, "-m", "tree_sitter_analyzer", *_arguments(root, name)]
     started = time.perf_counter()
-    proc = subprocess.run(argv, capture_output=True, env=env, check=True, timeout=180)
+    proc = subprocess.run(
+        argv, capture_output=True, env=_env(cold=cold), check=True, timeout=180
+    )
     elapsed = (time.perf_counter() - started) * 1000
     answer = json.loads(proc.stdout)
     verify(name, answer)
@@ -170,6 +188,163 @@ def diff_projection(
     return changes
 
 
+def _probe(
+    root: Path, name: str, *, cold: bool, reference: Mapping[str, Any]
+) -> dict[str, Any]:
+    """用探针运行一次 CLI，返回原始记录（#2081）。答案证据须与正式答案一致。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "phases.json"
+        argv = [
+            sys.executable,
+            "-m",
+            "scripts.navigation_phase_probe",
+            str(out),
+            "--",
+            *_arguments(root, name),
+        ]
+        spawned = time.monotonic_ns()
+        proc = subprocess.run(
+            argv,
+            capture_output=True,
+            env=_env(cold=cold),
+            check=True,
+            timeout=180,
+            cwd=REPO,
+        )
+        exited = time.monotonic_ns()
+        record = json.loads(out.read_text(encoding="utf-8"))
+    answer = json.loads(proc.stdout)
+    verify(name, answer)
+    if _evidence(answer) != reference:
+        raise ValueError(f"{name} 的探针答案与正式答案不一致")
+    return {"spawned_ns": spawned, "exited_ns": exited, **record}
+
+
+def _event(record: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    """取名为 ``name`` 的唯一事件。缺失或重复都报错，不猜用哪一个。"""
+    events: list[Mapping[str, Any]] = record["events"]
+    matches = [event for event in events if event["name"] == name]
+    if len(matches) != 1:
+        raise ValueError(f"探针事件 {name} 应恰有 1 个，实际 {len(matches)} 个")
+    return matches[0]
+
+
+def _span(record: Mapping[str, Any], name: str) -> int:
+    event = _event(record, name)
+    return int(event["end_ns"] - event["start_ns"])
+
+
+def _with_rest(record: Mapping[str, Any], phases: dict[str, int]) -> dict[str, float]:
+    """补上“其余”（合计减去各项）与“合计”，纳秒换成毫秒。"""
+    total = record["exited_ns"] - record["spawned_ns"]
+    parts = {**phases, "other": total - sum(phases.values()), "total": total}
+    return {name: value / 1e6 for name, value in parts.items()}
+
+
+def _index_open(record: Mapping[str, Any]) -> int | None:
+    """索引打开的耗时；认证被排除、没有这一步时为 None（跳过）。
+
+    只有同时记下 certification_ruled_out 才算合法跳过（#2180 Codex P2）；
+    缺 index_open 又没有这个标记，是插桩缺失，照常报错。重复的也报错。
+    """
+    names = [event["name"] for event in record["events"]]
+    if "index_open" not in names and "certification_ruled_out" in names:
+        return None
+    return _span(record, "index_open")
+
+
+def cold_phases(record: Mapping[str, Any]) -> dict[str, float | None]:
+    """一次冷查询探针运行的分项（毫秒）。口径见规格的“分项口径（#2081）”。"""
+    execute = _event(record, "execute")
+    opened = _index_open(record)
+    phases = _with_rest(
+        record,
+        {
+            "interpreter": record["started_ns"] - record["spawned_ns"],
+            "client": execute["start_ns"] - record["started_ns"],
+            "index_open": opened or 0,
+            "query": _span(record, "execute") - (opened or 0),
+            "serialize": _span(record, "output_json"),
+        },
+    )
+    return {**phases, "index_open": None} if opened is None else {**phases}
+
+
+def cold_record(evicted: Mapping[str, Any], warm: Mapping[str, Any]) -> dict[str, Any]:
+    """请求逐出后与紧接着复跑的一对探针运行。
+
+    耗时差是两次 execute 耗时之差，带符号（复跑更慢时为负），不归因为读盘：
+    逐出只是请求，首次物理读盘耗时未验证。读盘字节读不到计数器时为 None。
+    """
+    execute = _event(evicted, "execute")
+    start, end = execute["read_bytes_start"], execute["read_bytes_end"]
+    gap_ns = _span(evicted, "execute") - _span(warm, "execute")
+    return {
+        "evicted_ms": cold_phases(evicted),
+        "warm_ms": cold_phases(warm),
+        "evicted_minus_rerun_execute_ms": gap_ns / 1e6,
+        "evicted_read_bytes": None if start is None or end is None else end - start,
+    }
+
+
+def resident_phases(
+    record: Mapping[str, Any], host: Mapping[str, int]
+) -> dict[str, float]:
+    """一次常驻 CLI 探针运行的分项（毫秒）。``host`` 是服务端 ``_execute`` 与
+    工具 ``execute`` 的耗时（纳秒），由基准进程记下。"""
+    query = _event(record, "resident_query")
+    return _with_rest(
+        record,
+        {
+            "interpreter": record["started_ns"] - record["spawned_ns"],
+            "client": query["start_ns"] - record["started_ns"],
+            "ipc": _span(record, "resident_query") - host["execute_ns"],
+            "server_query": host["tool_ns"],
+            "server_serialize": host["execute_ns"] - host["tool_ns"],
+            "output": record["finished_ns"] - query["end_ns"],
+        },
+    )
+
+
+async def _probe_resident(
+    root: Path, samples: int, reference: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """常驻 CLI 的探针运行。服务端在本进程内，这里给 ``_execute`` 与工具计时。"""
+    served: list[dict[str, int]] = []
+    tool_ns: list[int] = []
+    execute, tool = navigation._execute, CodeGraphCallersTool.execute
+
+    async def timed_execute(project: str, request: Path) -> bytes:
+        started = time.monotonic_ns()
+        answer = await execute(project, request)
+        elapsed = time.monotonic_ns() - started
+        served.append({"execute_ns": elapsed, "tool_ns": tool_ns.pop()})
+        return answer
+
+    async def timed_tool(
+        self: CodeGraphCallersTool, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        started = time.monotonic_ns()
+        try:
+            return await tool(self, arguments)
+        finally:
+            tool_ns.append(time.monotonic_ns() - started)
+
+    records: list[dict[str, Any]] = []
+    with (
+        patch.object(navigation, "_execute", timed_execute),
+        patch.object(CodeGraphCallersTool, "execute", timed_tool),
+    ):
+        for _ in range(samples):
+            record = await asyncio.to_thread(
+                _probe, root, "createShard", cold=False, reference=reference
+            )
+            if len(served) != len(records) + 1:
+                raise RuntimeError("探针查询未经过当前常驻服务")
+            records.append({**record, "host": served[-1]})
+    return records
+
+
 def _stats(samples: list[float]) -> dict[str, Any]:
     return {
         "median_ms": statistics.median(samples),
@@ -191,10 +366,16 @@ async def run(root: Path, samples: int) -> dict[str, Any]:
     cold = {}
     reference = {}
     for name in ("createIndex", "createShard"):
-        with location.path.open("rb") as db:
-            os.posix_fadvise(db.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+        _evict(location.path)
         cold[name], answer = _cli(root, name, cold=True)
         reference[name] = _evidence(answer)
+    # 探针运行在正式冷查询之后，不改变正式读数（#2081）。
+    probed: dict[str, dict[str, Any]] = {}
+    for name in ("createIndex", "createShard"):
+        _evict(location.path)
+        evicted = _probe(root, name, cold=True, reference=reference[name])
+        warm = _probe(root, name, cold=True, reference=reference[name])
+        probed[name] = {"evicted": evicted, "warm": warm}
     host = navigation.Host()
     tool = CodeGraphCallersTool(str(root))
 
@@ -223,6 +404,10 @@ async def run(root: Path, samples: int) -> dict[str, Any]:
             pairs = [await pair("createShard") for _ in range(samples)]
             if respond.call_count != len(EXPECTED) + samples:
                 raise RuntimeError("部分 CLI 查询未经过当前常驻服务")
+        # 峰值是进程的历史最高值。在探针运行前读取，正式读数才与加探针前相同（#2081）。
+        peak_mib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+        # 正式热样本已计数完毕，探针运行不计入 server_responses。
+        resident = await _probe_resident(root, samples, reference["createShard"])
     finally:
         host.close()
     if resolve_index_location(str(root)).path != location.path:
@@ -235,8 +420,17 @@ async def run(root: Path, samples: int) -> dict[str, Any]:
         "mcp_in_process": _stats([p[0] for p in pairs]),
         "cli_resident": _stats([p[1] for p in pairs]),
         "server_responses": respond.call_count,
-        "peak_process_mib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
+        "peak_process_mib": peak_mib,
         "etags": {name: data["answer_etag"] for name, data in reference.items()},
+        # 分项来自上面的探针运行，不参与判定（#2081）。
+        "phases": {
+            "cold": {
+                name: cold_record(pair["evicted"], pair["warm"])
+                for name, pair in probed.items()
+            },
+            "resident_cli_ms": [resident_phases(r, r["host"]) for r in resident],
+        },
+        "phase_probes": {"cold": probed, "resident_cli": resident},
         # 三个方法的答案均已在 CLI、MCP 与首次查询之间核对一致。
         **answer_record(reference),
     }

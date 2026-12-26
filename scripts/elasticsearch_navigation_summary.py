@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import statistics
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -26,6 +27,27 @@ PEAK_LIMIT_MIB = 512.0
 SPEC = "docs/specs/navigation-latency.md"
 EMPTY = "—"
 RSS_NOTE = "（GNU time；取已回收进程中最大的一个，不是总和）"
+#: 冷查询分项的键与列名，口径见规格的“分项口径（#2081）”。
+COLD_PHASES = (
+    ("interpreter", "解释器启动"),
+    ("client", "客户端启动"),
+    ("index_open", "索引打开"),
+    ("query", "查询"),
+    ("serialize", "序列化"),
+    ("other", "其余"),
+    ("total", "合计"),
+)
+#: 常驻 CLI 分项的键与行名。
+RESIDENT_PHASES = (
+    ("interpreter", "解释器启动"),
+    ("client", "客户端启动"),
+    ("ipc", "IPC"),
+    ("server_query", "服务端查询"),
+    ("server_serialize", "服务端序列化"),
+    ("output", "客户端输出"),
+    ("other", "其余"),
+    ("total", "合计"),
+)
 
 
 @dataclass(frozen=True)
@@ -56,6 +78,16 @@ class Build:
 
 
 @dataclass(frozen=True)
+class Phases:
+    """一轮探针运行的分项（毫秒，#2081）。"""
+
+    #: （方法名，逐出后冷查询一行的数值格），按结果中的顺序。
+    cold: tuple[tuple[str, tuple[str, ...]], ...]
+    #: 常驻 CLI 每次探针运行的各项。
+    resident: tuple[dict[str, float], ...]
+
+
+@dataclass(frozen=True)
 class Round:
     """一轮基准结果中汇总要用的字段。"""
 
@@ -70,6 +102,8 @@ class Round:
     index_bytes: int
     #: 每个方法的（方法名，调用方总数，可能分派点数），按结果中的顺序（#2081）。
     answers: tuple[tuple[str, int, int], ...]
+    #: 探针分项；结果里没有这一项（旧结果）时为 None。
+    phases: Phases | None
 
 
 @dataclass(frozen=True)
@@ -104,6 +138,34 @@ def _answers(value: Any) -> tuple[tuple[str, int, int], ...]:
         (str(name), int(answer["caller_count"]), len(answer["java_dispatch_sites"]))
         for name, answer in value.items()
     )
+
+
+def _cold_cells(item: Any) -> tuple[str, ...]:
+    """冷查询一行的数值格：逐出后的各项、execute 耗时差（带符号）与读盘字节。
+    分项为 None 表示这一步没有发生（认证被排除时的索引打开），记“跳过”。"""
+    read, cold = item["evicted_read_bytes"], item["evicted_ms"]
+    return (
+        *(
+            "跳过" if cold[key] is None else f"{float(cold[key]):,.1f}"
+            for key, _ in COLD_PHASES
+        ),
+        f"{float(item['evicted_minus_rerun_execute_ms']):,.1f}",
+        "不可用" if read is None else f"{int(read):,}",
+    )
+
+
+def _phases(value: Any) -> Phases | None:
+    """读探针分项。没有这一项时为 None；字段不全时抛错，整轮记为失败。"""
+    if value is None:
+        return None
+    cold = tuple((str(name), _cold_cells(item)) for name, item in value["cold"].items())
+    resident = tuple(
+        {key: float(sample[key]) for key, _ in RESIDENT_PHASES}
+        for sample in value["resident_cli_ms"]
+    )
+    if not cold or not resident:
+        raise ValueError("分项为空")
+    return Phases(cold, resident)
 
 
 def load_machine(path: Path) -> Machine | str:
@@ -164,6 +226,7 @@ def load_round(path: Path, index: int) -> Round | RoundFailure:
             peak_mib=float(data["peak_process_mib"]),
             index_bytes=int(data["index_bytes"]),
             answers=_answers(data["answers"]),
+            phases=_phases(data.get("phases")),
         )
     except (ValueError, KeyError, TypeError):
         return RoundFailure(index, f"{path.name} 缺少字段或类型不符")
@@ -320,6 +383,53 @@ def _answers_section(rounds: Sequence[Round]) -> list[str]:
     ]
 
 
+def _spread(values: Sequence[float]) -> tuple[float, float, float]:
+    """中位数、最近秩 P95 与最大值。"""
+    return statistics.median(values), nearest_rank_p95(values), max(values)
+
+
+def _phases_section(rounds: Sequence[Round]) -> list[str]:
+    """探针分项（#2081）：冷查询逐方法逐轮一行，常驻 CLI 合并全部探针样本。"""
+    if not rounds:
+        return []
+    lines = [
+        "",
+        "### 分项耗时（ms）",
+        "",
+        "- 分项来自与正式样本分开的探针运行，不参与判定。"
+        f"口径见 {SPEC} 的“分项口径（#2081）”。",
+    ]
+    if missing := [str(item.index) for item in rounds if item.phases is None]:
+        lines.append(f"- 第 {'、'.join(missing)} 轮没有分项数据。")
+    probed = [(item.index, item.phases) for item in rounds if item.phases is not None]
+    if not probed:
+        return lines
+    cold = sorted((name, i, cells) for i, item in probed for name, cells in item.cold)
+    samples = [sample for _, item in probed for sample in item.resident]
+    return [
+        *lines,
+        "",
+        "冷查询（请求逐出数据库页后的探针运行）。execute 耗时差是请求逐出后与复跑的"
+        " execute 耗时差，带符号，不归因为读盘；首次物理读盘耗时未验证：",
+        "",
+        _row(
+            ["方法", "轮", *(label for _, label in COLD_PHASES)]
+            + ["execute 耗时差", "读盘字节"]
+        ),
+        "|---|" + "---:|" * (len(COLD_PHASES) + 3),
+        *(_row([name, str(index), *cells]) for name, index, cells in cold),
+        "",
+        f"常驻 CLI（合并 {len(samples)} 次探针运行）：",
+        "",
+        _row(["阶段", "中位数", "P95", "最大"]),
+        "|---|---:|---:|---:|",
+        *(
+            _row([label, *(f"{v:,.1f}" for v in _spread([s[key] for s in samples]))])
+            for key, label in RESIDENT_PHASES
+        ),
+    ]
+
+
 def _rounds_section(results_dir: Path, expected: int) -> list[str]:
     outcomes = [
         load_round(results_dir / f"round-{index}.json", index)
@@ -328,6 +438,7 @@ def _rounds_section(results_dir: Path, expected: int) -> list[str]:
     valid = [outcome for outcome in outcomes if isinstance(outcome, Round)]
     lines = [
         *_answers_section(valid),
+        *_phases_section(valid),
         "",
         "### 每轮",
         "",
