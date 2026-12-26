@@ -3,6 +3,8 @@
 候选：类方法，名字至少 4 个字符、不是 dunder、名字里不含 ``test``，且该名字在
 整个仓库里**只有一个定义**；再要求至少 1 行、至多 40 行“看起来像调用”的行
 （``.name(``，与 dogfood 的 ``git grep -w`` 过滤相同）。按种子打乱后取前 ``count`` 个。
+Python 的“只有一个定义”也数模块函数与嵌套函数，这一条在打乱之后才排除，
+其余目标的抽样结果与顺序不变。
 """
 
 from __future__ import annotations
@@ -83,6 +85,22 @@ def python_methods(repo: Path, files: list[str]) -> list[Target]:
     return found
 
 
+def python_definition_counts(repo: Path, files: list[str]) -> dict[str, int]:
+    """``ast`` 枚举的全部函数定义（类方法、模块函数、嵌套函数）按名字计数。"""
+    counts: dict[str, int] = {}
+    for rel in files:
+        if not rel.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse((repo / rel).read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError, ValueError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                counts[node.name] = counts.get(node.name, 0) + 1
+    return counts
+
+
 def java_methods(repo: Path, files: list[str]) -> list[Target]:
     """正则枚举的 Java 方法定义（外层类取最近的类声明行）。"""
     found: list[Target] = []
@@ -155,10 +173,15 @@ def sample(
         and by_name[t.name] == 1
     ]
     random.Random(seed).shuffle(pool)
+    # PR #2181 夜间运行 52008181701：rich 的 Progress.track 与模块函数 track 同名，只数
+    # 类方法会把它当成唯一定义。在打乱之后排除，已审阅的其余目标与顺序不变。
+    every = python_definition_counts(repo, files) if lang == "py" else by_name
     picked: list[Candidate] = []
     for target in pool:
         if len(picked) >= count:
             break
+        if every[target.name] != 1:
+            continue
         lines = grep_call_lines(texts, target)
         if 1 <= lines <= MAX_CALL_LINES:
             picked.append(Candidate(target, lines))
