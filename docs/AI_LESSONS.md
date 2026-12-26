@@ -2699,3 +2699,27 @@ pytest 失败记录从 2 条变成 5 条，新增的是 macOS 3.12 分片 2 上 
 `test_only_a_first_attempt_success_is_skipped`、
 `test_a_job_log_is_read_from_its_own_attempt`；
 以及 `tests/unit/test_pytest_failure_summary.py` 中 `assert 1 == 2` 的参数。
+
+## 2026-12 — “不等待”的测试要断言先后顺序，不要断言耗时上限
+
+### Context
+
+#2086 的普查发现 `tests/unit/resident/test_resident_loader.py` 的
+`test_start_returns_at_once_while_the_load_runs` 在 Windows 3.11 分片 1 上失败过，重试后通过。
+它断言 `start()` 的耗时 `elapsed < 0.5`。但 `start()` 会先在调用线程里同步导入依赖
+（`import_dependencies`），这段时间随机器负载而变，与“是否等待加载”无关。
+所以负载高的 CI 机器上，正确的代码也会失败；而真正的错误（`start()` 等加载结束）
+只要加载够快，耗时断言也拦不住。
+
+### Lessons learned
+
+1. 测“立即返回、不等待”时，让假任务在放行前一直阻塞，然后断言返回时状态仍在进行中；
+   这样断言的是先后顺序，与机器快慢无关。
+2. 写完后做变异探针：在被测函数里加入等待（如 `thread.join(15)`），确认测试变红。
+3. 耗时上限只用于性能预算测试，并按 CLAUDE.md §11 写成关系或有依据的预算，
+   不要拿来证明行为。
+
+### Required guardrail
+
+`tests/unit/resident/test_resident_loader.py::test_start_returns_at_once_while_the_load_runs`
+用阻塞的假加载断言 `start()` 返回时状态为 `loading`（引用 #2086）。
