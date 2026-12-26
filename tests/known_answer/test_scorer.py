@@ -151,6 +151,27 @@ def test_a_ts_caller_span_reads_a_less_than_in_a_default_as_a_comparison() -> No
     assert callers == [ListedCaller("src/d.ts", "caller", 1, 3)]
 
 
+def test_a_ts_caller_span_skips_an_arrow_body_in_a_default_argument() -> None:
+    # 2026-12-27 #2181 Codex P2：声明的参数表里，默认值箭头函数 ``() => {}`` 的体不是
+    # 被测函数的体；声明的体总在圆括号外。
+    text = "function caller(cb = () => {}) {\n  run();\n}\n"
+    callers = listed_callers(
+        _answer("complete", callers=[_caller(1, None, "caller", "src/e.ts")]),
+        {"src/e.ts": text},
+    )
+    assert callers == [ListedCaller("src/e.ts", "caller", 1, 3)]
+
+
+def test_a_ts_method_caller_skips_an_arrow_body_in_a_default_argument() -> None:
+    # 2026-12-27 #2181 Codex P2：方法简写的参数表同理（``name(...) {`` 也是声明）。
+    text = "  async load(cb = () => {}) {\n    run();\n  }\n"
+    callers = listed_callers(
+        _answer("complete", callers=[_caller(1, None, "load", "src/m.ts")]),
+        {"src/m.ts": text},
+    )
+    assert callers == [ListedCaller("src/m.ts", "load", 1, 3)]
+
+
 def test_a_ts_arrow_caller_inside_call_arguments_spans_its_own_body() -> None:
     # 2026-12-27 #2181：``=>`` 后的 ``{`` 是箭头函数体，即使它写在 ``.check(`` 的实参里。
     text = "guard\n  .check((p) => {\n    use(p);\n  })\n  .done();\n"

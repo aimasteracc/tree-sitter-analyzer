@@ -70,11 +70,8 @@ def brace_span_end(text: str, line: int) -> int:
 
     TS / JS 的 ``callers`` 行可能不带 ``end_line``，评分器用它补出调用方区间
     （与 dogfood ``bare_sweep.py`` 的 ``span_end`` 同一规则，但先去掉注释与字符串）。
-    圆括号与泛型尖括号里的花括号（参数的对象类型、解构、默认值、``<T extends { n: 1 }>``）
-    不是定义体：体从第一个不在这两种括号里、或紧跟 ``=>`` 的 ``{`` 开始（2026-12-27 #2181
-    夜间 zod 的 checkArrayGuards；``=>`` 使 ``.check((p) => {`` 这样写在调用实参里的箭头
-    函数仍以自己的体为区间）。返回类型直接写成对象类型（``): { a: T } {``）时仍会停在
-    返回类型上，这是已知的限制。
+    定义体的起点见 ``_body_start``（2026-12-27 #2181 夜间 zod 的 checkArrayGuards：参数的
+    对象类型 ``guards: { ... }`` 曾被当成函数体）。
     """
     code = code_view(text)
     start = 0
@@ -82,39 +79,66 @@ def brace_span_end(text: str, line: int) -> int:
         start = code.find("\n", start) + 1
         if start == 0:
             return line
-    parens = 0
-    angles = 0
+    body = _body_start(code, start)
+    if body is None:
+        return line
     depth = 0
-    tail = ""  # 最近两个非空白字符
-    for index in range(start, len(code)):
-        ch = code[index]
-        if depth == 0:
-            if ch == "(":
-                parens += 1
-            elif ch == ")":
-                parens = max(parens - 1, 0)
-            elif ch == "<" and parens == 0 and _ends_with_name(tail):
-                # 圆括号外、名字后的 ``<`` 是泛型参数表；圆括号里的 ``<`` 可能是比较
-                # （默认值 ``x = 1 < 2``），那里的花括号本来就不算定义体，不必区分。
-                angles += 1
-            elif ch == ">" and parens == 0 and angles and tail[-1:] != "=":
-                angles -= 1
-            elif ch == "{" and ((parens == 0 and angles == 0) or tail == "=>"):
-                depth = 1
-            if not ch.isspace():
-                tail = (tail + ch)[-2:]
-        elif ch == "{":
+    for index in range(body, len(code)):
+        if code[index] == "{":
             depth += 1
-        elif ch == "}":
+        elif code[index] == "}":
             depth -= 1
             if depth == 0:
                 return line_of(code, index)
     return line
 
 
+def _body_start(code: str, start: int) -> int | None:
+    """``start`` 之后定义体的 ``{`` 的下标；找不到时为 ``None``。
+
+    圆括号与泛型尖括号里的花括号（参数的对象类型、解构、默认值、
+    ``<T extends { n: 1 }>``）不是定义体：体是第一个不在这两种括号里的 ``{``。
+    例外是箭头函数体：紧跟 ``=>`` 的 ``{`` 也是体，使 ``.check((p) => {`` 这样写在调用
+    实参里的箭头函数以自己的体为区间；但箭头的参数前面是 ``=`` 时，它是默认值
+    （``f(cb = () => {}) {``），它的体不是要找的体。
+    已知的限制：返回类型直接写成对象类型（``): { a: T } {``）时停在返回类型上；
+    默认值是 ``async`` 箭头函数（``cb = async () => {}``）时停在它的体上。
+    """
+    opened: list[str] = []  # 每个未闭合的 ``(`` 前面的非空白字符
+    angles = 0
+    tail = ""  # 最近两个非空白字符
+    before_params = ""  # 最近一组箭头参数（括号组或名字）前面的非空白字符
+    for index in range(start, len(code)):
+        ch = code[index]
+        if ch == "(":
+            opened.append(tail[-1:])
+        elif ch == ")" and opened:
+            before_params = opened.pop()
+        elif _is_name(ch) and not _ends_with_name(tail):
+            before_params = tail[-1:]
+        elif ch == "<" and not opened and _ends_with_name(tail):
+            # 圆括号外、名字后的 ``<`` 是泛型参数表；圆括号里的 ``<`` 可能是比较
+            # （默认值 ``x = 1 < 2``），那里的花括号本来就不算定义体，不必区分。
+            angles += 1
+        elif ch == ">" and not opened and angles and tail[-1:] != "=":
+            angles -= 1
+        elif ch == "{" and (
+            (not opened and angles == 0) or (tail == "=>" and before_params != "=")
+        ):
+            return index
+        if not ch.isspace():
+            tail = (tail + ch)[-2:]
+    return None
+
+
+def _is_name(ch: str) -> bool:
+    """名字的一部分：字母、数字、``_``、``$``。"""
+    return ch.isalnum() or ch in ("_", "$")
+
+
 def _ends_with_name(tail: str) -> bool:
-    """最近的非空白字符是否是名字的一部分（字母、数字、``_``、``$``）。"""
-    return bool(tail) and (tail[-1].isalnum() or tail[-1] in ("_", "$"))
+    """最近的非空白字符是否是名字的一部分。"""
+    return bool(tail) and _is_name(tail[-1])
 
 
 def line_of(text: str, offset: int) -> int:
