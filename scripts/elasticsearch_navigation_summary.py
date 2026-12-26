@@ -68,6 +68,8 @@ class Round:
     mcp_samples_ms: tuple[float, ...]
     peak_mib: float
     index_bytes: int
+    #: 每个方法的（方法名，调用方总数，可能分派点数），按结果中的顺序（#2081）。
+    answers: tuple[tuple[str, int, int], ...]
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,16 @@ def _samples(value: Any) -> tuple[float, ...]:
     if not samples:
         raise ValueError("空样本")
     return samples
+
+
+def _answers(value: Any) -> tuple[tuple[str, int, int], ...]:
+    """从答案投影中取每个方法的调用方总数与可能分派点数。"""
+    if not isinstance(value, dict) or not value:
+        raise ValueError("缺少答案投影")
+    return tuple(
+        (str(name), int(answer["caller_count"]), len(answer["java_dispatch_sites"]))
+        for name, answer in value.items()
+    )
 
 
 def load_machine(path: Path) -> Machine | str:
@@ -151,6 +163,7 @@ def load_round(path: Path, index: int) -> Round | RoundFailure:
             mcp_samples_ms=_samples(mcp["samples_ms"]),
             peak_mib=float(data["peak_process_mib"]),
             index_bytes=int(data["index_bytes"]),
+            answers=_answers(data["answers"]),
         )
     except (ValueError, KeyError, TypeError):
         return RoundFailure(index, f"{path.name} 缺少字段或类型不符")
@@ -285,12 +298,36 @@ def _pooled_section(pooled: Pooled, valid: int, expected: int) -> list[str]:
     return lines
 
 
+def _answers_section(rounds: Sequence[Round]) -> list[str]:
+    """有效轮次中每个方法的调用方总数与可能分派点数，按方法、轮次排序。"""
+    if not rounds:
+        return []
+    rows = sorted(
+        (name, item.index, callers, dispatch)
+        for item in rounds
+        for name, callers, dispatch in item.answers
+    )
+    return [
+        "",
+        "### 每个方法的答案",
+        "",
+        _row(["方法", "轮", "调用方总数", "可能分派点"]),
+        "|---|---:|---:|---:|",
+        *(
+            _row([name, str(index), str(callers), str(dispatch)])
+            for name, index, callers, dispatch in rows
+        ),
+    ]
+
+
 def _rounds_section(results_dir: Path, expected: int) -> list[str]:
     outcomes = [
         load_round(results_dir / f"round-{index}.json", index)
         for index in range(1, expected + 1)
     ]
+    valid = [outcome for outcome in outcomes if isinstance(outcome, Round)]
     lines = [
+        *_answers_section(valid),
         "",
         "### 每轮",
         "",
@@ -308,7 +345,6 @@ def _rounds_section(results_dir: Path, expected: int) -> list[str]:
         "|---:|---:|---:|---:|---:|---:|---:|",
         *(_round_row(outcome) for outcome in outcomes),
     ]
-    valid = [outcome for outcome in outcomes if isinstance(outcome, Round)]
     if not valid:
         return [*lines, "", f"### 判定（对照 {SPEC}）", "", "- 无有效轮次，不作判定。"]
     return [*lines, *_pooled_section(pool(valid), len(valid), expected)]

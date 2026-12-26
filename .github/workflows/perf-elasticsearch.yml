@@ -15,6 +15,7 @@
 #
 # 这是测量，不是门禁：目标未达标时作业仍为绿色；建库失败、超时或某轮基准
 # 运行失败时作业为红色。所有 JSON 与日志尾部都上传为产物。
+# 提交 scripts/elasticsearch_navigation_frozen.json 后，答案与它不同的一轮也算失败。
 
 name: Perf Elasticsearch Navigation
 
@@ -188,17 +189,31 @@ jobs:
         timeout-minutes: 40
         run: |
           set -uo pipefail
+          # 冻结文件经人工审阅首次结果后才提交；没有它时只记录答案投影（#2081）。
+          frozen_file=scripts/elasticsearch_navigation_frozen.json
+          frozen=()
+          if [ -f "$frozen_file" ]; then
+            frozen=(--frozen "$frozen_file")
+            echo "Comparing answers with $frozen_file"
+          else
+            echo "No $frozen_file; recording answers without comparison"
+          fi
           failed=0
           for i in $(seq 1 "$ROUNDS"); do
             echo "::group::round $i"
             if uv run --no-sync python -m scripts.benchmark_elasticsearch_navigation \
-                "$ES_DIR" --samples "$SAMPLES" \
+                "$ES_DIR" --samples "$SAMPLES" "${frozen[@]}" \
                 > "$RUNNER_TEMP/round-$i.out" 2> "$RUNNER_TEMP/round-$i.err"; then
               # 只有成功的一轮才留下 round-<i>.json；失败轮由汇总列为失败。
               mv "$RUNNER_TEMP/round-$i.out" "$RESULTS_DIR/round-$i.json"
             else
               echo "::error::benchmark round $i failed"
               failed=1
+              # 冻结比对失败时脚本已打印完整结果；留作 round-<i>-failed.json 供审阅，
+              # 汇总只按 round-<i>.json 取成功轮，所以它仍算失败轮。
+              if [ -s "$RUNNER_TEMP/round-$i.out" ]; then
+                mv "$RUNNER_TEMP/round-$i.out" "$RESULTS_DIR/round-$i-failed.json"
+              fi
             fi
             tail -n 100 "$RUNNER_TEMP/round-$i.err" \
               | tee "$RESULTS_DIR/round-$i-stderr-tail.txt"
