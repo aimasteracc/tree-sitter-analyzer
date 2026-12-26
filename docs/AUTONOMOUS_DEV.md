@@ -238,7 +238,9 @@ gh workflow disable "TSA Lead Handoff"                 # 连门禁也不跑
 3. `dry-run`：发一条派工，看运行摘要里的判定。顺带记下 `via_app`：webhook 是否带
    `performed_via_github_app` 目前未确认，门禁只记录、不依赖它。
 4. 首次 `live`：一条受控任务对应一个可追溯的 PR（`feature/tsa-lead-N-vK` →
-   `develop`，标题带 `[TSA-Lead]`，正文关联 #N）。
+   `develop`，标题带 `[TSA-Lead]`，正文关联 #N）。检出用了 `persist-credentials: false`，
+   推送凭据要靠该 action 用 `github_token` 配置的 git 认证；agent 模式下是否配置未确认，
+   推送失败时作业只发一条失败回报。
 5. 实测 PR 检查能否接上：用 `GITHUB_TOKEN` 开的 PR 不会自动触发 `pull_request`
    工作流（GitHub 的规则），`develop` 要求的检查不会自己跑。接法（未实测）：维护者
    手动触发一次，或改用 Claude GitHub App 的令牌（本仓库是否已安装未确认）。
