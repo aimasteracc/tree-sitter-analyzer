@@ -247,7 +247,7 @@ def test_a_candidate_outside_the_labelled_file_passes_verify_but_not_the_freeze(
     fake = _answer(
         java_dispatch_sites=[_dispatch(CLUSTER, 900), _dispatch(ALIASES, 60)]
     )
-    verify("createShard", fake)
+    assert verify("createShard", fake) is None
     observed = {"createShard": projection(_evidence(fake))}
     assert diff_projection({"createShard": PROJECTION}, observed) == [
         "createShard java_dispatch_sites added: "

@@ -209,6 +209,11 @@ jobs:
             else
               echo "::error::benchmark round $i failed"
               failed=1
+              # 冻结比对失败时脚本已打印完整结果；留作 round-<i>-failed.json 供审阅，
+              # 汇总只按 round-<i>.json 取成功轮，所以它仍算失败轮。
+              if [ -s "$RUNNER_TEMP/round-$i.out" ]; then
+                mv "$RUNNER_TEMP/round-$i.out" "$RESULTS_DIR/round-$i-failed.json"
+              fi
             fi
             tail -n 100 "$RUNNER_TEMP/round-$i.err" \
               | tee "$RESULTS_DIR/round-$i-stderr-tail.txt"
