@@ -21,12 +21,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
-from pathlib import Path
-from typing import Any
+from collections.abc import Callable
 
 import pytest
 
+from scripts.wrong_complete.scoreboard import parity_shape
 from scripts.wrong_complete.scorer import evidence_keys, score
 from tests.known_answer._cases import MODES, Case
 from tests.known_answer._cases_java_ts import JAVA_TS_CASES
@@ -34,7 +33,6 @@ from tests.known_answer._cases_python import PYTHON_CASES
 from tests.known_answer._compact import assert_equivalent
 from tests.known_answer._runner import (
     Observation,
-    observe,
     oracle_sites,
     truth_sites,
 )
@@ -43,21 +41,8 @@ CASES: tuple[Case, ...] = (*PYTHON_CASES, *JAVA_TS_CASES)
 _IDS = [case.case_id for case in CASES]
 
 # slow_ok：每个用例首次访问时真实全量索引一次（约 0.3-4 s，含首次导入）。
+# 观测夹具 ``observed`` 在 ``conftest.py``（会话级，与 RFC-0047 记分板共用）。
 pytestmark = pytest.mark.slow_ok
-
-
-@pytest.fixture(scope="module")
-def observed(tmp_path_factory: pytest.TempPathFactory) -> Callable[[Case], Observation]:
-    """按用例缓存的观测（同一 worker 内每个用例只索引一次，约 0.3 s / 用例）。"""
-    cache: dict[str, Observation] = {}
-
-    def get(case: Case) -> Observation:
-        if case.case_id not in cache:
-            root = Path(tmp_path_factory.mktemp(case.case_id.replace("-", "_")[:40]))
-            cache[case.case_id] = observe(case, root)
-        return cache[case.case_id]
-
-    return get
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -155,17 +140,6 @@ def _defines_target_once(case: Case) -> bool:
     return sum(len(definition.findall(text)) for text in case.files.values()) == 1
 
 
-def _parity_shape(answer: Mapping[str, Any]) -> tuple[Any, ...]:
-    return (
-        answer["completeness"],
-        tuple(answer.get("completeness_reasons") or ()),
-        tuple(sorted((c["file"], c["name"]) for c in answer.get("callers") or [])),
-        tuple(
-            sorted((s["file"], s["line"]) for s in answer.get("name_only_sites") or [])
-        ),
-    )
-
-
 _UNIQUE = [case for case in CASES if _defines_target_once(case)]
 
 
@@ -185,7 +159,7 @@ def test_a_unique_name_gets_the_same_answer_with_or_without_file_path(
 ) -> None:
     # 回归：#1798（rich ``Text.join``：不带范围列出 48 个调用方，带范围 7 个）。
     obs = observed(case)
-    assert _parity_shape(obs.unscoped[mode]) == _parity_shape(obs.answers[mode]), (
+    assert parity_shape(obs.unscoped[mode]) == parity_shape(obs.answers[mode]), (
         obs.unscoped[mode],
         obs.answers[mode],
     )

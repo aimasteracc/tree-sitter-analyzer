@@ -37,6 +37,8 @@ class Observation:
     #: #1853：同一提问的 ``format=compact`` 答复（键为 ``answers`` / ``unscoped``
     #: 的模式名，带范围的前缀 ``scoped:``、不带的前缀 ``unscoped:``）。
     compact: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    #: 已建好索引的项目根目录：RFC-0047 §4 对预算受限的答复再问时用（合成观测为 ``None``）。
+    root: Path | None = None
 
     def callers(self, mode: str) -> list[ListedCaller]:
         """该模式列出的调用方（TS 缺失的 ``end_line`` 按源码补齐）。"""
@@ -143,6 +145,7 @@ async def _observe(case: Case, root: Path) -> Observation:
         batch_mismatches=await _batch_mismatches(root, case),
         unscoped=unscoped,
         compact=compact,
+        root=root,
     )
 
 

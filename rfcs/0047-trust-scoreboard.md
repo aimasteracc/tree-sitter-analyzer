@@ -186,6 +186,13 @@ baseline) -> list[str]` returns one message per violation; an empty list passes.
 
 - Byte values are reported, not pinned: pinning them would turn every unrelated payload edit red,
   and §11 rule 2 allows "a documented relationship" instead of an exact pin.
+- Clarification (2026-12-26, phase 1): the bytes relation is pinned **per record** as the boolean
+  `bytes_within_grep` (`tsa_bytes <= grep.bytes`) in `pr.json`, and checked by `compare()` with
+  "bytes relation changed false→true: re-pin". This is at least as strict as the per-group rule
+  above: a group's sum can only flip if one of its records flips. It also needs no group-wide test
+  that re-observes every case. Group sums stay in the board JSON and the Markdown "relation"
+  column, reported only. The first measurement (2026-12-26) is `false` for all 38 PR records
+  (python 86266 vs 11002 bytes, java 22530 vs 3966, typescript-javascript 26828 vs 3234).
 - `budget_limited` answers are asked again, up to 2 times, as the callers gate does for the same
   cause (`callers-gate.md:157-167`, `MAX_BUDGET_RETRIES = 2` at `runner.py:20-21`). An answer still budget-limited is counted, and the verdict
   comparison names it with "re-run on a quiet runner"; it is never pinned automatically.
@@ -385,15 +392,16 @@ and record a verdict per identity in the phase-2 PR (USE + MEASURE, CLAUDE.md §
 
 ## Acceptance criteria
 
-- [ ] `scoreboard.py` and `grep_cost.py` exist; neither imports `tree_sitter_analyzer`
+- [x] `scoreboard.py` and `grep_cost.py` exist; neither imports `tree_sitter_analyzer`
 - [ ] Every §1 field is pinned by at least one phase-1 unit test
-- [ ] PR tier: `pr.json` pinned; `lies == 0` and `bound_lies == 0` in every group
+- [x] PR tier: `pr.json` pinned; `lies == 0` and `bound_lies == 0` in every group
 - [ ] Nightly: rich, gson, hono and zod scored; `nightly.json` pinned; table in the run summary;
       JSON artifact uploaded
 - [ ] Release: no `callers_at_least` remains; `evaluate()` rejects it; each of the 13 checks has a
       label with its `source`; `release.json` pinned
 - [ ] `unmeasured` groups are `null` in JSON, "unmeasured" in Markdown, and their set is pinned
-- [ ] Bytes relation per group asserted, or strict-xfailed with the measured sums and date
+- [x] Bytes relation per group asserted, or strict-xfailed with the measured sums and date
+      (PR tier: pinned per record, see the §4 clarification)
 - [ ] CLI↔MCP parity: 0 mismatches over the release targets; the projection has one definition
 - [ ] Dogfood verdicts for the first nightly's identities recorded in the phase-2 PR
 - [ ] No CODEMAPS change needed (no surface change) — confirmed by the codemap contract staying green
