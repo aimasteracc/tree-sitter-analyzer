@@ -212,7 +212,7 @@ These tests verify:
 
 | Branch | Workflow | Tests | Deploy | PR Creation |
 |--------|----------|-------|--------|-------------|
-| `develop` | develop-automation.yml | ✅ All | ❌ None | ✅ to main |
+| `develop` | ci.yml | Path-based | ❌ None | ❌ None |
 | `release/*` | release-automation.yml | ✅ All | ✅ PyPI | ✅ to main |
 | `hotfix/*` | hotfix-automation.yml | ✅ All | ✅ PyPI | ✅ to main |
 | `main` | ci.yml | ✅ All | ❌ None | ❌ None |

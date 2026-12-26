@@ -11,7 +11,6 @@ This document provides a comprehensive reference for all secrets and environment
 **Purpose**: Upload test coverage reports to Codecov
 
 **Used By**:
-- develop-automation.yml
 - release-automation.yml
 - hotfix-automation.yml
 - ci.yml
@@ -72,7 +71,6 @@ This document provides a comprehensive reference for all secrets and environment
 **Purpose**: Create pull requests and interact with GitHub API
 
 **Used By**:
-- develop-automation.yml
 - release-automation.yml
 - hotfix-automation.yml
 
