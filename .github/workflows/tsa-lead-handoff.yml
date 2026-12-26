@@ -157,6 +157,7 @@ jobs:
             --allowedTools "Edit,Write,
             Bash(uv run pytest:*),Bash(uv run ruff:*),Bash(uv run mypy:*),
             Bash(uv run python -m tree_sitter_analyzer:*),
+            Bash(uv run python scripts/check_patch_coverage.py --base origin/develop:*),
             Bash(git status:*),Bash(git diff:*),Bash(git log:*),
             Bash(git add:*),Bash(git commit:*),Bash(git checkout:*),
             Bash(git push -u origin ${{ needs.gate.outputs.branch }}),

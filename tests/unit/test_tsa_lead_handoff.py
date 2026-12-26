@@ -332,6 +332,8 @@ def test_prompt_quotes_issue_and_dispatch_with_unix_newlines() -> None:
     "line",
     [
         f"2. 在已检出的 develop 上建分支：`git checkout -b {BRANCH}`，只在这个分支上提交。",
+        # PR #2169 Codex 评审：AGENTS.md 要求改 Python 源码时推送前跑补丁覆盖率检查。
+        "4. 提交前运行 `uv run ruff check`、`uv run ruff format --check`、相关测试和 `uv run python -m tree_sitter_analyzer --change-impact --format json`；`pytest_required` 为 true 时运行它给出的 verification_command。改了 Python 源码时，按 AGENTS.md 用 `--cov=tree_sitter_analyzer --cov-report=json` 跑相关测试，再运行 `uv run python scripts/check_patch_coverage.py --base origin/develop --coverage-json coverage.json`，不得新增未覆盖的可执行行。",
         f"5. 推送：`git push -u origin {BRANCH}`。",
         f'6. 开 PR：`gh pr create --base develop --head {BRANCH} --title "[TSA-Lead] <标题>" --body-file <文件>`。标题保留 `[TSA-Lead]`，正文写 `Refs #2165`。',
         f"9. 结束时（完成或停止）在 Issue #2165 发一条评论：`gh issue comment 2165 --body-file <文件>`。第一行必须恰好是 `<!-- tsa-claude:report:{ACK_ID} -->`，然后列出提交（sha 与标题）、验证证据（运行过的命令与结果）和遗留项。",

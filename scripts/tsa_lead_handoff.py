@@ -238,7 +238,10 @@ def build_prompt(event: Mapping[str, Any], decision: Decision, repo: str) -> str
             "其中依赖本机工具（ruflo、claude-flow、npx）的步骤在这里不可用，跳过即可。",
             "4. 提交前运行 `uv run ruff check`、`uv run ruff format --check`、相关测试和 "
             "`uv run python -m tree_sitter_analyzer --change-impact --format json`；"
-            "`pytest_required` 为 true 时运行它给出的 verification_command。",
+            "`pytest_required` 为 true 时运行它给出的 verification_command。"
+            "改了 Python 源码时，按 AGENTS.md 用 `--cov=tree_sitter_analyzer --cov-report=json` "
+            "跑相关测试，再运行 `uv run python scripts/check_patch_coverage.py "
+            "--base origin/develop --coverage-json coverage.json`，不得新增未覆盖的可执行行。",
             f"5. 推送：`git push -u origin {branch}`。",
             f"6. 开 PR：`gh pr create --base develop --head {branch} "
             '--title "[TSA-Lead] <标题>" --body-file <文件>`。'

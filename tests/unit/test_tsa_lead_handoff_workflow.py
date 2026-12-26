@@ -122,6 +122,15 @@ def test_live_job_pushes_only_the_dispatch_branch() -> None:
     ]
 
 
+def test_live_job_allows_only_the_required_patch_coverage_script() -> None:
+    # PR #2169 Codex 评审：AGENTS.md 要求推送前跑补丁覆盖率检查；直接运行的脚本只放这一个。
+    args = _claude_step()["with"]["claude_args"]
+    assert re.findall(r"Bash\(uv run python [^)]*\)", args) == [
+        "Bash(uv run python -m tree_sitter_analyzer:*)",
+        "Bash(uv run python scripts/check_patch_coverage.py --base origin/develop:*)",
+    ]
+
+
 def test_run_steps_never_interpolate_expressions() -> None:
     assert [s["name"] for s in _steps() if "${{" in s.get("run", "")] == []
 
