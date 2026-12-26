@@ -46,6 +46,24 @@ BUILD_OK = {
 }
 
 
+def _answer(callers: int, dispatch: int) -> dict[str, Any]:
+    """答案投影中汇总要读的两项：调用方总数与可能分派点列表（#2081）。"""
+    return {
+        "caller_count": callers,
+        "java_dispatch_sites": [
+            {"file": "IndicesClusterStateService.java", "line": 900 + k}
+            for k in range(dispatch)
+        ],
+    }
+
+
+ANSWERS = {
+    "createShard": _answer(0, 1),
+    "createIndex": _answer(1, 1),
+    "removeIndex": _answer(1, 5),
+}
+
+
 def _round(
     cold: tuple[float, float],
     cli: tuple[list[float], float],
@@ -56,6 +74,7 @@ def _round(
 
     每组样本的 P95 由测试手算后直接写入，不调用被测模块。
     汇总不读 revision，这里不写完整的 40 位提交号，以免被密钥扫描误报。
+    答案投影只保留汇总要读的字段；汇总不读原始证据 ``evidence``，这里不写。
     """
     return {
         "revision": "pinned-elasticsearch-revision",
@@ -80,6 +99,7 @@ def _round(
         "server_responses": 23,
         "peak_process_mib": peak,
         "etags": {"createIndex": "etag-a", "createShard": "etag-b"},
+        "answers": ANSWERS,
     }
 
 
@@ -121,6 +141,13 @@ def _line(text: str, prefix: str) -> str:
 def _verdicts(text: str) -> list[str]:
     _, _, tail = text.partition("### 判定（对照 docs/specs/navigation-latency.md）\n\n")
     return tail.splitlines()
+
+
+def _answers_table(text: str) -> list[str]:
+    """取“每个方法的答案”一节的表格行；没有这一节时为空列表。"""
+    _, _, tail = text.partition("### 每个方法的答案\n\n")
+    table, _, _ = tail.partition("\n\n")
+    return table.splitlines()
 
 
 def test_p95_uses_the_benchmark_nearest_rank_rule() -> None:
@@ -283,6 +310,37 @@ def test_round_without_samples_is_listed_as_a_failed_round(tmp_path: Path) -> No
     assert _line(text, "| 1 |") == (
         "| 1 | 失败：round-1.json 缺少字段或类型不符 | — | — | — | — | — |"
     )
+
+
+def test_answers_table_counts_callers_and_dispatch_sites_per_method_and_round(
+    tmp_path: Path,
+) -> None:
+    # #2081：每轮写下三个方法的答案投影，汇总按方法列出调用方总数与可能分派点数。
+    later = dict(ROUND_2, answers={**ANSWERS, "createShard": _answer(2, 1)})
+    text = render(_results(tmp_path, BUILD_OK, {1: ROUND_1, 2: later}), 2)
+    assert _answers_table(text) == [
+        "| 方法 | 轮 | 调用方总数 | 可能分派点 |",
+        "|---|---:|---:|---:|",
+        "| createIndex | 1 | 1 | 1 |",
+        "| createIndex | 2 | 1 | 1 |",
+        "| createShard | 1 | 0 | 1 |",
+        "| createShard | 2 | 2 | 1 |",
+        "| removeIndex | 1 | 1 | 5 |",
+        "| removeIndex | 2 | 1 | 5 |",
+    ]
+
+
+def test_round_without_answers_is_listed_as_a_failed_round(tmp_path: Path) -> None:
+    broken = {key: value for key, value in ROUND_1.items() if key != "answers"}
+    text = render(_results(tmp_path, BUILD_OK, {1: broken}), 1)
+    assert _line(text, "| 1 |") == (
+        "| 1 | 失败：round-1.json 缺少字段或类型不符 | — | — | — | — | — |"
+    )
+
+
+def test_no_valid_round_renders_no_answers_table(tmp_path: Path) -> None:
+    text = render(_results(tmp_path, BUILD_OK), 2)
+    assert _answers_table(text) == []
 
 
 def test_partial_rounds_are_flagged_after_the_verdicts(tmp_path: Path) -> None:

@@ -12,6 +12,8 @@ import statistics
 import subprocess
 import sys
 import time
+from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -20,6 +22,19 @@ from scripts.verify_elasticsearch_dispatch import EXPECTED, HASHES, REVISION, ve
 from tree_sitter_analyzer.cache.generation_routing import resolve_index_location
 from tree_sitter_analyzer.mcp.tools.callers_tool import CodeGraphCallersTool
 from tree_sitter_analyzer.resident import navigation
+
+#: 冻结比较时去掉的非语义字段（#2081、#1993）。答案任一层级的同名键都去掉，
+#: 其余字段全部参与比较。耗时字段（``*_ms``）只在结果顶层，不在答案证据里，无须列出。
+NON_SEMANTIC_FIELDS = frozenset(
+    {
+        # 答案指纹：由其余字段和调用方源码摘要算出。算法或任一被覆盖字段变了它就变，
+        # 本身是哈希，无法审阅；它覆盖的语义字段已逐项比较。
+        "answer_etag",
+        # 内联的调用方源码：只是呈现。内联条数、行数上限或截断方式变了它就变，
+        # 调用关系不变。
+        "body",
+    }
+)
 
 
 def _cli(root: Path, name: str, *, cold: bool) -> tuple[float, dict[str, Any]]:
@@ -56,9 +71,86 @@ def _evidence(answer: dict[str, Any]) -> dict[str, Any]:
             "java_dispatch_sites",
             "java_dispatch_sites_truncated",
             "unresolved_sites",
+            "unresolved_sites_total",
             "name_only_sites",
+            "name_only_sites_total",
         )
     }
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, sort_keys=True)
+
+
+def _order(item: Any) -> tuple[str, int, str]:
+    """列表排序键：条目按文件、行号，其余按规范 JSON 文本。"""
+    if isinstance(item, dict):
+        line = item.get("line")
+        file = str(item.get("file") or "")
+        return file, line if isinstance(line, int) else -1, _canonical(item)
+    return "", -1, _canonical(item)
+
+
+def _strip(value: Any) -> Any:
+    if isinstance(value, dict):
+        return projection(value)
+    if isinstance(value, list):
+        return sorted((_strip(item) for item in value), key=_order)
+    return value
+
+
+def projection(evidence: Mapping[str, Any]) -> dict[str, Any]:
+    """冻结比较用的视图（#2081、#1993）：逐层去掉 NON_SEMANTIC_FIELDS，其余原样保留。
+
+    列表的先后只是排序策略，统一排序；重复条目保留。缺失记成的 None 保持 None，
+    不改写成空列表或 False。
+    """
+    return {
+        key: _strip(value)
+        for key, value in sorted(evidence.items())
+        if key not in NON_SEMANTIC_FIELDS
+    }
+
+
+def answer_record(reference: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
+    """结果中的答案部分：``evidence`` 是原始证据，供审阅；``answers`` 是比较用的投影。"""
+    return {
+        "answers": {name: projection(reference[name]) for name in EXPECTED},
+        "evidence": {name: reference[name] for name in EXPECTED},
+    }
+
+
+def _field_changes(method: str, field: str, frozen: Any, observed: Any) -> list[str]:
+    """两侧都是列表时按多重集合点名增减的条目，否则报告新旧两个值。"""
+    if frozen == observed:
+        return []
+    if not (isinstance(frozen, list) and isinstance(observed, list)):
+        return [f"{method} {field}: {_canonical(frozen)} -> {_canonical(observed)}"]
+    before = Counter(map(_canonical, frozen))
+    after = Counter(map(_canonical, observed))
+    added = sorted((after - before).elements())
+    removed = sorted((before - after).elements())
+    return [f"{method} {field} added: {row}" for row in added] + [
+        f"{method} {field} removed: {row}" for row in removed
+    ]
+
+
+def diff_projection(
+    frozen: Mapping[str, Any], observed: Mapping[str, Any]
+) -> list[str]:
+    """逐方法、逐字段比较冻结答案与本次答案。空列表表示一致。"""
+    changes = [
+        f"{name} answer removed" for name in sorted(frozen.keys() - observed.keys())
+    ]
+    changes += [
+        f"{name} answer added" for name in sorted(observed.keys() - frozen.keys())
+    ]
+    for name in sorted(frozen.keys() & observed.keys()):
+        for field in sorted(frozen[name].keys() | observed[name].keys()):
+            changes += _field_changes(
+                name, field, frozen[name].get(field), observed[name].get(field)
+            )
+    return changes
 
 
 def _stats(samples: list[float]) -> dict[str, Any]:
@@ -128,15 +220,35 @@ async def run(root: Path, samples: int) -> dict[str, Any]:
         "server_responses": respond.call_count,
         "peak_process_mib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
         "etags": {name: data["answer_etag"] for name, data in reference.items()},
+        # 三个方法的答案均已在 CLI、MCP 与首次查询之间核对一致。
+        **answer_record(reference),
     }
 
 
-if __name__ == "__main__":
+def build_parser() -> argparse.ArgumentParser:
+    """命令行只读冻结文件，没有写入或更新它的选项：基线由人工审阅后提交。"""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--samples", type=int, default=20)
+    parser.add_argument(
+        "--frozen",
+        type=Path,
+        help="人工审过的答案投影，形状同结果中的 answers；任一方法不同即失败",
+    )
+    return parser
+
+
+if __name__ == "__main__":
+    parser = build_parser()
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or args.samples < 20:
         parser.error("仅支持 Linux，热测至少 20 对")
+    # 先读冻结文件，路径或内容有误时不必等完整复测。
+    frozen = (
+        json.loads(args.frozen.read_text(encoding="utf-8")) if args.frozen else None
+    )
     with patch.dict(os.environ, TSA_RESIDENT="first-use"):
-        print(json.dumps(asyncio.run(run(args.root.resolve(), args.samples)), indent=2))
+        result = asyncio.run(run(args.root.resolve(), args.samples))
+    print(json.dumps(result, indent=2))
+    if frozen is not None and (changes := diff_projection(frozen, result["answers"])):
+        sys.exit("答案与冻结文件不一致：\n" + "\n".join(changes))
