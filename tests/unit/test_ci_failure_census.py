@@ -8,6 +8,7 @@ from scripts.ci_failure_census import (
     Record,
     aggregate,
     classify_attempts,
+    log_command,
     needs_inspection,
     parse_failures,
     parse_job_name,
@@ -118,6 +119,22 @@ def test_only_a_first_attempt_success_is_skipped() -> None:
         {"conclusion": "failure", "run_attempt": 1},
     ]
     assert [needs_inspection(run) for run in runs] == [False, True, True, True]
+
+
+def test_a_job_log_is_read_from_its_own_attempt() -> None:
+    # #2160 的 Codex 审查：不带 ``--attempt`` 时 gh 下载最新尝试的日志包并按作业名
+    # 取日志，早先失败的尝试会读到后来同名作业的日志。
+    assert log_command("o/r", 157303865166, 2) == [
+        "run",
+        "view",
+        "--repo",
+        "o/r",
+        "--job",
+        "157303865166",
+        "--attempt",
+        "2",
+        "--log",
+    ]
 
 
 def test_a_stranded_job_is_a_runner_record() -> None:

@@ -83,6 +83,25 @@ def parse_failures(lines: Sequence[str]) -> list[tuple[str, str]]:
     return out
 
 
+def log_command(repo: str, job_id: int, attempt: int) -> list[str]:
+    """读取某次尝试中某个作业日志的 gh 参数。
+
+    必须带 ``--attempt``：否则 gh 下载最新尝试的日志包并按作业名取日志，
+    早先失败的尝试会读到后来同名作业的日志。
+    """
+    return [
+        "run",
+        "view",
+        "--repo",
+        repo,
+        "--job",
+        str(job_id),
+        "--attempt",
+        str(attempt),
+        "--log",
+    ]
+
+
 def needs_inspection(run: Mapping[str, Any]) -> bool:
     """只有首次尝试就成功的运行可以跳过；取消、失败和重试过的运行都逐个作业检查。"""
     return not (
@@ -215,17 +234,7 @@ def collect(repo: str, workflow: str, branch: str, event: str, limit: int) -> st
                         str(n.get("message", "")) for n in notes
                     ]
                 elif job.get("conclusion") == "failure" and job.get("name") != GATE_JOB:
-                    log = _gh(
-                        [
-                            "run",
-                            "view",
-                            "--repo",
-                            repo,
-                            "--job",
-                            str(job["id"]),
-                            "--log",
-                        ]
-                    )
+                    log = _gh(log_command(repo, int(job["id"]), attempt))
                     logs[int(job["id"])] = log.splitlines()
         records += classify_attempts(
             run_id=int(run["id"]), attempts=attempts, annotations=annotations, logs=logs
