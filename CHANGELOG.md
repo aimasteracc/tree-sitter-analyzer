@@ -2,6 +2,92 @@
 
 ## [Unreleased]
 
+## [3.3.0] - Unreleased (release date set at tag time)
+
+### Upgrade notes
+
+- **Budget time for one re-extraction of every file** (#2129, #2153). The AST
+  cache extractor version is now 63, and the index schema stays at 19. The next
+  `tree-sitter-analyzer --full-index` run re-extracts every file, including in
+  incremental mode. The Kotlin receiver fixes and the Java overload and
+  call-position fixes need this re-extraction. Then check
+  `tree-sitter-analyzer --codegraph-status --format json`.
+- **Index status reports `null` counts when the snapshot exceeds its budget** (#2126).
+  `indexed`, `total_files`, `total_symbols` and `total_edges` are `null`, and
+  `index_state` is `snapshot_capacity_exceeded`. Scripts that read these fields
+  must handle `null`.
+
+### Added
+
+- **CLI callers and callees can use a running MCP server** (#2118, #2124, #2140).
+  On local POSIX systems, `--callers` and `--callees` with JSON arguments go to
+  an initialized MCP server. The server must run for the same user, project root
+  and analyzer source. Output, arguments and exit codes stay the same. Each
+  request still checks freshness. Without a usable server, the query runs in the
+  CLI process. Set `TSA_RESIDENT=off` to turn this off.
+- **Large indexes publish a navigation directory** (#2125, #2136, #2137). For
+  indexes of 256 MiB or more, full and incremental indexing write a certified
+  one-hop directory in the same generation. Older indexes fall back to the
+  previous lookup without migration.
+- **Callers show possible Java dispatch sites** (#2126). `java_dispatch_sites`
+  lists up to 20 call sites, with a total and a truncation flag. It does not
+  change resolved counts or completeness.
+- **Change impact explains each test recommendation** (#2150). With
+  `--change-impact-include-details` (MCP `include_details=true`), `test_reasons`
+  gives the main reason for each changed file and test, such as `direct_import`
+  or `indirect_import` with `via`. These reasons do not prove runtime coverage.
+
+### Fixed
+
+- **Java static overloads and same-line calls bind to the right declaration** (#2153).
+  Argument counts select a unique fixed-arity overload. A byte column separates
+  same-name calls on one line. Shadowing, nested types and ambiguous candidates
+  stay uncertain.
+- **Java and Kotlin receivers need proof before a call binds** (#2128, #2129).
+  Calls on directly constructed Java objects such as
+  `new GsonBuilder().setPrettyPrinting()` now resolve. A Java bare-name call no
+  longer binds to a same-named definition in another language. Kotlin trailing
+  lambdas keep their call boundaries. Competing alias extensions, unchecked
+  smart casts and inherited overloads stay uncertain.
+- **Change impact picks tests from import evidence** (#2149, #2150). A
+  single-word Python module narrows only to a mirrored suite that imports it
+  directly. Exact tests for subsystem entry points are added. Private modules
+  are traced through a unique package entry point.
+- **UQL keeps tests reached as callers** (#2148). They are returned once with
+  `role="test"`. `if_none_match` reports `unchanged` only for successful answers
+  with the same content.
+- **Index certification uses the same ignore rules as discovery** (#2147).
+  `.gitignore`, `.ignore` and `.rgignore` files under ignored directories no
+  longer change the certified file set. The manifest writer reads the source
+  inventory once, within a single write deadline (#2133).
+- **`--capabilities` gives each action its own example** (#2146). The
+  `search.uql` and `nav.callees` examples match their action, and `edit.pr`
+  includes `pr_url`. The index probe is read-only and does not create
+  `.ast-cache`.
+- **Callers stops after running out of memory** (#2116). It no longer rebuilds
+  the graph a second time, and the CLI prints a non-empty error.
+- **Class hierarchy depth no longer depends on branch order** (#2114).
+- **Failure paths release their resources** (#2112, #2113, #2145). Text search
+  closes its read-ahead pool, snapshots close the root descriptor, and the index
+  publication lease releases its SQLite write lock.
+
+### Performance
+
+- One-hop callers and callees on large indexes load edges on demand and read
+  Java inheritance evidence per visited file (#2120, #2121, #2122). They also
+  reuse persisted call inputs and Java dependencies (#2139, #2140), batch
+  inheritance path reads (#2131) and bound SQLite page residency (#2125).
+- Call graphs share wide candidate lists in memory and in the disk memo (#2115,
+  #2116, #2119). Alias join planning is bounded by candidate fan-out (#2117).
+- Freshness checks reuse immutable scan inputs and indexed paths (#2130, #2138),
+  and avoid thread contention on fast Linux scans (#2127).
+- Forced rebuilds bulk-load cleared edge tables (#2152). Indexing reads pending
+  calls within small backfill scopes (#2135) and compares Java anonymous
+  overrides across line shifts (#2132). It also opens an existing index without
+  full statistics scans (#2134).
+- `--capabilities` plans from a static catalogue without building the MCP tool
+  registry (#2144).
+
 ## [3.2.0] - Unreleased (release date set at tag time)
 
 ### Upgrade notes

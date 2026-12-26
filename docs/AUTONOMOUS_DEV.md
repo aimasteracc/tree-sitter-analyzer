@@ -21,7 +21,7 @@ Level 1.5 ─ One-click brief     scripts/auto_sprint_brief.py prints a paste-re
    ↑
 Level 1 ─ On-demand single      human triggers, agent does one work item, opens PR
    ↑
-Level 0 ─ Discover only         agent never writes code; produces a daily backlog issue
+Level 0 ─ Discover only         agent never writes code; writes a daily backlog to the run summary
 ```
 
 ## What's wired today
@@ -93,7 +93,7 @@ The brief explicitly forbids `--no-verify` and `--dangerously-skip-permissions`.
 `.github/workflows/auto-sprint-execute.yml` has two modes:
 
 - **`mode=brief` (default, free).** Workflow uploads the brief as an
-  artifact + posts it to the auto-sprint issue. Operator copies into
+  artifact + writes it to the run summary. Operator copies into
   Claude Code locally. This is Level 1.5 with a GitHub-resident brief.
 
 - **`mode=claude-code` (needs `ANTHROPIC_API_KEY` repo secret).** Invokes
@@ -152,7 +152,7 @@ trade that away. Level 4 makes more sense for closed/private projects.
 
 | I want to… | Do this |
 |---|---|
-| See today's backlog | Look at the `auto-sprint` labeled issue, or run `auto_review.py` |
+| See today's backlog | Open the latest Auto-Sprint run summary (artifact `auto-review-plan`), or run `auto_review.py` |
 | Take one work item myself | `auto_sprint_brief.py --index 0 \| pbcopy`, paste into Claude Code |
 | Let CI write a paste-ready brief | Actions → Auto-Sprint Execute → mode=brief |
 | Let an agent do it end-to-end | Add `ANTHROPIC_API_KEY` secret, Actions → mode=claude-code |

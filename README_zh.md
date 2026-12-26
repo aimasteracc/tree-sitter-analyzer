@@ -10,7 +10,7 @@ Tree-sitter Analyzer（TSA）在本地为代码建立索引。开发者可以用
 
 > **拿本仓库试一次。** 如果要修改 `parse_node_id` 对 Rust 限定名 `Foo::bar` 的解析，哪些代码会受影响？
 
-- **建立索引。** 在仓库根目录运行 `tree-sitter-analyzer --full-index`。[升级到 v3.2.0](CHANGELOG.md) 后需重建一次索引。
+- **建立索引。** 在仓库根目录运行 `tree-sitter-analyzer --full-index`。[升级到 v3.3.0](CHANGELOG.md) 后需重建一次索引。
 - **核对调用点。** 运行 `tree-sitter-analyzer --callers parse_node_id --format json`，打开 [`_bfs_call_edges`](https://github.com/aimasteracc/tree-sitter-analyzer/blob/v3.2.0/tree_sitter_analyzer/graph/edge_store.py#L924-L925)，就能看到它如何读取调用双方的节点。判断是否还有其他调用方前，先看 `completeness`。[各语言的支持范围](#支持的语言)有所不同。
 - **验证改动。** 在暂存修改前运行 `tree-sitter-analyzer --change-impact --format json`，查看 `verification_command` 为这次改动推荐的验证命令。
 
