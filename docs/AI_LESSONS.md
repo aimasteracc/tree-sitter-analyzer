@@ -2723,3 +2723,27 @@ pytest 失败记录从 2 条变成 5 条，新增的是 macOS 3.12 分片 2 上 
 
 `tests/unit/resident/test_resident_loader.py::test_start_returns_at_once_while_the_load_runs`
 用阻塞的假加载断言 `start()` 返回时状态为 `loading`（引用 #2086）。
+
+## 2026-12 — 包装评分器时，先去掉不算调用方的行，再判覆盖
+
+### Context
+
+RFC-0047 阶段 1 的记分板（#2164）在 `score_answer` 里把完整的 `callers` 交给
+`scorer.score` 判断可能调用点是否被覆盖，之后才在 `listed_callers` 的计数里去掉登记行
+（`confidence_tier: "registration"`）。Codex 指出：一个只有登记行跨过可能调用点的
+`complete` 答复会得到 covered=1、listed_callers=0、lie=false，登记元数据掩盖了缺失的
+调用边，该点也躲过了界谎报检查。合成答复复现了这个结果；38 条基线记录里没有登记行，
+所以已钉住的数字没有受影响。
+
+### Lessons learned
+
+1. 规格说“某类行永不算调用方”时，要在判断覆盖、谎报、界谎报之前就把它去掉，
+   不能只在最后的计数里去掉；同一个答复的所有判断都要用同一份去掉后的行。
+2. 为每类“不算数”的行各写一个测试，让它单独跨过一个可能调用点，断言覆盖和谎报。
+3. 已钉住的基线全绿，不能证明评分器正确：基线里没有出现的行类型，要用合成答复覆盖。
+
+### Required guardrail
+
+`tests/known_answer/test_scoreboard_record.py` 的
+`test_a_registration_row_does_not_cover_a_site` 与
+`test_a_complete_answer_covering_a_site_only_by_registration_is_a_lie`（引用 PR #2164）。

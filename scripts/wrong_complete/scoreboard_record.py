@@ -149,8 +149,12 @@ def score_answer(
 ) -> Record:
     """按 §1 给一次答复评分；``sources`` 用于补出缺失的调用方区间（同 ``scorer``）。"""
     may_call = [site for site in sites if site.must_cover]
-    result = score(answer, may_call, sources)
-    tiers = [row.get("confidence_tier") for row in answer.get("callers") or []]
+    rows = answer.get("callers") or []
+    # 登记行永不按调用方评分（§1）：去掉后再判覆盖，否则跨过可能调用点的登记行
+    # 会掩盖缺失的调用边，也让该点躲过界谎报检查（PR #2164 Codex P2）。
+    calls = [row for row in rows if row.get("confidence_tier") != _REGISTRATION]
+    result = score({**answer, "callers": calls}, may_call, sources)
+    tiers = [row.get("confidence_tier") for row in rows]
     listed = [
         (caller, tier)
         for caller, tier in zip(listed_callers(answer, sources), tiers, strict=True)

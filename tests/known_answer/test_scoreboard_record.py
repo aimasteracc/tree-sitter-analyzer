@@ -16,6 +16,7 @@ from tests.known_answer._scoreboard_answers import (
     RENDER,
     UNTYPED_SITE,
     record,
+    row,
     strings_answer,
     totals,
 )
@@ -46,6 +47,26 @@ def test_a_registration_row_is_not_scored_as_a_caller() -> None:
         result["registrations"],
         result["listed_callers"],
     ) == (0, 1, 1)
+
+
+def _registration_covers_bound() -> dict[str, Any]:
+    """``complete``：第 7 行只被登记行跨过，第 11 行由真实调用行覆盖。"""
+    return {
+        "completeness": "complete",
+        "callers": [row("bound", 6, 7, "registration"), row("untyped", 10, 11)],
+    }
+
+
+def test_a_registration_row_does_not_cover_a_site() -> None:
+    # PR #2164 Codex P2（2026-12-26）：登记行跨过可能调用点时曾被当作覆盖，
+    # 掩盖了缺失的调用边（RFC-0047 §1：登记永不按调用方评分）。
+    result = totals(_registration_covers_bound())
+    assert (result["covered"], result["misses"]) == (1, 1)
+
+
+def test_a_complete_answer_covering_a_site_only_by_registration_is_a_lie() -> None:
+    # PR #2164 Codex P2（2026-12-26）：同上，此时 complete 是谎报。
+    assert totals(_registration_covers_bound())["lies"] == 1
 
 
 # --- 测试 3-4：谎报与漏报 ---------------------------------------------------
