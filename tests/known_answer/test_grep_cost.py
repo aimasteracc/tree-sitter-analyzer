@@ -19,6 +19,7 @@ from scripts.wrong_complete.grep_cost import (
     grep_output,
     regular_files,
 )
+from scripts.wrong_complete.sweep import LazySources
 from tests.known_answer._scoreboard_answers import JOIN, SITES
 
 _JOIN_GREP = (
@@ -79,11 +80,20 @@ def test_git_grep_searches_only_regular_index_entries() -> None:
     assert regular_files(_STAGE) == ["src/a.ts", "bin/run.sh"]
 
 
-#: 覆盖 -w 词边界、行首行尾、无结尾换行、相邻命中合并、-I 跳过二进制。
+def test_the_sweep_reads_cost_sources_with_their_crlf_kept(tmp_path: Path) -> None:
+    # 2026-12-27 #2181 Codex P2：git grep 原样输出行里的 \r；量成本时若把 \r\n 读成 \n，
+    # CRLF 文件的 grep 字节会少算（每个输出行少 1 字节）。
+    (tmp_path / "a.py").write_bytes(b"x = join(1)\r\ny = 2\r\n")
+    files = LazySources(tmp_path, ["a.py"], keep_newlines=True)
+    assert grep_output(files, "join") == "a.py:1:x = join(1)\r\na.py-2-y = 2\r\n"
+
+
+#: 覆盖 -w 词边界、行首行尾、无结尾换行、相邻命中合并、-I 跳过二进制、CRLF 行尾。
 _GIT_FIXTURE = {
     "a.py": "join\nx = rejoin(1)\ny = join_all()\nz = a.join(b)\n\n\nlast.join()",
     "b/c.py": "def join():\n    pass\n",
     "bin.dat": "join\0binary\n",
+    "crlf.py": "x = join(1)\r\ny = 2\r\n",
     "d.txt": "nothing here\n",
     "e.py": "join\njoin\nfoo\nbar\nrejoin join\n",
 }
@@ -137,10 +147,8 @@ def test_grep_output_equals_real_git_grep_stdout(tmp_path: Path) -> None:
 @pytest.mark.slow_ok  # 真实 git 子进程
 def test_the_swept_files_give_real_git_grep_output_beside_links(tmp_path: Path) -> None:
     # 2026-12-26 夜间档评审：扫描读入的文件（tracked_files）与 git grep 搜索的是同一集合，
-    # 索引里有文件 / 目录符号链接与子模块时仍逐字节相同（需要 git；CI 判定）。
+    # 索引里有文件 / 目录符号链接与子模块时仍逐字节相同（需要 git；CI 判定）。读法与扫描量成本时
+    # 相同（保留 CRLF，2026-12-27 #2181 Codex P2）。
     real = _real_git_grep(tmp_path, "join", links=True)
-    files = {
-        rel: (tmp_path / rel).read_text(encoding="utf-8")
-        for rel in tracked_files(tmp_path)
-    }
+    files = LazySources(tmp_path, tracked_files(tmp_path), keep_newlines=True)
     assert grep_output(files, "join") == real.decode("utf-8")

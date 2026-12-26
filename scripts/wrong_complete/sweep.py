@@ -87,21 +87,26 @@ class LazySources(Mapping[str, str]):
 
     ``files`` 只含索引里的普通文件（``tracked_files``）。这样的文件读不了时 ``OSError``
     原样抛出、整次扫描失败：跳过它会悄悄改变要钉住的 grep 数字，而读不了说明检出本身坏了。
+    ``keep_newlines`` 为真时不转换行尾：量 grep 成本要与 git grep 一样保留 ``\\r``。
     """
 
-    def __init__(self, repo: Path, files: list[str]) -> None:
+    def __init__(
+        self, repo: Path, files: list[str], *, keep_newlines: bool = False
+    ) -> None:
         self.repo = repo
         self.files = files
         self._known = frozenset(files)
+        self._newline = "" if keep_newlines else None
         self._cache: dict[str, str] = {}
 
     def __getitem__(self, key: str) -> str:
         if key not in self._cache:
             if key not in self._known:
                 raise KeyError(key)
-            self._cache[key] = (self.repo / key).read_text(
-                encoding="utf-8", errors="replace"
-            )
+            with (self.repo / key).open(
+                encoding="utf-8", errors="replace", newline=self._newline
+            ) as handle:
+                self._cache[key] = handle.read()
         return self._cache[key]
 
     def __iter__(self) -> Iterator[str]:
@@ -298,9 +303,14 @@ def _label_jobs(name: str, sources: LazySources) -> list[_Job]:
 
 
 async def _score(
-    repo: Path, job: _Job, sources: LazySources, exclusions: Exclusions, label: str
+    repo: Path,
+    job: _Job,
+    sources: LazySources,
+    exclusions: Exclusions,
+    label: str,
+    grep_sources: LazySources,
 ) -> dict[str, Any]:
-    """两种模式各问一次（预算受限再问），量成本并评分。"""
+    """两种模式各问一次（预算受限再问），量成本并评分。grep 成本按保留行尾的读法量。"""
     from scripts.wrong_complete.tsa_driver import (
         callers_arguments,
         query_callers,
@@ -318,7 +328,7 @@ async def _score(
     truth = reviewed(job.sites, exclusions, label, target)
     may_call = [s.key() for s in truth if s.must_cover]
     cost = Cost(
-        grep_cost(sources, target.name, may_call, job.own_definition),
+        grep_cost(grep_sources, target.name, may_call, job.own_definition),
         {
             mode: wire_bytes(
                 answers[mode], callers_arguments(job.names[mode], target.file)
@@ -354,7 +364,11 @@ async def _run(args: argparse.Namespace) -> dict[str, Any]:
     exclusions = load_exclusions(
         Path(args.exclusions) if args.exclusions else None, args.label
     )
-    rows = [await _score(repo, job, sources, exclusions, args.label) for job in jobs]
+    grep_sources = LazySources(repo, sources.files, keep_newlines=True)
+    rows = [
+        await _score(repo, job, sources, exclusions, args.label, grep_sources)
+        for job in jobs
+    ]
     return {
         "label": args.label,
         "repo": str(repo),

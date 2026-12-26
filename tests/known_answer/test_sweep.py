@@ -450,12 +450,12 @@ def _label_corpus(root: Path) -> Path:
 def test_label_mode_scores_every_labelled_target_with_the_bare_grep_cost(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # RFC-0047 §1、§3：每个已标注目标两种模式各一条记录，TSA 列出的 start 真的覆盖了标注点
-    # app.ts:7；grep 只搜裸名，定义行（app.ts:2）不算噪声。字节数按 git grep -C1 的格式手算：284。
+    # RFC-0047 §1、§3：两种模式各一条记录，TSA 列出的 start 覆盖标注点 app.ts:7；定义行 app.ts:2
+    # 不算噪声。字节按 git grep -C1 手算：LF 时 284，CRLF 的 app.ts 6 个输出行各带 \r（#2181）：290。
     repo = tmp_path / "repo"
     (repo / "src").mkdir(parents=True)
-    for name, text in (("app.ts", _APP), ("main.ts", _MAIN)):
-        (repo / "src" / name).write_text(text, encoding="utf-8", newline="\n")
+    for name, text, end in (("app.ts", _APP, "\r\n"), ("main.ts", _MAIN, "\n")):
+        (repo / "src" / name).write_text(text, encoding="utf-8", newline=end)
     corpus = _label_corpus(tmp_path / "corpus")
     monkeypatch.setattr(gate_labels, "LABEL_CORPUS", corpus)
     monkeypatch.setattr(
@@ -474,7 +474,7 @@ def test_label_mode_scores_every_labelled_target_with_the_bare_grep_cost(
             "src/app.ts::App.run",
             mode,
             (2, 1),
-            {"hit_lines": 3, "true_lines": 2, "noise_lines": 0, "bytes": 284},
+            {"hit_lines": 3, "true_lines": 2, "noise_lines": 0, "bytes": 290},
         )
         for mode in sweep.MODES
     ]

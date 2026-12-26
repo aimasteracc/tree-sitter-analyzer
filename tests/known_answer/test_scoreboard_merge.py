@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -108,6 +109,48 @@ def test_merge_fails_when_a_pinned_group_is_missing(
     assert (code, [line for line in out if line.startswith("SCOREBOARD ")]) == (
         1,
         ["SCOREBOARD hono/typescript: pinned group missing from the board"],
+    )
+
+
+def test_merge_fails_and_never_pins_when_an_expected_group_is_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 2026-12-27 #2181 Codex P2：钉住 nightly.json 之前没有基线可比，某个扫描作业没写出组时，
+    # 合并照样出板、写 pin，悄悄漏掉那个仓库。要求的组由 --expect 给出，不依赖基线。
+    pin = tmp_path / "nightly-pin.json"
+    groups = _groups_dir(tmp_path, _group("rich", "python"))
+    code, _board = _merge(
+        tmp_path, groups, "--expect", "rich", "zod", "--pin-out", str(pin)
+    )
+    out = capsys.readouterr().out.splitlines()
+    assert (code, [line for line in out if line.startswith("SCOREBOARD ")]) == (
+        1,
+        ["SCOREBOARD zod: expected group missing from the board (no group written)"],
+    )
+
+
+def test_merge_writes_no_pin_when_an_expected_group_is_missing(tmp_path: Path) -> None:
+    # 2026-12-27 #2181 Codex P2：缺了组的板不能成为基线候选。
+    pin = tmp_path / "nightly-pin.json"
+    groups = _groups_dir(tmp_path, _group("rich", "python"))
+    _merge(tmp_path, groups, "--expect", "rich", "zod", "--pin-out", str(pin))
+    assert pin.exists() is False
+
+
+_WORKFLOW = (
+    Path(__file__).resolve().parents[2] / ".github/workflows/wrong-complete-oracle.yml"
+)
+
+
+def test_the_workflow_expects_exactly_the_swept_repositories() -> None:
+    # 2026-12-27 #2181 Codex P2：--expect 与扫描矩阵的 label 是同一组仓库；矩阵加了仓库而
+    # --expect 没跟上，那个仓库缺席时又不会被发现。
+    text = _WORKFLOW.read_text(encoding="utf-8")
+    labels = sorted(re.findall(r"^\s+- label: (\S+)$", text, re.MULTILINE))
+    expect = re.search(r"--expect ([a-z ]+)", text)
+    assert (labels, sorted(expect.group(1).split()) if expect else None) == (
+        ["gson", "hono", "rich", "zod"],
+        ["gson", "hono", "rich", "zod"],
     )
 
 

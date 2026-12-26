@@ -10,7 +10,7 @@
     python3 -m scripts.wrong_complete.scoreboard_merge groups/ \\
         --out trust-scoreboard-nightly.json --tsa-commit "$GITHUB_SHA" \\
         [--baseline scripts/wrong_complete/scoreboard_baseline/nightly.json] \\
-        [--pin-out nightly-pin.json]
+        [--pin-out nightly-pin.json] [--expect rich gson hono zod]
 """
 
 from __future__ import annotations
@@ -51,6 +51,16 @@ def rule_messages(board: dict[str, Any]) -> list[str]:
     return [m for group in board["groups"] for m in sb.invariant_messages(group)]
 
 
+def missing_messages(board: dict[str, Any], expected: list[str]) -> list[str]:
+    """工作流要求的组（扫描矩阵的 label）缺席：那个扫描作业没写出组。不依赖基线，
+    钉住 nightly.json 之前也成立（2026-12-27 #2181 Codex P2）。"""
+    present = {group["repo"] for group in board["groups"]}
+    return [
+        f"{label}: expected group missing from the board (no group written)"
+        for label in sorted(set(expected) - present)
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     """命令行入口；违反不靠基线的规则、有基线违例时返回 1。"""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -59,18 +69,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tsa-commit", default=None)
     parser.add_argument("--baseline", default=None)
     parser.add_argument("--pin-out", default=None)
+    parser.add_argument(
+        "--expect", nargs="+", default=[], help="板上必须有的组（扫描矩阵的 label）"
+    )
     args = parser.parse_args(argv)
     board = board_of(load_groups(Path(args.groups)), args.tsa_commit)
     Path(args.out).write_text(
         json.dumps(board, indent=1, ensure_ascii=False), encoding="utf-8"
     )
     print(sb.render_json(board))
-    rules = rule_messages(board)
-    # 有基线时这些规则由比较报出（基线里的组逐组检查，不在基线里的组本身就是违例）。
+    missing = missing_messages(board, args.expect)
+    rules = rule_messages(board) + missing
+    # 有基线时规则由比较报出（基线里的组逐组检查，不在基线里的组本身就是违例）；
+    # 要求的组缺席与基线无关，照样报出。
     messages = rules
     if args.baseline:
         baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
-        messages = sb.compare_json(board, baseline)
+        messages = sb.compare_json(board, baseline) + missing
     if args.pin_out and not rules:
         # 基线违例时也写 pin：变少的计数正要靠它重钉；但违反上述规则的板永不进入基线（§4）。
         Path(args.pin_out).write_text(

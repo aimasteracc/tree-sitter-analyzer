@@ -229,8 +229,10 @@ jobs:
           fi
           status=0
           # 只用标准库与评分模块，系统的 python3 即可运行（不安装项目依赖）。
+          # --expect 须与上面 sweep 矩阵的 label 一致：缺席的组即失败，也不写 pin（#2181）。
           python3 -m scripts.wrong_complete.scoreboard_merge groups \
             --out trust-scoreboard-nightly.json --tsa-commit "$GITHUB_SHA" \
+            --expect rich gson hono zod \
             --pin-out nightly-pin.json "${baseline[@]}" > scoreboard.txt || status=$?
           {
             echo "### Trust scoreboard (nightly)"
