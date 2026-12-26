@@ -1,0 +1,174 @@
+# TSA Lead Handoff（负责人派工入口，Issue #2165）
+#
+# 维护者在 Issue N 上新发一条评论、第一行恰好是
+#   <!-- tsa-lead:dispatch:v1 issue=N version=K -->
+# 时，把这一项任务交给 Claude Code：从 develop 开 feature/tsa-lead-N-vK，
+# 向 develop 提交一个 PR，在 Issue N 回报。判定逻辑在
+# scripts/tsa_lead_handoff.py；启用、停用、上限与上线清单见
+# docs/AUTONOMOUS_DEV.md 的「负责人派工入口」一节。
+#
+# 默认关闭，由仓库变量 TSA_LEAD_HANDOFF_MODE 控制：
+#   未设置或 off  两个作业都跳过，不占用运行器；
+#   dry-run       只跑 gate：判定写进运行摘要；只读权限，不碰密钥，不调用模型；
+#   live          gate 接单后，live 作业在锁内复查去重、发在办记录（ack），
+#                 再调用固定 SHA 的 claude-code-action，只用订阅授权
+#                 CLAUDE_CODE_OAUTH_TOKEN，不用另行计费的 API 密钥。
+#
+# 待启用：issue_comment 只从默认分支（main）运行，本文件随发版进入 main 后才生效。
+
+name: TSA Lead Handoff
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  gate:
+    name: Gate the dispatch
+    # 只有带派工前缀的新评论才占用运行器；严格校验在门禁脚本里。
+    if: (vars.TSA_LEAD_HANDOFF_MODE == 'dry-run' || vars.TSA_LEAD_HANDOFF_MODE == 'live') && startsWith(github.event.comment.body, '<!-- tsa-lead:dispatch:')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      accept: ${{ steps.decide.outputs.accept }}
+      issue: ${{ steps.decide.outputs.issue }}
+      branch: ${{ steps.decide.outputs.branch }}
+      ack_id: ${{ steps.decide.outputs.ack_id }}
+    steps:
+      # 只取默认分支上受信任的门禁脚本。评论原文只从事件文件读取，
+      # 从不进入命令行。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.0
+        with:
+          sparse-checkout: scripts/tsa_lead_handoff.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check the event
+        id: event
+        run: python3 scripts/tsa_lead_handoff.py --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY"
+      - name: Fetch dedup facts (read-only)
+        if: steps.event.outputs.reason == 'dedup-unchecked'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ steps.event.outputs.issue }}
+          BRANCH: ${{ steps.event.outputs.branch }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/facts"
+          mkdir -p "$dir"
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$BRANCH" > "$dir/refs.json"
+          gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&head=$GITHUB_REPOSITORY_OWNER:$BRANCH&per_page=100" > "$dir/pulls.json"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments?per_page=100" --jq '.[] | {body}' > "$dir/comments.jsonl"
+          jq -n --slurpfile refs "$dir/refs.json" --slurpfile pulls "$dir/pulls.json" \
+            --slurpfile comments "$dir/comments.jsonl" \
+            '{refs: $refs[0], pulls: $pulls[0], comments: $comments}' > "$RUNNER_TEMP/facts.json"
+      - name: Decide
+        id: decide
+        if: steps.event.outputs.reason == 'dedup-unchecked'
+        run: python3 scripts/tsa_lead_handoff.py --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY" --facts "$RUNNER_TEMP/facts.json"
+
+  live:
+    name: Hand the task to Claude Code
+    needs: gate
+    if: vars.TSA_LEAD_HANDOFF_MODE == 'live' && needs.gate.outputs.accept == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # 一次只办一项，锁只加在这个作业上：加在整个工作流上的话，仓库里任何一条
+    # 评论都会进入同一队列并挤掉等待中的派工。排队时 GitHub 只保留最新一条
+    # 待办，被挤掉的派工不会重试，需要维护者重新派工。
+    concurrency:
+      group: tsa-lead-handoff
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    env:
+      ISSUE: ${{ needs.gate.outputs.issue }}
+      BRANCH: ${{ needs.gate.outputs.branch }}
+      ACK_ID: ${{ needs.gate.outputs.ack_id }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.0
+        with:
+          ref: develop
+          fetch-depth: 0
+          persist-credentials: false
+      # 锁内复查：两条相同的派工可能同时通过 gate，第二条在这里停下。
+      - name: Re-fetch dedup facts inside the lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/facts"
+          mkdir -p "$dir"
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/heads/$BRANCH" > "$dir/refs.json"
+          gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&head=$GITHUB_REPOSITORY_OWNER:$BRANCH&per_page=100" > "$dir/pulls.json"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments?per_page=100" --jq '.[] | {body}' > "$dir/comments.jsonl"
+          jq -n --slurpfile refs "$dir/refs.json" --slurpfile pulls "$dir/pulls.json" \
+            --slurpfile comments "$dir/comments.jsonl" \
+            '{refs: $refs[0], pulls: $pulls[0], comments: $comments}' > "$RUNNER_TEMP/facts.json"
+      - name: Re-check and build the prompt
+        id: recheck
+        run: python3 scripts/tsa_lead_handoff.py --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY" --facts "$RUNNER_TEMP/facts.json" --prompt
+      - name: Require the subscription token
+        if: steps.recheck.outputs.accept == 'true'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+            echo "::error::live 模式只用仓库密钥 CLAUDE_CODE_OAUTH_TOKEN（订阅授权）。它为空，停止，不改用其他授权。"
+            exit 1
+          fi
+      - name: Post the in-progress record
+        if: steps.recheck.outputs.accept == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '<!-- tsa-claude:ack:%s -->\n已收到派工，Claude Code 开始处理。运行：%s\n' "$ACK_ID" "$RUN_URL" > "$RUNNER_TEMP/ack.md"
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/ack.md"
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+        if: steps.recheck.outputs.accept == 'true'
+      - name: Install dependencies
+        if: steps.recheck.outputs.accept == 'true'
+        run: uv sync --all-extras
+      # 每次派工只调用一次；--max-turns 限制轮数。--permission-mode default 让
+      # 允许列表之外的工具一律被拒（无人可批准），见该 action 的 docs/security.md。
+      # github_token 用本作业的 GITHUB_TOKEN：它开的 PR 不会自动触发 pull_request
+      # 检查（GitHub 的规则），上线前要实测 PR 检查如何接上。
+      - name: Run Claude Code
+        if: steps.recheck.outputs.accept == 'true'
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          base_branch: develop
+          prompt: ${{ steps.recheck.outputs.prompt }}
+          claude_args: >-
+            --max-turns 60
+            --permission-mode default
+            --strict-mcp-config
+            --allowedTools "Edit,Write,
+            Bash(uv run pytest:*),Bash(uv run ruff:*),Bash(uv run mypy:*),
+            Bash(uv run python -m tree_sitter_analyzer:*),
+            Bash(git status:*),Bash(git diff:*),Bash(git log:*),
+            Bash(git add:*),Bash(git commit:*),Bash(git checkout:*),
+            Bash(git push -u origin ${{ needs.gate.outputs.branch }}),
+            Bash(gh pr create --base develop --head ${{ needs.gate.outputs.branch }}:*),
+            Bash(gh pr view:*),Bash(gh issue view:*),
+            Bash(gh issue comment ${{ needs.gate.outputs.issue }} --body-file:*),
+            Bash(gh api repos/${{ github.repository }}/pulls/*/comments*)"
+            --disallowedTools "Bash(gh api *-X*),Bash(gh api *-f*),Bash(gh api *-F*),
+            Bash(gh api *--method*),Bash(gh api *--input*)"
+      - name: Report the failure (no retry)
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '<!-- tsa-claude:report:%s -->\n派工运行失败，不会自动重试。运行：%s\n需要重做时，请用新的 version 重新派工。\n' "$ACK_ID" "$RUN_URL" > "$RUNNER_TEMP/report.md"
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/report.md"
