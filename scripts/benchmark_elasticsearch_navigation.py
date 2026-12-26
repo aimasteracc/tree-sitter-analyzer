@@ -36,6 +36,10 @@ NON_SEMANTIC_FIELDS = frozenset(
     }
 )
 
+#: 先后有语义、按原序比较的列表（PR #2167 负责人评审）：callers 的先后是排名，
+#: 排序会让冷查询、CLI、MCP 一起改变的排名躲过冻结。其余列表是调用点集合，统一排序。
+ORDERED_FIELDS = frozenset({"callers"})
+
 
 def _cli(root: Path, name: str, *, cold: bool) -> tuple[float, dict[str, Any]]:
     env = dict(os.environ, TSA_RESIDENT="off" if cold else "first-use")
@@ -91,22 +95,23 @@ def _order(item: Any) -> tuple[str, int, str]:
     return "", -1, _canonical(item)
 
 
-def _strip(value: Any) -> Any:
+def _strip(value: Any, *, ordered: bool = False) -> Any:
     if isinstance(value, dict):
         return projection(value)
     if isinstance(value, list):
-        return sorted((_strip(item) for item in value), key=_order)
+        items = [_strip(item) for item in value]
+        return items if ordered else sorted(items, key=_order)
     return value
 
 
 def projection(evidence: Mapping[str, Any]) -> dict[str, Any]:
     """冻结比较用的视图（#2081、#1993）：逐层去掉 NON_SEMANTIC_FIELDS，其余原样保留。
 
-    列表的先后只是排序策略，统一排序；重复条目保留。缺失记成的 None 保持 None，
-    不改写成空列表或 False。
+    ORDERED_FIELDS 里的列表保留原序；其余列表的先后只是排序策略，统一排序。
+    重复条目保留。缺失记成的 None 保持 None，不改写成空列表或 False。
     """
     return {
-        key: _strip(value)
+        key: _strip(value, ordered=key in ORDERED_FIELDS)
         for key, value in sorted(evidence.items())
         if key not in NON_SEMANTIC_FIELDS
     }
@@ -121,17 +126,29 @@ def answer_record(reference: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
 
 
 def _field_changes(method: str, field: str, frozen: Any, observed: Any) -> list[str]:
-    """两侧都是列表时按多重集合点名增减的条目，否则报告新旧两个值。"""
+    """两侧都是列表时按多重集合点名增减的条目；条目相同只是先后不同（只会出现在
+    ORDERED_FIELDS 里）时报告第一个不同的位置；否则报告新旧两个值。"""
+    where = f"{method}.{field}"
     if frozen == observed:
         return []
     if not (isinstance(frozen, list) and isinstance(observed, list)):
-        return [f"{method} {field}: {_canonical(frozen)} -> {_canonical(observed)}"]
+        return [f"{where}: {_canonical(frozen)} -> {_canonical(observed)}"]
     before = Counter(map(_canonical, frozen))
     after = Counter(map(_canonical, observed))
     added = sorted((after - before).elements())
     removed = sorted((before - after).elements())
-    return [f"{method} {field} added: {row}" for row in added] + [
-        f"{method} {field} removed: {row}" for row in removed
+    if not added and not removed:
+        index = next(
+            i
+            for i, pair in enumerate(zip(frozen, observed, strict=True))
+            if pair[0] != pair[1]
+        )
+        return [
+            f"{where} order differs at index {index}: "
+            f"{_canonical(frozen[index])} -> {_canonical(observed[index])}"
+        ]
+    return [f"{where} added: {row}" for row in added] + [
+        f"{where} removed: {row}" for row in removed
     ]
 
 

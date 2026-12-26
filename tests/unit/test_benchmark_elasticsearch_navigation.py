@@ -12,6 +12,7 @@ from typing import Any
 
 from scripts.benchmark_elasticsearch_navigation import (
     NON_SEMANTIC_FIELDS,
+    ORDERED_FIELDS,
     _evidence,
     answer_record,
     build_parser,
@@ -91,8 +92,8 @@ def _projected(**overrides: Any) -> dict[str, Any]:
 PROJECTION = {
     "caller_count": 2,
     "callers": [
-        BUILD,
         {**START, "confidence_tier": "proven"},
+        BUILD,
     ],
     "completeness": "unknown",
     "completeness_reasons": ["NAME_ONLY_INBOUND", "UNRESOLVED_IN_DECLARING_FILE"],
@@ -127,8 +128,17 @@ def test_non_semantic_fields_are_exactly_the_fingerprint_and_inlined_bodies() ->
     assert NON_SEMANTIC_FIELDS == frozenset({"answer_etag", "body"})
 
 
-def test_projection_drops_only_the_non_semantic_fields_and_sorts_lists() -> None:
+def test_ordered_fields_are_exactly_the_ranked_callers() -> None:
+    assert ORDERED_FIELDS == frozenset({"callers"})
+
+
+def test_projection_drops_only_the_non_semantic_fields_and_sorts_site_lists() -> None:
     assert _projected() == PROJECTION
+
+
+def test_projection_keeps_the_caller_ranking_order() -> None:
+    # PR #2167 负责人评审：callers 的先后是排名，排序会让排名变化躲过冻结。
+    assert _projected()["callers"] == [{**START, "confidence_tier": "proven"}, BUILD]
 
 
 def test_projection_keeps_null_for_an_unreadable_unresolved_scope() -> None:
@@ -173,11 +183,24 @@ def test_a_change_in_a_non_semantic_field_is_not_a_difference() -> None:
     assert diff_projection({"createShard": PROJECTION}, {"createShard": observed}) == []
 
 
+def test_swapped_callers_fail_the_freeze_at_the_first_position() -> None:
+    # PR #2167 负责人评审：只对调 start 与 build，冷查询、CLI、MCP 一起变也必须失败。
+    swapped = [dict(BUILD), {**START, "confidence_tier": "proven", "body": "x"}]
+    observed = _projected(callers=swapped)
+    assert diff_projection({"createShard": PROJECTION}, {"createShard": observed}) == [
+        "createShard.callers order differs at index 0: "
+        f'{{"call_site_line": 410, "confidence_tier": "proven", "file": "{SERVICE}", '
+        '"line": 400, "name": "start"} -> '
+        f'{{"confidence_tier": "inferred", "file": "{ALIASES}", "line": 50, '
+        '"name": "build"}'
+    ]
+
+
 def test_a_removed_name_only_site_is_named() -> None:
     sites = [{"file": CLUSTER, "line": 900, "caller": SHARD_CALLER}]
     observed = _projected(name_only_sites=sites)
     assert diff_projection({"createShard": PROJECTION}, {"createShard": observed}) == [
-        "createShard name_only_sites removed: "
+        "createShard.name_only_sites removed: "
         f'{{"caller": "MetadataIndexAliasesService.x", "file": "{ALIASES}", "line": 75}}'
     ]
 
@@ -185,7 +208,7 @@ def test_a_removed_name_only_site_is_named() -> None:
 def test_a_changed_scalar_reports_both_values() -> None:
     observed = _projected(completeness="complete")
     assert diff_projection({"createShard": PROJECTION}, {"createShard": observed}) == [
-        'createShard completeness: "unknown" -> "complete"'
+        'createShard.completeness: "unknown" -> "complete"'
     ]
 
 
@@ -193,7 +216,7 @@ def test_an_extra_copy_of_a_repeated_site_is_named() -> None:
     extra = {"file": SERVICE, "line": 1200, "mechanism": "bare_name"}
     observed = _projected(unresolved_sites=[*_answer()["unresolved_sites"], extra])
     assert diff_projection({"createShard": PROJECTION}, {"createShard": observed}) == [
-        "createShard unresolved_sites added: "
+        "createShard.unresolved_sites added: "
         f'{{"file": "{SERVICE}", "line": 1200, "mechanism": "bare_name"}}'
     ]
 
@@ -201,7 +224,7 @@ def test_an_extra_copy_of_a_repeated_site_is_named() -> None:
 def test_an_unreadable_scope_becoming_readable_reports_both_values() -> None:
     frozen = _projected(unresolved_sites=None)
     assert diff_projection({"createShard": frozen}, {"createShard": PROJECTION}) == [
-        "createShard unresolved_sites: null -> "
+        "createShard.unresolved_sites: null -> "
         f'[{{"file": "{SERVICE}", "line": 1200, "mechanism": "bare_name"}}, '
         f'{{"file": "{SERVICE}", "line": 1500, "mechanism": "expression"}}]'
     ]
@@ -232,8 +255,8 @@ def test_injected_fake_caller_fails_the_freeze_and_is_named() -> None:
     cli, _ = _injected_copies()
     observed = {"createShard": projection(_evidence(cli))}
     assert diff_projection({"createShard": PROJECTION}, observed) == [
-        "createShard caller_count: 2 -> 3",
-        "createShard callers added: "
+        "createShard.caller_count: 2 -> 3",
+        "createShard.callers added: "
         f'{{"call_site_line": 310, "confidence_tier": "proven", "file": "{ALIASES}", '
         '"line": 300, "name": "fakeCaller"}',
     ]
@@ -250,7 +273,7 @@ def test_a_candidate_outside_the_labelled_file_passes_verify_but_not_the_freeze(
     assert verify("createShard", fake) is None
     observed = {"createShard": projection(_evidence(fake))}
     assert diff_projection({"createShard": PROJECTION}, observed) == [
-        "createShard java_dispatch_sites added: "
+        "createShard.java_dispatch_sites added: "
         f'{{"caller": "{SHARD_CALLER}", "declaration_file": "{CLUSTER}", '
         f'"declaration_line": 1475, "file": "{ALIASES}", "line": 60, '
         '"receiver_type": "AllocatedIndices", '
