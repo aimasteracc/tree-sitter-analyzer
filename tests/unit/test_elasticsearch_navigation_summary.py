@@ -577,3 +577,37 @@ def test_stdio_p95_includes_500ms_boundary(tmp_path: Path) -> None:
         _line(text, "- MCP stdio")
         == "- MCP stdio 热查询 P95 ≤ 500 ms：达标（20 个样本，500.0 ms）。"
     )
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (500.00, "达标（20 个样本，500.0 ms）。"),
+        (500.04, "未达标（20 个样本，500.04 ms）。"),
+        (500.000001, "未达标（20 个样本，500.000001 ms）。"),
+    ],
+)
+def test_stdio_verdict_exposes_values_that_round_to_the_limit(
+    tmp_path: Path, value: float, expected: str
+) -> None:
+    """#2081、PR #2184：显示精度不能掩盖超限。"""
+    row = _observed(ROUND_1)
+    row["mcp_stdio"]["samples_ms"] = [value] * 20
+    text = render(_results(tmp_path, BUILD_OK, {1: row}), 1)
+    assert _line(text, "- MCP stdio") == "- MCP stdio 热查询 P95 ≤ 500 ms：" + expected
+
+
+@pytest.mark.parametrize("observed_index", [1, 2])
+def test_mixed_rounds_keep_both_original_series_without_claiming_stdio_pass(
+    tmp_path: Path, observed_index: int
+) -> None:
+    rows = {1: ROUND_1, 2: ROUND_2}
+    rows[observed_index] = _observed(rows[observed_index])
+    text = render(_results(tmp_path, BUILD_OK, rows), 2)
+    assert _line(text, "- MCP stdio") == "- MCP stdio 数据不全（1/2 轮），不作判定。"
+    assert _line(text, "| 合并") == (
+        "| 合并（2/2 轮有效） | 1.500 | 0.900 | 217.0 | 57.0 | 310.5 | — |"
+    )
+    assert _line(text, f"| createIndex | {observed_index} | 0 |") == (
+        f"| createIndex | {observed_index} | 0 | 155 | 4,096 | 已观测 |"
+    )

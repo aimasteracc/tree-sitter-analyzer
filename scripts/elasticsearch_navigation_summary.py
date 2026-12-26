@@ -478,9 +478,13 @@ def _transport_section(rounds: Sequence[Round], expected: int) -> list[str]:
     else:
         samples = [value for r in observed for value in r.stdio_samples_ms]
         p95 = nearest_rank_p95(samples)
+        # #2081：判定始终用原值。仅当一位小数会掩盖超限时，显示可回读的精度。
+        shown = f"{p95:,.1f}"
+        if p95 > HOT_P95_LIMIT_MS and shown == f"{HOT_P95_LIMIT_MS:,.1f}":
+            shown = str(p95)
         verdict = (
             f"- MCP stdio 热查询 P95 ≤ {HOT_P95_LIMIT_MS:,.0f} ms："
-            f"{_verdict(p95 <= HOT_P95_LIMIT_MS)}（{len(samples)} 个样本，{p95:,.1f} ms）。"
+            f"{_verdict(p95 <= HOT_P95_LIMIT_MS)}（{len(samples)} 个样本，{shown} ms）。"
         )
     return [
         "",
