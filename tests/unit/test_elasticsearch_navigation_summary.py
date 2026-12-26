@@ -369,6 +369,118 @@ def test_main_prints_the_rendered_markdown(
     assert capsys.readouterr().out == render(results, 1) + "\n"
 
 
+COLD_MS = {
+    "interpreter": 40.0,
+    "client": 210.0,
+    "index_open": 150.0,
+    "query": 850.0,
+    "serialize": 12.5,
+    "other": 137.5,
+    "total": 1400.0,
+}
+RESIDENT_KEYS = (
+    "interpreter client ipc server_query server_serialize output other total".split()
+)
+GAP_KEY = "evicted_minus_rerun_execute_ms"  # #2180：不叫首次读盘
+SHARD_MS = dict(COLD_MS, index_open=None, total=2400.0)  # #2180 Codex P2：认证被排除
+
+
+def _cold(evicted: dict[str, float], gap: float, read: int | None) -> dict[str, Any]:
+    """一个方法的冷查询分项中汇总要读的字段。"""
+    return {"evicted_ms": evicted, GAP_KEY: gap, "evicted_read_bytes": read}
+
+
+def _phases(gap: float, base: int, shard_read: int | None) -> dict[str, Any]:
+    """benchmark run() 写下的分项中汇总要读的字段（#2081）。
+    常驻样本第 i 个阶段为 100 i + base + k，k = 0..9。"""
+    return {
+        "cold": {
+            "createIndex": _cold(COLD_MS, gap, 8192),
+            "createShard": _cold(SHARD_MS, gap / 2, shard_read),
+        },
+        "resident_cli_ms": [
+            {key: float(100 * i + base + k) for i, key in enumerate(RESIDENT_KEYS)}
+            for k in range(10)
+        ],
+    }
+
+
+PROBED_1 = dict(ROUND_1, phases=_phases(600.0, 0, None))  # #2180：读盘计数器缺失
+PROBED_2 = dict(ROUND_2, phases=_phases(-800.0, 10, 0))  # #2180：复跑更慢、零字节
+COLD_INTRO = (
+    "冷查询（请求逐出数据库页后的探针运行）。execute 耗时差是请求逐出后与复跑的"
+    " execute 耗时差，带符号，不归因为读盘；首次物理读盘耗时未验证："
+)
+
+
+def _phase_section(text: str) -> list[str]:
+    """取“分项耗时”一节的行，到下一节为止。"""
+    _, _, tail = text.partition("### 分项耗时（ms）\n\n")
+    return tail.partition("\n\n### ")[0].splitlines()
+
+
+def _table_after(text: str, intro: str) -> list[str]:
+    """取紧跟 intro 的表格行。"""
+    return text.partition(intro + "\n\n")[2].partition("\n\n")[0].splitlines()
+
+
+def test_cold_phase_table_lists_each_method_and_round(tmp_path: Path) -> None:
+    text = render(_results(tmp_path, BUILD_OK, {1: PROBED_1, 2: PROBED_2}), 2)
+    cold = "40.0 | 210.0 | 150.0 | 850.0 | 12.5 | 137.5"
+    assert _table_after(text, COLD_INTRO) == [
+        "| 方法 | 轮 | 解释器启动 | 客户端启动 | 索引打开 | 查询 | 序列化 | 其余 "
+        "| 合计 | execute 耗时差 | 读盘字节 |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        f"| createIndex | 1 | {cold} | 1,400.0 | 600.0 | 8,192 |",
+        f"| createIndex | 2 | {cold} | 1,400.0 | -800.0 | 8,192 |",
+        "| createShard | 1 | 40.0 | 210.0 | 跳过 | 850.0 | 12.5 | 137.5 | 2,400.0 | 300.0 | 不可用 |",
+        "| createShard | 2 | 40.0 | 210.0 | 跳过 | 850.0 | 12.5 | 137.5 | 2,400.0 | -400.0 | 0 |",
+    ]
+
+
+def test_resident_phase_table_pools_every_probe_sample(tmp_path: Path) -> None:
+    # 两轮各 10 个样本合并为 0..19（再加 100 i）：中位数 9.5，最近秩 P95 18，最大 19。
+    text = render(_results(tmp_path, BUILD_OK, {1: PROBED_1, 2: PROBED_2}), 2)
+    assert _table_after(text, "常驻 CLI（合并 20 次探针运行）：") == [
+        "| 阶段 | 中位数 | P95 | 最大 |",
+        "|---|---:|---:|---:|",
+        "| 解释器启动 | 9.5 | 18.0 | 19.0 |",
+        "| 客户端启动 | 109.5 | 118.0 | 119.0 |",
+        "| IPC | 209.5 | 218.0 | 219.0 |",
+        "| 服务端查询 | 309.5 | 318.0 | 319.0 |",
+        "| 服务端序列化 | 409.5 | 418.0 | 419.0 |",
+        "| 客户端输出 | 509.5 | 518.0 | 519.0 |",
+        "| 其余 | 609.5 | 618.0 | 619.0 |",
+        "| 合计 | 709.5 | 718.0 | 719.0 |",
+    ]
+
+
+def test_phase_section_keeps_probe_runs_out_of_the_verdicts(tmp_path: Path) -> None:
+    text = render(_results(tmp_path, BUILD_OK, {1: PROBED_1}), 1)
+    assert _phase_section(text)[0] == (
+        "- 分项来自与正式样本分开的探针运行，不参与判定。"
+        "口径见 docs/specs/navigation-latency.md 的“分项口径（#2081）”。"
+    )
+
+
+def test_rounds_without_phases_are_named(tmp_path: Path) -> None:
+    text = render(_results(tmp_path, BUILD_OK, {1: PROBED_1, 2: ROUND_2}), 2)
+    assert _phase_section(text)[1] == "- 第 2 轮没有分项数据。"
+
+
+def test_old_rounds_render_only_the_phase_notes(tmp_path: Path) -> None:
+    text = render(_results(tmp_path, BUILD_OK, {1: ROUND_1, 2: ROUND_2}), 2)
+    assert _phase_section(text)[1:] == ["- 第 1、2 轮没有分项数据。"]
+
+
+def test_malformed_phases_fail_the_round(tmp_path: Path) -> None:
+    broken = dict(ROUND_1, phases={"cold": {}, "resident_cli_ms": []})
+    text = render(_results(tmp_path, BUILD_OK, {1: broken}), 1)
+    assert _line(text, "| 1 |") == (
+        "| 1 | 失败：round-1.json 缺少字段或类型不符 | — | — | — | — | — |"
+    )
+
+
 def test_module_does_not_import_tree_sitter_analyzer() -> None:
     # 汇总步骤在 if: always() 下运行，环境可能没有装好，脚本只能依赖标准库。
     code = (
