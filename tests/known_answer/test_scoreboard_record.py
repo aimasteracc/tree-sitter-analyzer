@@ -11,9 +11,12 @@ from __future__ import annotations
 import dataclasses
 from typing import Any
 
+from scripts.wrong_complete.scoreboard_record import pinned_record, record_json
+from scripts.wrong_complete.sites import REFERENCED, Site
 from tests.known_answer._scoreboard_answers import (
     BOUND,
     RENDER,
+    SITES,
     UNTYPED_SITE,
     record,
     row,
@@ -47,6 +50,23 @@ def test_a_registration_row_is_not_scored_as_a_caller() -> None:
         result["registrations"],
         result["listed_callers"],
     ) == (0, 1, 1)
+
+
+#: 门禁标注的 refs（RFC-0047 §3 的 2026-12-26 澄清）：把 ``strings`` 的第 15 行当作对目标的
+#: 非调用引用，替换判定器在该行给出的 ``other``。
+_REF = Site(RENDER, 15, "reference", REFERENCED, "label_ref", "")
+_WITH_REF = (*(site for site in SITES if site.key() != _REF.key()), _REF)
+
+
+def test_a_caller_covering_only_a_label_ref_is_not_a_false_caller() -> None:
+    # 2026-12-26 夜间档评审：refs 引用的正是目标，只覆盖它的已列调用方不是虚假调用方。
+    assert record(strings_answer("proven"), _WITH_REF).false_callers == 0
+
+
+def test_the_label_refs_count_is_reported_and_never_pinned() -> None:
+    # 2026-12-26 夜间档评审：refs 只作信息（同门禁的 "open_sites_label_ref_miss (info)"）。
+    reported = record_json(record(strings_answer("proven"), _WITH_REF))
+    assert (reported["refs"], "refs" in pinned_record(reported)) == (1, False)
 
 
 def _registration_covers_bound() -> dict[str, Any]:

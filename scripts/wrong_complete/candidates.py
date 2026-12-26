@@ -14,6 +14,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from scripts.wrong_complete.grep_cost import regular_files
 from scripts.wrong_complete.sites import Target
 
 _JAVA_KEYWORDS = frozenset(
@@ -52,11 +53,16 @@ class Candidate:
 
 
 def tracked_files(repo: Path) -> list[str]:
-    """``git ls-files``（正斜杠相对路径）。"""
+    """git grep 会搜索的已跟踪文件：索引里的普通文件（正斜杠相对路径）。
+
+    符号链接与子模块不在其中（``grep_cost.regular_files``）：读它们会跟随链接或读到目录。
+    """
     out = subprocess.run(
-        ["git", "-C", str(repo), "ls-files", "-z"], capture_output=True, check=True
+        ["git", "-C", str(repo), "ls-files", "-s", "-z"],
+        capture_output=True,
+        check=True,
     ).stdout
-    return [p for p in out.decode("utf-8").split("\0") if p]
+    return regular_files(out)
 
 
 def python_methods(repo: Path, files: list[str]) -> list[Target]:

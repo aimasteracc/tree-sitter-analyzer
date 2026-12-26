@@ -1,6 +1,9 @@
 # RFC-0047: Trust scoreboard — measure "trust TSA over grep" for `nav callers` in CI
 
-- **Status**: accepted (2026-12-26; the open questions are resolved at the end; phase 1 next)
+- **Status**: accepted (2026-12-26; the open questions are resolved at the end; phase 1 implemented
+  in #2164; phase 2 in progress: the sweep writes records and groups, the workflow scores the four
+  nightly repos and merges the board, and `nightly.json` waits for the first nightly run and its
+  dogfood review)
 - **Author(s)**: @aimasteracc (drafted with an agent session)
 - **Created**: 2026-12-26
 - **Last updated**: 2026-12-26
@@ -104,6 +107,14 @@ All definitions live in `scoreboard.py` and reuse the existing scorer unchanged
   `tsa_driver.py:16-22`) and the repo tiers share one definition. One test pins its output equal to
   real `git grep` on a fixture repository.
 - Per-record structural identity: `covered + flagged + misses == may_call_sites`.
+- Clarification (2026-12-26, phase 2): "tracked files" are the index entries whose mode is a
+  regular file (`100644`, `100755`), read from `git ls-files -s -z`
+  (`grep_cost.regular_files`). `git grep` skips every other entry (`builtin/grep.c`,
+  `grep_cache`), so symlinks (`120000`) and gitlinks (`160000`) are neither read nor followed:
+  following a file symlink would count hits that `git grep` never prints, and a directory symlink
+  cannot be read at all (the phase-2 review found that zod's symlinks crash the sweep). A regular file
+  that cannot be read fails the run instead of being skipped, because skipping it would silently
+  change the pinned grep numbers.
 
 ### 2. Record and aggregate (JSON)
 
@@ -165,6 +176,31 @@ Values below are illustrative, not measured.
   (`run.py:394-396`). They keep multilang's own columns and its own `lie` definition
   (`score.py:147`: a `complete` that is not exact, false positives included), which differs from
   §1's `lie`; the table header says so. They carry no invariant.
+- **Clarification (2026-12-26, phase 2): label `refs` are information, not may-call.** This
+  replaces "`calls` ∪ `refs` are may-call" in the nightly row of the table above. The must-cover
+  truth of a labelled target is the gate's `calls` only. The gate checks only `calls` on a
+  `complete` answer (`benchmarks/callers_gate/oracle_truth.py:286`) and reports uncovered `refs`
+  as information (`:306-316`); the token oracle sees calls only (`token_oracle.py:1-14`). So:
+  - a `complete` answer that omits a `refs` site is neither a lie nor a miss;
+  - a listed caller that covers a `refs` site is not a false caller, because it refers to the
+    target (sites carry the verdict `referenced`, `sites.py`);
+  - each record reports `refs` (the number of such sites), which is never pinned;
+  - a grep hit on a `refs` line counts as noise, because it is not a call site.
+- **Clarification (2026-12-26, phase 2): the own definition of a labelled target.** Labels carry
+  no definition line, so `own_definition_lines` takes the token oracle's definitions of the name in
+  the target's file and keeps only those whose innermost enclosing class is the target's class
+  (module level: no class). A same-named definition of another class in the same file is grep noise,
+  as on the oracle path, which subtracts only `target.line`. Example: hono's `src/jsx/base.ts`
+  defines `toStringToBuffer` in both `JSXNode` and `JSXFragmentNode`.
+- **Known limitation (phase 2, 2026-12-26): coverage is not the gate's innermost-owner rule.** The
+  board reuses `ListedCaller.covers` (`scorer.py:42-50`): a listed caller covers every site inside
+  its line span. The gate counts a labelled call as covered only when its innermost named
+  definition is listed (`oracle_scope.py:111-128`, `oracle_grep.py:487-523`). Probe:
+  `function outer() { function inner() { run() } }`, with the label call on the `run()` line and
+  an answer that lists `outer` but not `inner`. The board scores the site as covered; the gate
+  scores it as a miss. Since `scorer.py` is shared with the merged PR tier, it does not change in
+  phase 2. The switch is deferred to the follow-up of resolved question 6 (track B2), which moves
+  coverage to the gate's rule, re-pins, and puts the before and after numbers in its PR body.
 
 ### 4. Invariants (CLAUDE.md §11 and the exact-assertion rule)
 
@@ -198,6 +234,13 @@ baseline) -> list[str]` returns one message per violation; an empty list passes.
   comparison names it with "re-run on a quiet runner"; it is never pinned automatically.
 - Reviewed oracle exclusions keep using `scripts/wrong_complete/exclusions.json` (empty today,
   `exclusions.json:1`); an excluded site is reported as `excluded`, not as covered.
+- Clarification (2026-12-26, phase 2): some rules need no baseline. These are `lies == 0`,
+  `bound_lies == 0`, `freshness.stale == 0`, the per-record identity, and "a measured group has at
+  least one record". Every run checks them, with or without a baseline
+  (`scoreboard.invariant_messages`, used by `sweep` and `scoreboard_merge`), and `pin` refuses a
+  board that breaks one.
+  - A measured group without records would print `0` for counts that measured nothing. §2 writes
+    `null` for "no measurement", so such a group fails the run instead of passing as zeros.
 
 ### 5. Release tier: the 13 lower bounds become labelled targets
 

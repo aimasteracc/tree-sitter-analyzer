@@ -23,6 +23,7 @@ from typing import Any
 import pytest
 
 from scripts.wrong_complete import scoreboard as sb
+from scripts.wrong_complete.tsa_driver import callers_arguments
 from tests.known_answer import _scoreboard_pr as pr
 from tests.known_answer._cases import Case
 from tests.known_answer._runner import Observation
@@ -138,6 +139,45 @@ def test_a_pinned_lie_count_is_ignored() -> None:
     ]
 
 
+def _refused(*groups: sb.Group) -> str:
+    """``sb.pin`` 拒绝钉住时的消息。"""
+    with pytest.raises(ValueError) as raised:
+        sb.pin(sb.Board(tier="nightly", groups=groups))
+    return str(raised.value)
+
+
+def test_a_stale_answer_cannot_be_pinned() -> None:
+    # 2026-12-26 夜间档评审：freshness.stale 必须为 0（§4），钉住它就把测量缺陷写进了基线。
+    stale = record(
+        {
+            "completeness": "incomplete",
+            "callers": [BOUND],
+            "source_evidence": {"freshness": "stale"},
+        }
+    )
+    assert _refused(group(stale)) == (
+        "never pinned: known_answer/python freshness.stale == 1: must be 0"
+        " (the index was built from the scored checkout: harness defect)"
+    )
+
+
+def test_a_record_whose_sites_do_not_add_up_cannot_be_pinned() -> None:
+    # 2026-12-26 夜间档评审：结构恒等式（测试 8）不成立的记录是评分器缺陷，不进入基线。
+    scored = record({"completeness": "incomplete", "callers": [BOUND]})
+    assert _refused(group(dataclasses.replace(scored, covered=2))) == (
+        f"never pinned: known_answer/python {JOIN.case_id}/bare: covered 2"
+        " + flagged 0 + misses 1 != may_call_sites 2 (scorer defect)"
+    )
+
+
+def test_a_measured_group_without_records_cannot_be_pinned() -> None:
+    # 2026-12-26 夜间档评审：已测量的组没有记录时计数全是 0，那不是测量（§2：应为 null）。
+    assert _refused(group()) == (
+        "never pinned: known_answer/python: measured group has no records:"
+        " nothing was measured"
+    )
+
+
 # --- 独立性：评分端不导入被测对象 -----------------------------------------------
 
 
@@ -186,6 +226,17 @@ def test_the_answer_bytes_are_counted_after_the_success_envelope() -> None:
     # （2026-12-26 实测），所以 688 只能来自补过信封的文本。
     answer = strings_answer("proven")
     assert pr.wire_bytes(answer, pr.nav_arguments(JOIN, "bare")) == 688
+
+
+def test_callers_arguments_ask_the_full_unbounded_form() -> None:
+    # RFC-0047 §1：全量形式、不带函数体、limit 5000；PR 档与夜间档按同一组参数提问和量字节。
+    assert callers_arguments("Live.process_renderables", "rich/live.py") == {
+        "action": "callers",
+        "function_name": "Live.process_renderables",
+        "include_bodies": False,
+        "limit": 5000,
+        "file_path": "rich/live.py",
+    }
 
 
 # --- 测试 12：PR 档基线（逐用例形式） ----------------------------------------

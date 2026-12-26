@@ -22,7 +22,7 @@ from scripts.wrong_complete.scorer import (
     listed_callers,
     score,
 )
-from scripts.wrong_complete.sites import Site, Target
+from scripts.wrong_complete.sites import REFERENCED, Site, Target
 
 #: ``confidence_tier``：登记型装饰器，不是调用边（``callers_confidence.py:42-45``）。
 _REGISTRATION = "registration"
@@ -32,6 +32,9 @@ _EXCLUDED = "excluded_sites"
 #: 负载相关的原因（#1923）：新鲜度扫描超时，或某道检查本次没能运行。
 _BUDGET_REASON = "SOURCE_SCOPE_UNKNOWN"
 _UNCHECKED_SUFFIX = "_UNCHECKED"
+#: 预算受限的答复最多再问几次（RFC-0047 §4，同 ``benchmarks/callers_gate/runner.py:20-21``）。
+#: PR 档与夜间档共用这一处定义。
+MAX_BUDGET_RETRIES = 2
 
 #: 逐条记录相加的计数。
 SUMMED = (
@@ -59,7 +62,9 @@ REPORTED_FLAGS = {
 }
 #: 要钉住的 grep 字段；``bytes`` 只报告（§4）。
 GREP_PINNED = ("hit_lines", "true_lines", "noise_lines")
-_UNPINNED_KEYS = frozenset({*REPORTED_FLAGS.values(), "tsa_bytes"})
+#: 只报告的计数：门禁标注的 ``refs``（§3 的 2026-12-26 澄清，同门禁记为 info）。
+_REFS = "refs"
+_UNPINNED_KEYS = frozenset({*REPORTED_FLAGS.values(), "tsa_bytes", _REFS})
 
 
 @dataclass(frozen=True)
@@ -91,6 +96,8 @@ class Record:
     false: tuple[tuple[str, str, int], ...]
     grep: GrepCost
     tsa_bytes: int
+    #: 真值里只报告的非调用引用（门禁标注的 refs）个数；不必覆盖，也不钉住。
+    refs: int
     surface: str = "mcp"
 
     @property
@@ -148,7 +155,10 @@ def score_answer(
     tsa_bytes: int,
 ) -> Record:
     """按 §1 给一次答复评分；``sources`` 用于补出缺失的调用方区间（同 ``scorer``）。"""
+    sites = tuple(sites)
     may_call = [site for site in sites if site.must_cover]
+    # 门禁标注的 refs 引用的正是目标：只覆盖它的调用方不算虚假调用方（§3，2026-12-26）。
+    refs = [site for site in sites if site.verdict == REFERENCED]
     rows = answer.get("callers") or []
     # 登记行永不按调用方评分（§1）：去掉后再判覆盖，否则跨过可能调用点的登记行
     # 会掩盖缺失的调用边，也让该点躲过界谎报检查（PR #2164 Codex P2）。
@@ -160,7 +170,8 @@ def score_answer(
         for caller, tier in zip(listed_callers(answer, sources), tiers, strict=True)
         if tier != _REGISTRATION
     ]
-    false = [(c, t) for c, t in listed if not any(c.covers(s) for s in may_call)]
+    related = [*may_call, *refs]
+    false = [(c, t) for c, t in listed if not any(c.covers(s) for s in related)]
     others = _field_keys(answer, [f for f in EVIDENCE_FIELDS if f != _EXCLUDED])
     completeness = str(answer.get("completeness"))
     reasons = tuple(str(r) for r in answer.get("completeness_reasons") or ())
@@ -195,6 +206,7 @@ def score_answer(
         false=tuple(sorted((c.file, c.name, c.line) for c, _t in false)),
         grep=grep,
         tsa_bytes=tsa_bytes,
+        refs=len(refs),
     )
 
 
@@ -224,11 +236,12 @@ def record_json(record: Record) -> dict[str, Any]:
         },
         "tsa_bytes": record.tsa_bytes,
         "bytes_within_grep": record.bytes_within_grep,
+        _REFS: record.refs,
     }
 
 
 def pinned_record(record: Mapping[str, Any]) -> dict[str, Any]:
-    """记录进基线的部分：去掉只报告的字段（谎报标志、预算受限、字节）。
+    """记录进基线的部分：去掉只报告的字段（谎报标志、预算受限、字节、refs）。
 
     字节关系 ``bytes_within_grep`` 留下：字节值不钉，关系钉（测试 13）。
     """

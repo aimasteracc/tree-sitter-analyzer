@@ -14,5 +14,7 @@ token 扫描得出“哪些调用点可能调用目标”，再由 ``scorer`` �
 * ``scoreboard`` / ``scoreboard_record``：RFC-0047 信任记分板（记录、聚合、与基线
   ``scoreboard_baseline/<tier>.json`` 精确比较、Markdown 表）；
 * ``grep_cost``：grep 成本（命中行、噪声行、``git grep -C1`` 字节）的唯一定义；
-* ``sweep``：夜间真实仓库扫描的命令行入口。
+* ``gate_labels``：把 callers 门禁的版本化标注（hono / zod）读成判定点；
+* ``sweep``：夜间真实仓库扫描的命令行入口（每个仓库写记分板的一组）；
+* ``scoreboard_merge``：夜间档把各组合成一张记分板并与基线比较。
 """

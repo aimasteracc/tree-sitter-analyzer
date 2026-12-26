@@ -106,6 +106,82 @@ def test_a_ts_caller_without_end_line_gets_its_span_from_braces() -> None:
     assert callers == [ListedCaller("src/app.ts", "install", 1, 4)]
 
 
+#: zod from-json-schema.ts 的 checkArrayGuards 形状：参数是对象类型，函数体在 ``): R {`` 处。
+_GUARDS_TS = (
+    "function guards(\n"
+    "  schema: S,\n"
+    "  opts: {\n"
+    "    unique?: boolean;\n"
+    "  }\n"
+    "): S {\n"
+    "  return key(schema);\n"
+    "}\n"
+)
+
+
+def test_a_ts_caller_span_starts_at_the_body_not_at_an_object_typed_parameter() -> None:
+    # 2026-12-27 #2181 夜间 zod：参数的对象类型 ``opts: { ... }`` 被当成函数体，区间止于第 5 行，
+    # 第 7 行的调用被判漏掉，checkArrayGuards 被判假调用方，complete 答复被算成谎报。
+    callers = listed_callers(
+        _answer("complete", callers=[_caller(1, None, "guards", "src/g.ts")]),
+        {"src/g.ts": _GUARDS_TS},
+    )
+    assert callers == [ListedCaller("src/g.ts", "guards", 1, 8)]
+
+
+def test_a_ts_caller_span_skips_braces_in_a_generic_constraint() -> None:
+    # 2026-12-27 #2181：同上的修正不能让泛型约束 ``<T extends { length: number }>`` 的花括号
+    # 被当成函数体（tests/golden/corpus_typescript.ts 的 getLength 形状）。
+    text = "function len<T extends { n: number }>(v: T): number {\n  return v.n;\n}\n"
+    callers = listed_callers(
+        _answer("complete", callers=[_caller(1, None, "len", "src/l.ts")]),
+        {"src/l.ts": text},
+    )
+    assert callers == [ListedCaller("src/l.ts", "len", 1, 3)]
+
+
+def test_a_ts_caller_span_reads_a_less_than_in_a_default_as_a_comparison() -> None:
+    # 2026-12-27 #2181 Codex P2：默认值里的比较 ``1 < 2`` 不是泛型尖括号；误当泛型时
+    # 函数体的 ``{`` 被跳过，区间缩成第 1 行。
+    text = "function caller(x = 1 < 2) {\n  run();\n}\n"
+    callers = listed_callers(
+        _answer("complete", callers=[_caller(1, None, "caller", "src/d.ts")]),
+        {"src/d.ts": text},
+    )
+    assert callers == [ListedCaller("src/d.ts", "caller", 1, 3)]
+
+
+def test_a_ts_caller_span_skips_an_arrow_body_in_a_default_argument() -> None:
+    # 2026-12-27 #2181 Codex P2：声明的参数表里，默认值箭头函数 ``() => {}`` 的体不是
+    # 被测函数的体；声明的体总在圆括号外。
+    text = "function caller(cb = () => {}) {\n  run();\n}\n"
+    callers = listed_callers(
+        _answer("complete", callers=[_caller(1, None, "caller", "src/e.ts")]),
+        {"src/e.ts": text},
+    )
+    assert callers == [ListedCaller("src/e.ts", "caller", 1, 3)]
+
+
+def test_a_ts_method_caller_skips_an_arrow_body_in_a_default_argument() -> None:
+    # 2026-12-27 #2181 Codex P2：方法简写的参数表同理（``name(...) {`` 也是声明）。
+    text = "  async load(cb = () => {}) {\n    run();\n  }\n"
+    callers = listed_callers(
+        _answer("complete", callers=[_caller(1, None, "load", "src/m.ts")]),
+        {"src/m.ts": text},
+    )
+    assert callers == [ListedCaller("src/m.ts", "load", 1, 3)]
+
+
+def test_a_ts_arrow_caller_inside_call_arguments_spans_its_own_body() -> None:
+    # 2026-12-27 #2181：``=>`` 后的 ``{`` 是箭头函数体，即使它写在 ``.check(`` 的实参里。
+    text = "guard\n  .check((p) => {\n    use(p);\n  })\n  .done();\n"
+    callers = listed_callers(
+        _answer("complete", callers=[_caller(2, None, "check", "src/c.ts")]),
+        {"src/c.ts": text},
+    )
+    assert callers == [ListedCaller("src/c.ts", "check", 2, 4)]
+
+
 def test_a_module_caller_without_a_line_covers_module_level_sites_only() -> None:
     module_site = Site("pkg/use.py", 9, "call", TARGET, "module_function", "<module>")
     answer = _answer("complete", callers=[_caller(0, None, "<module>")])

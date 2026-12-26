@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import copy
 import json
 import sys
 import tempfile
@@ -26,7 +25,11 @@ from typing import Any
 
 from scripts.wrong_complete import scoreboard as sb
 from scripts.wrong_complete.grep_cost import grep_cost
-from scripts.wrong_complete.tsa_driver import query_callers
+from scripts.wrong_complete.tsa_driver import (
+    callers_arguments,
+    query_callers,
+    wire_bytes,
+)
 from tests.known_answer._cases import MODES, Case
 from tests.known_answer._cases_java_ts import JAVA_TS_CASES
 from tests.known_answer._cases_python import PYTHON_CASES
@@ -45,8 +48,6 @@ _REPO = "known_answer"
 _TIER = "pr"
 #: 真值是判定器的调用点；手写标记的作者（人或智能体）没有记录，所以来源写 unconfirmed。
 _TRUTH = ("oracle", "unconfirmed")
-#: 预算受限的答复最多再问几次（RFC-0047 §4，同 ``benchmarks/callers_gate/runner.py:20-21``）。
-MAX_BUDGET_RETRIES = 2
 
 #: 再问一种模式的提问函数（模式 → 答复）。
 Ask = Callable[[str], Mapping[str, Any]]
@@ -59,34 +60,8 @@ def language(case: Case) -> str:
 
 
 def nav_arguments(case: Case, mode: str) -> dict[str, Any]:
-    """MCP 客户端为这次提问发出的 ``nav`` 参数（同 ``tsa_driver.query_callers``）。"""
-    return {
-        "action": "callers",
-        "function_name": case.query_name(mode),
-        "include_bodies": False,
-        "limit": 5000,
-        "file_path": case.target.file,
-    }
-
-
-def wire_bytes(answer: Mapping[str, Any], arguments: Mapping[str, Any]) -> int:
-    """MCP 线上文本的 UTF-8 字节数：成功信封之后的 ``json.dumps(indent=2)``。
-
-    ``tsa_driver.query_callers`` 返回 facade 的原始答复（信封之前）；服务器在
-    ``mcp/server_utils/tool_registration.py:78-97`` 补上信封，再按 ``:234-237``
-    序列化。信封函数会原地修改答复，所以先深拷贝，观测本身不变。
-    """
-    from tree_sitter_analyzer.mcp.server_utils.error_recovery import (
-        ensure_canonical_success_envelope,
-    )
-    from tree_sitter_analyzer.mcp.utils.response_size_budget import (
-        mcp_response_bytes,
-    )
-
-    sent = ensure_canonical_success_envelope(
-        "nav", copy.deepcopy(dict(answer)), arguments=dict(arguments)
-    )
-    return mcp_response_bytes(sent)
+    """MCP 客户端为这次提问发出的 ``nav`` 参数（``tsa_driver.callers_arguments``）。"""
+    return callers_arguments(case.query_name(mode), case.target.file)
 
 
 def _ask_index(obs: Observation) -> Ask:
@@ -102,8 +77,8 @@ def _ask_index(obs: Observation) -> Ask:
 
 
 def _settled(answer: Mapping[str, Any], mode: str, ask: Ask) -> Mapping[str, Any]:
-    """预算受限就再问，最多 ``MAX_BUDGET_RETRIES`` 次；仍受限就用最后一次的答复。"""
-    for _attempt in range(MAX_BUDGET_RETRIES):
+    """预算受限就再问，最多 ``sb.MAX_BUDGET_RETRIES`` 次；仍受限就用最后一次的答复。"""
+    for _attempt in range(sb.MAX_BUDGET_RETRIES):
         if not sb.is_budget_limited(answer):
             break
         answer = ask(mode)

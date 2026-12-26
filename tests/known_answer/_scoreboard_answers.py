@@ -7,11 +7,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from scripts.wrong_complete import scoreboard as sb
 from scripts.wrong_complete.grep_cost import GrepCost
+from scripts.wrong_complete.sites import Site
 from tests.known_answer._cases_python import UNIQUE_NAME_SCOPE_PARITY as JOIN
 from tests.known_answer._runner import oracle_sites
 
@@ -47,11 +48,11 @@ def strings_answer(tier: str) -> dict[str, Any]:
     }
 
 
-def record(answer: Mapping[str, Any]) -> sb.Record:
-    """在 py-1798 用例上给合成答复评分（裸名模式，grep 与字节为 0）。"""
+def record(answer: Mapping[str, Any], sites: Iterable[Site] = SITES) -> sb.Record:
+    """在 py-1798 用例上给合成答复评分（裸名模式，grep 与字节为 0）；``sites`` 缺省为判定器的点。"""
     return sb.score_answer(
         answer,
-        SITES,
+        sites,
         JOIN.files,
         case=JOIN.case_id,
         target=JOIN.target,

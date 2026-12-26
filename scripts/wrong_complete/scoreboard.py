@@ -5,10 +5,9 @@
 ``scoreboard_baseline/<tier>.json`` 精确比较，并输出一张 Markdown 表。评分复用
 ``scorer.py``（不改动）；grep 成本只在 ``grep_cost.py`` 定义。
 
-本模块**不导入** ``tree_sitter_analyzer``：``tsa_bytes`` 由调用方（测试一侧）量好传入。
-
-阶段 1 只做 PR 档：不分测试 / 非测试路径、不用与答复无关的调用方区间、不量紧凑答复
-（RFC-0047 “Resolved questions” 4、6、7）。
+本模块**不导入** ``tree_sitter_analyzer``：``tsa_bytes`` 由调用方量好传入。夜间板由各矩阵
+作业的组 JSON 合并，所以钉住、比较、渲染另有 JSON 形式（``*_json``）。不分测试 / 非测试
+路径、不用与答复无关的调用方区间、不量紧凑答复（RFC-0047 “Resolved questions” 4、6、7）。
 """
 
 from __future__ import annotations
@@ -20,6 +19,7 @@ from typing import Any
 
 from scripts.wrong_complete.scoreboard_record import (
     GREP_PINNED,
+    MAX_BUDGET_RETRIES,
     PINNED_FLAGS,
     REPORTED_FLAGS,
     SUMMED,
@@ -32,6 +32,8 @@ from scripts.wrong_complete.scoreboard_record import (
 
 __all__ = [
     "COUNT_KEYS",
+    "MAX_BUDGET_RETRIES",
+    "MEASURED_LABELS",
     "MEASURED_ORACLE",
     "UNMEASURED",
     "Board",
@@ -39,20 +41,25 @@ __all__ = [
     "Record",
     "board_json",
     "compare",
+    "compare_json",
     "group_json",
     "is_budget_limited",
     "parity_shape",
     "pin",
+    "pin_json",
     "pinned_totals",
     "record_json",
+    "render_json",
     "render_markdown",
     "restrict",
     "score_answer",
 ]
 
 SCHEMA = "tsa-trust-scoreboard/1"
-#: 组的状态（§2）。夜间档的 ``measured_labels``、发布档的 ``fixture_only`` 在阶段 2、3 加入。
+#: 组的状态（§2）。发布档的 ``fixture_only`` 在阶段 3 加入。
 MEASURED_ORACLE = "measured_oracle"
+#: 夜间档的 hono / zod：用门禁的版本化标注评分（§3）。
+MEASURED_LABELS = "measured_labels"
 UNMEASURED = "unmeasured"
 
 _VERDICTS = ("complete", "incomplete", "unknown")
@@ -140,8 +147,13 @@ def _group_header(group: Group) -> dict[str, Any]:
     }
 
 
-def group_json(group: Group) -> dict[str, Any]:
-    """一组的 JSON（§2）；``unmeasured`` 组的计数全部为 ``null``，绝不写 0。"""
+def group_json(
+    group: Group, records: Sequence[Mapping[str, Any]] | None = None
+) -> dict[str, Any]:
+    """一组的 JSON（§2）；``unmeasured`` 组的计数全部为 ``null``，绝不写 0。
+
+    ``records``（记录 JSON）给出时代替 ``group.records``：夜间档的记录随 judge 行写下。
+    """
     header = _group_header(group)
     if group.status == UNMEASURED:
         return {
@@ -150,7 +162,8 @@ def group_json(group: Group) -> dict[str, Any]:
             "parity_mismatches": None,
             "records": [],
         }
-    records = [record_json(r) for r in group.records]
+    if records is None:
+        records = [record_json(r) for r in group.records]
     totals = pinned_totals(records)
     reported = {
         key: sum(1 for r in records if r[f]) for key, f in REPORTED_FLAGS.items()
@@ -186,17 +199,18 @@ def _pinned_group(group: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def pin(board: Board) -> dict[str, Any]:
-    """基线（§4）：除字节外的全部计数与身份列表；含谎报的板拒绝钉住。"""
-    groups = [group_json(group) for group in board.groups]
-    for group in groups:
-        for key in ("lies", "bound_lies"):
-            if group[key]:
-                raise ValueError(
-                    f"{group['repo']}/{group['language']} {key} == {group[key]}: never pinned"
-                )
+    """基线（§4）：除字节外的全部计数与身份列表；违反不靠基线的规则的板拒绝钉住。"""
+    return pin_json(board_json(board))
+
+
+def pin_json(board: Mapping[str, Any]) -> dict[str, Any]:
+    """``pin`` 的 JSON 形式：``board`` 是 ``board_json`` 的输出或读回的同形 JSON。"""
+    groups = board["groups"]
+    if refused := [m for g in groups for m in invariant_messages(g)]:
+        raise ValueError("never pinned: " + "; ".join(refused))
     return {
         "schema": SCHEMA,
-        "tier": board.tier,
+        "tier": board["tier"],
         "groups": [_pinned_group(g) for g in groups],
     }
 
@@ -245,19 +259,24 @@ def _structural(label: str, records: Sequence[Mapping[str, Any]]) -> list[str]:
     ]
 
 
-def _zero_rules(label: str, group: Mapping[str, Any]) -> list[str]:
+def invariant_messages(group: Mapping[str, Any]) -> list[str]:
+    """不靠基线、每一档都成立的规则（§4）；有违例的组永不钉住，未测量的组不查。"""
+    if group["status"] == UNMEASURED:
+        return []
+    label, records = _label(group), group["records"]
     messages = [
         f"{label} {key} == {group[key]}: must be 0, never pinned"
         for key in ("lies", "bound_lies")
         if group[key]
     ]
-    stale = group["freshness"].get("stale", 0)
-    if stale:
+    if stale := group["freshness"].get("stale", 0):
         messages.append(
             f"{label} freshness.stale == {stale}: must be 0"
             " (the index was built from the scored checkout: harness defect)"
         )
-    return messages
+    if not records:
+        messages.append(f"{label}: measured group has no records: nothing was measured")
+    return [*_structural(label, records), *messages]
 
 
 def _ratchet(
@@ -339,8 +358,7 @@ def _compare_group(
     if group["status"] == UNMEASURED:
         return []
     return [
-        *_structural(label, group["records"]),
-        *_zero_rules(label, group),
+        *invariant_messages(group),
         *_ratchet(label, group, pinned),
         *_exact(label, group, pinned),
         *_records(label, group["records"], pinned["records"]),
@@ -353,7 +371,12 @@ def compare(board: Board, baseline: Mapping[str, Any]) -> list[str]:
     ``lies`` / ``bound_lies`` 只看板（基线里即使写了也不采信）；字节值只报告不比较，
     逐条记录的字节关系 ``bytes_within_grep`` 照常比较。
     """
-    actual = {_label(g): g for g in (group_json(group) for group in board.groups)}
+    return compare_json(board_json(board), baseline)
+
+
+def compare_json(board: Mapping[str, Any], baseline: Mapping[str, Any]) -> list[str]:
+    """``compare`` 的 JSON 形式（夜间档：板由各组的 JSON 合并而来）。"""
+    actual = {_label(g): g for g in board["groups"]}
     pinned = {_label(g): g for g in baseline.get("groups") or []}
     messages = [
         f"{label}: pinned group missing from the board"
@@ -439,7 +462,12 @@ def _identities(groups: Sequence[Mapping[str, Any]]) -> list[str]:
 
 def render_markdown(board: Board) -> str:
     """表格 + 读法 + 非零身份列表（失败消息即此文本，红灯自己说明原因）。"""
-    groups = [group_json(group) for group in board.groups]
+    return render_json(board_json(board))
+
+
+def render_json(board: Mapping[str, Any]) -> str:
+    """``render_markdown`` 的 JSON 形式（夜间档的运行摘要）。"""
+    groups = board["groups"]
     rows = [_COLUMNS, ("---",) * len(_COLUMNS), *(_cells(g) for g in groups)]
     table = ["| " + " | ".join(row) + " |" for row in rows]
     return "\n".join(
