@@ -240,31 +240,26 @@ Before dispatching a fix agent for any finding, ask:
 
 If a finding survives all five checks, dispatch a fix agent. Otherwise log the rejection rationale and skip it. **A dogfood round that fixes the wrong things is worse than one that finds nothing.**
 
-## Agent Comms — Reality-Based Coordination
+## TSA parallel work in Claude Code
 
-**Tool-availability asymmetry:** `SendMessage` works **lead↔subagent** and lead↔lead, but **NOT subagent↔subagent**. Subagents spawned via the `Agent` tool are stateless one-shot workers — they have no inbox, cannot wait for events, and `SendMessage`/`TaskUpdate` are typically not in their tool allowlists. The `hive-mind_*` MCP tools provide coordination **metadata** (registry, consensus state) but do NOT grant subagents communication channels. Patterns that assume peer messaging will silently fail — agents either abort cleanly or run open-loop with stale assumptions. (See ruvnet/ruflo#2028 for the diagnosis.)
-
-### Canonical pattern: memory-as-bus, lead-orchestrated phases
-
-```
-Lead (the orchestrator)
-  │
-  ├─ spawns agent → agent reads inputs from memory keys → writes outputs to memory keys → completes
-  │
-  ├─ verifies outputs in memory
-  │
-  └─ spawns next agent with explicit input-key list in its brief
-```
-
-All inter-agent state lives in a shared memory namespace (`memory_store` / `memory_search`). Lead-to-subagent `SendMessage` is fine when needed; subagent-to-subagent `SendMessage` is not.
-
-### Spawning rules
-
-- **Parallelize ONLY when work is genuinely independent** (no upstream dependency between siblings).
-- **Spawn dependent agents only after the lead confirms upstream outputs are in memory.** Do NOT tell a downstream agent to "WAIT for SendMessage from X" — it has no mechanism to wait; it will abort.
-- **Every subagent brief MUST include a degraded-mode paragraph** at the top: *"If your expected coordination tools (SendMessage, TaskUpdate, hive-mind_*) are missing, do NOT abort. Read these specific source files directly, write outputs to these specific memory keys, and complete your phase."*
-- **Name agents** — `name: "role"` makes them addressable by the lead even though they cannot address each other.
-- **After spawning**: STOP, tell user what's running, wait for completion notifications. No polling.
+- `/tsa-team 只读 <task>` launches independent architecture, test-design and performance investigations.
+  `/tsa-team 开发 <task>` adds implementation and verification. Follow the command's scope.
+- In ordinary cross-module engineering work with independent questions, the lead should dispatch
+  two or three relevant project agents in **one message** before waiting. Use the actual
+  `subagent_type` from `.claude/agents/`, a distinct description and `run_in_background: true`.
+  Omit the optional call-level `name` to avoid switching to teammates. Keep small tasks local.
+- Use `tsa-architecture` for contracts, `tsa-tests` for a failing example and `tsa-performance`
+  for cost hypotheses. Give each the goal, scope and file evidence needed. No shared memory
+  or messaging is required. For a user-requested workflow, `/tsa-scan` runs these three in parallel.
+  Never run both dispatch paths for the same investigation.
+- Announce the batch, wait for notifications, and verify each report before dependent work.
+  Report missing roles, blocked checks or sequential fallback honestly. Check overlapping tasks
+  in `/tasks` or `/workflows` before claiming concurrency.
+- The lead owns edits, TSA dogfooding, tests and feedback capture per AGENTS.md. Readers
+  return their results directly. After edits, give `tsa-review` the actual diff and acceptance
+  criteria for a fresh review while the lead verifies the same snapshot. No competing writers.
+- Ruflo can coordinate other workflows. Neither a registry entry nor a configured maximum
+  starts a Claude Code agent. Never block the native roles on an optional memory backend.
 
 ### Subagent engineering principles (dev/research briefs)
 
@@ -298,50 +293,10 @@ The lead also honors 2–4; for principle 1 the lead's "report" audience is the
 investor's node-level Chinese briefing — but the lead likewise never pauses for
 permission.
 
-### Spawning example (memory-as-bus)
+## Optional Ruflo coordination
 
-```javascript
-// Phase 1 — independent parallel work
-Agent({
-  prompt: "Read docs at <paths>. Write inventory JSON to memory key phase1/researcher/inventory in namespace <ns>. Degraded mode: if memory tools missing, return inventory in your final message.",
-  subagent_type: "researcher", name: "researcher", run_in_background: true
-})
-Agent({
-  prompt: "Walk the source tree. Write capability matrix to memory key phase1/coder/capability-matrix. Degraded mode: ...",
-  subagent_type: "coder", name: "source-reader", run_in_background: true
-})
-
-// AFTER both Phase 1 agents complete (lead verifies via memory_search), THEN spawn Phase 2.
-// Each Phase 2 agent's brief explicitly lists the Phase 1 memory keys it should read.
-```
-
-### Patterns
-
-| Pattern | Flow | Use When |
-|---------|------|----------|
-| **Sequential pipeline** | Lead → A → (verify in memory) → B → (verify) → C | Phase dependencies (audit, complex refactor) |
-| **Fan-out** | Lead → A, B, C (parallel) → Lead aggregates from memory | Independent parallel work (research, multi-lens critique) |
-| **Lead-as-bus** | Subagents → Lead → reroute by spawning next | Workaround when supervisor↔workers coordination needed |
-
-### Anti-patterns (will silently fail)
-
-- "WAIT for SendMessage from X" in a subagent prompt — no mechanism to wait
-- "SendMessage findings to architect" in a subagent prompt — architect can't receive
-- Spawning N dependent agents in one batch expecting them to chain via messages — they won't
-- Relying on `hive-mind_consensus` to gather subagent votes — subagents aren't registered hive workers
-
-### Lead-only SendMessage (still works)
-
-`SendMessage` is still useful for **lead → subagent** redirects and priority changes:
-
-```javascript
-// Lead → subagent: redirect or update priority mid-flight
-SendMessage({ to: "developer", summary: "Prioritize auth", message: "Auth is blocking tester, do that first." })
-// Lead → subagent: graceful shutdown
-SendMessage({ to: "developer", message: { type: "shutdown_request" } })
-```
-
-## Swarm & Routing
+The following routing labels and commands apply to Ruflo. They are not prerequisites
+for the native TSA project agents. Keep read-only tasks free of setup or memory writes.
 
 ### Config
 - **Topology**: hierarchical-mesh (anti-drift)
@@ -376,9 +331,9 @@ npx @claude-flow/cli@latest swarm init --topology hierarchical --max-agents 8 --
 | 2 | Haiku | Simple tasks, low complexity |
 | 3 | Sonnet/Opus | Architecture, security, complex reasoning |
 
-## Memory & Learning
+### Ruflo memory and learning
 
-### Before Any Task
+#### Before a Ruflo task
 ```bash
 npx @claude-flow/cli@latest memory search --query "[task keywords]" --namespace patterns
 npx @claude-flow/cli@latest hooks route --task "[task description]"
@@ -416,7 +371,7 @@ npx @claude-flow/cli@latest hooks post-task --task-id "[id]" --success true --st
 npx @claude-flow/cli@latest hooks worker dispatch --trigger audit
 ```
 
-## Agents
+### Ruflo roles
 
 **Core**: `coder`, `reviewer`, `tester`, `planner`, `researcher`
 **Architecture**: `system-architect`, `backend-dev`, `mobile-dev`
@@ -425,7 +380,7 @@ npx @claude-flow/cli@latest hooks worker dispatch --trigger audit
 **Coordination**: `hierarchical-coordinator`, `mesh-coordinator`, `adaptive-coordinator`
 **GitHub**: `pr-manager`, `code-review-swarm`, `issue-tracker`, `release-manager`
 
-Any string works as a custom agent type.
+Use only registered Claude Code agent types for native delegation.
 
 ## Build & Test
 

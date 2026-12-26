@@ -231,6 +231,7 @@ def test_seal_waits_for_a_transient_holder_instead_of_failing(tmp_path, monkeypa
     assert len(waits) == 1
 
 
+@pytest.mark.seal_busy_expected
 def test_seal_still_held_after_the_wait_is_a_typed_busy_error(tmp_path, monkeypatch):
     # #1821：期满仍被占用时报告类型化 INDEX_WRITER_BUSY，不发布、不跳过日志切换。
     from tree_sitter_analyzer.ast_cache import ASTCache
@@ -269,6 +270,7 @@ def test_seal_still_held_after_the_wait_is_a_typed_busy_error(tmp_path, monkeypa
         retry.close()
 
 
+@pytest.mark.seal_busy_expected
 def test_seal_collects_a_holder_kept_alive_only_by_a_reference_cycle(
     tmp_path, monkeypatch, caplog
 ):
@@ -308,6 +310,7 @@ def test_seal_collects_a_holder_kept_alive_only_by_a_reference_cycle(
     assert "released by garbage collection" in caplog.text
 
 
+@pytest.mark.seal_busy_expected
 def test_seal_busy_logs_holder_evidence(tmp_path, monkeypatch, caplog):
     # #1831：期满仍被占用时，警告日志写出持有者证据（本进程连接数、线程，Linux 上
     # 还有该 inode 的 POSIX 锁与本进程描述符），CI 偶发时可据此定位持有者。
@@ -369,6 +372,7 @@ def _fake_clock():
     return (lambda: now[0]), sleep
 
 
+@pytest.mark.seal_busy_expected
 @pytest.mark.parametrize("fallback", [True, False])
 def test_seal_fallback_skips_deadline_heap_forensics(monkeypatch, caplog, fallback):
     # #1909：调用方能改封存副本时，期满不再做数秒 CPU 的堆扫描取证；
@@ -416,6 +420,7 @@ def test_seal_fallback_skips_deadline_heap_forensics(monkeypatch, caplog, fallba
         assert "first busy {'n': 1}" in caplog.text
 
 
+@pytest.mark.seal_busy_expected
 def test_a_failing_shared_lookup_still_logs_each_evidence(monkeypatch, caplog):
     # 共用的查找失败时，各项证据自行查找；封存结果仍是类型化的忙错误。
     from tree_sitter_analyzer.cache import generation_seal

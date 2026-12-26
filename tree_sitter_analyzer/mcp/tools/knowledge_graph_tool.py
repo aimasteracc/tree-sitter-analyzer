@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from tree_sitter_analyzer.cache.generation_routing import resolve_index_path
@@ -39,6 +40,12 @@ _UML_DEFAULT_MAX_EDGES = 500
 
 class CodeGraphKnowledgeIndexTool(BaseMCPTool):
     """Build/update the materialized project knowledge graph."""
+
+    def __init__(
+        self, project_root: str | None = None, *, for_server: bool = False
+    ) -> None:
+        super().__init__(project_root)
+        self._for_server = for_server
 
     def get_tool_definition(self) -> dict[str, Any]:
         return {
@@ -148,19 +155,34 @@ class CodeGraphKnowledgeIndexTool(BaseMCPTool):
             mode=mode,
             max_files=arguments["max_files"],
         )
+        changed = _sync_has_changes(sync_report)
         ladybug_invalidated = False
-        if effective_backend == "sqlite" and _sync_has_changes(sync_report):
+        if effective_backend == "sqlite" and changed:
             ladybug_invalidated = ladybug_store.remove_if_exists()
-        if (
+        skip_write = (
             mode == "update"
-            and not _sync_has_changes(sync_report)
+            and not changed
             and _backend_ready(effective_backend, ladybug_store)
-        ):
-            snapshot = KnowledgeGraphBuilder(str(self.project_root)).build(
-                include_docs=bool(arguments.get("include_docs", True)),
-                max_nodes=int(arguments.get("max_nodes", 0)),
-                max_edges=int(arguments.get("max_edges", 0)),
+        )
+        # 服务启动不消费图摘要。SQLite 在打开查询后端时构图一次，
+        # LadybugDB 仅在需要写入镜像时构图。常规 CLI 和 MCP 仍返回摘要。
+        if self._for_server and (effective_backend == "sqlite" or skip_write):
+            return build_response(
+                verdict="INFO",
+                mode=mode,
+                backend=backend,
+                effective_backend=effective_backend,
+                sync=sync_report,
+                writes={},
+                ladybug_invalidated=ladybug_invalidated,
             )
+
+        snapshot = KnowledgeGraphBuilder(str(self.project_root)).build(
+            include_docs=bool(arguments.get("include_docs", True)),
+            max_nodes=int(arguments.get("max_nodes", 0)),
+            max_edges=int(arguments.get("max_edges", 0)),
+        )
+        if skip_write:
             response = build_response(
                 verdict="INFO",
                 mode=mode,
@@ -173,11 +195,6 @@ class CodeGraphKnowledgeIndexTool(BaseMCPTool):
             )
             return apply_output_format_to_response(response, output_format)
 
-        snapshot = KnowledgeGraphBuilder(str(self.project_root)).build(
-            include_docs=bool(arguments.get("include_docs", True)),
-            max_nodes=int(arguments.get("max_nodes", 0)),
-            max_edges=int(arguments.get("max_edges", 0)),
-        )
         writes: dict[str, Any] = {}
         if effective_backend == "ladybug":
             try:
@@ -403,7 +420,15 @@ def _backend_ready(
     backend: str,
     ladybug_store: LadybugKnowledgeGraphStore,
 ) -> bool:
-    return backend == "sqlite" or ladybug_store.exists()
+    if backend == "sqlite":
+        return True
+    # 其他入口可能已更新 SQLite，增量同步没有变化也要核对发布后的库。
+    try:
+        mirror = Path(ladybug_store.path).stat()
+        index = resolve_index_path(ladybug_store.project_root).stat()
+    except FileNotFoundError:
+        return False
+    return mirror.st_mtime_ns >= index.st_mtime_ns
 
 
 def _sqlite_index_status(project_root: str) -> dict[str, Any]:

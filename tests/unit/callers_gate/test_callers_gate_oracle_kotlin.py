@@ -19,7 +19,13 @@ from typing import Any
 
 import pytest
 
-from benchmarks.callers_gate.oracle_grep import Item, Repo, check_item, site_covered
+from benchmarks.callers_gate.oracle_grep import (
+    Item,
+    Repo,
+    check_item,
+    site_cover,
+    site_covered,
+)
 
 pytest.importorskip("tree_sitter_kotlin")
 pytestmark = pytest.mark.slow_ok  # real git repos + git grep subprocesses
@@ -382,3 +388,96 @@ def test_site_covered_uses_the_innermost_kotlin_fun(tmp_path: Path) -> None:
     owner = [{"file": "src/s/S.kt", "name": "owner", "line": 13, "end_line": 18}]
     assert site_covered(repo, "src/s/S.kt", 14, "make", owner)
     assert not site_covered(repo, "src/s/S.kt", 15, "make", owner)
+
+
+# -- #1933：预言机无法判断的已标注点既不算覆盖也不算遗漏
+
+#: kotlinpoet ``ParameterSpec.kt:103-105``：嵌套类的 ``internal constructor`` 与父类型
+#: 写在后面几行时，tree-sitter-kotlin 1.1.0 会把外层类体包进 ERROR 节点，
+#: 所以 U.kt:5 的调用虽然属于 ``emit``，却落在语法错误里。
+UNPARSED = {
+    "src/u/U.kt": (
+        "package u\n"
+        "\n"
+        "class U {\n"
+        "  fun emit(d: D) {\n"
+        "    d.hasStatements()\n"
+        "  }\n"
+        "\n"
+        "  class Builder\n"
+        "  internal constructor(val name: String) :\n"
+        "    Base {\n"
+        "    fun go() = 1\n"
+        "  }\n"
+        "}\n"
+    ),
+    "src/u/V.kt": (
+        "package u\n"
+        "\n"
+        "class V {\n"
+        "  fun emit(d: D) {\n"
+        "    d.hasStatements()\n"
+        "  }\n"
+        "  fun other(d: D) = d.hasStatements()\n"
+        "}\n"
+    ),
+    "scripts/gen.groovy": "d.hasStatements()\n",
+}
+
+
+def _cover(tmp_path: Path, file: str, line: int) -> tuple[str, str]:
+    """列出 ``file`` 的 ``emit`` 时的覆盖判定（不用 git，只读文件）。"""
+    for rel, body in UNPARSED.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(body, encoding="utf-8", newline="\n")
+    emit = [{"file": file, "name": "emit", "line": 4}]
+    return site_cover(Repo(tmp_path), file, line, "hasStatements", emit)
+
+
+def test_1933_a_labelled_call_inside_a_parse_error_is_unjudgeable(
+    tmp_path: Path,
+) -> None:
+    # Issue #1933：以前判为遗漏，正确的 complete 总会让门禁失败
+    assert _cover(tmp_path, "src/u/U.kt", 5) == (
+        "unjudgeable",
+        "parse error around the labelled call",
+    )
+
+
+def test_1933_a_labelled_call_in_a_file_the_oracle_cannot_parse_is_unjudgeable(
+    tmp_path: Path,
+) -> None:
+    # Issue #1933
+    assert _cover(tmp_path, "scripts/gen.groovy", 1) == (
+        "unjudgeable",
+        "file type the oracle cannot parse",
+    )
+
+
+def test_1933_a_labelled_line_outside_an_unparsable_file_is_still_a_miss(
+    tmp_path: Path,
+) -> None:
+    # Issue #1933（PR #2174 负责人评审）：无法解析的文件也要先按实际行数校验标注，越界是标注错误
+    assert _cover(tmp_path, "scripts/gen.groovy", 99) == (
+        "miss",
+        "line outside the file",
+    )
+
+
+def test_1933_a_clean_call_outside_every_listed_caller_is_still_a_miss(
+    tmp_path: Path,
+) -> None:
+    # Issue #1933：回归防护，第三种状态不能吞掉遗漏
+    assert _cover(tmp_path, "src/u/V.kt", 7) == ("miss", "not inside a listed caller")
+
+
+def test_1933_a_clean_call_inside_a_listed_caller_is_still_covered(
+    tmp_path: Path,
+) -> None:
+    # Issue #1933：回归防护
+    assert _cover(tmp_path, "src/u/V.kt", 5) == ("covered", "")
+
+
+def test_1933_a_labelled_line_outside_the_file_is_still_a_miss(tmp_path: Path) -> None:
+    # Issue #1933：这是标注错误而非解析问题，按失败处理
+    assert _cover(tmp_path, "src/u/U.kt", 99) == ("miss", "line outside the file")

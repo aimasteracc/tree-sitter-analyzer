@@ -2807,3 +2807,94 @@ RFC-0047 阶段 1 的记分板（#2164）在 `score_answer` 里把完整的 `cal
 
 `tests/unit/test_graph_studio_trace.py` 在 HTTP 层验证第二跳与重复调用，
 并用共享依赖的分叉图阻止路径中途掉头。
+
+## 2026-12 — 自动接单入口的每一路输入和每一条必需命令都要单独核对
+
+### Context
+
+#2165 的派工入口（PR #2169）在评审中被指出两个门禁假设错误。第一，去重时把任何人发的
+`tsa-claude:ack` 文字都当作在办记录：初稿认为“伪造的 ack 只会挡住派工，不会启动派工”，
+但本仓库公开，任何人抢先发一条同文评论就能让维护者的合法派工被拒（负责人与 Codex
+都指出）。派工事件本身校验了发件人，去重事实却是另一路输入，没有校验作者。第二，
+`--permission-mode default` 只允许列表中的命令，而列表漏掉了 AGENTS.md 要求推送前运行的
+补丁覆盖率检查，被派工的会话改 Python 源码时无法完成规定的验证流程（Codex 指出）。
+
+### Lessons learned
+
+1. 接单入口的每一路输入（事件、去重事实、提示词素材）都要单独确认来源可信；
+   只校验触发事件的发件人，不能推出其他输入也可信。
+2. “只会多拒绝、不会多接受”的输入仍然是攻击面：在公开仓库里，它可以让合法请求被拒。
+   可信来源按数字 id 与类型判断，不按登录名或文字判断。
+3. 给自动会话配严格的工具允许列表时，先把 AGENTS.md 与 CLAUDE.md 规定的每一条必需命令
+   列出来，逐条确认在列表里，并用测试钉住。
+
+### Required guardrail
+
+`tests/unit/test_tsa_lead_handoff.py` 的
+`test_outside_users_ack_text_does_not_block_the_dispatch`、
+`test_ack_with_spoofed_maintainer_login_does_not_block` 与
+`test_rejects_issue_opened_by_someone_else`；
+`tests/unit/test_tsa_lead_handoff_workflow.py` 的
+`test_both_fact_fetches_keep_each_comments_author` 与
+`test_live_job_allows_only_the_required_patch_coverage_script`（引用 #2165、PR #2169）。
+
+## 2026-12 — 依赖日志级别的测试要在“级别已被别的测试改过”时验证
+
+### Context
+
+#2163 的会话插件要收集 `INDEX_GENERATION_SEAL_BUSY` 警告。它的单元测试在本机单独运行
+和 2 个 worker 下都通过，CI 全量运行在 3 个环境里却收到空列表。原因是：在进程内调用
+`cli_main` 的测试会通过 `_configure_logging` 把 `tree_sitter_analyzer` 记录器设成 ERROR，
+之后没有恢复，于是同一 worker 里后面的生产警告在发出处就被丢弃。其他测试能收到警告，
+只是因为它们用 `caplog.set_level` 临时降低了级别。同一份 CI 日志还显示，被收集的事件
+全部来自故意制造封存繁忙的测试，直接列出会让“下一次意外发生”被淹没。
+
+### Lessons learned
+
+1. 依赖日志的诊断或测试，要在 RED 测试里先把上级记录器设成 ERROR，再验证仍能收到；
+   单独运行通过不能证明全量运行时的级别状态。
+2. 诊断插件不能假设发出处的级别：测试期间显式放行要收集的记录器，测试后恢复。
+3. 收集“意外事件”前，先用一次全量日志确认现有测试里哪些是故意制造的，并显式标记，
+   不要用 `caplog` 是否被使用之类的间接信号去猜。
+
+### Required guardrail
+
+`tests/unit/test_pytest_seal_busy_report.py::test_the_session_plugin_hears_the_production_logger`
+在 `tree_sitter_analyzer` 为 ERROR 时断言插件仍收到警告；故意制造封存繁忙的测试带
+pytest 标记 seal_busy_expected（由 `tests/pytest_seal_busy_report.py` 注册）。
+
+## 2026-12 — 预言机看不见的点要单独成一类，不能算成遗漏
+
+### Context
+
+#1933 的标注复核（2026-12-26）发现：callers 门禁判断“已标注的调用点是否在列出的调用方里”
+的 `site_covered` 只返回真假。调用点落在 tree-sitter 解析错误里时，它不看调用方列表就返回假，
+`oracle_truth.check_rows` 再把假记成 `label_call_miss`。锁定的语法版本（tree-sitter 0.26.0、
+tree-sitter-kotlin 1.1.0）解析不了 kotlinpoet 里 `public class Builder` 换行后接
+`internal constructor(...)` 的写法，会把整个外层类体包进 ERROR 节点。于是 6 个真实调用
+（TypeSpec.kt:405、427，FileSpec.kt:87、240，ParameterSpec.kt:78，PropertySpec.kt:111）
+落在解析错误里，`buildCodeBlock`、`fromPrimaryConstructorParameter`、`hasStatements`、
+`withCollectedImports` 的正确 `complete` 答复每次都判失败。方向是安全的，但必然出现的假失败
+会让人习惯性地忽略门禁。修正后覆盖判断有三种结果：covered、miss、unjudgeable。
+看不见的点转人工复核并单独计数；同一行里另有能证明的遗漏时，仍判失败。
+
+### Lessons learned
+
+1. 检查工具“看不见”和“看见了、答案错”是两回事。只返回真假的检查会把前者混进后者；
+   要给第三种结果，并带上原因。
+2. 安全优先不等于判失败：看不见的点转人工（REVIEW），既不放行也不判失败。但同一答复里
+   只要有一个能证明的遗漏，仍要判失败，看不见的点不能掩盖它。
+3. 看不见的点要单独计数并写进报告，盲区有多大才看得见，而不是混在失败或残留里。
+4. 改进程间协议（这里是预言机子进程回答的 JSON）时，生产方和消费方一起改，消费方严格校验、
+   拒收不认识的值：旧消费方的 `bool(v)` 读到新的 `[state, why]` 列表永远为真，会把遗漏当成覆盖。
+   本次先写的测试在旧代码上就出现过这种假绿。
+
+### Required guardrail
+
+`tests/unit/callers_gate/test_callers_gate_oracle_kotlin.py::test_1933_a_labelled_call_inside_a_parse_error_is_unjudgeable`
+（用 kotlinpoet 的嵌套 Builder 写法复现解析错误）、
+`tests/unit/callers_gate/test_callers_gate_policy_probes.py::test_1933_a_real_miss_next_to_an_unjudgeable_call_still_fails`、
+`tests/unit/callers_gate/test_callers_gate_policy_probes.py::test_1933_an_unjudgeable_labelled_call_makes_the_run_review`、
+`tests/unit/callers_gate/test_callers_gate_report.py::test_1933_label_cover_carries_each_state_from_the_oracle_subprocess`
+与 `tests/unit/callers_gate/test_callers_gate_fail_closed.py::test_1933_a_malformed_cover_verdict_is_refused`
+（均引用 #1933）。
