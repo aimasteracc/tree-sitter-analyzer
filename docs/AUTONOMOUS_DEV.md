@@ -32,6 +32,7 @@ Level 0 ─ Discover only         agent never writes code; writes a daily backlo
 | Daily backlog cron | `.github/workflows/auto-sprint.yml` | L0 |
 | Brief generator | `scripts/auto_sprint_brief.py` | L1.5 |
 | Execute workflow | `.github/workflows/auto-sprint-execute.yml` | L1.5 (mode=brief), L2 (mode=claude-code) |
+| 负责人派工入口（默认关闭，待启用；见下文） | `.github/workflows/tsa-lead-handoff.yml`、`scripts/tsa_lead_handoff.py` | L1 |
 | 18 plugin golden masters | `tests/regression/test_plugin_golden_masters.py` | L2 quality gate |
 | Change-impact analyzer | `--change-impact` MCP/CLI tool | L1+ quality gate |
 | Project-health grader | `--project-health` MCP/CLI tool | L0 backlog, L2 regression check |
@@ -147,6 +148,103 @@ block to `auto-sprint-execute.yml` — but only after you've watched
 For an open-source project, **Level 3 is the realistic ceiling** —
 the human review gate is also a community signal and you don't want to
 trade that away. Level 4 makes more sense for closed/private projects.
+
+## 负责人派工入口（tsa-lead-handoff，#2165）
+
+**状态：待启用。** `issue_comment` 触发的工作流只从默认分支 `main` 运行。
+本工作流合入 `develop` 后，要随下一次发版进入 `main` 才会被触发；在那之前
+设置仓库变量也不会运行。
+
+维护者在 GitHub 上把**一项**任务交给 Claude Code：在 Issue N 上新发一条派工
+评论 → 门禁核对 → Claude Code 从 `develop` 开 `feature/tsa-lead-N-vK`，向
+`develop` 提交一个 PR，并在 Issue N 回报。等待时不调用模型。PR 的评审、合并
+和发版仍按现有规则由人来做。
+
+| 部件 | 文件 |
+|---|---|
+| 工作流（`gate` 与 `live` 两个作业） | `.github/workflows/tsa-lead-handoff.yml` |
+| 门禁：纯函数判定与提示词，只用标准库 | `scripts/tsa_lead_handoff.py` |
+| 测试：判定、命令行、工作流约定 | `tests/unit/test_tsa_lead_handoff.py` |
+
+### 交接协议
+
+维护者和 Claude 都以 `aimasteracc` 发言，只靠评论**第一行**的标记区分。
+
+| 谁 | 第一行 | 作用 |
+|---|---|---|
+| 维护者 | `<!-- tsa-lead:dispatch:v1 issue=N version=K -->` | 派工。只算在 Issue N 本身新发的评论 |
+| 维护者 | `<!-- tsa-lead:<id> -->` | 交接与评审意见：会被读取，从不派工 |
+| Claude | `<!-- tsa-claude:ack:dispatch:N:vK -->` | 在办记录（`live` 作业开始时发） |
+| Claude | `<!-- tsa-claude:report:dispatch:N:vK -->` | 完成、停止或失败的回报 |
+
+门禁只在下表全部成立时接单，否则把原因代码写进运行摘要：
+
+| 条件 | 不成立时的代码 |
+|---|---|
+| 事件是新建评论（不是编辑或删除） | `not-created` |
+| 事件属于本仓库 | `repo-mismatch` |
+| 评论作者和发件人都是 `User`（不是机器人） | `bot` |
+| 评论作者和发件人都是 `aimasteracc` | `not-maintainer` |
+| `author_association` 是 `OWNER` | `not-owner` |
+| 评论在 Issue 上，不在 PR 上（含 fork 的 PR） | `pull-request` |
+| Issue 由维护者本人打开（正文是任务范围） | `issue-not-maintainer` |
+| Issue 未关闭 | `issue-closed` |
+| 第一行不是 `tsa-claude` 回复 | `claude-reply` |
+| 第一行恰好是派工标记（N、K 为不带前导零的正整数） | `malformed-marker`、`lead-note`、`marker-not-first-line`、`no-marker` |
+| 标记里的 N 等于所在 Issue 的号 | `issue-mismatch` |
+| 已查过去重事实（没查就不接单） | `dedup-unchecked` |
+| 分支 `feature/tsa-lead-N-vK` 不存在 | `branch-exists` |
+| 没有以该分支为 head 的 PR（开或关） | `pull-request-exists` |
+| 没有第一行是 `tsa-claude:ack:dispatch:N:vK` 的在办记录。只认维护者（id 190050735，`User`）或本工作流的 Actions 机器人（`github-actions[bot]`，id 41898282，`Bot`）发的，按数字 id 与类型认；外人照抄这行文字不算 | `ack-exists` |
+
+失败不会自动重试，`live` 作业只发一条失败回报。要重做，用新的 `version` 重新派工。
+
+### 启用与停用
+
+仓库变量 `TSA_LEAD_HANDOFF_MODE`（Settings → Secrets and variables → Actions → Variables）：
+
+| 值 | 行为 |
+|---|---|
+| 未设置或 `off` | 两个作业都跳过 |
+| `dry-run` | 只跑 `gate`：判定写进运行摘要；只读权限，不碰密钥，不调用模型，不写仓库 |
+| `live` | `gate` 接单后，`live` 作业在锁内复查去重、发在办记录，再调用 Claude Code |
+
+```bash
+gh variable set TSA_LEAD_HANDOFF_MODE --body dry-run   # 试运行
+gh variable set TSA_LEAD_HANDOFF_MODE --body live      # 上线（先过下面的清单）
+gh variable delete TSA_LEAD_HANDOFF_MODE               # 停用（或设为 off）
+gh workflow disable "TSA Lead Handoff"                 # 连门禁也不跑
+```
+
+### 上限
+
+- 超时：`gate` 5 分钟，`live` 60 分钟（`timeout-minutes`）。
+- 调用：每次派工最多运行一次 Claude Code，`--max-turns 60`。没有派工、重复派工、
+  被拒的派工都不调用模型。
+- 并发：`live` 作业在并发组 `tsa-lead-handoff` 里，一次一个。排队时 GitHub 只保留
+  最新一条待办，被挤掉的派工不会重试。
+- 授权：只用仓库密钥 `CLAUDE_CODE_OAUTH_TOKEN`（订阅额度）。它为空时 `live` 作业
+  报错停止，不改用其他授权。
+- 工具：`--permission-mode default` 加允许列表，列表外的工具一律被拒。只能推
+  `feature/tsa-lead-N-vK`、向 `develop` 开 PR、在 Issue N 评论。允许列表防的是
+  失误，不是沙箱：测试命令本身就能运行仓库代码。真正的边界是作业的 `GITHUB_TOKEN`
+  权限（contents、issues、pull-requests 写）和分支保护。
+- 本入口改不了 `.github/workflows/`：`GITHUB_TOKEN` 没有 workflows 权限，这类推送会被拒。
+
+### 上线清单（维护者逐项确认）
+
+1. 确认 `live` 模式可以使用现有的 `CLAUDE_CODE_OAUTH_TOKEN`。
+2. 发版把本工作流带进 `main`。
+3. `dry-run`：发一条派工，看运行摘要里的判定。顺带记下 `via_app`：webhook 是否带
+   `performed_via_github_app` 目前未确认，门禁只记录、不依赖它。
+4. 首次 `live`：一条受控任务对应一个可追溯的 PR（`feature/tsa-lead-N-vK` →
+   `develop`，标题带 `[TSA-Lead]`，正文关联 #N）。检出用了 `persist-credentials: false`，
+   推送凭据要靠该 action 用 `github_token` 配置的 git 认证；agent 模式下是否配置未确认，
+   推送失败时作业只发一条失败回报。
+5. 实测 PR 检查能否接上：用 `GITHUB_TOKEN` 开的 PR 不会自动触发 `pull_request`
+   工作流（GitHub 的规则），`develop` 要求的检查不会自己跑。接法（未实测）：维护者
+   手动触发一次，或改用 Claude GitHub App 的令牌（本仓库是否已安装未确认）。
+6. 本地会话的轮询和 `live` 模式不要同时处理派工标记，否则可能重复开工。
 
 ## Operator quick reference
 

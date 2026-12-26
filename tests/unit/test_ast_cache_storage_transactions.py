@@ -346,6 +346,7 @@ def test_scope_prune_fixture_fails_with_the_pre_1821_seal(cache, monkeypatch):
     assert published is False
 
 
+@pytest.mark.seal_busy_expected
 @requires_posix_reseal
 def test_scope_prune_fixture_publishes_while_a_handle_holds_the_build_db(
     cache, monkeypatch

@@ -103,3 +103,28 @@ def test_multiple_regression_scopes_upgrade_to_all() -> None:
 
     assert result["run_regression"] is True
     assert result["regression_scope"] == "all"
+
+
+def test_lesson_inventory_keeps_the_actual_change_route() -> None:
+    """独立的教训计数由文档门禁校验，不能把普通变更升级为全套平台测试。"""
+    # 2026-12-26：#2178 只更新契约文件中的计数就引入了额外的 SQL 矩阵。
+    inventory = PROJECT_ROOT / "docs/AI_LESSONS.count"
+    assert inventory.is_file()
+    lessons = ["docs/AI_LESSONS.md", inventory.relative_to(PROJECT_ROOT).as_posix()]
+    assert route_changed_files(lessons, CONFIG)["run_docs_check"] is True
+    for changed in (
+        "tree_sitter_analyzer/knowledge_graph/server.py",
+        "tree_sitter_analyzer/languages/sql_plugin/extractor.py",
+        "tree_sitter_analyzer/cli_main.py",
+        "tests/contracts/test_agent_docs_contract.py",
+    ):
+        expected = route_changed_files([changed], CONFIG)
+        actual = route_changed_files([changed, *lessons], CONFIG)
+        for key in expected.keys() - {"changed_count", "changed_files"}:
+            assert actual[key] == expected[key], (changed, key)
+    assert (
+        route_changed_files(["tests/contracts/test_agent_docs_contract.py"], CONFIG)[
+            "full_suite_required"
+        ]
+        is True
+    )

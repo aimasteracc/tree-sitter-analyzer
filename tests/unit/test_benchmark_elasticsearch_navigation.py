@@ -1,4 +1,6 @@
-"""Elasticsearch 导航基准的答案冻结（#2081、#1993）。
+"""Elasticsearch 导航基准的答案冻结与分项计算（#2081、#1993）。
+
+分项把一次探针运行的原始时刻拆成规格“分项口径（#2081）”里的各段。
 
 verify() 只核对标注文件里的分派候选和个别直接调用方；CLI、MCP 与冷查询互相一致，
 也挡不住三者给出同一个错误答案。冻结把每个方法的答案证据去掉非语义字段后，
@@ -10,14 +12,19 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import pytest
+
 from scripts.benchmark_elasticsearch_navigation import (
     NON_SEMANTIC_FIELDS,
     ORDERED_FIELDS,
     _evidence,
     answer_record,
     build_parser,
+    cold_phases,
+    cold_record,
     diff_projection,
     projection,
+    resident_phases,
 )
 from scripts.verify_elasticsearch_dispatch import (
     ALIASES,
@@ -287,3 +294,168 @@ def test_command_line_has_no_option_that_writes_the_frozen_file() -> None:
         flag for action in build_parser()._actions for flag in action.option_strings
     }
     assert options == {"-h", "--help", "--samples", "--frozen"}
+
+
+MS = 1_000_000  # 1 ms 的纳秒数
+
+
+def _probe(
+    events: dict[str, tuple[int, int]],
+    *,
+    started: int,
+    finished: int,
+    exited: int,
+    read: tuple[int | None, int | None] = (1000, 9192),
+) -> dict[str, Any]:
+    """一次探针运行的原始记录（#2081）：父进程在 0 ns 启动子进程，时刻单位为 ms。"""
+    return {
+        "spawned_ns": 0,
+        "started_ns": started * MS,
+        "finished_ns": finished * MS,
+        "exited_ns": exited * MS,
+        "events": [
+            {
+                "name": name,
+                "start_ns": start * MS,
+                "end_ns": end * MS,
+                "read_bytes_start": read[0],
+                "read_bytes_end": read[1],
+            }
+            for name, (start, end) in events.items()
+        ],
+    }
+
+
+def _cold(execute_end: int, read: tuple[int | None, int | None] = (1000, 9192)) -> Any:
+    """冷查询：execute 250 ms 开始，索引打开 300–450 ms，output_json 1300–1312.5 ms。"""
+    record = _probe(
+        {"execute": (250, execute_end), "index_open": (300, 450)},
+        started=40,
+        finished=1320,
+        exited=1400,
+        read=read,
+    )
+    record["events"].append(
+        {
+            "name": "output_json",
+            "start_ns": 1300 * MS,
+            "end_ns": 1312 * MS + MS // 2,
+            "read_bytes_start": read[0],
+            "read_bytes_end": read[1],
+        }
+    )
+    return record
+
+
+def test_cold_phases_split_a_probe_run_into_the_spec_phases() -> None:
+    # #2081：口径见 docs/specs/navigation-latency.md 的“分项口径（#2081）”。
+    assert cold_phases(_cold(1250)) == {
+        "interpreter": 40.0,
+        "client": 210.0,
+        "index_open": 150.0,
+        "query": 850.0,
+        "serialize": 12.5,
+        "other": 137.5,
+        "total": 1400.0,
+    }
+
+
+# #2180 评审：这是请求逐出后与复跑的 execute 耗时差，不等于首次物理读盘耗时。
+GAP = "evicted_minus_rerun_execute_ms"
+
+
+def test_execute_gap_is_the_evicted_minus_the_rerun_execute_time() -> None:
+    assert cold_record(_cold(1250), _cold(650))[GAP] == 600.0
+
+
+def test_execute_gap_keeps_its_sign_when_the_rerun_is_slower() -> None:
+    assert cold_record(_cold(650), _cold(1250))[GAP] == -600.0
+
+
+def test_execute_gap_is_kept_when_execute_read_no_bytes() -> None:
+    evicted = _cold(1250, read=(1000, 1000))
+    assert cold_record(evicted, _cold(650))[GAP] == 600.0
+
+
+def test_execute_gap_is_kept_without_the_storage_counter() -> None:
+    evicted = _cold(1250, read=(None, None))
+    assert cold_record(evicted, _cold(650))[GAP] == 600.0
+
+
+def test_cold_record_names_no_first_read_field() -> None:
+    record = cold_record(_cold(1250), _cold(650))
+    assert set(record) == {"evicted_ms", "warm_ms", GAP, "evicted_read_bytes"}
+
+
+def test_cold_record_reports_the_bytes_read_during_execute() -> None:
+    assert cold_record(_cold(1250), _cold(650))["evicted_read_bytes"] == 8192
+
+
+def test_cold_record_reports_zero_bytes_when_execute_read_nothing() -> None:
+    evicted = _cold(1250, read=(1000, 1000))
+    assert cold_record(evicted, _cold(650))["evicted_read_bytes"] == 0
+
+
+def test_cold_record_reports_no_bytes_without_the_storage_counter() -> None:
+    evicted = _cold(1250, read=(None, None))
+    assert cold_record(evicted, _cold(650))["evicted_read_bytes"] is None
+
+
+def test_resident_phases_split_ipc_from_the_host_timings() -> None:
+    record = _probe({"resident_query": (90, 250)}, started=30, finished=262, exited=300)
+    record["finished_ns"] += MS // 2
+    host = {"execute_ns": 120 * MS, "tool_ns": 100 * MS}
+    assert resident_phases(record, host) == {
+        "interpreter": 30.0,
+        "client": 60.0,
+        "ipc": 40.0,
+        "server_query": 100.0,
+        "server_serialize": 20.0,
+        "output": 12.5,
+        "other": 37.5,
+        "total": 300.0,
+    }
+
+
+def _ruled_out_cold() -> Any:
+    """认证读取被排除的冷查询（#2180 Codex P2）：有排除标记，没有 index_open。"""
+    record = _cold(1250)
+    opened = next(e for e in record["events"] if e["name"] == "index_open")
+    opened["name"] = "certification_ruled_out"
+    return record
+
+
+def test_cold_phases_mark_a_ruled_out_index_open_as_skipped() -> None:
+    # 不调用 certified_index_read 是合法路径：本轮照常报告，查询即 execute 全程。
+    assert cold_phases(_ruled_out_cold()) == {
+        "interpreter": 40.0,
+        "client": 210.0,
+        "index_open": None,
+        "query": 1000.0,
+        "serialize": 12.5,
+        "other": 137.5,
+        "total": 1400.0,
+    }
+
+
+def test_a_ruled_out_mark_does_not_excuse_a_duplicated_index_open() -> None:
+    record = _cold(1250)
+    opened = next(e for e in record["events"] if e["name"] == "index_open")
+    record["events"] += [dict(opened, name="certification_ruled_out"), dict(opened)]
+    with pytest.raises(ValueError, match="index_open 应恰有 1 个，实际 2 个"):
+        cold_phases(record)
+
+
+def test_a_missing_probe_event_is_named() -> None:
+    # #2180：没有认证排除标记时，缺 index_open 仍算插桩缺失。
+    record = _cold(1250)
+    record["events"] = [e for e in record["events"] if e["name"] != "index_open"]
+    with pytest.raises(ValueError, match="index_open 应恰有 1 个，实际 0 个"):
+        cold_phases(record)
+
+
+def test_a_duplicated_probe_event_is_named() -> None:
+    record = _cold(1250)
+    record["events"].append(dict(record["events"][0]))
+    with pytest.raises(ValueError, match="execute 应恰有 1 个，实际 2 个"):
+        cold_phases(record)

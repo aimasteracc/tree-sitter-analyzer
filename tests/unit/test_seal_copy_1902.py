@@ -96,6 +96,7 @@ def _record_seal_path(monkeypatch) -> dict[str, list]:
     return seen
 
 
+@pytest.mark.seal_busy_expected
 def test_a_held_build_database_is_sealed_as_a_copy_and_published(
     tmp_path, monkeypatch, caplog
 ):

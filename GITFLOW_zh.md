@@ -288,9 +288,8 @@ gitGraph
 - **Quality Gate**: 最终的聚合作业。**这是分支保护规则唯一要求的检查。**
 
 #### 2. Develop 自动化 (`develop-automation.yml`)
-促进功能的持续集成：
-- 验证包构建的完整性。
-- 自动创建标准化的拉取请求到 `main` 分支。
+向 `develop` 推送时，由 `ci.yml` 统一验证构建。独立的 develop 工作流仅供手动触发。
+向 `main` 发布时，按上文的发布分支流程操作。
 
 #### 3. Release & Hotfix 交付 (`release-automation.yml`, `hotfix-automation.yml`)
 处理生产就绪代码的安全交付：

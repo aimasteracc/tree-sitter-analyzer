@@ -155,7 +155,8 @@ the measured numbers), `### Lessons learned` (numbered, reusable), and
 `### Required guardrail` (what prevents the repeat, naming the file or command
 that does it).
 
-Enforced by `tests/contracts/test_agent_docs_contract.py`:
+When adding a lesson, update the exact entry count in [`docs/AI_LESSONS.count`](docs/AI_LESSONS.count).
+The checks in `tests/contracts/test_agent_docs_contract.py` enforce the following rules.
 
 - `test_agents_md_routes_agents_to_the_lessons_file` — the discovery path above
   must link the file, so an agent reads it without being told.

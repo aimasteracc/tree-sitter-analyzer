@@ -114,6 +114,7 @@ def _busy_seal_log(tmp_path, monkeypatch, caplog, make_holder) -> str:
     return caplog.text
 
 
+@pytest.mark.seal_busy_expected
 def test_seal_busy_names_an_open_connection_and_its_owner(
     tmp_path, monkeypatch, caplog
 ):
@@ -122,6 +123,7 @@ def test_seal_busy_names_an_open_connection_and_its_owner(
     assert "_LeakedReaderOwner" in text
 
 
+@pytest.mark.seal_busy_expected
 def test_seal_busy_names_a_zombie_cursor_and_its_owner(tmp_path, monkeypatch, caplog):
     if not _zombie_holds_lock(tmp_path):
         pytest.skip("this sqlite3 finalizes statements on close; no zombie lock")
