@@ -388,3 +388,80 @@ def test_candidate_materialization_fstat_failure_closes_fd_and_root(
     assert roots and not Path(roots[0]).exists()
     with pytest.raises(OSError):
         os.fstat(opened[0])
+
+
+@pytest.mark.parametrize(
+    ("count", "seconds"), [(1, 10.0), (15_000, 15.0), (29_908, 25.0), (100_000, 25.0)]
+)
+@pytest.mark.skipif(os.name != "posix", reason="GH-1993")
+def test_freeze_deadline_uses_selected_files_not_the_requested_cap(
+    tmp_path: Path, monkeypatch, count: int, seconds: float
+) -> None:
+    # 只探测首次读的截止时间，避免为每个边界创建几万个文件。
+    import tree_sitter_analyzer.indexing_candidate_materialization as m
+
+    source = tmp_path / "app.py"
+    source.write_text("value = 1\n", encoding="utf-8")
+    snapshot = build_index_candidate_snapshot(
+        str(tmp_path),
+        max_files=100_000,
+        exclude_patterns=frozenset(),
+        walk_fn=lambda _root: (str(source),),
+        language_fn=lambda _path: "python",
+    )
+    snapshot = replace(snapshot, entries=snapshot.selected_entries * count)
+    observed = []
+
+    def probe(*args, deadline, **kwargs):
+        observed.append(deadline)
+        raise OSError("stop-after-first-read")
+
+    monkeypatch.setattr(m, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    monkeypatch.setattr(m, "safe_workspace_path", probe)
+    result = m.materialize_index_candidate_snapshot(snapshot)
+    assert (observed, result.frozen_error) == ([100 + seconds], "stop-after-first-read")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="GH-1993")
+def test_freeze_rejects_overrun_while_writing_last_file(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # 最后一次写入耗时也计入预算，不能将超时副本交给下一阶段。
+    import tree_sitter_analyzer.indexing_candidate_materialization as m
+
+    source = tmp_path / "app.py"
+    source.write_text("value = 1\n", encoding="utf-8")
+    snapshot = build_index_candidate_snapshot(
+        str(tmp_path),
+        max_files=60_000,
+        exclude_patterns=frozenset(),
+        walk_fn=lambda _root: (str(source),),
+        language_fn=lambda _path: "python",
+    )
+    start = m.time.monotonic()
+    clock = SimpleNamespace(now=start)
+    write = m._write_private_file
+    roots = []
+
+    def delayed_write(root_fd, name, data):
+        identity = write(root_fd, name, data)
+        clock.now = start + 10.0
+        return identity
+
+    make = m.tempfile.mkdtemp
+
+    def track(**kwargs):
+        roots.append(Path(make(**kwargs)))
+        return str(roots[-1])
+
+    monkeypatch.setattr(m, "_write_private_file", delayed_write)
+    monkeypatch.setattr(m, "tempfile", SimpleNamespace(mkdtemp=track))
+    monkeypatch.setattr(m, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    frozen = m.materialize_index_candidate_snapshot(snapshot)
+    try:
+        assert (frozen.frozen_error, roots[0].exists()) == (
+            "INDEX_CANDIDATE_MATERIALIZATION_DEADLINE",
+            False,
+        )
+    finally:
+        m.cleanup_index_candidate_snapshot(frozen)
