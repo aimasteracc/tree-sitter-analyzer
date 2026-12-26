@@ -156,7 +156,20 @@ def note_initialized(conn: sqlite3.Connection, migrated: bool) -> None:
 
 
 def arm(conn: sqlite3.Connection) -> None:
-    """刷新开始、本连接在初始化之后写入任何行之前调用。"""
+    """刷新开始、本连接在初始化之后写入任何行之前调用。
+
+    #1993：本连接已有有效武装时保留它：它从第一次写入前起记下了本连接的全部
+    写入（别的连接的提交仍由盖章时的 ``data_version`` 拒绝）。``--full-index``
+    的各阶段共用一个连接，每个阶段开始都调用本函数；重新判断只会因前一阶段的
+    写入得到 ``WRITES_BEFORE_ARMING``，并丢掉已记下的脏组。
+    """
+    state = _ARMED.get(id(conn))
+    if (
+        state is not None
+        and state.reason is None
+        and _token(conn, "arm") == state.token
+    ):
+        return
     # 先判断，再撤销旧武装。
     try:
         tables = rooted_tables(conn, time.monotonic() + _ARM_DEADLINE_SECONDS)

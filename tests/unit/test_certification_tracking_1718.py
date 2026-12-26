@@ -131,6 +131,11 @@ def test_dense_and_ungrouped_tables_are_rescanned_whole(db, monkeypatch) -> None
             lambda conn, path: (_commit_elsewhere(path), ct.arm(conn)),
             "WRITTEN_SINCE_STAMP",
         ),
+        # #1993：两个阶段之间别的连接提交过：保留的武装照样拒绝增量。
+        (
+            lambda conn, path: (ct.arm(conn), _commit_elsewhere(path), ct.arm(conn)),
+            "OTHER_CONNECTION_COMMITTED",
+        ),
         (
             lambda conn, path: (
                 conn.execute(
@@ -358,6 +363,115 @@ def test_sync_result_reports_the_certification_decision() -> None:
     }
     assert SyncResult(certification=decision).to_dict()["certification"] == decision
     assert "certification" not in SyncResult().to_dict()
+
+
+def test_a_later_phase_rearming_the_same_connection_keeps_earlier_writes(db) -> None:
+    # #1993：--full-index 的各阶段共用一个连接，每个阶段开始都调用 arm()。
+    # 第二次 arm() 不得以 WRITES_BEFORE_ARMING 冲掉第一阶段已记下的脏组。
+    conn, _path = db
+    ct.arm(conn)
+    conn.execute("UPDATE edges SET callee_name = 'first' WHERE file_path = 'a.py'")
+    conn.commit()
+    ct.arm(conn)
+    conn.execute("UPDATE edges SET callee_name = 'second' WHERE file_path = 'b.py'")
+    conn.commit()
+
+    index, _tree, decision = _stamp(conn)
+
+    assert (decision, index) == (
+        {"mode": "incremental", "reason": "DEPENDENCIES_TRACKED", "dirty_groups": 2},
+        _full(conn),
+    )
+
+
+_PROJECT = {
+    "pkg/__init__.py": "",
+    "pkg/core.py": "def helper():\n    return 1\n",
+    "app.py": "from pkg.core import helper\n\n\ndef main():\n    return helper()\n",
+}
+
+
+def _full_index(root) -> dict:
+    import asyncio
+
+    from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
+
+    return asyncio.run(CodeGraphFullIndexTool(root).execute({"mode": "incremental"}))
+
+
+@pytest.fixture
+def edited_project(tmp_path, monkeypatch):
+    """冷建一次 --full-index 之后只编辑一个文件的项目；盖章由完整重算核对。"""
+    import os
+
+    from tree_sitter_analyzer.mcp.utils import auto_index_guard
+
+    monkeypatch.setenv(ct.VERIFY_ENV, "full")
+    monkeypatch.setattr(ct, "_verify_due", _real_verify_due)
+    project = tmp_path / "project"
+    for name, text in _PROJECT.items():
+        (project / name).parent.mkdir(parents=True, exist_ok=True)
+        (project / name).write_text(text, encoding="utf-8")
+    auto_index_guard.reset()
+    assert _full_index(str(project))["published"] is True
+    core = project / "pkg" / "core.py"
+    core.write_text("def helper():\n    return 2\n", encoding="utf-8")
+    info = os.stat(core)
+    os.utime(core, ns=(info.st_atime_ns, info.st_mtime_ns + 2_000_000_000))
+    yield str(project)
+    auto_index_guard.reset()
+
+
+# slow_ok：两次真实的 --full-index（冷建一次、编辑后增量一次）。
+@pytest.mark.slow_ok
+def test_an_incremental_full_index_after_one_edit_certifies_incrementally(
+    edited_project, monkeypatch
+) -> None:
+    # #1993：编辑一个文件后的增量 --full-index 曾每次都退回完整认证。
+    # 盖章仍由完整重算核对（TSA_CERTIFICATION_VERIFY=full），增量根不一致即失败闭合。
+    decisions: list[tuple[str, str]] = []
+    real_commitment = ct.commitment
+
+    def recording(conn, root, **kwargs):
+        result = real_commitment(conn, root, **kwargs)
+        decision = ct._LAST[id(conn)]
+        decisions.append((decision.mode, decision.reason))
+        return result
+
+    monkeypatch.setattr(ct, "commitment", recording)
+
+    second = _full_index(edited_project)
+
+    assert (second["published"], decisions) == (
+        True,
+        [("incremental", "DEPENDENCIES_TRACKED")],
+    )
+
+
+# slow_ok：两次真实的 --full-index。
+@pytest.mark.slow_ok
+def test_a_missed_write_in_an_incremental_full_index_publishes_nothing(
+    edited_project, monkeypatch
+) -> None:
+    # #1993：增量 --full-index 漏记写入时，完整重算核对失败闭合：不发布，旧版本仍有效。
+    from tree_sitter_analyzer.cache.generation_routing import resolve_index_location
+
+    active = resolve_index_location(edited_project).path
+    monkeypatch.setattr(ct, "_dirty_groups", lambda _conn: {})  # 模拟漏记的写入
+
+    second = _full_index(edited_project)
+    mismatched = len(ct.mismatches())
+    ct.clear_mismatches()  # 预期的失败闭合，不让套件的认证门报错
+
+    assert (
+        second["published"],
+        mismatched,
+        resolve_index_location(edited_project).path,
+    ) == (
+        False,
+        1,
+        active,
+    )
 
 
 def test_a_verified_incremental_stamp_resets_the_schedule(db, monkeypatch) -> None:
