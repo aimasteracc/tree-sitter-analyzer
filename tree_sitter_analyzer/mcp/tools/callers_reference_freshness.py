@@ -28,12 +28,12 @@ def stale_reference_files(
     cache: Any,
     project_root: str,
     sites: list[dict[str, Any]],
-    stamps: Mapping[str, StatKey | None],
+    stamps: Mapping[str, StatKey | bytes | None],
 ) -> list[str] | None:
     """命中引用、且磁盘内容已与索引戳记不一致的已索引文件（有序）。
 
-    ``stamps`` 为扫描读取各文件时的 stat 证据；缺失或为 ``None``（读取期间被改写）
-    时比较摘要。未入索引的文件（配置文件等）不在比对范围内。索引不可读为 ``None``。
+    引用扫描传入已读字节，图绑定检查传入文件戳记。未入索引的配置文件等
+    不在比对范围内。索引不可读时返回 ``None``。
     """
     files = sorted({str(site["file"]) for site in sites})
     if not files:
@@ -61,7 +61,7 @@ def stale_reference_files(
 
 def _differs(
     abs_path: str,
-    stamp: StatKey | None,
+    stamp: StatKey | bytes | None,
     indexed: tuple[int, int, str],
     *,
     evidence: Mapping[str, tuple[int, int, str]] | None = None,
@@ -71,6 +71,14 @@ def _differs(
     from ...incremental_sync_support import file_content_hash
 
     mtime_ns, size, content_hash = indexed
+    if isinstance(stamp, bytes):
+        # 引用扫描已经取得这些字节，不能让旧的时间戳旁证替代当前内容，也无需再读。
+        from ...indexing_snapshot import decode_index_source, index_source_content_hash
+
+        return (
+            len(stamp) != size
+            or index_source_content_hash(decode_index_source(stamp)) != content_hash
+        )
     if stamp is not None:
         if stamp[0] != size:
             return True

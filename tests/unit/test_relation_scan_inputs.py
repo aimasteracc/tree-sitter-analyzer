@@ -270,8 +270,11 @@ def test_extra_root_stays_out_of_unindexed_but_in_config(published, tmp_path):
 
 
 @pytest.mark.parametrize("original_count", [0, 1])
+@pytest.mark.parametrize("touched", [False, True])
 @pytest.mark.asyncio
-async def test_new_equal_stamp_call_in_an_unrelated_file(tmp_path, original_count):
+async def test_new_equal_stamp_call_in_an_unrelated_file(
+    tmp_path, original_count, touched, monkeypatch
+):
     # #2183：预热词表内原先没有此名字，改写后不刷新，避免按旧词表给出缺席证明。
     import os
     import time
@@ -290,6 +293,16 @@ async def test_new_equal_stamp_call_in_an_unrelated_file(tmp_path, original_coun
     os.utime(other, ns=(old, old))
     indexed = await CodeGraphFullIndexTool(str(tmp_path)).execute({"mode": "full"})
     assert indexed["published"] is True
+    if touched:
+        # #1707 的旧漂移旁证不能担保后续同长同戳写入。
+        from tree_sitter_analyzer.cache import stat_evidence
+        from tree_sitter_analyzer.incremental_sync_support import file_content_hash
+
+        monkeypatch.setenv("TSA_EVIDENCE_STORE", "on")
+        os.utime(other, ns=(old, old - 60_000_000_000))
+        touch = other.stat()
+        row = (touch.st_mtime_ns, touch.st_size, file_content_hash(str(other)))
+        assert stat_evidence.record(str(tmp_path), {"other.py": row}) == 1
     tool = CodeGraphCallersTool(str(tmp_path))
     args = {"function_name": "target", "include_bodies": False}
     warm = await tool.execute(args)
