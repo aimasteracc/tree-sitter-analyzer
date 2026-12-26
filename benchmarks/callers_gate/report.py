@@ -96,7 +96,7 @@ def label_cover(
     labels: dict[str, Any],
     work: Path,
 ) -> Cover:
-    """``(state, why)`` of each labelled site: covered, miss or unjudgeable (#1933)."""
+    """每个已标注点的 ``(state, why)``：覆盖、遗漏或无法判断（#1933）。"""
     sites = label_sites(rows, labels)
     if not sites:
         return {}

@@ -95,7 +95,7 @@ def test_report_puts_residuals_first_and_dedupes_bare_and_qualified() -> None:
 
 
 def test_1933_report_counts_unjudgeable_residual_items_apart() -> None:
-    # Issue #1933: the labelled calls the oracle cannot judge are a visible number
+    # Issue #1933：预言机无法判断的已标注调用要成为看得见的数字
     unjudged = {**HIT, "line": 4, "class": "unjudgeable", "why": "parse error"}
     text = report.render(
         {"seconds": {}}, [_repo(residual=[HIT, unjudged])], report.EXIT_REVIEW
@@ -109,11 +109,11 @@ def test_1933_report_counts_unjudgeable_residual_items_apart() -> None:
     ]
 
 
-@pytest.mark.slow_ok  # the oracle subprocess
+@pytest.mark.slow_ok  # 预言机子进程
 def test_1933_label_cover_carries_each_state_from_the_oracle_subprocess(
     tmp_path: Path,
 ) -> None:
-    # Issue #1933: oracle_grep (producer) and report (consumer) share [state, why]
+    # Issue #1933：oracle_grep（产出方）与 report（使用方）共用 [state, why]
     pytest.importorskip("tree_sitter_kotlin")
     files = {
         "Bad.kt": "class Q {\n  fun f() { )) go() }\n}\n",

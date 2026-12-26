@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from benchmarks.callers_gate import report
+from benchmarks.callers_gate.oracle_grep import Repo, site_cover
 from benchmarks.callers_gate.oracle_truth import check_compact, check_rows
 from benchmarks.callers_gate.policy import Policy, PolicyError
 from benchmarks.callers_gate.transitions import classify_pair, diff_repo
@@ -261,7 +262,7 @@ def test_1930_a_label_marked_external_fails_every_complete() -> None:
     assert quiet["failures"] == [] and quiet["preexisting"] == []
 
 
-# -- #1933: a labelled call the cover oracle cannot judge goes to a human -----
+# -- #1933：覆盖预言机无法判断的已标注调用交给人判断 -----
 
 TWO_CALLS = {"m": {"file": "src/a.ts", "calls": [["c.kt", 5], ["d.kt", 7]]}}
 AM = ("bare", "src/a.ts", "A.m")
@@ -269,7 +270,7 @@ PARSE_ERROR = "parse error around the labelled call"
 
 
 def _two_calls(d_kt: str, *, unchanged: bool = False, **full: Any) -> dict[str, Any]:
-    """check_rows on a complete (or ``full``) whose c.kt:5 is unjudgeable, d.kt:7 ``d_kt``."""
+    """对 complete（或 ``full``）行跑 check_rows：c.kt:5 无法判断，d.kt:7 的状态为 ``d_kt``。"""
     head = row({"completeness": "complete", "callers": [], **full}, {})
     cover = {(AM, "c.kt", 5): ("unjudgeable", PARSE_ERROR), (AM, "d.kt", 7): (d_kt, "")}
     return check_rows(
@@ -283,7 +284,7 @@ def _two_calls(d_kt: str, *, unchanged: bool = False, **full: Any) -> dict[str, 
 
 
 def test_1933_an_unjudgeable_labelled_call_is_a_residual_item_with_its_reason() -> None:
-    # Issue #1933: it was a label_call_miss, so a correct complete always failed
+    # Issue #1933：以前是 label_call_miss，正确的 complete 总会失败
     result = _two_calls("covered")
     assert result["residual"] == [
         {
@@ -302,12 +303,12 @@ def test_1933_an_unjudgeable_labelled_call_is_a_residual_item_with_its_reason() 
 
 
 def test_1933_an_unjudgeable_labelled_call_is_not_a_failure() -> None:
-    # Issue #1933: neither a miss nor a pass
+    # Issue #1933：既不是遗漏也不是通过
     assert _two_calls("covered")["failures"] == []
 
 
 def test_1933_an_unjudgeable_labelled_call_makes_the_run_review() -> None:
-    # Issue #1933: the row reaches a human, never a silent PASS
+    # Issue #1933：该行交给人判断，绝不静默通过
     result = _two_calls("covered")
     judged = {
         "repo": "kotlinpoet",
@@ -319,12 +320,12 @@ def test_1933_an_unjudgeable_labelled_call_makes_the_run_review() -> None:
 
 
 def test_1933_unjudgeable_labelled_calls_are_counted_apart() -> None:
-    # Issue #1933: the gate's blind spot is a visible number
+    # Issue #1933：门禁的盲区要成为看得见的数字
     assert _two_calls("covered")["stats"]["label_sites_unjudgeable"] == 1
 
 
 def test_1933_a_real_miss_next_to_an_unjudgeable_call_still_fails() -> None:
-    # Issue #1933: an unjudgeable site must not hide a provable miss on its row
+    # Issue #1933：无法判断的点不能掩盖同一行上可证明的遗漏
     failures = _two_calls("miss")["failures"]
     assert [(f["kind"], f["detail"]) for f in failures] == [
         ("label_call_miss", [["d.kt", 7]])
@@ -332,7 +333,7 @@ def test_1933_a_real_miss_next_to_an_unjudgeable_call_still_fails() -> None:
 
 
 def test_1933_an_unjudgeable_call_on_an_unchanged_row_is_preexisting_info() -> None:
-    # Issue #1933: like a pre-existing label miss, it is not blamed on the PR
+    # Issue #1933：与既有的标注遗漏一样，不归咎于本 PR
     result = _two_calls("covered", unchanged=True)
     assert (result["residual"], [p["kind"] for p in result["preexisting"]]) == (
         [],
@@ -341,11 +342,38 @@ def test_1933_an_unjudgeable_call_on_an_unchanged_row_is_preexisting_info() -> N
 
 
 def test_1933_an_unjudgeable_call_on_an_enumerated_unknown_is_not_a_miss() -> None:
-    # Issue #1933: the open_sites soundness check reads the same verdict
+    # Issue #1933：open_sites 的完备性检查读取同一判定
     bound = {"enumerated": True, "fields": ["name_only_sites"]}
     result = _two_calls("covered", completeness="unknown", open_sites=bound)
     found = [(r["file"], r["line"]) for r in result["residual"]]
     assert (result["failures"], found) == ([], [("c.kt", 5)])
+
+
+def test_1933_a_label_past_the_end_of_an_unparsable_file_fails_the_gate(
+    tmp_path: Path,
+) -> None:
+    # Issue #1933（PR #2174 负责人评审）：越界标注不能因文件无法解析而降为 REVIEW
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "gen.groovy").write_text(
+        "d.hasStatements()\n", encoding="utf-8", newline="\n"
+    )
+    verdict = site_cover(Repo(tmp_path), "scripts/gen.groovy", 99, "hasStatements", [])
+    labels = {"m": {"file": "src/a.ts", "calls": [["scripts/gen.groovy", 99]]}}
+    head = row({"completeness": "complete", "callers": []}, {})
+    cover = {(AM, "scripts/gen.groovy", 99): verdict}
+    result = check_rows(
+        "kotlinpoet", [head], set(), gt2=None, labels=labels, label_cover=cover
+    )
+    judged = {
+        "repo": "kotlinpoet",
+        "violations": [],
+        "truth_failures": result["failures"],
+        "residual": result["residual"],
+    }
+    assert ([f["kind"] for f in result["failures"]], report.exit_code([judged])) == (
+        ["label_call_miss"],
+        report.EXIT_FAIL,
+    )
 
 
 def test_a_partial_run_is_never_a_plain_pass() -> None:

@@ -338,7 +338,9 @@ changed `complete -> complete` rows alike) is checked:
   `report.md` states how many residual items are unjudgeable, and
   `truth_stats.label_sites_unjudgeable` in `report.json` counts every such
   site. A labelled line outside the file, or a position with no syntax node,
-  stays a `miss`: that is a label error. The enumerated `open_sites` check
+  stays a `miss`: that is a label error. The line is checked against the
+  file's real line count before the grammar, so a label past the end of a file
+  with no grammar is a `miss` too, not `unjudgeable`. The enumerated `open_sites` check
   reads the same three states.
 - **Compact form** (every head row, regardless of the base): a compact
   `complete` must be confirmed by the full answer (`compact_unconfirmed_complete`)

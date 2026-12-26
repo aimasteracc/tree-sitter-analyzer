@@ -240,7 +240,7 @@ def test_label_misses_on_complete_and_enumerated_answers() -> None:
     [True, False, None, ["covered"], ["maybe", ""], ["miss", 3]],
 )
 def test_1933_a_malformed_cover_verdict_is_refused(verdict: Any) -> None:
-    # Issue #1933: a bare bool from an old oracle must not read as covered
+    # Issue #1933：旧预言机返回的裸布尔值不能被读成已覆盖
     with pytest.raises(ValueError, match="malformed cover verdict"):
         cover_verdict(verdict)
 

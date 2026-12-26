@@ -11,9 +11,8 @@
   site -- the PR-4 soundness check;
 * labelled calls on a ``complete`` must be listed callers; whether a site is
   inside a listed caller comes from the grep oracle (innermost definition, see
-  :mod:`.oracle_scope`), never from the answer's ``end_line``; a site the
-  oracle cannot judge (a parse error, a file it cannot parse) is neither
-  covered nor a miss: it is a residual item for a human (#1933);
+  :mod:`.oracle_scope`), never from the answer's ``end_line``；预言机无法判断的点
+  （语法错误、无法解析的文件）既不算覆盖也不算遗漏，而是留给人判断的剩余项（#1933）；
 * a label marked ``external`` (code outside the project calls the target, e.g.
   an override of a JDK interface method, #1930) fails every ``complete``;
 * a compact ``complete`` must be confirmed by the full answer and list exactly
@@ -35,17 +34,16 @@ COMPACT_CALLER = re.compile(
     r"^(?P<name>.+?)\s{2,}(?P<file>\S+):(?P<line>\d+)\s{2,}\S+$"
 )
 COMPACT_HEADER = re.compile(r"^callers of .*: (?P<count>\d+)$")
-#: The cover oracle's verdict on one labelled site is ``[state, why]``
-#: (``oracle_grep.site_cover``). ``unjudgeable``: the oracle cannot see the
-#: site's owner (a parse error, a file it cannot parse), so it is neither
-#: covered nor a miss; a human decides it (#1933).
+#: 覆盖预言机对一个已标注点的判定是 ``[state, why]``（``oracle_grep.site_cover``）。
+#: ``unjudgeable``：预言机看不到该点的所属定义（语法错误、无法解析的文件），
+#: 因此既不算覆盖也不算遗漏，由人判断（#1933）。
 COVERED, MISS, UNJUDGEABLE = "covered", "miss", "unjudgeable"
 COVER_STATES = (COVERED, MISS, UNJUDGEABLE)
 Cover = dict[tuple[Key, str, int], tuple[str, str]]
 
 
 def cover_verdict(value: Any) -> tuple[str, str]:
-    """``(state, why)`` of one cover oracle verdict; anything else is refused."""
+    """取出一条覆盖判定的 ``(state, why)``；其他任何形状一律拒收。"""
     if (
         isinstance(value, list)
         and len(value) == 2
@@ -137,10 +135,9 @@ def label_misses(
     *,
     allow_open: bool,
 ) -> tuple[list[Any], list[Any], list[Any]]:
-    """(missed labelled calls, uncovered labelled refs, unjudgeable calls).
+    """（遗漏的已标注调用，未覆盖的已标注引用，无法判断的调用）。
 
-    Unknown coverage = missed. A call the oracle cannot judge is not a miss: it
-    is returned apart as ``[file, line, why]`` (#1933).
+    覆盖情况未知 = 遗漏。预言机无法判断的调用不算遗漏，单独以 ``[file, line, why]`` 返回（#1933）。
     """
     key = (row["mode"], row["file"], row["qual"])
     opened = open_set(row["full"]) if allow_open else set()
@@ -244,7 +241,7 @@ def check_rows(
         (preexisting if key in unchanged else failures).append(entry)
 
     def unjudged(row: dict[str, Any], sites: list[Any]) -> None:
-        """Labelled calls the oracle cannot judge go to a human, never to a pass or a miss."""
+        """预言机无法判断的已标注调用交给人判断，既不算通过也不算遗漏。"""
         if not sites:
             return
         stats["label_sites_unjudgeable"] += len(sites)

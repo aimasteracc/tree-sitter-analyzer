@@ -487,22 +487,22 @@ def check_item(repo: Repo, item: Item) -> dict[str, Any]:
 def site_cover(
     repo: Repo, rel: str, line: int, name: str, callers: list[dict[str, Any]]
 ) -> tuple[str, str]:
-    """``(state, why)`` of a labelled call site (file, line), by innermost owner.
+    """按最内层所属定义，给出一个已标注调用点（文件、行）的 ``(state, why)``。
 
-    ``covered``: every occurrence of ``name`` on the line belongs to a listed
-    caller (two definitions can share a line); without one, the line's first
-    token is used. ``unjudgeable`` (#1933): the file cannot be parsed, or no
-    occurrence is provably outside a listed caller but one lies inside a parse
-    error, whose owner the oracle cannot see. Anything else is a ``miss``,
-    including a line outside the file or no syntax node there (label errors).
+    ``covered``：该行上 ``name`` 的每一处出现都属于已列出的调用方（两个定义可能同在一行）；
+    该行没有 ``name`` 时取行首第一个记号。``unjudgeable``（#1933）：文件无法解析，
+    或者没有任何一处能证明在已列出的调用方之外、但有一处落在语法错误里，预言机看不到其所属定义。
+    其余都是 ``miss``，包括行号超出文件、该处没有语法节点（均为标注错误）。
+    行号先按源文件的实际行数校验，再判断能否解析，因此无法解析的文件上的越界标注仍是 ``miss``。
     """
     parsed = repo.tree(rel)
-    if parsed is None:
-        return UNJUDGEABLE, "file type the oracle cannot parse"
-    tree, src, grammar = parsed
+    src = parsed[1] if parsed is not None else (repo.root / rel).read_bytes()
     lines = src.split(b"\n")
     if not 1 <= line <= len(lines):
         return MISS, "line outside the file"
+    if parsed is None:
+        return UNJUDGEABLE, "file type the oracle cannot parse"
+    tree, _src, grammar = parsed
     offset = sum(len(raw) + 1 for raw in lines[: line - 1])
     raw = lines[line - 1]
     positions = [offset + m.start() for m in _word(name).finditer(raw)]
@@ -525,7 +525,7 @@ def site_cover(
 def site_covered(
     repo: Repo, rel: str, line: int, name: str, callers: list[dict[str, Any]]
 ) -> bool:
-    """Whether :func:`site_cover` proves the site inside a listed caller."""
+    """:func:`site_cover` 能否证明该调用点在已列出的调用方之内。"""
     return site_cover(repo, rel, line, name, callers)[0] == COVERED
 
 
