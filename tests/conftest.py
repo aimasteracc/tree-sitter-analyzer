@@ -123,8 +123,8 @@ def pytest_configure(config):
     # Every MCP tool response produced in a test is checked against the
     # envelope contract; a violation fails the test that produced it.
     pytest_tool_response_guard.install(config)
-    # #1904: a seal that falls back to a byte copy logs its holder evidence; a
-    # passing test hides that log, so the session lists every such warning.
+    # #1904：封存退回字节副本时会记录持有者证据；测试通过时这条日志被隐藏，
+    # 所以会话结束时列出每一条这类警告。
     pytest_seal_busy_report.install(config)
 
     # Suppress SQLite connection finalizer warnings that fire when gc.collect()

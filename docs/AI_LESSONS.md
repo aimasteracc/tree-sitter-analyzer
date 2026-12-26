@@ -2789,3 +2789,28 @@ RFC-0047 阶段 1 的记分板（#2164）在 `score_answer` 里把完整的 `cal
 增量刷新后的内容与新鲜度须等于强制重建。认证失败之后的恢复：
 `test_a_failed_incremental_certification_leaves_the_old_index_stale`（读者不把旧版本判为新鲜）与
 `test_a_retry_after_a_failed_incremental_certification_equals_a_rebuild`（重试须发布并等于强制重建）。
+
+## 2026-12 — 依赖日志级别的测试要在“级别已被别的测试改过”时验证
+
+### Context
+
+#2163 的会话插件要收集 `INDEX_GENERATION_SEAL_BUSY` 警告。它的单元测试在本机单独运行
+和 2 个 worker 下都通过，CI 全量运行在 3 个环境里却收到空列表。原因是：在进程内调用
+`cli_main` 的测试会通过 `_configure_logging` 把 `tree_sitter_analyzer` 记录器设成 ERROR，
+之后没有恢复，于是同一 worker 里后面的生产警告在发出处就被丢弃。其他测试能收到警告，
+只是因为它们用 `caplog.set_level` 临时降低了级别。同一份 CI 日志还显示，被收集的事件
+全部来自故意制造封存繁忙的测试，直接列出会让“下一次意外发生”被淹没。
+
+### Lessons learned
+
+1. 依赖日志的诊断或测试，要在 RED 测试里先把上级记录器设成 ERROR，再验证仍能收到；
+   单独运行通过不能证明全量运行时的级别状态。
+2. 诊断插件不能假设发出处的级别：测试期间显式放行要收集的记录器，测试后恢复。
+3. 收集“意外事件”前，先用一次全量日志确认现有测试里哪些是故意制造的，并显式标记，
+   不要用 `caplog` 是否被使用之类的间接信号去猜。
+
+### Required guardrail
+
+`tests/unit/test_pytest_seal_busy_report.py::test_the_session_plugin_hears_the_production_logger`
+在 `tree_sitter_analyzer` 为 ERROR 时断言插件仍收到警告；故意制造封存繁忙的测试带
+pytest 标记 seal_busy_expected（由 `tests/pytest_seal_busy_report.py` 注册）。

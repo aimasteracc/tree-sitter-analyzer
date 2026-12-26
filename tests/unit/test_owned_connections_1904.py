@@ -238,6 +238,7 @@ def _hold_build_database(monkeypatch, holders: list[sqlite3.Connection]) -> None
     monkeypatch.setattr(generation_store.GenerationStore, "seal", held_seal)
 
 
+@pytest.mark.seal_busy_expected
 def test_seal_busy_evidence_names_the_holder_creator(tmp_path, monkeypatch, caplog):
     from tree_sitter_analyzer.ast_cache import ASTCache
     from tree_sitter_analyzer.cache import generation_seal, generation_store
@@ -260,6 +261,7 @@ def test_seal_busy_evidence_names_the_holder_creator(tmp_path, monkeypatch, capl
     assert "held_seal" in caplog.text
 
 
+@pytest.mark.seal_busy_expected
 @pytest.mark.skipif(os.name != "posix", reason="the copy seal is POSIX-only")
 def test_sealed_copy_warning_names_the_holder_creator(tmp_path, monkeypatch, caplog):
     from tree_sitter_analyzer.ast_cache import ASTCache
