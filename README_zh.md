@@ -12,7 +12,7 @@ Tree-sitter Analyzer（TSA）在本地为代码建立索引。开发者可以用
 
 - **建立索引。** 在仓库根目录运行 `tree-sitter-analyzer --full-index`。[升级到 v3.3.0](CHANGELOG.md) 后需重建一次索引。
 - **核对调用点。** 运行 `tree-sitter-analyzer --callers parse_node_id --format json`，打开 [`_bfs_call_edges`](https://github.com/aimasteracc/tree-sitter-analyzer/blob/v3.2.0/tree_sitter_analyzer/graph/edge_store.py#L924-L925)，就能看到它如何读取调用双方的节点。判断是否还有其他调用方前，先看 `completeness`。[各语言的支持范围](#支持的语言)有所不同。
-- **沿着调用图查源码。** 运行 `tree-sitter-analyzer --knowledge-graph-serve`，在 [Graph Studio](docs/api/knowledge-graph.md#trace-calls-from-a-definition) 搜索 `parse_node_id`，选择 **Callers**，深度设为 2。沿着 `_bfs_call_edges` 找到 `query_callers`，点击调用点即可复制源码位置。图中只显示已绑定的调用。要判断是否遗漏调用方或索引是否过期，请查看 CLI 返回的 `completeness` 和 `freshness`。
+- **沿着调用图查源码。** 运行 `tree-sitter-analyzer --knowledge-graph-serve`，在 [Graph Studio](docs/api/knowledge-graph.md#trace-calls-from-a-definition) 搜索 `parse_node_id`，选择 **Callers**，调大查询深度。沿着 `_bfs_call_edges` 找到 `query_callers`，点击调用点即可复制源码位置。图中只显示已绑定的调用。要判断是否遗漏调用方或索引是否过期，请查看 CLI 返回的 `completeness` 和 `freshness`。
 - **验证改动。** 在暂存修改前运行 `tree-sitter-analyzer --change-impact --format json`，查看 `verification_command` 为这次改动推荐的验证命令。
 
 💖 [赞助 TSA](https://github.com/sponsors/aimasteracc) · [从 v1.x 迁移](docs/MIGRATION.md)

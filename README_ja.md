@@ -12,7 +12,7 @@ Tree-sitter Analyzer（TSA）は、コードの定義・参照・呼び出し関
 
 - **索引を作成する。** リポジトリのルートで `tree-sitter-analyzer --full-index` を実行します。[v3.3.0 への更新時](CHANGELOG.md)には索引を一度再構築してください。
 - **呼び出し箇所を確認する。** `tree-sitter-analyzer --callers parse_node_id --format json` を実行し、[`_bfs_call_edges`](https://github.com/aimasteracc/tree-sitter-analyzer/blob/v3.2.0/tree_sitter_analyzer/graph/edge_store.py#L924-L925) で呼び出し元と呼び出し先を読み取る処理を確認します。ほかに呼び出し元がないと判断する前に `completeness` を確認してください。[解析できる範囲は言語によって異なります](#サポート言語)。
-- **呼び出し元を図でたどる。** `tree-sitter-analyzer --knowledge-graph-serve` を実行し、[Graph Studio](docs/api/knowledge-graph.md#trace-calls-from-a-definition) で `parse_node_id` を検索します。**Callers** で深さを 2 にすると、`_bfs_call_edges` を経由して `query_callers` までたどれます。呼び出し箇所を選ぶとソースの位置をコピーできます。図には呼び出し先を特定できた関係だけが表示されます。ほかに呼び出し元がないと判断する前に、CLI の `completeness` と `freshness` を確認してください。
+- **呼び出し元を図でたどる。** `tree-sitter-analyzer --knowledge-graph-serve` を実行し、[Graph Studio](docs/api/knowledge-graph.md#trace-calls-from-a-definition) で `parse_node_id` を検索します。**Callers** で探索の深さを増やすと、`_bfs_call_edges` を経由して `query_callers` までたどれます。呼び出し箇所を選ぶとソースの位置をコピーできます。図には呼び出し先を特定できた関係だけが表示されます。ほかに呼び出し元がないと判断する前に、CLI の `completeness` と `freshness` を確認してください。
 - **変更を検証する。** 変更をステージする前に `tree-sitter-analyzer --change-impact --format json` を実行すると、今回の差分に応じた検証コマンドが `verification_command` に表示されます。
 
 💖 [TSA のスポンサーになる](https://github.com/sponsors/aimasteracc) · [v1.x からの移行](docs/MIGRATION.md)
