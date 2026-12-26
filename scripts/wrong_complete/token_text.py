@@ -70,16 +70,43 @@ def brace_span_end(text: str, line: int) -> int:
 
     TS / JS 的 ``callers`` 行可能不带 ``end_line``，评分器用它补出调用方区间
     （与 dogfood ``bare_sweep.py`` 的 ``span_end`` 同一规则，但先去掉注释与字符串）。
+    圆括号与泛型尖括号里的花括号（参数的对象类型、解构、默认值、``<T extends { n: 1 }>``）
+    不是定义体：体从第一个不在这两种括号里、或紧跟 ``=>`` 的 ``{`` 开始（2026-12-27 #2181
+    夜间 zod 的 checkArrayGuards；``=>`` 使 ``.check((p) => {`` 这样写在调用实参里的箭头
+    函数仍以自己的体为区间）。返回类型直接写成对象类型（``): { a: T } {``）时仍会停在
+    返回类型上，这是已知的限制。
     """
     code = code_view(text)
-    lines = code.splitlines()
+    start = 0
+    for _ in range(max(line - 1, 0)):
+        start = code.find("\n", start) + 1
+        if start == 0:
+            return line
+    parens = 0
+    angles = 0
     depth = 0
-    seen = False
-    for index in range(max(line - 1, 0), len(lines)):
-        depth += lines[index].count("{") - lines[index].count("}")
-        seen = seen or "{" in lines[index]
-        if seen and depth <= 0:
-            return index + 1
+    tail = ""  # 最近两个非空白字符
+    for index in range(start, len(code)):
+        ch = code[index]
+        if depth == 0:
+            if ch == "(":
+                parens += 1
+            elif ch == ")":
+                parens = max(parens - 1, 0)
+            elif ch == "<" and (tail[-1:].isalnum() or tail[-1:] in ("_", "$")):
+                angles += 1  # 名字后的 ``<`` 是泛型参数表
+            elif ch == ">" and angles and tail[-1:] != "=":
+                angles -= 1
+            elif ch == "{" and ((parens == 0 and angles == 0) or tail == "=>"):
+                depth = 1
+            if not ch.isspace():
+                tail = (tail + ch)[-2:]
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return line_of(code, index)
     return line
 
 
