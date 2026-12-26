@@ -374,40 +374,65 @@ def test_checker_reports_an_order_only_difference() -> None:
     }
 
 
-_APPLY_STATE = {"caller": "ClusterStateService.applyState", "file": CLUSTER, "line": 11}
+def _site(caller: str, file: str, line: int) -> dict[str, Any]:
+    return {"caller": caller, "file": file, "line": line}
 
 
-def _dispatch_site(method: str, declaration_line: int) -> dict[str, Any]:
+def _dispatch(
+    site: dict[str, Any], method: str, line: int, source: str
+) -> dict[str, Any]:
     return {
-        **_APPLY_STATE,
+        **site,
         "declaration_file": P + "AllocatedIndices.java",
-        "declaration_line": declaration_line,
+        "declaration_line": line,
         "receiver_type": "AllocatedIndices",
         "static_target": f"AllocatedIndices.{method}",
-        "type_source": "field",
+        "type_source": source,
     }
 
 
-#: 旧答案与基准的差异：旧调用（applyState → removeIndex）只在答案里，
-#: 新调用（applyState → createIndex）只在基准里，完整性随之不同。
+_APPLY_STATE = _site("ClusterStateService.applyState", CLUSTER, 11)
+_CLOSE_SHARD = _site("ShardService.closeShard", _NEW_FILE[0], 5)
+_OPEN_SHARD = {
+    "call_site_line": 9,
+    "callee_resolution": "project",
+    "callee_resolved_file": SERVICE,
+    "confidence": 0.8,
+    "confidence_tier": "inferred",
+    "end_line": 10,
+    "file": _NEW_FILE[0],
+    "language": "java",
+    "line": 8,
+    "name": "openShard",
+    "receiver": "ShardService",
+    "receiver_type": "IndicesService",
+    "resolution_kind": "annotated_receiver",
+    "type_source": "param",
+}
+#: 旧答案与基准的差异：旧调用（applyState → removeIndex）只在答案里；改后的调用
+#: （applyState → createIndex）与新文件的候选、调用方只在基准里，完整性随之不同。
 _STALE_DIFFERENCES = {
     "IndicesService.removeIndex": {
-        "completeness": {
-            "completeness": {"answer": "incomplete", "oracle": "complete"},
-            "completeness_reasons": {"answer": ["NAME_ONLY_INBOUND"], "oracle": []},
-            "java_dispatch_sites_total": {"answer": 1, "oracle": None},
-            "java_dispatch_sites_truncated": {"answer": False, "oracle": None},
-            "name_only_sites_total": {"answer": 1, "oracle": 0},
+        "dispatch_candidates": {
+            "only_in_answer": [_dispatch(_APPLY_STATE, "removeIndex", 6, "field")],
+            "only_in_oracle": [_dispatch(_CLOSE_SHARD, "removeIndex", 6, "param")],
         },
-        "dispatch_candidates": {"only_in_answer": [_dispatch_site("removeIndex", 6)]},
-        "name_only_candidates": {"only_in_answer": [_APPLY_STATE]},
+        "name_only_candidates": {
+            "only_in_answer": [_APPLY_STATE],
+            "only_in_oracle": [_CLOSE_SHARD],
+        },
     },
     "IndicesService.createIndex": {
+        "call_sites": {"only_in_oracle": [_OPEN_SHARD]},
         "completeness": {
+            "caller_count": {"answer": 0, "oracle": 1},
+            "completeness": {"answer": "unknown", "oracle": "incomplete"},
             "java_dispatch_sites_total": {"answer": 1, "oracle": 2},
             "name_only_sites_total": {"answer": 1, "oracle": 2},
         },
-        "dispatch_candidates": {"only_in_oracle": [_dispatch_site("createIndex", 4)]},
+        "dispatch_candidates": {
+            "only_in_oracle": [_dispatch(_APPLY_STATE, "createIndex", 4, "field")]
+        },
         "name_only_candidates": {"only_in_oracle": [_APPLY_STATE]},
     },
 }
@@ -415,7 +440,8 @@ _STALE_DIFFERENCES = {
 
 def test_stale_answer_shared_by_cli_and_mcp_still_fails(tmp_path: Path) -> None:
     # #2081 反例：增量刷新不生效，CLI 与 MCP 给出同一个旧答案；检查仍须失败并列出差异。
-    stale = _build(tmp_path, "same_length_edit", _no_refresh)
+    # 用降级回退的两种改动：各平台都走同一条未认证路径，旧答案只取决于索引。
+    stale = _build(tmp_path, "degraded_fallback", _no_refresh)
     # 前提：两个入口的旧答案彼此相同，互相对照发现不了问题。
     assert {
         query: navigation_differences(
