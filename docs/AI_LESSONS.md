@@ -2814,3 +2814,39 @@ RFC-0047 阶段 1 的记分板（#2164）在 `score_answer` 里把完整的 `cal
 `tests/unit/test_pytest_seal_busy_report.py::test_the_session_plugin_hears_the_production_logger`
 在 `tree_sitter_analyzer` 为 ERROR 时断言插件仍收到警告；故意制造封存繁忙的测试带
 pytest 标记 seal_busy_expected（由 `tests/pytest_seal_busy_report.py` 注册）。
+
+## 2026-12 — 预言机看不见的点要单独成一类，不能算成遗漏
+
+### Context
+
+#1933 的标注复核（2026-12-26）发现：callers 门禁判断“已标注的调用点是否在列出的调用方里”
+的 `site_covered` 只返回真假。调用点落在 tree-sitter 解析错误里时，它不看调用方列表就返回假，
+`oracle_truth.check_rows` 再把假记成 `label_call_miss`。锁定的语法版本（tree-sitter 0.26.0、
+tree-sitter-kotlin 1.1.0）解析不了 kotlinpoet 里 `public class Builder` 换行后接
+`internal constructor(...)` 的写法，会把整个外层类体包进 ERROR 节点。于是 6 个真实调用
+（TypeSpec.kt:405、427，FileSpec.kt:87、240，ParameterSpec.kt:78，PropertySpec.kt:111）
+落在解析错误里，`buildCodeBlock`、`fromPrimaryConstructorParameter`、`hasStatements`、
+`withCollectedImports` 的正确 `complete` 答复每次都判失败。方向是安全的，但必然出现的假失败
+会让人习惯性地忽略门禁。修正后覆盖判断有三种结果：covered、miss、unjudgeable。
+看不见的点转人工复核并单独计数；同一行里另有能证明的遗漏时，仍判失败。
+
+### Lessons learned
+
+1. 检查工具“看不见”和“看见了、答案错”是两回事。只返回真假的检查会把前者混进后者；
+   要给第三种结果，并带上原因。
+2. 安全优先不等于判失败：看不见的点转人工（REVIEW），既不放行也不判失败。但同一答复里
+   只要有一个能证明的遗漏，仍要判失败，看不见的点不能掩盖它。
+3. 看不见的点要单独计数并写进报告，盲区有多大才看得见，而不是混在失败或残留里。
+4. 改进程间协议（这里是预言机子进程回答的 JSON）时，生产方和消费方一起改，消费方严格校验、
+   拒收不认识的值：旧消费方的 `bool(v)` 读到新的 `[state, why]` 列表永远为真，会把遗漏当成覆盖。
+   本次先写的测试在旧代码上就出现过这种假绿。
+
+### Required guardrail
+
+`tests/unit/callers_gate/test_callers_gate_oracle_kotlin.py::test_1933_a_labelled_call_inside_a_parse_error_is_unjudgeable`
+（用 kotlinpoet 的嵌套 Builder 写法复现解析错误）、
+`tests/unit/callers_gate/test_callers_gate_policy_probes.py::test_1933_a_real_miss_next_to_an_unjudgeable_call_still_fails`、
+`tests/unit/callers_gate/test_callers_gate_policy_probes.py::test_1933_an_unjudgeable_labelled_call_makes_the_run_review`、
+`tests/unit/callers_gate/test_callers_gate_report.py::test_1933_label_cover_carries_each_state_from_the_oracle_subprocess`
+与 `tests/unit/callers_gate/test_callers_gate_fail_closed.py::test_1933_a_malformed_cover_verdict_is_refused`
+（均引用 #1933）。

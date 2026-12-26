@@ -56,8 +56,17 @@ from .oracle_classes import (
 from .oracle_kotlin import classify_kotlin
 from .oracle_scope import listed, owner_at
 from .oracle_syntax import CLASS_TYPES, Repo, chain, family, is_field, text, walk
+from .oracle_truth import COVERED, MISS, UNJUDGEABLE
 
-__all__ = ["CLASSES", "Item", "Repo", "check_item", "classify", "site_covered"]
+__all__ = [
+    "CLASSES",
+    "Item",
+    "Repo",
+    "check_item",
+    "classify",
+    "site_cover",
+    "site_covered",
+]
 
 CLASSES = (
     "caller",
@@ -475,34 +484,49 @@ def check_item(repo: Repo, item: Item) -> dict[str, Any]:
     return {"key": item.key, "name": item.name, "counts": counts, "hits": hits}
 
 
-def site_covered(
+def site_cover(
     repo: Repo, rel: str, line: int, name: str, callers: list[dict[str, Any]]
-) -> bool:
-    """A labelled call site (file, line) is inside a listed caller, by innermost owner.
+) -> tuple[str, str]:
+    """按最内层所属定义，给出一个已标注调用点（文件、行）的 ``(state, why)``。
 
-    Every occurrence of ``name`` on the line must belong to a listed caller
-    (two definitions can share a line); without one, the line's first token
-    is used. Anything unparsable is not covered.
+    ``covered``：该行上 ``name`` 的每一处出现都属于已列出的调用方（两个定义可能同在一行）；
+    该行没有 ``name`` 时取行首第一个记号。``unjudgeable``（#1933）：文件无法解析，
+    或者没有任何一处能证明在已列出的调用方之外、但有一处落在语法错误里，预言机看不到其所属定义。
+    其余都是 ``miss``，包括行号超出文件、该处没有语法节点（均为标注错误）。
+    行号先按源文件的实际行数校验，再判断能否解析，因此无法解析的文件上的越界标注仍是 ``miss``。
     """
     parsed = repo.tree(rel)
-    if parsed is None:
-        return False
-    tree, src, grammar = parsed
+    src = parsed[1] if parsed is not None else (repo.root / rel).read_bytes()
     lines = src.split(b"\n")
     if not 1 <= line <= len(lines):
-        return False
+        return MISS, "line outside the file"
+    if parsed is None:
+        return UNJUDGEABLE, "file type the oracle cannot parse"
+    tree, _src, grammar = parsed
     offset = sum(len(raw) + 1 for raw in lines[: line - 1])
     raw = lines[line - 1]
     positions = [offset + m.start() for m in _word(name).finditer(raw)]
     if not positions:
         positions = [offset + len(raw) - len(raw.lstrip())]
+    unjudgeable = False
     for pos in positions:
         node = tree.root_node.descendant_for_byte_range(pos, pos + max(1, len(name)))
-        if node is None or _in_parse_error(node):
-            return False
-        if not listed(callers, rel, owner_at(node, family(grammar), line)):
-            return False
-    return True
+        if node is None:
+            return MISS, "no syntax node at the labelled site"
+        if _in_parse_error(node):
+            unjudgeable = True
+        elif not listed(callers, rel, owner_at(node, family(grammar), line)):
+            return MISS, "not inside a listed caller"
+    if unjudgeable:
+        return UNJUDGEABLE, "parse error around the labelled call"
+    return COVERED, ""
+
+
+def site_covered(
+    repo: Repo, rel: str, line: int, name: str, callers: list[dict[str, Any]]
+) -> bool:
+    """:func:`site_cover` 能否证明该调用点在已列出的调用方之内。"""
+    return site_cover(repo, rel, line, name, callers)[0] == COVERED
 
 
 def main() -> None:
@@ -510,7 +534,7 @@ def main() -> None:
     repo = Repo(Path(request["root"]))
     if request.get("mode") == "cover":
         out: list[Any] = [
-            site_covered(repo, s["file"], s["line"], s["name"], s["callers"])
+            list(site_cover(repo, s["file"], s["line"], s["name"], s["callers"]))
             for s in request["sites"]
         ]
     else:
