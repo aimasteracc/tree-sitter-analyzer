@@ -1,11 +1,11 @@
-## Auto-Sprint: dogfood the analyzer against itself, file a sprint plan as an
-## issue every day. Discovers work — does NOT write code.
+## Auto-Sprint：每天用本分析器分析自身，把冲刺计划写入运行摘要。
+## 只发现工作，不写代码。
 ##
 ## Safety design:
 ##   - read-only across the repo working tree
 ##   - never commits or pushes
 ##   - never passes --dangerously-skip-permissions or --no-verify
-##   - uses `gh issue` with the default GITHUB_TOKEN (issue:write only)
+##   - GITHUB_TOKEN 只读；计划写入运行摘要和产物
 ##
 ## Manual trigger: workflow_dispatch (recommended for first runs).
 ## Cron: 02:00 UTC daily.
@@ -24,7 +24,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: auto-sprint
@@ -113,23 +112,11 @@ jobs:
           name: auto-review-plan
           path: artifacts/
 
-      - name: Upsert sprint-plan issue
+      # 计划写到运行页面，不写进 issue：每日报告是记录，不是任务
+      # （负责人 2026-12-26 决定；真正的缺陷另开 issue）。
+      - name: Write sprint plan to the run summary
         if: steps.review.outputs.rc == '1'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          TITLE="Auto-Sprint: daily backlog ($(date -u +%Y-%m-%d))"
-          BODY_FILE="artifacts/auto-review.md"
-          # Reuse a single open 'auto-sprint' issue if one exists; else open a new one.
-          EXISTING=$(gh issue list --label auto-sprint --state open --json number --jq '.[0].number' || true)
-          if [ -n "${EXISTING:-}" ]; then
-            gh issue comment "$EXISTING" --body-file "$BODY_FILE"
-            gh issue edit "$EXISTING" --title "$TITLE"
-          else
-            gh label create auto-sprint --description "Auto-generated sprint plans" --color FBCA04 --force || true
-            gh issue create --title "$TITLE" --label auto-sprint --body-file "$BODY_FILE"
-          fi
+        run: cat artifacts/auto-review.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: No work found
         if: steps.review.outputs.rc == '0'
