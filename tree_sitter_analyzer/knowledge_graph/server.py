@@ -57,6 +57,11 @@ class KnowledgeGraphService:
         """Return a selected node and capped incoming/outgoing relationships."""
         return self.backend.node(node_id, limit=limit)
 
+    def status(self) -> dict[str, Any]:
+        """状态轮询的统计；由后端决定，读取它不会构建全项目快照（#2176）。"""
+        status = getattr(self.backend, "status", None)
+        return status() if callable(status) else {}
+
     def neighborhood(
         self,
         node_id: str,
@@ -346,9 +351,7 @@ def _make_handler(service: KnowledgeGraphService) -> type[BaseHTTPRequestHandler
                         )
                     )
                 elif parsed.path == "/api/status":
-                    snapshot = getattr(service.backend, "snapshot", None)
-                    stats = snapshot.stats if snapshot else {}
-                    self._write_json({"stats": stats})
+                    self._write_json({"stats": service.status()})
                 elif parsed.path == "/api/uml":
                     node_id = _first(query, "node_id", "")
                     diagram_type = _first(query, "diagram_type", "class")

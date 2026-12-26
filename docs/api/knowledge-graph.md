@@ -76,6 +76,51 @@ optional LadybugDB projection when needed, then opens the browser service.
 Its API prefers LadybugDB for node details and neighborhood traversal, then
 queries the canonical SQLite index when LadybugDB is unavailable.
 
+### SQLite first screen (#2176)
+
+With the SQLite backend, opening the service and the three requests the Studio
+makes on load (`/api/graph?lod=symbol` with an empty `focus`, `/api/files`, and
+`/api/status`) read only the rows they need. They do not build the
+whole-project snapshot, and no request builds it until a view below needs it.
+
+- **Overview node set.** Indexed files and Markdown documents (the default doc
+  patterns) are walked together in path order. Each file adds, in this order:
+  its package (once per package), its file node, its symbol-level symbols in
+  id order, then the other endpoints of the edge rows whose source lies in that
+  file, in id order. Only kinds shown at `lod=symbol` are added. Each document
+  adds its document node, then its link targets. The walk stops at `max_nodes`.
+- **Overview payload.** The payload is the full graph's induced subgraph on that
+  node set. Node and edge records are built by the same code as the full graph.
+  Nodes are sorted by id, as in every Graphology payload. Edges are the
+  full-graph edges between kept nodes, sorted by edge id and capped at
+  `max_edges`.
+- **Truncation.** `attributes.truncated` and `stats.export_truncated` are
+  `true` when the walk stopped with nodes left over, or when the edge cap is
+  reached. The edge-cap rule is the same as in the full view.
+- **What is left out.** Whole-graph totals and per-node degree need every edge,
+  so the first screen leaves them out:
+  - `stats` carries `service_view: "first_screen"` plus
+    `service_node_count` and `service_edge_count`, and has no `node_count` or
+    `edge_count`. The Studio shows the totals as `n/a`.
+  - Nodes carry no `degree_in`, `degree_out` or `centrality`.
+  - `/api/files` returns the same file and Markdown rows as the full graph,
+    without those three attributes.
+- **Placeholder language.** A placeholder node is an edge endpoint with no
+  indexed definition. It takes its `language` from the first edge row that
+  reaches it. The first screen reads rows file by file, so in a mixed-language
+  project a placeholder reached from files in two languages can carry a
+  different `language` than in the full view.
+- **Fallback.** Any other request builds the full snapshot once and reuses it:
+  - another `lod` or a non-empty `focus`
+  - search, node details, neighborhood
+  
+  After that, `/api/files` and `/api/status` answer from the snapshot.
+- **Status before the snapshot.** `/api/status` reports only the index
+  `mtime_ns` until the snapshot exists.
+- **Freshness.** Startup still runs the incremental update before serving.
+  Each first-screen request reads the index as it is at request time. Once
+  built, the snapshot is not rebuilt while the service runs, as before.
+
 `--knowledge-graph-export-format graphology` emits Graphology-compatible JSON
 with deterministic positions and node styling, suitable for Sigma.js or another
 programmatic viewer. `--knowledge-graph-export-format html` emits a standalone

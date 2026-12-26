@@ -151,7 +151,7 @@ function renderMetrics() {
   $("backend").textContent = a.backend || s.backend || "sqlite";
   $("viewCount").textContent = `${state.nodes.length} / ${state.edges.length}`;
   $("modePill").textContent = `${state.view} · ${state.lod}`;
-  $("metrics").innerHTML = metric("nodes", state.nodes.length) + metric("edges", state.edges.length) + metric("total nodes", s.node_count || 0) + metric("total edges", s.edge_count || 0);
+  $("metrics").innerHTML = metric("nodes", state.nodes.length) + metric("edges", state.edges.length) + metric("total nodes", s.node_count ?? "n/a") + metric("total edges", s.edge_count ?? "n/a");
 }
 function metric(k, v) { return `<div class="metric"><span>${esc(k)}</span><b>${esc(v)}</b></div>`; }
 function syncViewButtons() {
