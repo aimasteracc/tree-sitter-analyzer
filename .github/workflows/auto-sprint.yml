@@ -1,11 +1,11 @@
-## Auto-Sprint: dogfood the analyzer against itself and write a sprint plan to
-## the run summary every day. Discovers work — does NOT write code.
+## Auto-Sprint：每天用本分析器分析自身，把冲刺计划写入运行摘要。
+## 只发现工作，不写代码。
 ##
 ## Safety design:
 ##   - read-only across the repo working tree
 ##   - never commits or pushes
 ##   - never passes --dangerously-skip-permissions or --no-verify
-##   - read-only GITHUB_TOKEN; the plan goes to the run summary and artifact
+##   - GITHUB_TOKEN 只读；计划写入运行摘要和产物
 ##
 ## Manual trigger: workflow_dispatch (recommended for first runs).
 ## Cron: 02:00 UTC daily.
@@ -112,8 +112,8 @@ jobs:
           name: auto-review-plan
           path: artifacts/
 
-      # The plan goes to the run page, not to an issue: a daily report is a
-      # record, not a task (owner decision 2026-12-26; real defects get their own issue).
+      # 计划写到运行页面，不写进 issue：每日报告是记录，不是任务
+      # （负责人 2026-12-26 决定；真正的缺陷另开 issue）。
       - name: Write sprint plan to the run summary
         if: steps.review.outputs.rc == '1'
         run: cat artifacts/auto-review.md >> "$GITHUB_STEP_SUMMARY"
