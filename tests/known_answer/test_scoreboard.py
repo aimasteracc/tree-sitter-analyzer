@@ -139,6 +139,45 @@ def test_a_pinned_lie_count_is_ignored() -> None:
     ]
 
 
+def _refused(*groups: sb.Group) -> str:
+    """``sb.pin`` 拒绝钉住时的消息。"""
+    with pytest.raises(ValueError) as raised:
+        sb.pin(sb.Board(tier="nightly", groups=groups))
+    return str(raised.value)
+
+
+def test_a_stale_answer_cannot_be_pinned() -> None:
+    # 2026-12-26 夜间档评审：freshness.stale 必须为 0（§4），钉住它就把测量缺陷写进了基线。
+    stale = record(
+        {
+            "completeness": "incomplete",
+            "callers": [BOUND],
+            "source_evidence": {"freshness": "stale"},
+        }
+    )
+    assert _refused(group(stale)) == (
+        "never pinned: known_answer/python freshness.stale == 1: must be 0"
+        " (the index was built from the scored checkout: harness defect)"
+    )
+
+
+def test_a_record_whose_sites_do_not_add_up_cannot_be_pinned() -> None:
+    # 2026-12-26 夜间档评审：结构恒等式（测试 8）不成立的记录是评分器缺陷，不进入基线。
+    scored = record({"completeness": "incomplete", "callers": [BOUND]})
+    assert _refused(group(dataclasses.replace(scored, covered=2))) == (
+        f"never pinned: known_answer/python {JOIN.case_id}/bare: covered 2"
+        " + flagged 0 + misses 1 != may_call_sites 2 (scorer defect)"
+    )
+
+
+def test_a_measured_group_without_records_cannot_be_pinned() -> None:
+    # 2026-12-26 夜间档评审：已测量的组没有记录时计数全是 0，那不是测量（§2：应为 null）。
+    assert _refused(group()) == (
+        "never pinned: known_answer/python: measured group has no records:"
+        " nothing was measured"
+    )
+
+
 # --- 独立性：评分端不导入被测对象 -----------------------------------------------
 
 

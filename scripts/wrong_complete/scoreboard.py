@@ -199,19 +199,15 @@ def _pinned_group(group: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def pin(board: Board) -> dict[str, Any]:
-    """基线（§4）：除字节外的全部计数与身份列表；含谎报的板拒绝钉住。"""
+    """基线（§4）：除字节外的全部计数与身份列表；违反不靠基线的规则的板拒绝钉住。"""
     return pin_json(board_json(board))
 
 
 def pin_json(board: Mapping[str, Any]) -> dict[str, Any]:
     """``pin`` 的 JSON 形式：``board`` 是 ``board_json`` 的输出或读回的同形 JSON。"""
     groups = board["groups"]
-    for group in groups:
-        for key in ("lies", "bound_lies"):
-            if group[key]:
-                raise ValueError(
-                    f"{group['repo']}/{group['language']} {key} == {group[key]}: never pinned"
-                )
+    if refused := [m for g in groups for m in invariant_messages(g)]:
+        raise ValueError("never pinned: " + "; ".join(refused))
     return {
         "schema": SCHEMA,
         "tier": board["tier"],
@@ -263,19 +259,24 @@ def _structural(label: str, records: Sequence[Mapping[str, Any]]) -> list[str]:
     ]
 
 
-def _zero_rules(label: str, group: Mapping[str, Any]) -> list[str]:
+def invariant_messages(group: Mapping[str, Any]) -> list[str]:
+    """不靠基线、每一档都成立的规则（§4）；有违例的组永不钉住，未测量的组不查。"""
+    if group["status"] == UNMEASURED:
+        return []
+    label, records = _label(group), group["records"]
     messages = [
         f"{label} {key} == {group[key]}: must be 0, never pinned"
         for key in ("lies", "bound_lies")
         if group[key]
     ]
-    stale = group["freshness"].get("stale", 0)
-    if stale:
+    if stale := group["freshness"].get("stale", 0):
         messages.append(
             f"{label} freshness.stale == {stale}: must be 0"
             " (the index was built from the scored checkout: harness defect)"
         )
-    return messages
+    if not records:
+        messages.append(f"{label}: measured group has no records: nothing was measured")
+    return [*_structural(label, records), *messages]
 
 
 def _ratchet(
@@ -357,8 +358,7 @@ def _compare_group(
     if group["status"] == UNMEASURED:
         return []
     return [
-        *_structural(label, group["records"]),
-        *_zero_rules(label, group),
+        *invariant_messages(group),
         *_ratchet(label, group, pinned),
         *_exact(label, group, pinned),
         *_records(label, group["records"], pinned["records"]),

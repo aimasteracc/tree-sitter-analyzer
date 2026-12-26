@@ -19,7 +19,7 @@ import pytest
 
 from scripts.wrong_complete import scoreboard as sb
 from scripts.wrong_complete import scoreboard_merge as merge
-from tests.known_answer._scoreboard_answers import BOUND, group, record
+from tests.known_answer._scoreboard_answers import BOUND, JOIN, group, record
 
 #: 列出 ``bound`` 的 incomplete 答复：漏掉一个点，但没有谎报。
 _HONEST = record({"completeness": "incomplete", "callers": [BOUND]})
@@ -61,12 +61,28 @@ def test_merge_puts_every_group_on_one_nightly_board(tmp_path: Path) -> None:
     ) == ("tsa-trust-scoreboard/1", "nightly", "abc123", ["gson", "rich"])
 
 
+#: ``_HONEST`` 一组的表格，逐格手算：2 个可能调用点，列出的 bound 覆盖 1 个，漏掉 untyped
+#: （第 11 行）；incomplete 且没有 next_step，所以 0 / 1 个诚实；grep 与字节都是 0。
+_TABLE = (
+    "| repo | language | status | truth source | answers"
+    " | complete / incomplete / unknown | may-call sites"
+    " | covered / flagged / **misses** | **lies** | **false callers** (proven)"
+    " | honest / uncertain | grep hit lines (noise) | TSA bytes | grep bytes"
+    " | relation |\n" + "| --- " * 15 + "|\n"
+    "| rich | python | measured_oracle | unconfirmed | 1 | 0 / 1 / 0 | 2"
+    " | 1 / 0 / 1 | 0 | 0 (0) | 0 / 1 | 0 (0) | 0 | 0 | TSA <= grep |\n"
+)
+
+
 def test_merge_prints_the_table_of_the_board(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    # RFC-0047 §6：表格追加到运行摘要（工作流把标准输出写进 $GITHUB_STEP_SUMMARY）。
-    _code, board = _merge(tmp_path, _groups_dir(tmp_path, _group("rich", "python")))
-    assert capsys.readouterr().out.startswith(sb.render_json(board))
+    # RFC-0047 §6：表格追加到运行摘要（工作流把标准输出写进 $GITHUB_STEP_SUMMARY），逐字钉住。
+    _merge(tmp_path, _groups_dir(tmp_path, _group("rich", "python")))
+    assert capsys.readouterr().out == (
+        f"{_TABLE}\n{sb.READING_RULE}\n\nMissed and false identities:\n"
+        f"- rich/python {JOIN.case_id}/bare missed rich/render.py:11\n"
+    )
 
 
 def test_merge_writes_a_pin_that_its_own_board_passes(tmp_path: Path) -> None:
@@ -103,14 +119,74 @@ def test_merge_never_pins_a_board_with_a_lie(tmp_path: Path) -> None:
     assert (code, pin.exists()) == (1, False)
 
 
+def _rule_failure(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], item: dict[str, Any]
+) -> tuple[int, list[str], bool]:
+    """没有基线的合并：退出码、SCOREBOARD 消息、是否写出了 pin。"""
+    pin = tmp_path / "nightly-pin.json"
+    code, _board = _merge(tmp_path, _groups_dir(tmp_path, item), "--pin-out", str(pin))
+    out = capsys.readouterr().out.splitlines()
+    return code, [line for line in out if line.startswith("SCOREBOARD ")], pin.exists()
+
+
+def test_merge_fails_and_never_pins_a_stale_answer_without_a_baseline(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 2026-12-26 夜间档评审：§4 的 freshness.stale == 0 不依赖基线，每一档都成立。
+    stale = record(
+        {
+            "completeness": "incomplete",
+            "callers": [BOUND],
+            "source_evidence": {"freshness": "stale"},
+        }
+    )
+    assert _rule_failure(tmp_path, capsys, _group("rich", "python", stale)) == (
+        1,
+        [
+            "SCOREBOARD rich/python freshness.stale == 1: must be 0"
+            " (the index was built from the scored checkout: harness defect)"
+        ],
+        False,
+    )
+
+
+def test_merge_fails_and_never_pins_sites_that_do_not_add_up(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 2026-12-26 夜间档评审：结构恒等式（测试 8）不依赖基线，不成立即评分器缺陷。
+    broken = _group("rich", "python", dataclasses.replace(_HONEST, covered=2))
+    assert _rule_failure(tmp_path, capsys, broken) == (
+        1,
+        [
+            f"SCOREBOARD rich/python {JOIN.case_id}/bare: covered 2 + flagged 0"
+            " + misses 1 != may_call_sites 2 (scorer defect)"
+        ],
+        False,
+    )
+
+
+def test_merge_fails_and_never_pins_a_measured_group_without_records(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 2026-12-26 夜间档评审：已测量的组没有记录时计数全是 0，那不是测量（§2：应为 null）。
+    empty = sb.group_json(dataclasses.replace(group(), repo="rich", language="python"))
+    assert _rule_failure(tmp_path, capsys, empty) == (
+        1,
+        ["SCOREBOARD rich/python: measured group has no records: nothing was measured"],
+        False,
+    )
+
+
 @pytest.mark.slow_ok  # 新的解释器进程
-def test_the_merge_does_not_import_tree_sitter_analyzer() -> None:
-    # 合并作业用系统自带的 python3 运行，不安装项目依赖（RFC-0047 验收标准 1 的同一要求）。
+def test_the_merge_imports_only_the_standard_library() -> None:
+    # 合并作业用系统自带的 python3 运行，不安装项目依赖（RFC-0047 §6）：导入合并模块时新加载的
+    # 顶层模块只能是标准库（sys.stdlib_module_names）与本仓库的 scripts 包。
     probe = (
         "import sys\n"
+        "before = set(sys.modules)\n"
         "import scripts.wrong_complete.scoreboard_merge\n"
-        "print(sorted(m for m in sys.modules"
-        " if m.split('.')[0] == 'tree_sitter_analyzer'))\n"
+        "new = {m.split('.')[0] for m in set(sys.modules) - before}\n"
+        "print(sorted(new - set(sys.stdlib_module_names) - {'scripts'}))\n"
     )
     done = subprocess.run(
         [sys.executable, "-c", probe],

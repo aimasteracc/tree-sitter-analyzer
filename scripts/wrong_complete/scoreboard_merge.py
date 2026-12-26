@@ -45,19 +45,14 @@ def board_of(groups: list[dict[str, Any]], tsa_commit: str | None) -> dict[str, 
     }
 
 
-def lie_messages(board: dict[str, Any]) -> list[str]:
-    """§4：lies 与 bound_lies 在每一档都必须为 0，不依赖基线。"""
-    messages = []
-    for group in board["groups"]:
-        lies = (group.get("lies") or 0) + (group.get("bound_lies") or 0)
-        if lies:
-            label = f"{group['repo']}/{group['language']}"
-            messages.append(f"{label}: {lies} lies, must be 0")
-    return messages
+def rule_messages(board: dict[str, Any]) -> list[str]:
+    """§4 里不依赖基线、每一档都成立的规则（``sb.invariant_messages``）：谎报、过期、
+    逐条身份等式、已测量的组须有记录。"""
+    return [m for group in board["groups"] for m in sb.invariant_messages(group)]
 
 
 def main(argv: list[str] | None = None) -> int:
-    """命令行入口；有谎报、基线违例或无法写 pin 时返回 1。"""
+    """命令行入口；违反不靠基线的规则、有基线违例时返回 1。"""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("groups", help="含 group-*.json 的目录")
     parser.add_argument("--out", required=True)
@@ -70,14 +65,14 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(board, indent=1, ensure_ascii=False), encoding="utf-8"
     )
     print(sb.render_json(board))
-    lies = lie_messages(board)
-    # 有基线时谎报由比较报出（基线里的组要求为 0，不在基线里的组本身就是违例）。
-    messages = lies
+    rules = rule_messages(board)
+    # 有基线时这些规则由比较报出（基线里的组逐组检查，不在基线里的组本身就是违例）。
+    messages = rules
     if args.baseline:
         baseline = json.loads(Path(args.baseline).read_text(encoding="utf-8"))
         messages = sb.compare_json(board, baseline)
-    if args.pin_out and not lies:
-        # 基线违例时也写 pin：变少的计数正要靠它重钉；但谎报永不进入基线（§4）。
+    if args.pin_out and not rules:
+        # 基线违例时也写 pin：变少的计数正要靠它重钉；但违反上述规则的板永不进入基线（§4）。
         Path(args.pin_out).write_text(
             json.dumps(sb.pin_json(board), indent=1, ensure_ascii=False) + "\n",
             encoding="utf-8",

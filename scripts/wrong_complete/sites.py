@@ -11,6 +11,10 @@ POSSIBLE = "possible"
 #: 调用点经判定器证明调用的是别的定义（或内建/外部对象），不必列出。
 OTHER = "other"
 
+#: 非调用引用（callers 门禁标注的 ``refs``）：只报告，不必覆盖；覆盖它的已列调用方也不是
+#: 虚假调用方（RFC-0047 §3 的 2026-12-26 澄清，同 ``oracle_truth.py:286,306-316``）。
+REFERENCED = "referenced"
+
 #: 一次 ``complete`` 回答必须覆盖的判定结果。
 MUST_COVER = frozenset({TARGET, POSSIBLE})
 
@@ -39,7 +43,7 @@ class Site:
     """判定器找到的一个调用点或非调用引用点。
 
     ``kind`` 为 ``call`` 或 ``reference``；``verdict`` 为 ``target`` /
-    ``possible`` / ``other``；``reason`` 是简短的判定理由代码，用于报告与排除
+    ``possible`` / ``other`` / ``referenced``；``reason`` 是简短的判定理由代码，用于报告与排除
     说明；``caller`` 是外层函数名（模块级为 ``<module>``）。
     """
 

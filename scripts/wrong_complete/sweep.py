@@ -7,7 +7,8 @@
 RFC-0047 阶段 2（夜间档）：每个答复另带一条 §1 记录（``row[mode]["record"]``），一个
 仓库的记录合成记分板的一组（``--group-out``），并与基线里的同一组逐项比较
 （``--baseline``）。hono / zod 不抽样，按 callers 门禁的版本化标注逐个评分
-（``--labels``，见 ``gate_labels.py``）。谎报（lies / bound_lies）没有基线也让进程以 1 结束。
+（``--labels``，见 ``gate_labels.py``）。不靠基线的规则（谎报、过期、逐条身份等式、已测量的组
+须有记录）没有基线也让进程以 1 结束。
 
 用法::
 
@@ -42,7 +43,6 @@ from scripts.wrong_complete.candidates import (
 from scripts.wrong_complete.grep_cost import GrepCost, grep_cost
 from scripts.wrong_complete.py_model import Project
 from scripts.wrong_complete.py_oracle import PythonOracle
-from scripts.wrong_complete.scoreboard_merge import lie_messages
 from scripts.wrong_complete.scorer import score
 from scripts.wrong_complete.sites import Site, Target
 from scripts.wrong_complete.token_oracle import JAVA_SUFFIXES, TokenCorpus, TokenOracle
@@ -83,7 +83,11 @@ class _Job:
 
 
 class LazySources(Mapping[str, str]):
-    """按需读取仓库文件的只读映射（评分器补调用方区间时用）。"""
+    """按需读取仓库文件的只读映射（评分器补调用方区间时用）。
+
+    ``files`` 只含索引里的普通文件（``tracked_files``）。这样的文件读不了时 ``OSError``
+    原样抛出、整次扫描失败：跳过它会悄悄改变要钉住的 grep 数字，而读不了说明检出本身坏了。
+    """
 
     def __init__(self, repo: Path, files: list[str]) -> None:
         self.repo = repo
@@ -403,7 +407,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """命令行入口；有未排除的错误 complete、谎报或基线违例时返回 1。"""
+    """命令行入口；有未排除的错误 complete、违反不靠基线的规则或基线违例时返回 1。"""
     parser = _parser()
     args = parser.parse_args(argv)
     if (args.lang == "ts") != (args.labels is not None):
@@ -430,11 +434,12 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.group_out).write_text(
             json.dumps(group, indent=1, ensure_ascii=False), encoding="utf-8"
         )
-    # 有基线时谎报由比较报出（基线里的组要求为 0，不在基线里的组本身就是违例）。
+    # 有基线时不靠基线的规则由比较报出（不在基线里的组本身就是违例）；没有基线时单独检查：
+    # 谎报、过期、逐条身份等式、已测量的组须有记录（RFC-0047 §4）。
     if args.baseline:
         messages = baseline_messages(group, Path(args.baseline))
     else:
-        messages = lie_messages({"groups": [group]})
+        messages = sb.invariant_messages(group)
     for message in messages:
         print(f"SCOREBOARD {message}")
     return 1 if wrong or messages else 0

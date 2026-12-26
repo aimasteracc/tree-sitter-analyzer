@@ -33,6 +33,8 @@ on:
     branches: [main, develop]
     paths:
       - "scripts/wrong_complete/**"
+      # 夜间档读门禁的标注、manifest 与 oracle_truth（gate_labels.py）：改它们也要跑。
+      - "benchmarks/callers_gate/**"
       - "tests/known_answer/**"
       - "tests/property/_callers_projects.py"
       - "tests/property/test_callers_oracle_properties.py"

@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from benchmarks.callers_gate.corpus import sha256_file
 from scripts.wrong_complete import gate_labels, sweep
 from scripts.wrong_complete import scoreboard as sb
 from scripts.wrong_complete.candidates import (
@@ -223,18 +224,17 @@ def test_a_reviewed_exclusion_is_not_a_may_call_site_of_the_record() -> None:
     ] == [(0, False), (0, False)]
 
 
-def test_the_sweep_asks_a_budget_limited_answer_again() -> None:
-    # RFC-0047 §4：预算受限的答复再问（最多 2 次，同 PR 档与 callers 门），取再问的答复。
-    limited = {
-        "completeness": "unknown",
-        "completeness_reasons": ["SOURCE_SCOPE_UNKNOWN"],
-    }
-    again = iter([limited, {"completeness": "complete"}])
+def test_the_sweep_asks_a_budget_limited_answer_again_at_most_twice() -> None:
+    # RFC-0047 §4：预算受限再问，最多 2 次（同 PR 档与 callers 门）。一直受限时共问 3 次、取第 3 次
+    # 的答复；多问一次会耗尽迭代器（协程里的 StopIteration 变成 RuntimeError）而失败。
+    reasons = {"completeness_reasons": ["SOURCE_SCOPE_UNKNOWN"]}
+    limited = [{"completeness": "unknown", "attempt": n, **reasons} for n in (1, 2, 3)]
+    again = iter(limited[1:])
 
     async def ask() -> dict[str, Any]:
         return next(again)
 
-    assert asyncio.run(sweep.settle(limited, ask)) == {"completeness": "complete"}
+    assert asyncio.run(sweep.settle(limited[0], ask)) == limited[2]
 
 
 # --- RFC-0047 阶段 2：按门禁标注评分（hono / zod） -----------------------------
@@ -418,7 +418,7 @@ def test_main_rejects_typescript_without_labels(tmp_path: Path) -> None:
 
 # --- RFC-0047 阶段 2：标注评分端到端（真实索引） -------------------------------
 
-_APP = "export class App {\n  run(): number {\n    return 1\n  }\n}\n"
+_APP = "export class App {\n  run(): number {\n    return 1\n  }\n\n  start(): number {\n    return this.run()\n  }\n}\n"
 _MAIN = (
     'import { App } from "./app"\n'
     "\n"
@@ -429,20 +429,20 @@ _MAIN = (
 
 
 def _label_corpus(root: Path) -> Path:
-    """一个已标注名字（``App.run``，调用点 main.ts:4）的最小标注语料。"""
-    label = {"file": "src/app.ts", "calls": [["src/main.ts", 4]], "refs": []}
+    """一个已标注名字（``App.run``，调用点 app.ts:7 与 main.ts:4）的最小标注语料，带 manifest。"""
+    calls = [["src/app.ts", 7], ["src/main.ts", 4]]
+    label = {"file": "src/app.ts", "calls": calls, "refs": []}
     rows = [
-        {"mode": "bare", "file": "src/app.ts", "qual": "App.run", "name": "run"},
-        {
-            "mode": "qualified",
-            "file": "src/app.ts",
-            "qual": "App.run",
-            "name": "App.run",
-        },
+        {"mode": mode, "file": "src/app.ts", "qual": "App.run", "name": name}
+        for mode, name in (("bare", "run"), ("qualified", "App.run"))
     ]
+    digests: dict[str, str] = {}
     for kind, data in (("labels", {"run": {**label, "other": []}}), ("targets", rows)):
         (root / kind).mkdir(parents=True)
-        (root / kind / "demo.json").write_text(json.dumps(data), encoding="utf-8")
+        path = root / kind / "demo.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        digests[f"{kind}/demo.json"] = sha256_file(path)
+    (root / "manifest.json").write_text(json.dumps(digests), encoding="utf-8")
     return root
 
 
@@ -450,8 +450,8 @@ def _label_corpus(root: Path) -> Path:
 def test_label_mode_scores_every_labelled_target_with_the_bare_grep_cost(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # RFC-0047 §1、§3：每个已标注目标两种模式各一条记录；grep 只搜裸名，
-    # 定义行（app.ts:2）不算噪声。字节数按 git grep -C1 的格式手算：196。
+    # RFC-0047 §1、§3：每个已标注目标两种模式各一条记录，TSA 列出的 start 真的覆盖了标注点
+    # app.ts:7；grep 只搜裸名，定义行（app.ts:2）不算噪声。字节数按 git grep -C1 的格式手算：284。
     repo = tmp_path / "repo"
     (repo / "src").mkdir(parents=True)
     for name, text in (("app.ts", _APP), ("main.ts", _MAIN)):
@@ -467,14 +467,14 @@ def test_label_mode_scores_every_labelled_target_with_the_bare_grep_cost(
     args.exclusions = None
     report = asyncio.run(sweep._run(args))
     assert [
-        (r["case"], r["mode"], r["may_call_sites"], r["grep"])
+        (r["case"], r["mode"], (r["may_call_sites"], r["covered"]), r["grep"])
         for r in report["group"]["records"]
     ] == [
         (
             "src/app.ts::App.run",
             mode,
-            1,
-            {"hit_lines": 2, "true_lines": 1, "noise_lines": 0, "bytes": 196},
+            (2, 1),
+            {"hit_lines": 3, "true_lines": 2, "noise_lines": 0, "bytes": 284},
         )
         for mode in sweep.MODES
     ]

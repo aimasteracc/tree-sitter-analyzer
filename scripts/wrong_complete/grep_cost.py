@@ -17,6 +17,7 @@ PR 档的夹具写在临时目录里、不是 git 仓库（``tsa_driver.py:16-22
 * ``-n -C1``：命中行写 ``path:N:text``，上下文行写 ``path-N-text``；同一文件里
   不相邻的两段之间、以及两个文件的输出之间写一行 ``--``。
 * 文件按路径的字节序输出（git 索引顺序）；行按 ``\\n`` 切分，``\\r`` 留在行内。
+* 只搜索索引里的普通文件（``regular_files``）：符号链接与子模块既不读也不跟随。
 
 本模块**不导入** ``tree_sitter_analyzer``。
 """
@@ -32,6 +33,9 @@ _BINARY_PROBE_BYTES = 8000
 _CONTEXT = 1
 #: 段与段之间的分隔行（``--no-color`` 时不着色）。
 _SEPARATOR = "--"
+#: git grep 搜索的索引项模式：普通文件与可执行文件（``builtin/grep.c`` 的 ``grep_cache`` 跳过
+#: ``!S_ISREG`` 的项，即 120000 符号链接与 160000 子模块）。
+_REGULAR_MODES = frozenset({b"100644", b"100755"})
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,20 @@ class GrepCost:
     true_lines: int
     noise_lines: int
     bytes: int
+
+
+def regular_files(ls_files_stage: bytes) -> list[str]:
+    """``git ls-files -s -z`` 的输出 → git grep 会搜索的路径（索引顺序）。
+
+    每项是 ``<mode> <object> <stage>\\t<path>``；只留模式为普通文件的项。符号链接不跟随：
+    读链接会读到目标文件（文件链接）或读不了（目录链接），git grep 两者都不搜。
+    """
+    paths = []
+    for entry in ls_files_stage.split(b"\0"):
+        meta, _tab, path = entry.partition(b"\t")
+        if meta.split(b" ", 1)[0] in _REGULAR_MODES:
+            paths.append(path.decode("utf-8"))
+    return paths
 
 
 def _word_char(ch: str) -> bool:
