@@ -1406,7 +1406,8 @@ def test_prepare_reason_and_ready_error_paths(
     assert _prepare_reason(str(tmp_path)) == ""
 
     class FailingKnowledgeIndexTool:
-        def __init__(self, project_root: str) -> None:
+        def __init__(self, project_root: str, *, for_server: bool) -> None:
+            assert for_server is True
             self.project_root = project_root
 
         async def execute(self, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -1460,6 +1461,85 @@ def test_mcp_graph_store_ready_helpers(tmp_path: Path) -> None:
     assert _sqlite_index_status(str(tmp_path))["exists"] is True
 
 
+@pytest.mark.parametrize("state", ["first", "unchanged", "edited"])
+def test_studio_sqlite_builds_only_the_query_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    # 2026-12-26：启动时的摘要和查询后端曾各自构建一份全图。
+    root = str(tmp_path)
+    source = tmp_path / "sample.py"
+    source.write_text("def original(): pass\n", encoding="utf-8")
+    monkeypatch.setattr(
+        LadybugKnowledgeGraphStore, "available", staticmethod(lambda: False)
+    )
+    if state != "first":
+        ensure_knowledge_graph_ready(root)
+    if state == "edited":
+        source.write_text("def changed_name(): pass\n", encoding="utf-8")
+
+    with patch.object(
+        KnowledgeGraphBuilder,
+        "build",
+        autospec=True,
+        side_effect=KnowledgeGraphBuilder.build,
+    ) as build:
+        ensure_knowledge_graph_ready(root)
+        service = KnowledgeGraphService(root)
+
+    assert build.call_count == 1
+    name = "changed_name" if state == "edited" else "original"
+    assert [n["label"] for n in service.search(name)["matches"]] == [name]
+
+
+@pytest.mark.parametrize(
+    ("state", "expected_builds"),
+    [("unchanged", 0), ("stale", 1), ("edited", 1), ("missing", 1)],
+)
+def test_studio_only_builds_ladybug_snapshot_to_refresh_mirror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str, expected_builds: int
+) -> None:
+    # 2026-12-26：强制同步仍需执行，镜像落后时不能复用。
+    root = str(tmp_path)
+    source = tmp_path / "sample.py"
+    source.write_text("def original(): pass\n", encoding="utf-8")
+    mirror = Path(LadybugKnowledgeGraphStore(root).path)
+    monkeypatch.setattr(
+        LadybugKnowledgeGraphStore, "available", staticmethod(lambda: True)
+    )
+
+    def write(
+        store: LadybugKnowledgeGraphStore, snapshot: KnowledgeGraphSnapshot
+    ) -> dict[str, Any]:
+        names = [node.label for node in snapshot.nodes if node.kind == "function"]
+        Path(store.path).write_text(",".join(names), encoding="utf-8")
+        return {"node_count": len(snapshot.nodes)}
+
+    monkeypatch.setattr(LadybugKnowledgeGraphStore, "write", write)
+    ensure_knowledge_graph_ready(root)
+    if state == "edited":
+        source.write_text("def changed_name(): pass\n", encoding="utf-8")
+    elif state == "stale":
+        mirror.write_text("outdated", encoding="utf-8")
+        os.utime(mirror, ns=(1, 1))
+    elif state == "missing":
+        mirror.unlink()
+
+    with patch.object(
+        KnowledgeGraphBuilder,
+        "build",
+        autospec=True,
+        side_effect=KnowledgeGraphBuilder.build,
+    ) as build:
+        result = ensure_knowledge_graph_ready(root)
+
+    assert result["sync"]["scanned"] == 1
+    assert build.call_count == expected_builds
+    assert list(result["writes"]) == (["ladybug"] if expected_builds else [])
+    assert mirror.read_text(encoding="utf-8") == (
+        "changed_name" if state == "edited" else "original"
+    )
+
+
 def test_ensure_knowledge_graph_ready_skips_fresh_sqlite_index(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1489,7 +1569,8 @@ def test_ensure_knowledge_graph_ready_updates_by_default_even_when_fresh(
     calls: list[dict[str, Any]] = []
 
     class FakeKnowledgeIndexTool:
-        def __init__(self, project_root: str) -> None:
+        def __init__(self, project_root: str, *, for_server: bool) -> None:
+            assert for_server is True
             self.project_root = project_root
 
         async def execute(self, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -1534,7 +1615,8 @@ def test_ensure_knowledge_graph_ready_updates_missing_sidecar(
     calls: list[dict[str, Any]] = []
 
     class FakeKnowledgeIndexTool:
-        def __init__(self, project_root: str) -> None:
+        def __init__(self, project_root: str, *, for_server: bool) -> None:
+            assert for_server is True
             self.project_root = project_root
 
         async def execute(self, arguments: dict[str, Any]) -> dict[str, Any]:
