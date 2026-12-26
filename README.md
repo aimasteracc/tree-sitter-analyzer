@@ -13,6 +13,7 @@ Tree-sitter Analyzer (TSA) gives developers and coding agents a local index of d
 
 - **Build the index** from the checkout root with `tree-sitter-analyzer --full-index`. After [upgrading to v3.3.0](CHANGELOG.md), rebuild the index once.
 - **Check the evidence** with `tree-sitter-analyzer --callers parse_node_id --format json`. Open [`_bfs_call_edges`](https://github.com/aimasteracc/tree-sitter-analyzer/blob/v3.2.0/tree_sitter_analyzer/graph/edge_store.py#L924-L925) to see how it reads both ends of a call. Check `completeness` before ruling out other callers. [Coverage varies by language](#supported-languages).
+- **Trace the calls visually.** Run `tree-sitter-analyzer --knowledge-graph-serve`, search for `parse_node_id` in [Graph Studio](docs/api/knowledge-graph.md#trace-calls-from-a-definition) and select **Callers** at depth 2. Follow `_bfs_call_edges` to `query_callers`. Select a call site to copy its source location. The graph shows bound calls only. Check the CLI response for `completeness` and `freshness` before ruling out other callers.
 - **Verify the edit** before staging it. Run `tree-sitter-analyzer --change-impact --format json` and review the suggested `verification_command` for your diff.
 
 💖 [Sponsor TSA](https://github.com/sponsors/aimasteracc) · [Migrating from v1.x](docs/MIGRATION.md)
