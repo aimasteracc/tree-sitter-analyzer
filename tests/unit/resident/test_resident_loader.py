@@ -110,14 +110,19 @@ def test_start_without_a_root_is_a_no_op(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_start_returns_at_once_while_the_load_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # #2086：原先断言 ``elapsed < 0.5``，在负载高的 Windows CI 上失败过
+    # （test_start_returns_at_once_while_the_load_runs，Windows 3.11 分片 1，
+    # 重试后通过）。start() 会先在调用线程里同步导入依赖（``import_dependencies``），
+    # 这段时间随机器而变，与“是否等待负载”无关。
+    # 要守的是先后顺序：假负载在放行前一直阻塞，所以 start() 返回时状态仍是
+    # loading，就证明它没有等负载结束；若它等了，假负载 10 s 后失败，状态变成 failed。
     gate = _Gate()
     monkeypatch.setattr(loader, "load", gate)
-    started = time.perf_counter()
     assert loader.start(str(tmp_path)) is True
-    elapsed = time.perf_counter() - started
+    assert loader.status(str(tmp_path))["state"] == "loading", (
+        "start() must never wait for the load"
+    )
     assert gate.entered.wait(5)
-    assert elapsed < 0.5, "start() must never wait for the load"
-    assert loader.status(str(tmp_path))["state"] == "loading"
     gate.release.set()
     assert loader.wait(str(tmp_path), timeout=10)
     status = loader.status(str(tmp_path))
