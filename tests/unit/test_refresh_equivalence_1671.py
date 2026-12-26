@@ -92,7 +92,7 @@ def _full_index(root, mode="incremental"):
 
     from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
 
-    asyncio.run(CodeGraphFullIndexTool(root).execute({"mode": mode}))
+    return asyncio.run(CodeGraphFullIndexTool(root).execute({"mode": mode}))
 
 
 def _forced_full_index(root):
@@ -205,3 +205,57 @@ def test_refreshed_index_equals_a_fresh_rebuild(root, route, scenario) -> None:
     assert refreshed["ast_index"]  # 非空：比较的不是两个空库
     # #1993：读者的新鲜度判定也与重建一致。
     assert refreshed_freshness == _freshness(root)
+
+
+def _failed_incremental_full_index(root, monkeypatch):
+    """#1993：编辑后的增量 --full-index 漏记写入：完整重算核对失败闭合。
+
+    返回（是否发布，不一致记录数）。
+    """
+    from tree_sitter_analyzer.cache import certification_tracking as ct
+
+    _prepare(root, "full_index")
+    _full_index(root)
+    _change(root, "edit")
+    with monkeypatch.context() as patch:
+        patch.setattr(ct, "_dirty_groups", lambda _conn: {})  # 模拟漏记的写入
+        published = _full_index(root)["published"]
+    mismatched = len(ct.mismatches())
+    ct.clear_mismatches()  # 预期的失败闭合，不让套件的认证门报错
+    return published, mismatched
+
+
+# slow_ok：两次真实的 --full-index。
+@pytest.mark.slow_ok
+def test_a_failed_incremental_certification_leaves_the_old_index_stale(
+    root, monkeypatch
+) -> None:
+    # #1993：认证失败、未发布之后，读者不得把旧版本判为新鲜（源码已改）。
+    failed = _failed_incremental_full_index(root, monkeypatch)
+
+    assert (failed, _freshness(root)) == (
+        (False, 1),
+        ("partial", "SOURCE_INDEX_MISMATCH"),
+    )
+
+
+# slow_ok：四次真实的 --full-index（含一次强制重建）并转储两份完整索引。
+@pytest.mark.slow_ok
+def test_a_retry_after_a_failed_incremental_certification_equals_a_rebuild(
+    root, monkeypatch
+) -> None:
+    # #1993：去掉故障后在同一目录重试增量刷新：须发布，且内容与新鲜度等于强制重建。
+    _failed_incremental_full_index(root, monkeypatch)
+
+    retried = _full_index(root)
+    refreshed = _published_dump(root)
+    refreshed_freshness = _freshness(root)
+    _wipe_index(root)
+    _forced_full_index(root)
+    rebuilt = _published_dump(root)
+
+    assert (
+        retried["published"],
+        dump_differences(refreshed, rebuilt),
+        refreshed_freshness,
+    ) == (True, {}, _freshness(root))

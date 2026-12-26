@@ -2786,4 +2786,6 @@ RFC-0047 阶段 1 的记分板（#2164）在 `score_answer` 里把完整的 `cal
 两次武装之间别的连接提交时仍为 `OTHER_CONNECTION_COMMITTED` 的参数用例。
 `tests/unit/test_refresh_equivalence_1671.py` 与
 `tests/unit/test_refresh_equivalence_edit_kinds_1737.py` 的 `full_index` 路线：
-增量刷新后的内容与新鲜度须等于强制重建。
+增量刷新后的内容与新鲜度须等于强制重建。认证失败之后的恢复：
+`test_a_failed_incremental_certification_leaves_the_old_index_stale`（读者不把旧版本判为新鲜）与
+`test_a_retry_after_a_failed_incremental_certification_equals_a_rebuild`（重试须发布并等于强制重建）。
