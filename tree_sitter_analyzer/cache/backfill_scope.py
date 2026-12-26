@@ -696,6 +696,7 @@ def _java_typed_dependents(conn: sqlite3.Connection, class_names: set[str]) -> s
     if not class_names:
         return set()
     children: dict[str, set[str]] = defaultdict(set)
+    subclass_files: dict[str, set[str]] = defaultdict(set)
     for source, target in conn.execute(
         "SELECT source_node_id, target_node_id FROM edges "
         "WHERE kind IN ('extends', 'implements') "
@@ -714,14 +715,27 @@ def _java_typed_dependents(conn: sqlite3.Connection, class_names: set[str]) -> s
             parent = node[1] if node is not None else ""
         if parent:
             children[parent].add(child[1])
+            subclass_files[parent].add(child[0])
+    descendants: set[str] = set()
     names = set(class_names)
     queue = deque(class_names)
     while queue:
-        for child_name in children.get(queue.popleft(), ()):
+        parent_name = queue.popleft()
+        # 新增或删除继承字段也会改变子类中同名静态接收者的含义。
+        descendants.update(subclass_files.get(parent_name, ()))
+        for child_name in children.get(parent_name, ()):
             if child_name not in names:
                 names.add(child_name)
                 queue.append(child_name)
-    found: set[str] = set()
+    found = {
+        path
+        for path in descendants
+        if conn.execute(
+            "SELECT 1 FROM edges WHERE file_path=? AND kind='calls' "
+            "AND instr(metadata, 'argument_count') > 0 LIMIT 1",
+            (path,),
+        ).fetchone()
+    }
     for file_path, metadata in conn.execute(
         "SELECT file_path, metadata FROM edges WHERE kind = 'calls' "
         "AND file_path LIKE '%.java' AND instr(metadata, 'receiver_hint') > 0"

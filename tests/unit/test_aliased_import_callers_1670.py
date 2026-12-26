@@ -177,7 +177,7 @@ def test_extractor_version_is_bumped_for_alias_resolution() -> None:
     assert (
         ast_cache._AST_CACHE_EXTRACTOR_VERSION,
         indexer._AST_CACHE_EXTRACTOR_VERSION,
-    ) == (61, 61)  # v61：Kotlin 形参与 when 类型证据
+    ) == (63, 63)  # v63：Java 同行调用按列区分
 
 
 def test_import_binding_masks_only_accounted_aliases() -> None:

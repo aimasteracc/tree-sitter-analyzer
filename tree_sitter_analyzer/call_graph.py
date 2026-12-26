@@ -813,7 +813,8 @@ class CallGraph(PossibleEdgesMixin):
         if file_path:
             qname = f"{file_path}:{func_name}"
             ref = self._func_by_qualified.get(qname)
-            if ref:
+            # 限定名索引每个键只存一条，Java 方法须继续按类与文件取齐所有重载。
+            if ref and not (ref.language == "java" and ref.receiver):
                 return [ref]
 
         # Qualified ``Class.method`` lookup: rsplit on the last dot and

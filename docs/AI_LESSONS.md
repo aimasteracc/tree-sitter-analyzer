@@ -1,5 +1,287 @@
 # AI Lessons
 
+## 2026-12 — Java 调用位置与继承字段要分别取证
+
+### Context
+
+Elasticsearch 的 MrjarPlugin.java 第 221 行有两个嵌套的 set，方法名分别从第
+22、87 字节开始。只记录行号时，4 个回归用例都把 2 次调用压成 1 次。
+另有 5 个反例能把继承字段误认成导入的类。直接禁止所有有父类的调用方
+提供重载证据，又会影响 Spring 样本中 43 个调用点的 10 个。定向门禁通过后，
+快速回归还发现 1 个新递归遍历违反项目约定，已改为迭代。
+复审时 3 种成员类型仍可遮蔽导入类，知识图谱全量和增量读回还把
+2 个列后缀暴露为节点名。后续 8 个作用域反例和 2 种同一行声明排列均能误连。
+再查枚举实现接口与局部类捕获变量，两者都缺失作用域证据。
+静态通配和限定名首段还复现了 3 个误连用例，必须在通用导入行丢失 static 信息前识别。
+
+### Lessons learned
+
+1. 调用方方法、调用位置、目标声明是三种独立的身份。调用方可以去重，调用位置须保留。
+2. 类名和实参数量匹配前要排除作用域遮蔽。祖先字段变动需要让子类重新解析。
+3. 检查图存储的所有投影，包括只更新目标文件的入边。节点共用公开身份，边按列区分。
+4. 既要检查枚举常量、记录组件和模式变量，也要验证声明行能唯一确定符号编号。
+
+### Required guardrail
+
+用 `tests/unit/test_java_same_line_calls.py` 检查嵌套、链式、相邻调用与增量删除，
+用 `tests/unit/test_java_static_overload_index.py` 检查继承字段变化，
+用 `tests/contracts/test_iterative_tree_walk.py` 排除递归，再按
+`docs/specs/java-call-position-replay.md` 核对真实源码和已发布索引。
+
+## 2026-12 — 先区分未发布的尝试和可用的空库，再比较耗时
+
+### Context
+
+Elasticsearch 固定快照的历史尝试用时 4,214 秒，未发布。后续一次用时 913 秒，
+成功发布了 29,907 个文件。在 Apple M5、macOS 26.6.2、Python 3.12.13 上复测
+同一快照，受限环境中的首次尝试用时 32.404 秒，选中 29,908 个文件，却在
+冻结源码时收到 `DIFF_SNAPSHOT_TIMEOUT`，写入 0 个文件，发布失败。
+在检查器只验证发布和文件清单时，6 个错连或重复的反例未被识别。
+首次提交时，重复写入的 40 位公开提交号触发了密钥扫描。现有的分派验证脚本
+已固定了同一快照，改用它的版本常量。
+
+### Lessons learned
+
+1. 保存失败记录与退出状态。发现、写入、认证和发布分开核对。不能用未发布的
+   用时计算两个可用版本的提速比，也不能用另一份较小的仓库替代原始基线。
+2. 用同一环境、同一份归档和两个空目录串行测量。检查报告指向的版本仍是当前
+   发布版本，再读取文件清单和调用边。增量同步会切换指针，应在切换前完成检查。
+3. 独立从原始源码取预期，按路径、调用行、目标文件和声明行核对，保留重复次数。
+4. 同一组基准复用 `scripts/verify_elasticsearch_dispatch.py` 中的版本号，
+   避免各个脚本分别更新语料，保留提交时的密钥检查。
+
+### Required guardrail
+
+按 `docs/specs/java-call-position-replay.md` 复测。每次成功后执行
+`scripts/check_elasticsearch_index.py`，反例见 `tests/unit/test_check_elasticsearch_index.py`。
+
+## 2026-12 — 文件收齐和两轮结果一致仍可能选错 Java 重载
+
+### Context
+
+在 Apple M5、macOS 26.6.2、Python 3.12.13 上，用 TSA `f530ce0f7` 联合索引
+Spring Framework 与 Boot。18,045 个 Java 文件逐一核对无遗漏。空库与无变更同步
+的 818,237 条调用记录摘要相同。两处已知调用都找到了正确的文件，却都指向
+第 265 行。单参调用的定义应在第 279 行。直接查询只列出 43 个同名候选。
+修复绑定后，仍有 2 处跨行调用被当成额外引用：调用边在接收者一行，扫描在方法名一行。
+
+### Lessons learned
+
+1. 在同一文件放入同名重载，用真实调用反查声明行。交换声明顺序再验证一次，
+   避免遍历顺序替代了参数证据。两种构建路径共用的错误不会被一致性对照发现。
+2. 持久化绑定、完整调用图和一跳查询都要验证。将原先唯一的目标改为歧义目标，
+   增量更新必须撤销旧定义行。不能把已确认的部分调用方当作完整性证明。
+3. 调用边和引用扫描使用相同的位置基准。跨行调用用方法名定位，旁边的方法引用
+   仍要报告。提取行为变更时同步单文件与全库两处版本号，保证旧缓存重新提取。
+
+### Required guardrail
+
+`tests/unit/test_java_static_overload_index.py` 对照独立目录、共同父目录、增量失效与重建。
+`tests/unit/test_navigation_java_static_overloads.py` 同时核对两种图和限定文件的查询。
+真实源码的固定版本与调用位置见 `docs/specs/java-call-position-replay.md`。
+
+## 2026-12 — 强制重建和增量模式首次建库需要分别验证批量写入
+
+### Context
+
+在 TSA `23348e2a1`、Apple M5、macOS 26.6.2、Python 3.12.13 上，
+两个源文件的强制重建先清空关系表，又执行 14 次逐文件的边删除。
+已有冷建测试只覆盖默认增量入口，没有发现强制重建绕过批量装入。
+单工作进程依次交出两行时，队列反复计算已有行长度，共计量 7 次。
+修复后在同一夹具上分别为 0 次逐文件删除和 2 次计量。
+
+### Lessons learned
+
+1. 根据实际表内容决定能否省略旧行删除。强制重建在清表后才判断，普通增量
+   更新即使全是未解析的边也不能视为空表。认证用的两个部分索引仍需保留。
+2. 文件结果按块到达时只累加新行的成本，单独验证跨块、刚好触及上限、
+   一条记录超过上限和末尾余量。计数用于定位重复工作，墙钟时间须独立实测。
+
+### Required guardrail
+
+`tests/unit/test_ast_cache_index_project.py` 对照重建和增量路径，跟踪实际 SQL、
+索引、计量次数与批次。按 `docs/specs/index-build-throughput.md` 检查真实命令
+产生的文件范围、调用关系和认证状态。
+
+## 2026-12 — 用能暴露错误的测试校验推荐，单独核对别名导入
+
+### Context
+
+Apple M5、macOS 26.6.2、Python 3.12.13，在 TSA `fbd1cfa4f` 的独立暂存区
+只改 `cli/argument_groups/_analysis.py`。用进程内 pytest 插件仅在
+`_add_mcp_change_options` 登记 `--change-impact-mode` 时将默认值从
+`diff` 改为 `staged`。原推荐 5 个文件共 174 项全部通过。补选两个构建器
+测试文件后，310 项通过，2 项准确报告默认值错误。移除插件后 312 项通过。
+另外，起初源码和逐文件校验的索引都漏掉了 `import pkg.builder as cli`。
+
+### Lessons learned
+
+1. 只运行推荐列表无法量出漏选。先从列表外找执行目标函数的用例，再用隔离的行为
+   改动检验断言。执行过一行代码不代表能发现它的错误。
+2. 两种构图共用导入提取器时，图相同仍可能一起漏边。分别断言真实边、最终推荐
+   和排除项，确保别名不指向恰好同名的文件。
+
+### Required guardrail
+
+`tests/unit/test_change_impact_index_graph.py` 用真实源码和索引验证三条边与
+别名、多入口、跨包及相似前缀的边界。复测时依据
+`docs/specs/change-impact-test-precision.md` 逐个改动对照选择和实际执行结果。
+
+## 2026-12 — 解释推荐时必须用同一张图对照普通模式和明细模式
+
+### Context
+
+在 TSA `23348e2a1` 的推荐理由改动上，首轮 459 项定向测试通过。
+补丁门禁仍报告 2 处未完整覆盖的分支和 1 行未执行代码。原来的间接导入用例
+改为收集理由后，普通模式不再走到同一条边。模块族用例也遗漏了同时命中
+文件名变体的 `test_ast_cache_output.py`。
+
+### Lessons learned
+
+1. 增加输出选项时，在同一份输入上比较两条路径的实际选择，保留原模式的断言。
+2. 让测试名同时命中两条规则，验证收窄候选时真正保留它的依据。
+
+### Required guardrail
+
+`tests/unit/test_change_impact_index_graph.py` 对照有无明细时的选择与命令，
+用真实构图验证直接和间接导入，另测模块族交叠。`scripts/check_patch_coverage.py`
+检查新增可执行行和分支。
+
+## 2026-12 — 测试名中的一个相同单词不能确定模块归属
+
+### Context
+
+在 Apple M5、macOS 26.6.2、Python 3.12.13 上，用独立暂存区在 TSA
+`f5c19802d` 回放 UQL 的 6 个改动路径。完整明细推荐了 22 个测试文件。
+其中 `tree_sitter_analyzer/uql/output.py` 单独映射到 20 个，包括其他子系统的
+文件输出测试。原推荐的 379 个测试通过，pytest 调用阶段有 5 个文件执行到
+该模块。单文件映射漏了其中的 `tests/unit/mcp/tools/test_uql_tool.py`，
+它在混合改动里因工具入口也发生修改而被选中。调整后单文件映射覆盖这 5 个，
+混合改动另外保留被改动的文档契约测试。
+
+### Lessons learned
+
+1. 同时核对每个改动文件的映射、完整并集和发出的命令。混合改动可能掩盖漏选。
+   以目录、限定文件名和导入关系共同确定归属，保留入口和模块族证据。
+2. 用 `--cov-context=test` 分开看调用、准备和清理。全局模拟 SQLite 连接失败
+   会干扰覆盖率工具自身写库。将候选的执行记录与整组普通测试分开跑，每次只给
+   一个 `--cov`。未观察到执行不能证明测试无关。
+
+### Required guardrail
+
+`tests/unit/test_change_impact_index_graph.py` 固定源码和索引构图下的精确选择、
+包根目录、跨包限制以及缺少导入证据时的回退。按
+`docs/specs/change-impact-test-precision.md` 使用
+`--change-impact-full --change-impact-include-details` 核对完整列表。
+
+## 2026-12 — 同样的总行数不能证明 UQL 的证据没变
+
+### Context
+
+在 Apple M5、macOS 26.6.2、Python 3.12.13 的两文件 Python 临时项目里，
+`symbol('target').callers().tests()` 共 4 行，因 `wrapper` 被当作值引用而报告
+`tests:NON_CALL_REFERENCES`。同一代索引下，简版、详版和每页 1 行的第一页
+共用了一个 ETag。带前一次指纹取详版或第二页，两次都只收到 `unchanged`。
+指纹函数读取了实际投影没有的 `groups` 和 `gaps`，旧测试也构造了相同的假字段。
+
+### Lessons learned
+
+1. 从真实投影生成测试输入，在相同世代和总行数下分别改变返回行、证明、状态和分页。
+2. 同时验证原样重问、切换视图和错误重试。错误必须带回诊断，不能变成成功命中。
+
+### Required guardrail
+
+`tests/unit/uql/test_uql_output.py` 用实际投影和工具入口验证条件请求。
+`tree_sitter_analyzer/uql/output.py` 以返回内容及索引世代为准，排除耗时和指纹本身。
+
+## 2026-12 — UQL 已到达的测试入口不需要再找调用方
+
+### Context
+
+在 Apple M5、macOS 26.6.2、Python 3.12.13 上，对 TSA `f5c19802d` 的 3,056 文件
+索引运行 `symbol('preflight_action').callers().tests()`。前两阶段均为 `complete`，
+6 个调用方中有 5 个是测试入口。末阶段反查它们的调用方，得到 5 个
+`UNRESOLVED_IN_DECLARING_FILE`，只保留经另一个调用方找到的 1 个测试，整体为
+`unknown`。重建索引消除了换分支引入的 `SOURCE_INDEX_MISMATCH`，这个问题仍在。
+
+### Lessons learned
+
+1. 用 `--uql-detail full` 分清上游证据缺口和当前阶段多问的问题。测试运行器能直接
+   启动测试，静态调用图里无需存在指向该入口的另一条边。
+2. 仅复用从调用关系到达、且符合测试路径与入口判定的行。先筛选再划分，批量预取
+   和节点预算都只处理剩余行。保留真正的未知原因，静态关联不能证明执行覆盖率。
+
+### Required guardrail
+
+`tests/unit/uql/test_uql_engine.py` 固定零跳入口、重复路径、预取预算和上游缺口。
+`tests/unit/mcp/tools/test_uql_tool.py` 验证真实索引中的直接测试和辅助路径同时可见。
+语义见 `rfcs/0041-unified-evidence-carrying-query-language.md` 第 3 节。
+
+## 2026-12 — 两个分支对条目总数的相同修改会被 Git 合并为一次
+
+### Context
+
+#2146 和 #2147 从同一份 79 条的文档出发，各自在不同位置添加一条经验，
+都把契约常量改成 80。Git 自动合并没有冲突，但本地预合并的契约测试
+实际读到 81 条，预期仍是 80。记录本条后总数为 82。
+
+### Lessons learned
+
+1. 单个分支的检查通过，只能证明该分支对应的文档与常量一致。
+2. 合并时先保留各分支的独立条目，再核对合并结果中的标题和实际解析数量。
+
+### Required guardrail
+
+合并涉及经验文档的分支后，在合并结果上运行
+`tests/contracts/test_agent_docs_contract.py` 中的条目检查。
+保留独立的精确计数断言，避免用同一个解析器生成预期值。
+
+## 2026-12 — 能力预检必须指向所问的动作
+
+### Context
+
+在 Apple M5、macOS 26.6.2、Python 3.12.13 上对 TSA `f5c19802d` 运行
+`--capabilities --format json`，94 个条目中有 86 个示例指向同门面下的其他动作。
+旧测试只检查动作名是否属于门面，所以 `nav.callees` 给出 `callers` 也会通过。
+对本机已发布的 2,925 文件索引跟踪 `nav.callees` 预检，同进程首次和重复调用
+各执行 6 条计数或分组查询。空项目中预检会创建缓存目录。仅改成 SQLite
+`mode=ro` 后，在已关闭的 WAL 旧库旁仍多出 2 个文件。
+
+### Lessons learned
+
+1. 逐项核对动作名，按门面和动作选择参数。JSON Schema 之外还要验证按模式生效的必填项。
+   例如 #2146 的 `edit.pr` 在执行时才设置 PR 模式，通用校验器接受只有动作名的示例，
+   因此还需单独检查 `pr_url`。
+2. 预检只需判断是否有文件记录。读库时还要检查目录变化，静止的旧库与仍有已提交
+   WAL 记录的库需要分别验证。
+
+### Required guardrail
+
+`tests/unit/test_capabilities.py` 对照门面帮助和参数校验器，固定定制路由的示例，
+并用 SQLite 跟踪断言只读一条文件记录。空目录、关闭和活动的 WAL 库、损坏的选择器
+都有独立用例。验收条件见 `docs/specs/action-preflight.md`。新增经验条目时同步
+`tests/contracts/test_agent_docs_contract.py` 的精确条目数，本次从 79 更新至 80。
+
+## 2026-12 — 发布租约必须在关闭连接前结束事务
+
+### Context
+
+#2086 的 macOS、Python 3.11 分片在同一用例先捕获候选、再申请发布租约时
+等锁 30 秒。日志无法确定持锁者。Linux、CPython 3.12 和 3.13 上保留一条
+未完成的常量查询时，关闭连接后另一个写者仍得到 `database is locked`。
+先回滚租约事务，第二个写者在零等待下就能获得锁。
+
+### Lessons learned
+
+1. Python 连接已拒绝新查询，SQLite 仍可能因语句存活而延迟释放底层句柄。
+2. 只承担互斥的事务应在退出临界区时显式回滚，正常和异常路径都要覆盖。
+
+### Required guardrail
+
+`tests/unit/test_generation_store.py` 保留未完成语句，用另一条真实连接验证
+临界区内互斥、退出后立即可写。`tests/unit/test_lease_wait_bound.py` 固定
+正常竞争时的 30 秒等待上限。
+
 ## 2026-12 — 根目录首次读取元数据失败时也要关闭描述符
 
 ### Context
@@ -68,6 +350,30 @@ Python 文件，但没有 Python 类行。原先单次读取 Python 层级仍执
 `tests/unit/test_inherited_self_calls_1677.py` 核对全量和增量 SQL。
 `tests/unit/test_persistent_navigation.py` 比较空表构建和换代结果、核对行变更数，
 并测试截尾后写表头失败时保存点恢复原目录。
+
+## 2026-12 — 认证重放遗漏了候选发现的忽略规则
+
+### Context
+
+Apple M5、macOS 26.6.2、Python 3.12.13 上，本仓 `f5c19802d` 的默认全量索引
+选出 3,056 个文件，认证读到 3,059 个，发布被拒绝。差集是本地 `docs/internal/`
+下被 Git 忽略的 3 个脚本。在只有一个正常文件和一个被忽略文件的临时项目中，
+同样得到 `SOURCE_CHANGED`，认证读到 2 个文件，索引记录了 1 个。
+
+### Lessons learned
+
+1. 比较路径差集，再区分真实改动和选取范围不一致。干净检出通常缺少本地生成物，
+   只在干净检出上验证会漏掉这一类失败。
+2. 每遍独立读取规则，按目录继承并处理否定项。仅对同一遍的目录复用匹配器。
+   超时、读取失败和规则变化都不能被解释成空结果。
+3. #2147 中两种扫描在第二遍读取后清空已有的 `.ignore` 都返回了 `exact`。
+   原地写入不改变父目录身份，结束时还要复核规则文件本身。
+
+### Required guardrail
+
+`tests/unit/test_index_ignore_rules.py` 比较候选、POSIX 和可移植清单，走默认全量
+建库及独立状态读取，再取消忽略以验证旧认证失效。规则见
+`docs/specs/manifest-inventory.md`。
 
 ## 2026-12 — 增量同步在判空时统计了整个索引
 

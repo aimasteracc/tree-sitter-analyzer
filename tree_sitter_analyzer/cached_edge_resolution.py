@@ -70,7 +70,9 @@ _JSTS_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
 #: ``super`` 接收者：指向基类，而不是外围类自己的方法（#1635）。
 _SUPER_QUALIFIERS = frozenset({"super", "super()"})
 #: ``_static_targets`` 不读取的边字段（只描述调用方与调用点位置），不进入记忆键。
-_CALLER_ONLY_EDGE_FIELDS = frozenset({"caller_name", "caller_line", "callee_line"})
+_CALLER_ONLY_EDGE_FIELDS = frozenset(
+    {"caller_name", "caller_line", "callee_line", "callee_column"}
+)
 
 
 @dataclass(frozen=True)
@@ -169,6 +171,24 @@ class CachedEdgeResolver:
             edge.get("callee_name") or ""
         )
         qualifier, base_name = _split_qualifier(full_name)
+        # 本类静态方法的裸调用还要核对调用类。该信息不在静态记忆键中。
+        if (
+            not qualifier
+            and caller_class
+            and edge.get("language") == "java"
+            and edge.get("callee_resolution") == "local"
+            and edge.get("callee_resolved_file") == caller_file
+            and edge.get("java_static_method_line")
+        ):
+            local = self._persisted_targets(
+                base_name,
+                caller_class,
+                caller_file,
+                caller_file,
+                java_static_method_line=edge["java_static_method_line"],
+            )
+            if local is not None:
+                return local
         if (
             qualifier in _PY_OWN_QUALIFIERS
             and caller_file.endswith(_PY_SUFFIXES)
@@ -573,7 +593,15 @@ class CachedEdgeResolver:
             ):
                 return self._inferred_targets(full_name, qualifier, caller_file)
             persisted = self._persisted_targets(
-                base_name, qualifier, resolved_file, caller_file
+                base_name,
+                qualifier,
+                resolved_file,
+                caller_file,
+                java_static_method_line=(
+                    edge.get("java_static_method_line")
+                    if resolution == "project" and edge.get("language") == "java"
+                    else None
+                ),
             )
             if persisted is None:
                 persisted = self._reexported_targets(
@@ -684,6 +712,8 @@ class CachedEdgeResolver:
         qualifier: str,
         resolved_file: str,
         caller_file: str = "",
+        *,
+        java_static_method_line: int | None = None,
     ) -> EdgeTargets | None:
         """持久化解析指向的文件中的同名函数；文件里没有同名函数时返回 ``None``。"""
         candidates = [
@@ -703,6 +733,18 @@ class CachedEdgeResolver:
         narrowed = _narrow_by_receiver(candidates, qualifier)
         if len(narrowed) == 1:
             return EdgeTargets(certain=narrowed, possible=hidden)
+        # 只用已证明的静态调用声明行区分同类重载，旧索引或同一行多条声明仍保留歧义。
+        if type(java_static_method_line) is int and java_static_method_line > 0:
+            owner = qualifier.rpartition(".")[2]
+            matches = [
+                ref
+                for ref in narrowed
+                if ref.language == "java"
+                and ref.receiver == owner
+                and ref.start_line == java_static_method_line
+            ]
+            if len(matches) == 1:
+                return EdgeTargets(certain=matches)
         inherited = self._class_receiver_target(narrowed, base_name, qualifier)
         if inherited is not None:
             return EdgeTargets(

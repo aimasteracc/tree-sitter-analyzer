@@ -60,6 +60,7 @@ CARRIES_RESOLUTION_SQL = (
     "OR callee_symbol_id IS NOT NULL"
     " OR metadata LIKE '%\"callee_symbol_id\"%'"
     " OR metadata LIKE '%\"receiver_binding\"%'"
+    " OR metadata LIKE '%\"java_static_method_line\"%'"
     " OR metadata LIKE '%\"import_alias\"%')"
 )
 
@@ -76,7 +77,12 @@ INCOMING_RESOLUTION_ROWS_SQL = (
 
 
 #: 解析写入 metadata 的键（Synapse ``_update_params``）；新提取的边没有它们。
-_RESOLUTION_METADATA_KEYS = ("callee_symbol_id", "receiver_binding", "import_alias")
+_RESOLUTION_METADATA_KEYS = (
+    "callee_symbol_id",
+    "receiver_binding",
+    "import_alias",
+    "java_static_method_line",
+)
 
 
 def reset_call_edge_rows(conn: sqlite3.Connection, rows: list[Any]) -> None:
@@ -791,6 +797,8 @@ def write_graph_edges_for_file(
             # #2030：C# 构造调用的类型路径。
             edge_metadata["constructed_type"] = constructed
         argument_count = edge.get("argument_count")
+        if "callee_column" in edge:
+            edge_metadata["callee_column"] = edge["callee_column"]
         if isinstance(argument_count, int):
             edge_metadata["argument_count"] = argument_count
         kotlin_scope = edge.get("kotlin_scope")
@@ -853,7 +861,11 @@ def write_graph_edges_for_file(
                     metadata={"language": language},
                 )
             )
-        elif sym.get("kind") == "class" and sym.get("parents"):
+        # Java 枚举也可以实现接口，增量更新需要据此找到依赖接口字段的调用方。
+        elif sym.get("parents") and (
+            sym.get("kind") == "class"
+            or (language == "java" and sym.get("kind") == "enum")
+        ):
             source = class_nodes.get(
                 sym.get("name", ""),
                 symbol_node(rel_path, sym.get("name", ""), sym.get("line")),

@@ -99,6 +99,19 @@ async def test_tests_relation_walks_test_helper(project: str) -> None:
     assert _labels(out, "tests") == ["tests/test_core.py:12 test_helper"]
 
 
+async def test_caller_tests_keep_direct_and_helper_entries(project: str) -> None:
+    # 2026-12-22：真实索引能列出直接调用目标的测试，但下一阶段曾丢弃它。
+    out = await _uql(project, "symbol('target').callers().tests()", detail="full")
+    assert [(r["name"], r["depth"], r["via"]) for r in out["results"]["tests"]] == [
+        ("test_target", 0, "pkg/core.py:1:target"),
+        ("test_helper", 2, "pkg/core.py:5:helper"),
+    ]
+    assert [i["nav"]["function_name"] for i in out["stages"][-1]["inputs"]] == [
+        "helper",
+        "_assist",
+    ]
+
+
 async def test_total_is_complete_only_if_every_stage_is(project: str) -> None:
     out = await _uql(project, "symbol('target').callers().tests()")
     rank = {"complete": 0, "incomplete": 1, "unknown": 2}

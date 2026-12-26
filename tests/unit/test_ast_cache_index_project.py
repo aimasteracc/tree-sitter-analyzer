@@ -65,6 +65,120 @@ class TestIndexProject:
         assert result["indexed"] == 2
         reset.assert_not_called()
 
+    def test_force_rebuild_does_not_delete_each_file_after_clear(self, engine):
+        """#1993：强制清表后，每个文件不再分别删除旧路径和路径号的边。"""
+        engine.index_project(workers=0)
+        conn = engine.get_conn()
+        statements = []
+        conn.set_trace_callback(statements.append)
+        try:
+            result = engine.index_project(force=True, workers=0)
+        finally:
+            conn.set_trace_callback(None)
+        assert result["indexed"] == 2
+        assert [
+            sql for sql in statements if sql.startswith("DELETE FROM edges WHERE ")
+        ] == []
+
+    def test_force_rebuild_defers_indexes_until_after_last_batch(self, cache):
+        """#1993：装入期间保留唯一约束和认证所需的部分索引，发布前恢复查询索引。"""
+        from tree_sitter_analyzer import ast_cache
+
+        def indexes(conn):
+            return {r[1] for r in conn.execute("PRAGMA index_list(edges)")}
+
+        original = ast_cache._commit_index_results
+        observed = []
+
+        def record(conn, *args, **kwargs):
+            original(conn, *args, **kwargs)
+            observed.append(indexes(conn))
+
+        with patch.object(ast_cache, "_commit_index_results", record):
+            result = cache.index_project(force=True, workers=0)
+        assert result["indexed"] == 2
+        retained = {
+            "sqlite_autoindex_edges_1",
+            "idx_edges_callee_symbol",
+            "idx_edges_resolved_target",
+        }
+        assert observed == [retained]
+        assert indexes(cache.get_conn()) == retained | {
+            "idx_edges_navigation",
+            "idx_edges_target_kind",
+            "idx_edges_callee_name",
+            "idx_edges_caller_name",
+            "idx_edges_file_path",
+            "idx_edges_resolved",
+        }
+
+    def test_batch_budget_measures_every_payload_once(self, cache, monkeypatch):
+        """#1993：不能每收到一行就重新计算队列里已有行的长度。"""
+        from tree_sitter_analyzer.cache import extraction
+
+        original = extraction._worker_index_file
+        measured = []
+
+        class Result(dict):
+            def get(self, key, default=None):
+                if key == "structure_json":
+                    measured.append(self["rel_path"])
+                return super().get(key, default)
+
+        monkeypatch.setattr(
+            extraction, "_worker_index_file", lambda args: Result(original(args))
+        )
+        assert cache.index_project(workers=0)["indexed"] == 2
+        assert sorted(measured) == ["src/main.py", "src/util.js"]
+
+    @pytest.mark.parametrize(
+        ("row_limit", "length_limit", "expected"),
+        [(3, 100_000, [3, 2]), (5, 32_768, [2, 2, 1]), (5, 16_383, [1] * 5)],
+    )
+    def test_commit_boundaries_span_worker_chunks(
+        self, tmp_path, monkeypatch, row_limit, length_limit, expected
+    ):
+        """#1993：跨工作块精确触及上限、首行超限以及最后一批都按到达顺序提交。"""
+        from tree_sitter_analyzer import ast_cache
+        from tree_sitter_analyzer.cache import helpers, worker_pool
+
+        for i in range(5):
+            (tmp_path / f"m{i}.py").write_text("def f(): pass\n", encoding="utf-8")
+        received = []
+        committed = []
+        original = ast_cache._commit_index_results
+
+        def deliver(ctx, workers, initializer, func, args, *, on_chunk, **kwargs):
+            rows = [func(item) for item in reversed(args)]
+            received.extend(row["rel_path"] for row in rows)
+            keys = ("symbols_json", "call_edges_json", "structure_json", "imports_json")
+            # JSON 末尾空格不改变数据，每行恰好占 16,384 个字符。
+            for row in rows:
+                for key in keys:
+                    row[key] = row[key].ljust(4096)
+            on_chunk(rows[:1])
+            on_chunk(rows[1:])
+            return []
+
+        def record(conn, rows, *args, **kwargs):
+            committed.append((kwargs["done_before"], [row["rel_path"] for row in rows]))
+            original(conn, rows, *args, **kwargs)
+
+        monkeypatch.setattr(helpers, "_COMMIT_BATCH_SIZE", row_limit)
+        monkeypatch.setattr(helpers, "_COMMIT_BATCH_BYTES", length_limit)
+        monkeypatch.setattr(worker_pool, "run_pool", deliver)
+        monkeypatch.setattr(ast_cache, "_commit_index_results", record)
+        cache = _fixtures.legacy_cache(str(tmp_path))
+        try:
+            assert cache.index_project(workers=2)["indexed"] == 5
+        finally:
+            cache.close()
+        assert [len(paths) for _, paths in committed] == expected
+        assert [start for start, _ in committed] == [
+            sum(expected[:i]) for i in range(len(expected))
+        ]
+        assert [path for _, paths in committed for path in paths] == received
+
     def test_cold_build_skips_the_incoming_edge_query(self, cache):
         """#1993：空库的首次索引在提交循环里没有带解析的边，入边查询必然空手而归。
 

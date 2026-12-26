@@ -25,6 +25,9 @@ class JavaResolverContext:
     global_name_table: dict[str, list[tuple[str, int]]] = field(default_factory=dict)
     file_languages: dict[str, str] = field(default_factory=dict)
     ambiguous_types: set[str] = field(default_factory=set)
+    ambiguous_imports: set[tuple[str, str]] = field(default_factory=set)
+    # 同名候选不能用遍历顺序决定目标。按文件惰性建立，多个候选记作 None。
+    unique_symbols: dict[str, dict[str, int | None]] = field(default_factory=dict)
 
     def register_type(self, fqn: str, path: str) -> None:
         """保留旧解析顺序，另记跨文件冲突供需要唯一性证据的绑定使用。"""
@@ -46,7 +49,11 @@ def _collect_import_maps(
         elif entry.is_star:
             wildcards.append(entry.module_path)
         elif entry.local_name:
-            simple_map.setdefault(entry.local_name, entry.module_path)
+            if (
+                simple_map.setdefault(entry.local_name, entry.module_path)
+                != entry.module_path
+            ):
+                ctx.ambiguous_imports.add((caller_file, entry.local_name))
             owner = entry.module_path.rsplit(".", 1)[0]
             static_map.setdefault(entry.local_name, owner)
     if simple_map:
