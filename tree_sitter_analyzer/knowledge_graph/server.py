@@ -139,7 +139,7 @@ def ensure_knowledge_graph_ready(
         reason = "startup incremental update"
     from ..mcp.tools.knowledge_graph_tool import CodeGraphKnowledgeIndexTool
 
-    tool = CodeGraphKnowledgeIndexTool(project_root=project_root)
+    tool = CodeGraphKnowledgeIndexTool(project_root=project_root, for_server=True)
     result = asyncio.run(
         tool.execute(
             {
