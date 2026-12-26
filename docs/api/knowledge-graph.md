@@ -118,8 +118,12 @@ whole-project snapshot, and no request builds it until a view below needs it.
 - **Status before the snapshot.** `/api/status` reports only the index
   `mtime_ns` until the snapshot exists.
 - **Freshness.** Startup still runs the incremental update before serving.
-  Each first-screen request reads the index as it is at request time. Once
-  built, the snapshot is not rebuilt while the service runs, as before.
+  Each first-screen request reads the index as it is at request time.
+  - Its `stats.mtime_ns` is the mtime of that index, taken just before the
+    read.
+  - `/api/status` before the snapshot reports the current index mtime.
+  - The snapshot pins the mtime of the index it was built from. Once built, it
+    is not rebuilt while the service runs, as before.
 
 `--knowledge-graph-export-format graphology` emits Graphology-compatible JSON
 with deterministic positions and node styling, suitable for Sigma.js or another

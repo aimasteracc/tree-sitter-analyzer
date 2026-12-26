@@ -106,12 +106,6 @@ class SQLiteKnowledgeGraphQuery:
         # 其他视图第一次需要时才构建，之后复用。
         self._snapshot: KnowledgeGraphSnapshot | None = None
         self._build_lock = threading.Lock()
-        try:
-            self._mtime_ns: int | None = os.stat(
-                str(resolve_index_path(project_root))
-            ).st_mtime_ns
-        except OSError:
-            self._mtime_ns = None
         self.nodes_by_id: dict[str, KnowledgeNode] = {}
         self.edges: list[KnowledgeEdge] = []
         self.incoming: dict[str, list[KnowledgeEdge]] = {}
@@ -122,12 +116,24 @@ class SQLiteKnowledgeGraphQuery:
         """全项目快照；第一次读取时构建。"""
         return self._full()
 
+    def _index_mtime_ns(self) -> int | None:
+        """当前索引文件的修改时间。每次读取前重取：同步可能换掉索引文件（#2176 评审）。
+
+        在读索引之前取值，读到的数据不会比这个时间戳旧；中途有发布时，下一次轮询会看到更新。
+        """
+        try:
+            return os.stat(str(resolve_index_path(self.project_root))).st_mtime_ns
+        except OSError:
+            return None
+
     def _full(self) -> KnowledgeGraphSnapshot:
         with self._build_lock:
             if self._snapshot is None:
+                # 快照固定构建时读到的索引的时间戳。
+                mtime_ns = self._index_mtime_ns()
                 snapshot = KnowledgeGraphBuilder(self.project_root).build()
-                if self._mtime_ns is not None:
-                    snapshot.stats["mtime_ns"] = self._mtime_ns
+                if mtime_ns is not None:
+                    snapshot.stats["mtime_ns"] = mtime_ns
                 self.nodes_by_id = {node.id: node for node in snapshot.nodes}
                 self.edges = list(snapshot.edges)
                 for edge in self.edges:
@@ -140,7 +146,8 @@ class SQLiteKnowledgeGraphQuery:
         """状态轮询用的统计；快照未构建时只报告索引的修改时间，不触发构建。"""
         if self._snapshot is not None:
             return self._snapshot.stats
-        return {} if self._mtime_ns is None else {"mtime_ns": self._mtime_ns}
+        mtime_ns = self._index_mtime_ns()
+        return {} if mtime_ns is None else {"mtime_ns": mtime_ns}
 
     def graph(
         self,
@@ -156,7 +163,7 @@ class SQLiteKnowledgeGraphQuery:
                 self.project_root,
                 max_nodes=max_nodes,
                 max_edges=max_edges,
-                mtime_ns=self._mtime_ns,
+                mtime_ns=self._index_mtime_ns(),
             )
             return _with_backend(payload, self.backend_name)
         payload = to_graphology(

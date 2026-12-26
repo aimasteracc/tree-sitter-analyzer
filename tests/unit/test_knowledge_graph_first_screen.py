@@ -394,6 +394,60 @@ def test_status_reports_full_statistics_after_a_fallback(project: str) -> None:
     assert backend.status()["node_count"] == 15
 
 
+def _sync_an_edit(project: str) -> tuple[int, int]:
+    """把 helper 改名为 assist 并同步；返回同步前后索引的修改时间 (T1, T2)。"""
+    before = os.stat(resolve_index_path(project)).st_mtime_ns
+    source = Path(project) / "pkg" / "a.py"
+    source.write_text(
+        source.read_text(encoding="utf-8").replace("def helper", "def assist"),
+        encoding="utf-8",
+        newline="\n",
+    )
+    ensure_knowledge_graph_ready(project)
+    after = os.stat(resolve_index_path(project)).st_mtime_ns
+    assert after != before  # 前提：同步确实写出了新的索引
+    return before, after
+
+
+def test_one_backend_shows_a_sync_in_its_next_first_screen(project: str) -> None:
+    # Issue #2176（负责人评审 f9014e3f）：同一服务内同步后，首屏读到新符号
+    backend = SQLiteKnowledgeGraphQuery(project)
+    backend.graph(lod="symbol", focus="", max_nodes=1200, max_edges=3600)
+    _sync_an_edit(project)
+    keys = set(
+        _keys(backend.graph(lod="symbol", focus="", max_nodes=1200, max_edges=3600))
+    )
+    assert ("pkg/a.py:assist:1" in keys, "pkg/a.py:helper:1" in keys) == (True, False)
+
+
+def test_one_backend_reports_the_synced_index_mtime_without_a_build(
+    project: str,
+) -> None:
+    # Issue #2176（负责人评审 f9014e3f）：首屏与状态的时间戳对应实际读取的索引，
+    # 不能沿用服务启动时的值；这一路径仍不构图
+    with _counting_build() as build:
+        backend = SQLiteKnowledgeGraphQuery(project)
+        _, synced = _sync_an_edit(project)
+        stats = backend.graph(lod="symbol", focus="", max_nodes=1200, max_edges=3600)[
+            "stats"
+        ]
+        status = backend.status()
+    assert (stats["mtime_ns"], status, build.call_count) == (
+        synced,
+        {"mtime_ns": synced},
+        0,
+    )
+
+
+def test_the_first_build_after_a_sync_pins_the_synced_mtime(project: str) -> None:
+    # Issue #2176（负责人评审 f9014e3f）：同步后第一次搜索只构图一次，快照的时间戳是同步后的值
+    backend = SQLiteKnowledgeGraphQuery(project)
+    _, synced = _sync_an_edit(project)
+    with _counting_build() as build:
+        backend.search("assist", limit=1)
+    assert (build.call_count, backend.status()["mtime_ns"]) == (1, synced)
+
+
 def test_a_synced_edit_shows_up_in_the_next_first_screen(project: str) -> None:
     # Issue #2176：同步与新鲜度检查保留，首屏读的是同步后的索引
     source = Path(project) / "pkg" / "a.py"
