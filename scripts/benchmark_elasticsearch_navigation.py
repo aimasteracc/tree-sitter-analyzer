@@ -386,6 +386,8 @@ async def run(root: Path, samples: int) -> dict[str, Any]:
             pairs = [await pair("createShard") for _ in range(samples)]
             if respond.call_count != len(EXPECTED) + samples:
                 raise RuntimeError("部分 CLI 查询未经过当前常驻服务")
+        # 峰值是进程的历史最高值。在探针运行前读取，正式读数才与加探针前相同（#2081）。
+        peak_mib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
         # 正式热样本已计数完毕，探针运行不计入 server_responses。
         resident = await _probe_resident(root, samples, reference["createShard"])
     finally:
@@ -400,7 +402,7 @@ async def run(root: Path, samples: int) -> dict[str, Any]:
         "mcp_in_process": _stats([p[0] for p in pairs]),
         "cli_resident": _stats([p[1] for p in pairs]),
         "server_responses": respond.call_count,
-        "peak_process_mib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
+        "peak_process_mib": peak_mib,
         "etags": {name: data["answer_etag"] for name, data in reference.items()},
         # 分项来自上面的探针运行，不参与判定（#2081）。
         "phases": {

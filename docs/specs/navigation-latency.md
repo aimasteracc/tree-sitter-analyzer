@@ -40,6 +40,7 @@ SQL 追踪显示，热门方法的调用方与被调用方匹配，以及导入�
 ## 分项口径（#2081）
 
 分项只说明耗时去向。它来自与正式样本分开的探针运行，不进入上面的判定，也不替换任何正式读数。
+基准进程的峰值内存在常驻探针运行之前读取。
 探针 `scripts/navigation_phase_probe.py` 在子进程的第一条语句记下单调时钟，然后运行
 `python -m tree_sitter_analyzer`。被测模块执行完时，探针给四个函数包上计时：
 callers 工具的 `execute`、`certified_index_read`（只计进入）、`output_json`，
