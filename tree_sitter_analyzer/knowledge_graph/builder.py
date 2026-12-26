@@ -244,13 +244,16 @@ class KnowledgeGraphBuilder:
         edges: dict[str, KnowledgeEdge],
         row: Any,
         conn: Any,
+        *,
+        paths: dict[int, str] | None = None,
     ) -> None:
         # 节点 id 里的路径以 ``#id`` 存储；换回路径才能和按 ``ast_index`` 登记的符号、
         # 文件节点对上。原样使用会给每个端点多记一个 ``#id`` 占位节点。
-        source = decode_node_id(conn, str(row["source_node_id"]))
+        # ``paths`` 是一次载入的路径表（#2176），给出时不再逐行查询。
+        source = decode_node_id(conn, str(row["source_node_id"]), paths=paths)
         metadata = _json_obj(row["metadata"])
         target = decode_node_id(
-            conn, public_target_id(str(row["target_node_id"]), metadata)
+            conn, public_target_id(str(row["target_node_id"]), metadata), paths=paths
         )
         if source not in nodes:
             self._add_placeholder_node(nodes, source, row["language"])
