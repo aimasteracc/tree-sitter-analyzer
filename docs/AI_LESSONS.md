@@ -2952,3 +2952,38 @@ tree-sitter-kotlin 1.1.0）解析不了 kotlinpoet 里 `public class Builder` �
 用 `tests/governance/test_ci_routing_contract.py` 验证取代旧任务、原生验证取消和构建依赖，
 用 `tests/unit/test_ci_routing.py` 核对文档计数和实际代码路径的组合，
 用 `tests/contracts/test_agent_docs_contract.py` 核对精确条数和条目结构。
+
+## 2026-12 — 记分板报出谎报时，先确认是不是评分器自己的错
+
+### Context
+
+#2181 首次夜间运行（run 51966362299）在 zod 组报出 2 个 lies：`canonicalKey` 的
+complete 答复被判漏掉 `from-json-schema.ts` 第 331 行，`checkArrayGuards` 被判为
+假调用方（两种模式各 1 次；`plural` 的漏判同因，合计 6 个 misses、4 个 false
+callers）。用同一提交的这个文件重跑 TSA，答复是对的：调用方 `checkArrayGuards`
+从第 313 行开始，调用点第 331 行，tree-sitter 给出的函数区间是 313–375 行。错在
+评分器：扫描不带函数体提问，SQL 路径的 callers 行没有 `end_line`，花括号回退把
+参数的对象类型 `guards: { ... }`（315–320 行）当成函数体，区间止于 320 行。答复里
+`body.end_line` 的 352 是截到 40 行的显示窗口（`truncated: true`），也不是函数的
+结束行。同一 PR 的首版还按换行转换后的文本量 grep 字节，CRLF 文件每个输出行少算
+1 字节（Codex 评审指出）。修正后对 298 个带花括号体的 TS/JS 函数与 tree-sitter
+逐个比较：294 个一致（旧规则 292 个），没有一个变差。
+
+### Lessons learned
+
+1. 记分板报出谎报或漏判时，先用同一提交的同一文件重跑 TSA，并用 tree-sitter 等
+   另一条路核对调用方区间，再判断错在 TSA 还是评分器。
+2. 评分器在答复之外推断的量（调用方区间、行号）要有自己的对照测试；改动花括号
+   配对这类启发式之后，要拿一批真实函数与解析器结果逐个比较，确认没有一个变差。
+3. 要与外部工具逐字节对照的量（grep 输出字节），读入时不能转换换行；评分用的读入
+   与量成本用的读入可以分开。
+4. 答复里截断的显示窗口（带 `truncated` 的 `body.end_line`）不是定义的区间，不能
+   当作覆盖范围。
+
+### Required guardrail
+
+`tests/known_answer/test_scorer.py` 的四个 `test_a_ts_*` 区间用例（对象类型参数、
+泛型约束、默认值里的比较、调用实参里的箭头函数）钉住花括号回退；
+`tests/known_answer/test_grep_cost.py` 的 CRLF 读入用例与真实 `git grep` 对照用例
+（夹具含 CRLF 文件）钉住 grep 字节；`tests/known_answer/test_scoreboard_merge.py`
+钉住缺组即失败、不写 pin，以及 `--expect` 与扫描矩阵的 label 一致。
