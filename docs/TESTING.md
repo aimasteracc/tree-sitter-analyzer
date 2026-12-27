@@ -102,6 +102,14 @@ to their dedicated lanes.
 config, CI config, `tests/conftest.py`, `tests/contracts/**`, or
 `tests/governance/**` are high-impact and should route to the full suite.
 
+Pushes to `develop` are validated in batches (#2199). The route job waits 12
+minutes first; a newer push in that window cancels the waiting run, so a burst
+of merges is validated once. The route then covers every file changed since the
+head of the last successful develop push run, so changes from cancelled or
+failed runs are validated again. When there is no such run, or it is not an
+ancestor of `HEAD`, all tracked files are routed (full validation). Pull
+requests, `main`, `release/*` and `hotfix/*` keep their existing routing.
+
 ### Weak-Assertion Ratchet
 
 `scripts/check_loose_assertions.py` blocks newly introduced weak assertions in

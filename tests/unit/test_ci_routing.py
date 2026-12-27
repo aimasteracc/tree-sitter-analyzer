@@ -1,13 +1,46 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
-from scripts.ci_route import load_routing_config, route_changed_files
+from scripts import ci_route
+from scripts.ci_route import (
+    files_since_verified,
+    load_routing_config,
+    route_changed_files,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CONFIG = load_routing_config(PROJECT_ROOT / "config" / "ci-routing.yml")
+DEVELOP_PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/develop'"
+TRACKED = "README.md\n.github/workflows/ci.yml\ntree_sitter_analyzer/__main__.py\n"
+ALL_TRACKED = [
+    ".github/workflows/ci.yml",
+    "README.md",
+    "tree_sitter_analyzer/__main__.py",
+]
+
+
+class _Git:
+    """按参数返回预设结果的 git，并记录调用顺序。"""
+
+    def __init__(self, results: dict[tuple[str, ...], tuple[int, str]]) -> None:
+        self.results = results
+        self.calls: list[tuple[str, ...]] = []
+
+    def __call__(self, *args: str) -> tuple[int, str]:
+        self.calls.append(args)
+        return self.results[args]
+
+
+def _route_job() -> dict:
+    workflow = yaml.safe_load(
+        (PROJECT_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    )
+    return workflow["jobs"]["route"]
 
 
 def test_docs_only_change_skips_matrix_runs_docs_check() -> None:
@@ -128,3 +161,148 @@ def test_lesson_inventory_keeps_the_actual_change_route() -> None:
         ]
         is True
     )
+
+
+def test_develop_routes_every_change_since_the_last_verified_commit() -> None:
+    # Issue #2199：a34e1e74 的代码改动运行被取消后，ea0119e0 只比较本次推送的
+    # README，跳过了测试矩阵；必须改为比较上次验证成功的提交。
+    git = _Git(
+        {
+            ("merge-base", "--is-ancestor", "verified", "HEAD"): (0, ""),
+            ("diff", "--name-only", "--no-renames", "verified", "HEAD"): (
+                0,
+                "tree_sitter_analyzer/__main__.py\nREADME.md\n",
+            ),
+        }
+    )
+
+    assert files_since_verified("verified", git) == (
+        ["README.md", "tree_sitter_analyzer/__main__.py"],
+        "since-verified",
+    )
+
+
+@pytest.mark.parametrize(
+    ("ancestor", "diff", "reason"),
+    [
+        (1, 0, "verified-not-ancestor"),
+        (128, 0, "verified-not-ancestor"),
+        (0, 128, "diff-failed"),
+    ],
+)
+def test_develop_without_a_comparable_verified_commit_routes_every_file(
+    ancestor: int, diff: int, reason: str
+) -> None:
+    """无法与上次成功比较时，按全部跟踪文件路由（完整验证）。"""
+    git = _Git(
+        {
+            ("merge-base", "--is-ancestor", "verified", "HEAD"): (ancestor, ""),
+            ("diff", "--name-only", "--no-renames", "verified", "HEAD"): (diff, ""),
+            ("ls-files",): (0, TRACKED),
+        }
+    )
+
+    assert files_since_verified("verified", git) == (ALL_TRACKED, reason)
+
+
+def test_develop_with_no_verified_run_routes_every_file() -> None:
+    git = _Git({("ls-files",): (0, TRACKED)})
+
+    assert files_since_verified("", git) == (ALL_TRACKED, "no-verified-commit")
+
+
+def test_unlisted_tracked_files_fail_the_route() -> None:
+    """连全部文件都列不出时停止路由，由最终门禁判失败，而不是少跑。"""
+    git = _Git({("ls-files",): (128, "")})
+
+    with pytest.raises(RuntimeError, match="git ls-files"):
+        files_since_verified("", git)
+
+
+def test_changed_since_cli_prints_one_path_per_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git = _Git(
+        {
+            ("merge-base", "--is-ancestor", "verified", "HEAD"): (0, ""),
+            ("diff", "--name-only", "--no-renames", "verified", "HEAD"): (
+                0,
+                "b.py\na.md\n",
+            ),
+        }
+    )
+    monkeypatch.setattr(ci_route, "_run_git", git)
+
+    assert ci_route.main(["--changed-since", "verified"]) == 0
+    assert capsys.readouterr() == (
+        "a.md\nb.py\n",
+        "changed-since: since-verified, 2 files\n",
+    )
+
+
+def test_real_git_reports_a_change_hidden_behind_a_later_docs_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue #2199：1af1cd7e 的脚本与测试改动被取消，885bd3f5 只改文档却判为成功。
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        ).stdout.strip()
+
+    git("init", "-b", "develop")
+    git("config", "user.name", "TSA Test")
+    git("config", "user.email", "tsa@example.invalid")
+    (tmp_path / "README.md").write_text("base\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "verified")
+    verified = git("rev-parse", "HEAD")
+    (tmp_path / "tool.py").write_text("value = 1\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "code change whose run was cancelled")
+    (tmp_path / "README.md").write_text("docs\n", encoding="utf-8")
+    git("commit", "-am", "docs-only push")
+    monkeypatch.chdir(tmp_path)
+
+    assert files_since_verified(verified) == (
+        ["README.md", "tool.py"],
+        "since-verified",
+    )
+
+
+def test_develop_push_waits_for_further_merges_before_routing() -> None:
+    """窗口内的新推送经 concurrency 取消等待中的运行，只让最后一次整体验证。"""
+    steps = _route_job()["steps"]
+
+    assert steps[0] == {
+        "name": "Wait for further develop merges",
+        "if": DEVELOP_PUSH,
+        "run": "sleep 720",
+    }
+
+
+def test_develop_push_routes_from_the_last_successful_develop_run() -> None:
+    job = _route_job()
+    steps = {step.get("name"): step for step in job["steps"]}
+    lookup = steps["Find last verified develop commit"]
+    detect = steps["Detect changed files"]
+
+    assert job["permissions"] == {"contents": "read", "actions": "read"}
+    assert (lookup["id"], lookup["if"], lookup["env"]) == (
+        "verified",
+        DEVELOP_PUSH,
+        {"GH_TOKEN": "${{ github.token }}"},
+    )
+    assert (
+        "actions/workflows/ci.yml/runs?branch=develop&event=push&status=success"
+        "&per_page=1"
+    ) in lookup["run"]
+    assert detect["env"] == {"VERIFIED_SHA": "${{ steps.verified.outputs.sha }}"}
+    assert (
+        'python3 scripts/ci_route.py --changed-since "$VERIFIED_SHA" '
+        "> changed-files.txt"
+    ) in detect["run"]

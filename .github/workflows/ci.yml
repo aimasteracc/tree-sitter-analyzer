@@ -26,6 +26,10 @@ jobs:
   route:
     name: Route CI
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # 读取本工作流的运行记录，找到 develop 上次验证成功的提交（#2199）。
+      actions: read
     outputs:
       run_quality: ${{ steps.route.outputs.run_quality }}
       run_test_matrix: ${{ steps.route.outputs.run_test_matrix }}
@@ -37,17 +41,39 @@ jobs:
       run_sql_platform_compat: ${{ steps.route.outputs.run_sql_platform_compat }}
       full_suite_required: ${{ steps.route.outputs.full_suite_required }}
     steps:
+      # #2199：develop 推送先等待 12 分钟。窗口内的新推送由上方 concurrency
+      # 取消本次运行，连续合并只整体验证最后一次。
+      - name: Wait for further develop merges
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        run: sleep 720
+
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
 
+      - name: Find last verified develop commit
+        id: verified
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 查询失败或没有成功记录时输出空值，路由脚本据此按完整验证处理。
+          sha="$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?branch=develop&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')" || sha=""
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+        shell: bash
+
       - name: Detect changed files
+        env:
+          VERIFIED_SHA: ${{ steps.verified.outputs.sha }}
         run: |
           set -euo pipefail
           if [[ "${{ github.event_name }}" == "pull_request" ]]; then
             # 事件中的 base SHA 可能落后于合并提交的实际第一父提交。
             git diff --name-only "${{ github.sha }}^1" "${{ github.sha }}" > changed-files.txt
+          elif [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == "refs/heads/develop" ]]; then
+            # 覆盖上次验证成功以来的全部改动，被取消或失败的运行不会漏掉。
+            python3 scripts/ci_route.py --changed-since "$VERIFIED_SHA" > changed-files.txt
           elif [[ "${{ github.event.before || '' }}" != "" && "${{ github.event.before || '' }}" != "0000000000000000000000000000000000000000" ]]; then
             git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" > changed-files.txt
           else

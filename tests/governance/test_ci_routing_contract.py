@@ -155,14 +155,15 @@ def test_slow_suite_runs_once_per_reusable_test_matrix() -> None:
     """Default exclusions need one explicit slow-test lane per profile."""
     workflow = PROJECT_ROOT / ".github" / "workflows" / "reusable-test.yml"
     text = workflow.read_text(encoding="utf-8")
-    slow_marker = (
-        '-m "slow and not performance and not network and not e2e and not benchmark and not full_language"'
-    )
+    slow_marker = '-m "slow and not performance and not network and not e2e and not benchmark and not full_language"'
 
     assert text.count(slow_marker) == 2
     # Wall-clock perf checks run only in a non-gating step (#1852).
-    assert text.count('name: Perf regression signal (non-gating)') == 2
-    assert text.count('-m "performance and not network and not e2e and not benchmark"') == 2
+    assert text.count("name: Perf regression signal (non-gating)") == 2
+    assert (
+        text.count('-m "performance and not network and not e2e and not benchmark"')
+        == 2
+    )
 
 
 def test_budget_retry_is_bounded_and_budget_only() -> None:
@@ -440,7 +441,10 @@ def test_ci_routing_uses_merge_parent_when_event_base_is_stale(tmp_path: Path) -
     command = command.replace("${{ github.sha }}", merge_sha)
     argv = shlex.split(command)
     assert git(*argv[1 : argv.index(">")]).splitlines() == ["proposal.md"]
-    assert steps[0]["with"]["ref"] == "${{ github.sha }}"
+    checkout = next(
+        step for step in steps if step.get("uses", "").startswith("actions/checkout@")
+    )
+    assert checkout["with"]["ref"] == "${{ github.sha }}"
 
 
 @pytest.mark.parametrize("force_full", [False, True])
