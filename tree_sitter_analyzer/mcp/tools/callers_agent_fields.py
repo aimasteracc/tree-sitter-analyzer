@@ -388,6 +388,16 @@ def answer_etag(result: dict[str, Any]) -> str:
     return "sha256:" + hashlib.sha256(encoded.encode()).hexdigest()
 
 
+def _cannot_reuse(result: dict[str, Any]) -> bool:
+    """复核未完成时，旧标签命中和增量列表都不能代替完整答复。"""
+    from .relation_freshness import UNKNOWN_REASON
+
+    return (
+        bool(result.get("stale"))
+        or (result.get("source_evidence") or {}).get("reason") == UNKNOWN_REASON
+    )
+
+
 def callers_unchanged_response(
     result: dict[str, Any], requested_etag: str, func_name: str
 ) -> dict[str, Any] | None:
@@ -399,7 +409,7 @@ def callers_unchanged_response(
     if (
         not requested_etag
         or requested_etag != result.get("answer_etag")
-        or result.get("stale")
+        or _cannot_reuse(result)
     ):
         return None
     return {
@@ -432,7 +442,7 @@ def callers_delta_response(
         not isinstance(previous_entries, list)
         or not previous_entries
         or result.get("java_dispatch_sites")
-        or result.get("stale")
+        or _cannot_reuse(result)
         or result.get("truncated")
     ):
         return None

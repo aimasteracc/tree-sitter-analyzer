@@ -1,18 +1,8 @@
-"""#2081 第 2 项：索引导航的答案与同一源码的完整重建逐项对照（差分门）。
+"""#2081：索引导航与同一份源码的完整重建逐项对照。
 
-被测路径与 Elasticsearch 相同：大索引的一跳视图（``navigation_graph``；这里把
-``MIN_INDEX_BYTES`` 降到 1 字节）在增量刷新（``--full-index`` 的增量模式）之后回答
-``callers``，分别经 CLI（``--callers``）与 MCP（``nav action=callers``）取得。
-
-基准：把同一份源码复制到新目录，强制全量重建，再用全图回答。从不拿 CLI 与 MCP
-互相对照来判断对错。
-
-四种状态：原始、同长编辑（字节数与 mtime 都不变）、新增文件、降级回退。降级回退
-用 ``callers_tool._certification_ruled_out`` 排除认证读：Elasticsearch 实测走的就是
-这条未认证回退（见 4b77f609）。逐项比较调用点、候选、顺序与完整性，比较项的
-精确清单见 ``tests/unit/_navigation_oracle_diff.py``。
-
-反例：增量刷新不生效时，CLI 与 MCP 给出同一个旧答案，检查仍须失败并列出差异。
+用大索引的一跳视图（门限降为 1 字节）和增量 ``--full-index`` 刷新，分别通过
+CLI 和 MCP 核对原始、同长同时间戳改写、新增文件和排除认证读四种状态。
+反例中即使两个入口都给出同一旧答案，差分门仍须失败并列出差异。
 """
 
 from __future__ import annotations
@@ -98,10 +88,6 @@ _STATES = ("original", "same_length_edit", "new_file", "degraded_fallback")
 _AN_HOUR_NS = 3600 * 1_000_000_000
 #: 每次提问的（入口，查询）键，顺序与 ``_ask`` 相同。
 _KEYS = tuple((surface, query) for query in _QUERIES for surface in _SURFACES)
-
-# --------------------------------------------------------------------------- #
-# 状态：建库、预热、改动、刷新、提问，再求基准
-# --------------------------------------------------------------------------- #
 
 
 @dataclass(frozen=True)
@@ -305,11 +291,6 @@ def _on_both(expected: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return dict.fromkeys(_SURFACES, expected)
 
 
-# --------------------------------------------------------------------------- #
-# 差分门
-# --------------------------------------------------------------------------- #
-
-
 @pytest.mark.parametrize("state", _STATES)
 def test_indexed_navigation_equals_the_full_rebuild(states, state: str) -> None:
     # #2081：CLI 与 MCP 的每个答案都与同一源码的完整重建逐项相同。
@@ -414,6 +395,7 @@ def _dispatch(
 
 
 _APPLY_STATE = _site("ClusterStateService.applyState", CLUSTER, 11)
+_UPDATE = _site("ClusterStateService.updateIndices", CLUSTER, 15)
 _CLOSE_SHARD = _site("ShardService.closeShard", _NEW_FILE[0], 5)
 _OPEN_SHARD = {
     "call_site_line": 9,
@@ -433,10 +415,21 @@ _OPEN_SHARD = {
 }
 #: 旧答案与基准的差异：旧调用（applyState → removeIndex）只在答案里；改后的调用
 #: （applyState → createIndex）与新文件的候选、调用方只在基准里，完整性随之不同。
+_STALE_FLAGS = {
+    "completeness_reasons": {
+        "answer": ["SOURCE_INDEX_MISMATCH", "NAME_ONLY_INBOUND"],
+        "oracle": ["NAME_ONLY_INBOUND"],
+    },
+    "java_dispatch_sites_truncated": {"answer": None, "oracle": False},
+    "stale": {"answer": True, "oracle": None},
+}
 _STALE_DIFFERENCES = {
     "IndicesService.removeIndex": {
+        "completeness": {
+            **_STALE_FLAGS,
+            "java_dispatch_sites_total": {"answer": None, "oracle": 1},
+        },
         "dispatch_candidates": {
-            "only_in_answer": [_dispatch(_APPLY_STATE, "removeIndex", 6, "field")],
             "only_in_oracle": [_dispatch(_CLOSE_SHARD, "removeIndex", 6, "param")],
         },
         "name_only_candidates": {
@@ -447,13 +440,17 @@ _STALE_DIFFERENCES = {
     "IndicesService.createIndex": {
         "call_sites": {"only_in_oracle": [_OPEN_SHARD]},
         "completeness": {
+            **_STALE_FLAGS,
             "caller_count": {"answer": 0, "oracle": 1},
             "completeness": {"answer": "unknown", "oracle": "incomplete"},
-            "java_dispatch_sites_total": {"answer": 1, "oracle": 2},
+            "java_dispatch_sites_total": {"answer": None, "oracle": 2},
             "name_only_sites_total": {"answer": 1, "oracle": 2},
         },
         "dispatch_candidates": {
-            "only_in_oracle": [_dispatch(_APPLY_STATE, "createIndex", 4, "field")]
+            "only_in_oracle": [
+                _dispatch(_APPLY_STATE, "createIndex", 4, "field"),
+                _dispatch(_UPDATE, "createIndex", 4, "field"),
+            ]
         },
         "name_only_candidates": {"only_in_oracle": [_APPLY_STATE]},
     },
@@ -465,16 +462,34 @@ def test_stale_answer_shared_by_cli_and_mcp_still_fails(tmp_path: Path) -> None:
     # 用降级回退的两种改动：各平台都走同一条未认证路径，旧答案只取决于索引。
     stale = _build(tmp_path, "degraded_fallback", _no_refresh)
     # 前提：两个入口的旧答案彼此相同，互相对照发现不了问题。
-    assert {
-        query: navigation_differences(
-            stale.answers["cli", query], stale.answers["mcp", query]
-        )
-        for query in _QUERIES
-    } == {query: {} for query in _QUERIES}
+    for query in _QUERIES:
+        cli, mcp = (stale.answers[surface, query] for surface in _SURFACES)
+        assert navigation_differences(cli, mcp) == {}
     with pytest.raises(AssertionError) as caught:
         check_against_oracle(stale.answers, stale.oracle)
     assert json.loads(str(caught.value).removeprefix(HEADER)) == {
-        f"{surface} {query}": _STALE_DIFFERENCES[query]
-        for surface in _SURFACES
-        for query in _QUERIES
+        f"{surface} {query}": _STALE_DIFFERENCES[query] for surface, query in _KEYS
     }
+
+
+@pytest.mark.parametrize("scanner", ["native", "portable"])
+def test_unrefreshed_equal_stamp_edit_is_stale(tmp_path, monkeypatch, scanner):
+    # #2183：复用已预热的认证快照时，也要核对候选调用方的内容。
+    from tree_sitter_analyzer import portable_source_snapshot as portable
+
+    if scanner == "portable":
+        monkeypatch.setattr(
+            index_snapshot,
+            "capture_current_source_snapshot",
+            portable.capture_portable_source_snapshot,
+        )
+    state = _build(tmp_path, "same_length_edit", _no_refresh)
+    assert state.certified_reads == dict.fromkeys(_KEYS, [True])
+    for key in _KEYS:
+        answer = state.answers[key]
+        assert answer["source_evidence"]["freshness"] == "stale"
+        assert answer["stale"] is True
+        assert answer["source_evidence"]["reason"] == "SOURCE_INDEX_MISMATCH"
+        assert "java_dispatch_sites" not in answer
+        assert CLUSTER in answer["next_step"]
+        assert "--ast-cache-mode index" in answer["next_step"]
