@@ -298,6 +298,33 @@ def test_entry_added_behind_a_size_only_change_is_flagged(
     assert (unsafe, {row[0] for row in rows}) == ("dir_identity_changed", {"pkg/a.py"})
 
 
+def test_directory_that_cannot_be_relisted_after_a_size_change_is_flagged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #2198（#1993）：只差大小时要重新列出目录项；列不出（目录已删除或无权读取）
+    # 时无法确认内容未变，不能认证。
+    target = tmp_path / "pkg"
+    target.mkdir()
+    (target / "a.py").write_text("a = 1\n")
+    _cold_until_listed(monkeypatch, target)
+    cold_listing = os.scandir
+    listings = 0
+
+    def unreadable_on_relist(path):
+        nonlocal listings
+        if Path(path) == target:
+            listings += 1
+            if listings > 1:
+                raise PermissionError(path)
+        return cold_listing(path)
+
+    monkeypatch.setattr(portable.os, "scandir", unreadable_on_relist)
+
+    rows, unsafe = _inventory(tmp_path)
+
+    assert (unsafe, {row[0] for row in rows}) == ("dir_identity_changed", {"pkg/a.py"})
+
+
 @pytest.mark.parametrize(("root", "expected"), [("src", "src/a.py"), (".", "a.py")])
 def test_scope_root_size_settling_after_its_listing_is_not_a_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root: str, expected: str
