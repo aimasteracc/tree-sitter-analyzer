@@ -610,6 +610,97 @@ def scan_budget_seconds(files: int) -> float:
     return _SCAN_DEADLINE_SECONDS + DISCOVERY_SECONDS_PER_ENTRY * files
 
 
+def redirected_call_files(
+    cache: Any,
+    root: str,
+    func_name: str,
+    file_path: str | None,
+    *,
+    checked_paths: set[str],
+    conditional: bool,
+) -> list[str] | None:
+    """#2183：同名入边挡住引用复核时，检查可能改指此目标的调用文件。"""
+    owner, _, bare = func_name.rpartition(".")
+    declarations = _declarations(cache, bare, owner, file_path)
+    if not declarations:
+        return None
+    deadline = time.monotonic() + _SCAN_DEADLINE_SECONDS
+    try:
+        conn = cache.get_conn()
+        targets = sorted({path for path, _, _ in declarations})
+        marks = ",".join("?" * len(targets))
+        # 即使边表很大，也只按已有的目标索引读取同一声明文件的旧调用。
+        files = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT DISTINCT file_path FROM edges INDEXED BY idx_edges_resolved "  # nosec B608
+                f"WHERE callee_resolved_file IN ({marks}) AND kind='calls'",
+                targets,
+            )
+        }
+        paths = sorted(files - checked_paths)
+        # 条件复用还要排除未曾调用目标服务的文件中新增的调用，先查旧绑定。
+        if conditional:
+            languages = sorted({lang for _, _, lang in declarations})
+            paths.extend(
+                path
+                for path, _ in _indexed_files(conn, root, languages)
+                if path not in checked_paths and path not in files
+            )
+    except (sqlite3.Error, AttributeError):
+        return None
+    return _changed_mentions(cache, root, paths, bare.encode("utf-8"), deadline)
+
+
+def _changed_mentions(
+    cache: Any, root: str, paths: list[str], needle: bytes, deadline: float
+) -> list[str] | None:
+    """只核对含目标名的字节。超限时保留已证明的差异，其余返回未验证。"""
+    from ...indexing_snapshot import _INDEX_SOURCE_BYTE_LIMIT
+    from ...source_oracle import (
+        SourceOracleError,
+        normalize_repo_path,
+        safe_index_source_path,
+    )
+
+    vocab = reference_vocab.for_root(root)
+    remaining = evidence_file_cache.MAX_TOTAL_BYTES
+    contents: dict[str, bytes] = {}
+    complete = False
+    try:
+        for path in paths:
+            if time.monotonic() > deadline:
+                break
+            absolute = os.path.join(root, normalize_repo_path(path))
+            if vocab.lacks(absolute, needle):
+                continue
+            before = evidence_file_cache._stat_key(absolute, os.stat(absolute))
+            source = safe_index_source_path(
+                root,
+                path,
+                deadline=deadline,
+                limit=min(remaining, _INDEX_SOURCE_BYTE_LIMIT),
+            )
+            if source.kind != "file" or source.data is None:
+                break
+            remaining -= len(source.data)
+            if needle in source.data:
+                contents[path] = source.data
+            elif before is not None and before == evidence_file_cache._stat_key(
+                absolute, os.stat(absolute)
+            ):
+                vocab.learn(absolute, source.data, before)
+        else:
+            complete = True
+    except (OSError, ValueError, SourceOracleError):
+        complete = False
+    vocab.flush()
+    changed = stale_reference_files(
+        cache, root, [{"file": path} for path in contents], contents
+    )
+    return changed if complete or changed else None
+
+
 def _non_call_sites(
     cache: Any,
     project_root: str,

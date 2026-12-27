@@ -24,7 +24,7 @@ from ...utils import setup_logger
 from . import certification_timeouts
 from ._response_builder import build_response
 from .base_tool import BaseMCPTool
-from .callers_absence import assess_completeness
+from .callers_absence import assess_completeness, redirected_call_files
 from .callers_agent_fields import (  # noqa: F401 -- re-exported for callers/tests
     _callers_delta,
     _console_script_evidence,
@@ -116,7 +116,9 @@ from .index_rebuild_signal import (
 )
 from .relation_freshness import (
     MISSING_REASON,
+    SCOPED_REASON,
     STALE_REASON,
+    UNKNOWN_REASON,
     apply_source_evidence,
     not_in_index_hint,
     relation_files,
@@ -860,10 +862,11 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         # empty table, so the edge probe itself is the evidence.
         empty_evidence_base = cache is not None and not cache.has_call_edges()
         # dogfood 2026-10-14：答案必须声明它所依据的索引是否已落后于源码。
+        inputs = relation_files(cache, func_name, callers + possible_callers)
         evidence, stale_files = relation_source_evidence(
             cache,
             self.project_root,
-            relation_files(cache, func_name, callers + possible_callers),
+            inputs,
             absence=not callers,
             verify_content=True,
         )
@@ -1092,6 +1095,28 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             empty_evidence_base=None if cache is None else empty_evidence_base,
         )
         edges = prove_edges(ledger, total_callers)
+        # #2183：边层提前结束时，下面的缺席复核不会扫描新出现的引用。
+        if (
+            edges.completeness != "complete"
+            and possible_callers
+            and evidence.get("reason") == SCOPED_REASON
+            and self.project_root
+        ):
+            additional = redirected_call_files(
+                cache,
+                self.project_root,
+                func_name,
+                file_path,
+                checked_paths=set(inputs),
+                conditional=bool(
+                    arguments.get("if_none_match") or arguments.get("previous_entries")
+                ),
+            )
+            if additional is None:
+                evidence = {**evidence, "reason": UNKNOWN_REASON}
+            elif additional:
+                evidence = {**evidence, "freshness": "stale", "reason": STALE_REASON}
+                stale_files = additional
         # #1593 / #1594：调用边通过后，还须通过新鲜度与非调用引用等复核门。
         absence = assess_completeness(
             cache,
