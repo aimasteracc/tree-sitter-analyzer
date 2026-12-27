@@ -102,13 +102,19 @@ to their dedicated lanes.
 config, CI config, `tests/conftest.py`, `tests/contracts/**`, or
 `tests/governance/**` are high-impact and should route to the full suite.
 
-A push to `develop` is routed on every file changed since the head of the last
-successful develop push run, not only on the files of that push (#2199). A
-newer push cancels the running validation, so this is what keeps changes from
-cancelled or failed runs in the next validation. When there is no such run, or
-it is not an ancestor of `HEAD`, all tracked files are routed (full
-validation). Pull requests, `main`, `release/*` and `hotfix/*` keep their
-existing routing.
+Pushes to `develop` are validated in batches (#2199):
+
+- A running develop validation is not cancelled by a newer push; the newer
+  push waits, and only the newest waiting push is kept.
+- Each develop run first waits 12 minutes. If a newer develop run is queued by
+  then, the run cancels itself and the newest run validates everything.
+- The route covers every file changed since the head of the last successful
+  develop push run, not only the files of that push, so changes from cancelled
+  or failed runs are validated again. When there is no such run, or it is not
+  an ancestor of `HEAD`, all tracked files are routed (full validation).
+
+Pull requests, `main`, `release/*` and `hotfix/*` keep their existing routing
+and cancellation.
 
 ### Weak-Assertion Ratchet
 

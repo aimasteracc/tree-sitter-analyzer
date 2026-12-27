@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -36,11 +38,55 @@ class _Git:
         return self.results[args]
 
 
-def _route_job() -> dict:
-    workflow = yaml.safe_load(
+def _workflow() -> dict:
+    return yaml.safe_load(
         (PROJECT_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     )
-    return workflow["jobs"]["route"]
+
+
+def _route_job() -> dict:
+    return _workflow()["jobs"]["route"]
+
+
+def _bash() -> str:
+    """能运行脚本的 bash；Windows 上 PATH 中的 bash 是 WSL 启动器，改用 Git for Windows。"""
+    candidates = ["bash"]
+    if sys.platform == "win32":
+        local = os.environ.get("LOCALAPPDATA", "")
+        candidates = [
+            "C:/Program Files/Git/bin/bash.exe",
+            f"{local}/Programs/Git/bin/bash.exe",
+        ]
+    for candidate in candidates:
+        try:
+            probe = subprocess.run(
+                [candidate, "-c", "exit 0"], capture_output=True, timeout=60
+            )
+        except OSError:
+            continue
+        if probe.returncode == 0:
+            return candidate
+    return ""
+
+
+# 替身只记录调用：gh api 返回 FAKE_NEWER 或失败，gh run cancel 按 FAKE_CANCEL_FAIL 成败。
+WAIT_STEP_FAKES = """\
+gh() {
+  if [[ "$1" == api ]]; then
+    echo "gh api $2 $4" >> "$CALLS_LOG"
+    [[ -z "${FAKE_API_FAIL:-}" ]] || return 1
+    echo "$FAKE_NEWER"
+    return 0
+  fi
+  echo "gh $*" >> "$CALLS_LOG"
+  [[ -z "${FAKE_CANCEL_FAIL:-}" ]]
+}
+sleep() { echo "sleep $*" >> "$CALLS_LOG"; }
+"""
+RUNS_QUERY = (
+    "gh api repos/owner/repo/actions/workflows/ci.yml/runs?branch=develop"
+    '&event=push&per_page=20 [.workflow_runs[] | select(.run_number > 7 and .status != "completed")] | length'
+)
 
 
 def test_docs_only_change_skips_matrix_runs_docs_check() -> None:
@@ -280,7 +326,7 @@ def test_develop_push_routes_from_the_last_successful_develop_run() -> None:
     lookup = steps["Find last verified develop commit"]
     detect = steps["Detect changed files"]
 
-    assert job["permissions"] == {"contents": "read", "actions": "read"}
+    assert job["permissions"] == {"contents": "read", "actions": "write"}
     assert (lookup["id"], lookup["if"], lookup["env"]) == (
         "verified",
         DEVELOP_PUSH,
@@ -295,3 +341,78 @@ def test_develop_push_routes_from_the_last_successful_develop_run() -> None:
         'python3 scripts/ci_route.py --changed-since "$VERIFIED_SHA" '
         "> changed-files.txt"
     ) in detect["run"]
+
+
+def test_develop_push_runs_are_queued_not_cancelled() -> None:
+    # Issue #2199：被取消的 develop 运行在 100 次推送中浪费 739.1 墙钟分钟；
+    # 已开始的验证跑完，新推送排队。其他事件仍取消被取代的运行。
+    assert _workflow()["concurrency"]["cancel-in-progress"] == (
+        "${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}"
+    )
+
+
+def test_only_develop_pushes_wait_before_routing() -> None:
+    first = _route_job()["steps"][0]
+
+    assert (first["name"], first["if"]) == (
+        "Wait for further develop merges",
+        DEVELOP_PUSH,
+    )
+
+
+@pytest.mark.parametrize(
+    ("fakes", "calls"),
+    [
+        (
+            {"FAKE_NEWER": "1"},
+            [
+                "sleep 720",
+                RUNS_QUERY,
+                "gh run cancel 9 --repo owner/repo",
+                "sleep 600",
+            ],
+        ),
+        ({"FAKE_NEWER": "0"}, ["sleep 720", RUNS_QUERY]),
+        ({"FAKE_API_FAIL": "1"}, ["sleep 720", RUNS_QUERY]),
+        (
+            {"FAKE_NEWER": "1", "FAKE_CANCEL_FAIL": "1"},
+            ["sleep 720", RUNS_QUERY, "gh run cancel 9 --repo owner/repo"],
+        ),
+    ],
+    ids=["newer-run-queued", "latest-run", "lookup-failed", "cancel-failed"],
+)
+def test_develop_wait_cancels_only_a_superseded_run(
+    tmp_path: Path, fakes: dict[str, str], calls: list[str]
+) -> None:
+    # Issue #2199：等待结束时有更新的 develop 运行在排队才自行取消；
+    # 查询或取消失败时继续验证，步骤本身不失败。
+    bash = _bash()
+    assert bash, "no usable bash (Git for Windows on Windows)"
+    step = next(
+        step
+        for step in _route_job()["steps"]
+        if step.get("name") == "Wait for further develop merges"
+    )
+    script = (
+        step["run"]
+        .replace("${{ github.repository }}", "owner/repo")
+        .replace("${{ github.run_id }}", "9")
+    )
+    path = tmp_path / "step.sh"
+    path.write_text(WAIT_STEP_FAKES + script, encoding="utf-8", newline="\n")
+    log = tmp_path / "calls.log"
+    env = {**os.environ, "RUN_NUMBER": "7", "CALLS_LOG": log.as_posix(), **fakes}
+
+    # GitHub Actions 运行 `shell: bash` 的方式。
+    result = subprocess.run(
+        [bash, "--noprofile", "--norc", "-eo", "pipefail", path.as_posix()],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert (result.returncode, log.read_text(encoding="utf-8").splitlines()) == (
+        0,
+        calls,
+    )

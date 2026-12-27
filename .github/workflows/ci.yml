@@ -20,7 +20,8 @@ on:
 concurrency:
   # 手动验证固定事件 SHA，后续推送和其他手动验证不能取消它。
   group: ${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && format('manual-{0}', github.run_id) || github.ref }}
-  cancel-in-progress: true
+  # #2199：develop 推送不取消进行中的运行；新推送排队，只保留最新的一次。
+  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}
 
 jobs:
   route:
@@ -28,8 +29,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      # 读取本工作流的运行记录，找到 develop 上次验证成功的提交（#2199）。
-      actions: read
+      # 读取本工作流的运行记录（上次成功的提交、排队中的更新运行），
+      # 并取消已被更新运行取代的本次运行（#2199）。
+      actions: write
     outputs:
       run_quality: ${{ steps.route.outputs.run_quality }}
       run_test_matrix: ${{ steps.route.outputs.run_test_matrix }}
@@ -41,6 +43,26 @@ jobs:
       run_sql_platform_compat: ${{ steps.route.outputs.run_sql_platform_compat }}
       full_suite_required: ${{ steps.route.outputs.full_suite_required }}
     steps:
+      # #2199：develop 推送先等待 12 分钟。等待结束时若已有更新的 develop 运行在
+      # 排队，本次自行取消，由最新的运行整体验证。开始验证后不会被取消。
+      - name: Wait for further develop merges
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          sleep 720
+          # 查询失败时按没有更新的运行处理，继续验证。
+          newer="$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?branch=develop&event=push&per_page=20" --jq "[.workflow_runs[] | select(.run_number > $RUN_NUMBER and .status != \"completed\")] | length")" || newer=0
+          if [[ "$newer" != "0" ]]; then
+            if gh run cancel "${{ github.run_id }}" --repo "${{ github.repository }}"; then
+              sleep 600
+            else
+              echo "::warning::Could not cancel this superseded run; validating it anyway."
+            fi
+          fi
+        shell: bash
+
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
