@@ -67,15 +67,23 @@ def tracked_files(repo: Path) -> list[str]:
     return regular_files(out)
 
 
+def _python_tree(path: Path) -> ast.Module | None:
+    """按 Python 源文件的编码规则解析：交给 ``ast.parse`` 原始字节，UTF-8 BOM 与
+    PEP 263 的编码声明都由它处理（PR #2190 评审 44f5e6b4）。无效语法返回 ``None``。"""
+    try:
+        return ast.parse(path.read_bytes())
+    except (SyntaxError, ValueError):
+        return None
+
+
 def python_methods(repo: Path, files: list[str]) -> list[Target]:
     """``ast`` 枚举的全部类方法定义。"""
     found: list[Target] = []
     for rel in files:
         if not rel.endswith(".py"):
             continue
-        try:
-            tree = ast.parse((repo / rel).read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError, ValueError):
+        tree = _python_tree(repo / rel)
+        if tree is None:
             continue
         for node in ast.walk(tree):
             if isinstance(node, ast.ClassDef):
@@ -91,9 +99,8 @@ def python_definition_counts(repo: Path, files: list[str]) -> dict[str, int]:
     for rel in files:
         if not rel.endswith(".py"):
             continue
-        try:
-            tree = ast.parse((repo / rel).read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError, ValueError):
+        tree = _python_tree(repo / rel)
+        if tree is None:
             continue
         for node in ast.walk(tree):
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):

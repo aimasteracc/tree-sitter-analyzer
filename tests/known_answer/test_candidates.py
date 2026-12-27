@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from scripts.wrong_complete.candidates import java_methods, python_methods, sample
 from scripts.wrong_complete.sites import Target
 
@@ -90,3 +92,38 @@ def test_skipping_a_shared_name_keeps_the_other_picks_in_order(tmp_path: Path) -
     expected = [name for name in unambiguous if name != "Progress.track"]
     # 对照项目抽中全部 6 个方法（含 Progress.track），比较才有意义。
     assert (_picks(tmp_path / "a", _AMBIGUOUS), len(unambiguous)) == (expected, 6)
+
+
+#: 两种合法的 Python 源文件编码：UTF-8 BOM，与 PEP 263 声明的 Latin-1（含非 ASCII 字节）。
+_ENCODED = {
+    "utf8_bom": b"\xef\xbb\xbf",
+    "pep263_latin1": b"# -*- coding: latin-1 -*-\nLABEL = 'caf\xe9'\n\n\n",
+}
+
+
+@pytest.mark.parametrize("prefix", _ENCODED.values(), ids=_ENCODED.keys())
+def test_sample_counts_a_same_name_function_in_an_encoded_file(
+    tmp_path: Path, prefix: bytes
+) -> None:
+    # PR #2190 评审（44f5e6b4）：按 UTF-8 文本解析时 b.py 被跳过，同名模块函数漏算，
+    # Progress.track 仍被当成唯一定义。Progress.first 是对照，应照常抽中。
+    files = {
+        "a.py": b"class Progress:\n    def track(self, x):\n        return x\n\n"
+        b"    def first(self):\n        return 1\n",
+        "b.py": prefix + b"def track(x):\n    return x\n",
+        "c.py": b"def go(p):\n    p.first()\n    return p.track(1)\n",
+    }
+    for rel, data in files.items():
+        (tmp_path / rel).write_bytes(data)
+    picked = sample(tmp_path, "py", 7, 10, files=sorted(files))
+    assert [c.target.qualified for c in picked] == ["Progress.first"]
+
+
+@pytest.mark.parametrize("prefix", _ENCODED.values(), ids=_ENCODED.keys())
+def test_python_methods_read_an_encoded_file(tmp_path: Path, prefix: bytes) -> None:
+    # PR #2190 评审（44f5e6b4）：方法枚举与定义计数按同一种编码规则读取源文件。
+    (tmp_path / "m.py").write_bytes(
+        prefix + b"class A:\n    def run(self):\n        pass\n"
+    )
+    line = prefix.count(b"\n") + 2
+    assert python_methods(tmp_path, ["m.py"]) == [Target("m.py", "run", "A", line)]
