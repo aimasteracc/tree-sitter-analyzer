@@ -30,11 +30,15 @@ _SOURCE_PATH_BYTE_BUDGET = 128 * 1024 * 1024
 
 
 def _identity(info: os.stat_result) -> tuple[int, int, int, int, int, int, int]:
+    # #1993：目录的大小不算身份。Windows 11 上近期未打开的目录 lstat 报 0，
+    # 枚举它之后报真实索引大小，内容不变也会翻转（Elasticsearch 实测）。目录项
+    # 增删、改名都会改目录的 mtime，不靠大小也能发现。
+    size = 0 if stat.S_ISDIR(info.st_mode) else int(info.st_size)
     return (
         int(info.st_dev),
         int(info.st_ino),
         int(info.st_mode),
-        int(info.st_size),
+        size,
         int(info.st_mtime_ns),
         int(info.st_ctime_ns),
         int(getattr(info, "st_file_attributes", 0)),

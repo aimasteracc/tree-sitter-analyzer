@@ -26,10 +26,10 @@ class _ModuleProxy:
 
 
 def _changed_identity(info: os.stat_result) -> os.stat_result:
+    # #1993：目录大小不再算身份；目录项增删会改 mtime，用它模拟目录变化。
     values, attributes = info.__reduce__()[1]
-    changed = list(values)
-    changed[stat.ST_SIZE] = info.st_size + 1
-    return os.stat_result(changed, attributes)
+    changed = dict(attributes, st_mtime_ns=info.st_mtime_ns + 1)
+    return os.stat_result(values, changed)
 
 
 def _inventory(tmp_path: Path, *, roots: tuple[str, ...] = (".",)):

@@ -213,10 +213,10 @@ def test_directory_changed_during_the_walk_is_flagged(
         if Path(path) == target:
             reads += 1
             if reads >= 3:  # discovered, scanned, then the end-of-walk re-check
+                # #1993：目录大小不再算身份；目录项增删会改 mtime，用它模拟变化。
                 values, attributes = info.__reduce__()[1]
-                changed = list(values)
-                changed[6] = info.st_size + 1
-                return os.stat_result(changed, attributes)
+                changed = dict(attributes, st_mtime_ns=info.st_mtime_ns + 1)
+                return os.stat_result(values, changed)
         return info
 
     monkeypatch.setattr(portable.os, "lstat", changing)
@@ -225,6 +225,38 @@ def test_directory_changed_during_the_walk_is_flagged(
 
     assert unsafe == "dir_identity_changed"
     assert {row[0] for row in rows} == {"pkg/a.py"}
+
+
+def test_directory_size_settling_after_its_listing_is_not_a_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #1993：Windows 11 上，近期未打开的目录 lstat 报大小 0，枚举它之后报真实
+    # 索引大小；内容没有变化（Elasticsearch 实测 13,099 个目录中 3,380 个如此）。
+    target = tmp_path / "pkg"
+    target.mkdir()
+    (target / "a.py").write_text("a = 1\n")
+    real_lstat, real_scandir = os.lstat, os.scandir
+    listed: set[Path] = set()
+
+    def listing(path):
+        listed.add(Path(path))
+        return real_scandir(path)
+
+    def cold_then_warm(path):
+        info = real_lstat(path)
+        if Path(path) != target:
+            return info
+        values, attributes = info.__reduce__()[1]
+        sized = list(values)
+        sized[6] = 4096 if target in listed else 0
+        return os.stat_result(sized, attributes)
+
+    monkeypatch.setattr(portable.os, "scandir", listing)
+    monkeypatch.setattr(portable.os, "lstat", cold_then_warm)
+
+    rows, unsafe = _inventory(tmp_path)
+
+    assert (unsafe, {row[0] for row in rows}) == (None, {"pkg/a.py"})
 
 
 def test_expired_deadline_cancels_the_walk(tmp_path: Path) -> None:
