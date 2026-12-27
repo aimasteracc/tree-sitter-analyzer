@@ -31,6 +31,7 @@ For the project overview and install-and-go instructions, see the
 | Doc | What it covers |
 |---|---|
 | [architecture.md](architecture.md) | High-level system design |
+| [Change verification roadmap](../rfcs/ROADMAP-change-verification.md) | Graph Studio, PR impact, test evidence and the five delivery phases (中文) |
 | [CODEMAPS/](CODEMAPS/) | Registry-synced topology maps (MCP tools, CLI, languages, formatters, security) |
 | [api/mcp_tools_specification.md](api/mcp_tools_specification.md) | MCP tool API reference |
 | [MIGRATION.md](MIGRATION.md) | Version migration notes |

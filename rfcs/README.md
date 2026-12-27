@@ -108,6 +108,7 @@ number; if two RFCs collide on a number in flight, the later-merged one renames.
 
 ## Roadmap
 
+- [ROADMAP-change-verification.md](ROADMAP-change-verification.md) — the five delivery phases for Graph Studio, PR impact and shared verification evidence, with acceptance criteria and links to [#2170](https://github.com/aimasteracc/tree-sitter-analyzer/issues/2170).
 - [ROADMAP-no1-agent-trust.md](ROADMAP-no1-agent-trust.md) — active No.1 program: trusted Agent change intelligence, evidence gates, team topology, and 90-day task ledger. Its real production canary remains bounded E0; E1 is a separate qualification and E0–E3 emit no public claim.
 - [ROADMAP-beyond-codegraph.md](ROADMAP-beyond-codegraph.md) — historical strategy and completed correctness-moat work.
 - [ROADMAP-agent-native-workbench.md](ROADMAP-agent-native-workbench.md) — five-step Agent core workflow, trust-first milestones, and executable qualification gates.
