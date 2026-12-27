@@ -183,8 +183,30 @@ def test_a_build_database_written_during_the_copy_is_not_published(
     assert leftovers == []
 
 
-def test_reseal_by_copy_switches_only_the_copy(tmp_path):
-    from tree_sitter_analyzer.cache.generation_seal import SealBusy, leave_wal
+@pytest.mark.parametrize(
+    "case,expected",
+    [
+        ("test_reseal_by_copy_switches_only_the_copy", "seal_busy_expected"),
+        ("test_reseal_refuses_a_wal_that_gained_frames", "seal_busy"),
+    ],
+)
+def test_reseal_busy_route_is_scoped_to_the_deliberate_reader(
+    request: pytest.FixtureRequest, case: str, expected: str
+) -> None:
+    """#1904：只把人为持锁的重封测试归为预期，相邻的 WAL 变化测试不应吞掉警告。"""
+    from tests import pytest_seal_busy_report
+
+    item = pytest.Function.from_parent(request.node.parent, name=case)
+    assert pytest_seal_busy_report.property_for(item) == expected
+
+
+@pytest.mark.seal_busy_expected
+def test_reseal_by_copy_switches_only_the_copy(tmp_path, caplog):
+    from tree_sitter_analyzer.cache.generation_seal import (
+        SEAL_BUSY,
+        SealBusy,
+        leave_wal,
+    )
     from tree_sitter_analyzer.cache.seal_copy import reseal_by_copy
 
     database = tmp_path / "index.db"
@@ -204,6 +226,12 @@ def test_reseal_by_copy_switches_only_the_copy(tmp_path):
         assert holder.execute("SELECT * FROM t").fetchall() == [(7,)]
     finally:
         holder.close()
+    # #1904：本用例只应由上面的 leave_wal 产生一条告警，额外告警不能被标记掩盖。
+    assert [
+        record.name
+        for record in caplog.records
+        if record.getMessage().startswith(SEAL_BUSY)
+    ] == ["tree_sitter_analyzer.cache.generation_seal"]
     sealed = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
     try:
         assert sealed.execute("PRAGMA journal_mode").fetchone()[0] == "delete"

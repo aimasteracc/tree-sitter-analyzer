@@ -1,5 +1,27 @@
 # AI Lessons
 
+## 2026-12 — 可复用的数据库仍会对应改写前的源码（#2183）
+
+### Context
+
+预热 #2081 的 Java 示例并等长改写调用，恢复文件修改时间，不刷新索引。
+Linux 原生扫描和可移植扫描各有 4 个答案沿用了旧调用且未标记过期。
+另有两个 Python 反例，在旧词表原先没有目标名的文件中新增调用，
+旧调用方数为 0 和 1 时都未能指出文件已改。预先记录过时间戳漂移时，
+单独修正与索引同戳的判断仍会把两组新调用误判为普通引用。
+
+### Lessons learned
+
+1. 认证快照固定了数据库，不能替代对本次声明、直接与候选调用方及新命中引用的内容核对。
+2. 时间戳和长度相同不代表内容一致。Windows 的路径创建时间不能当作变更时间，
+   文件字节缓存和词表必须使用相同的证据，拿不到证据时跳过复用。
+3. 扫描中已经取得的内容优先于历史旁证。使用这批字节直接核验，可避免重复读盘。
+
+### Required guardrail
+
+用 `tests/unit/test_navigation_refresh_equivalence_2081.py` 分别检查不刷新和刷新后的两个入口。
+用 `tests/unit/test_relation_scan_inputs.py` 检查新出现的调用、证据缺失和实际复核范围。
+
 ## 2026-12 — Java 调用位置与继承字段要分别取证
 
 ### Context
@@ -2723,6 +2745,8 @@ pytest 失败记录从 2 条变成 5 条，新增的是 macOS 3.12 分片 2 上 
 
 `tests/unit/resident/test_resident_loader.py::test_start_returns_at_once_while_the_load_runs`
 用阻塞的假加载断言 `start()` 返回时状态为 `loading`（引用 #2086）。
+`tests/unit/test_resolver_context_reuse_1749.py` 用内存 SQLite 验证候选分组的创建次数和修补隔离，
+将真实磁盘刷新留给已有的等价性测试（#1993，重复刷新曾在高负载下耗时 15.13 秒，进程 CPU 仅 1.02 秒）。
 
 ## 2026-12 — 包装评分器时，先去掉不算调用方的行，再判覆盖
 
@@ -2848,6 +2872,9 @@ RFC-0047 阶段 1 的记分板（#2164）在 `score_answer` 里把完整的 `cal
 之后没有恢复，于是同一 worker 里后面的生产警告在发出处就被丢弃。其他测试能收到警告，
 只是因为它们用 `caplog.set_level` 临时降低了级别。同一份 CI 日志还显示，被收集的事件
 全部来自故意制造封存繁忙的测试，直接列出会让“下一次意外发生”被淹没。
+#2163 合入后的两次绿色运行（52008300432、52019387847），macOS 3.13 第 2 分片
+均报告 1 条意外、5 条预期。遗漏的重封用例主动打开了第二个 SQLite 读者并断言
+`leave_wal` 抛出 `SealBusy`。这条警告不能用来识别 #1904 的生产持有者。
 
 ### Lessons learned
 
@@ -2862,6 +2889,8 @@ RFC-0047 阶段 1 的记分板（#2164）在 `score_answer` 里把完整的 `cal
 `tests/unit/test_pytest_seal_busy_report.py::test_the_session_plugin_hears_the_production_logger`
 在 `tree_sitter_analyzer` 为 ERROR 时断言插件仍收到警告；故意制造封存繁忙的测试带
 pytest 标记 seal_busy_expected（由 `tests/pytest_seal_busy_report.py` 注册）。
+`tests/unit/test_seal_copy_1902.py::test_reseal_busy_route_is_scoped_to_the_deliberate_reader`
+同时核对人为持锁及相邻未标记用例的事件分类，防止整组静默。
 
 ## 2026-12 — 预言机看不见的点要单独成一类，不能算成遗漏
 

@@ -7,11 +7,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .call_graph import FunctionRef
+
+
+def caller_file_key(caller: Mapping[str, object]) -> tuple[str, int, str]:
+    """#2183：目录内先短文件名，等长按字典序。同一文件保留索引中的先后。"""
+    path = str(caller["file"]).replace("\\", "/")
+    directory, _, filename = path.rpartition("/")
+    return directory, len(filename), filename
 
 
 def pick_caller_ref(

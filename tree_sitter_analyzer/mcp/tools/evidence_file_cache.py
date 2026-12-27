@@ -6,7 +6,7 @@ dogfood 第 7 轮：同一 MCP 进程中每次 ``nav callers`` 都重新打开�
 
 复用条件（RFC-0030：绝不以“仅路径”判定为未变）：
 
-* 每次取用都重新 ``os.stat``，缓存键为 ``(size, mtime_ns, ctime_ns, ino, dev)``；
+* 每次取用都重新 ``os.stat``，缓存键为 ``(size, mtime_ns, 变更时间, ino, dev)``；
   任一不同即重读。文件消失或不可 stat 返回 ``None``，与 ``open`` 失败相同。
 * 读取前后各 stat 一次，二者不同（读取期间被改写）则只返回本次字节、不入缓存。
 * “时间戳竞争”（racy-git）：mtime 距读取时刻不足 :data:`RACY_WINDOW_NS` 的文件
@@ -31,16 +31,22 @@ MAX_TOTAL_BYTES = 32 * 1024 * 1024
 #: 单文件字节上限；更大的文件每次都直接读取。
 MAX_FILE_BYTES = 8 * 1024 * 1024
 
-#: stat 证据 ``(size, mtime_ns, ctime_ns, ino, dev)``。
+#: stat 证据 ``(size, mtime_ns, 变更时间, ino, dev)``。
 StatKey = tuple[int, int, int, int, int]
 _Key = StatKey
 
 
-def _stat_key(info: os.stat_result) -> _Key:
+def _stat_key(path: str, info: os.stat_result) -> _Key | None:
+    """#2183：Windows 的路径 ctime 是创建时间。取不到变更时间时不复用。"""
+    from ... import file_change_time
+
+    change = file_change_time.change_time_ns(path, info)
+    if change is None:
+        return None
     return (
         int(info.st_size),
         int(info.st_mtime_ns),
-        int(info.st_ctime_ns),
+        change,
         int(info.st_ino),
         int(info.st_dev),
     )
@@ -67,7 +73,7 @@ class SourceReads:
         try:
             for path, stamp in self.inputs.items():
                 info = os.stat(path)
-                if _stat_key(info) != stamp or FILE_CACHE._racy(info):
+                if _stat_key(path, info) != stamp or FILE_CACHE._racy(info):
                     return False
         except OSError:
             return False
@@ -126,7 +132,7 @@ class EvidenceFileCache:
         return None if found is None else found[0]
 
     def read_stamped(self, path: str) -> tuple[bytes, StatKey | None] | None:
-        """当前字节及其 stat 证据 ``(size, mtime_ns, ctime_ns, ino, dev)``。
+        """当前字节及其 stat 证据 ``(size, mtime_ns, 变更时间, ino, dev)``。
 
         #1672：引用扫描用这份证据与索引戳记比对，判断命中文件是否已与索引不一致，
         无需再 stat 一次。读取期间被改写时证据为 ``None``（字节不对应任何一次 stat）。
@@ -135,7 +141,7 @@ class EvidenceFileCache:
             before = os.stat(path)
         except OSError:
             return None
-        key = _stat_key(before)
+        key = _stat_key(path, before)
         with self._lock:
             cached = self._entries.get(path)
             if cached is not None and cached[0] == key:
@@ -148,7 +154,7 @@ class EvidenceFileCache:
         except OSError:
             self._forget(path)
             return None
-        if _stat_key(after) != key:
+        if key is None or _stat_key(path, after) != key:
             self._forget(path)
             return data, None
         if self._racy(after):

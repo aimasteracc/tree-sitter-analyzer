@@ -74,7 +74,7 @@ RESOLUTION_KIND_TIERS: dict[str, str] = {
 
 ORDER_INDEX = "index"
 ORDER_CONFIDENCE = "confidence"
-#: ``nav action=callers`` 接受的 ``order`` 值；默认 ``index`` 即原有顺序。
+#: ``nav action=callers`` 接受的 ``order`` 值；默认 ``index`` 为按目录及文件名稳定排列的索引顺序。
 ORDERS = (ORDER_INDEX, ORDER_CONFIDENCE)
 
 ORDER_PROPERTY: dict[str, Any] = {
@@ -82,7 +82,8 @@ ORDER_PROPERTY: dict[str, Any] = {
     "enum": list(ORDERS),
     "default": ORDER_INDEX,
     "description": (
-        "index (default) = existing order; confidence = proven callers first, "
+        "index (default) = directory, filename length, then filename, "
+        "preserving index order within each file; confidence = proven callers first, "
         "then scip (opt-in SCIP evidence), registration, inferred, "
         "unconfirmed_receiver (stable within a tier), "
         "applied before the limit cut. Each caller carries confidence_tier."

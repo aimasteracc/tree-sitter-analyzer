@@ -1152,3 +1152,86 @@ def test_unresolved_site_expands_stored_source_token(tmp_path: Path) -> None:
         ]
     finally:
         store.close()
+
+
+def test_batch_interns_each_repeated_path_once(tmp_path: Path) -> None:
+    """同一文件上各不相同的调用也不应逐条去 SQLite 查路径号。"""
+    store = EdgeStore(str(tmp_path / "edges.db"))
+    try:
+        paths = ("src:archive/A.java", "lib/B.java")
+        edges = [
+            Edge(
+                symbol_node(paths[0], f"caller{i}", i),
+                symbol_node(paths[1], "B::target", 8),
+                EdgeKind.CALLS,
+                i,
+            )
+            for i in range(1, 21)
+        ]
+        edges.append(
+            Edge(f"file:{paths[0]}", edges[0].source_node_id, EdgeKind.CONTAINS)
+        )
+        queries: list[str] = []
+        store.conn.execute("BEGIN")
+        store.conn.set_trace_callback(queries.append)
+        store.upsert_edges(edges)
+        store.conn.set_trace_callback(None)
+        assert [q for q in queries if q.startswith("SELECT id FROM path_ids")] == [
+            f"SELECT id FROM path_ids WHERE path = '{path}'" for path in reversed(paths)
+        ]
+    finally:
+        store.close()
+
+
+def test_rolled_back_batch_cannot_reuse_a_reassigned_path_id(tmp_path: Path) -> None:
+    """前批回滚后，同一连接上的新批次也必须重新查询路径编号。"""
+    conn = sqlite3.connect(tmp_path / "edges.db")
+    try:
+        store = EdgeStore(conn)
+        edges = [Edge("A.java:run:2", "B.java:go:4", EdgeKind.CALLS, 3)]
+        conn.execute("BEGIN")
+        store.upsert_edges(edges)
+        conn.rollback()
+        assert intern_path(conn, "C.java") == "#1"
+        store.upsert_edges(edges)
+        assert [
+            tuple(r)
+            for r in conn.execute("SELECT source_node_id, target_node_id FROM edges")
+        ] == [("#3:run:2", "#2:go:4")]
+    finally:
+        conn.close()
+
+
+def test_bulk_encoding_preserves_individual_edge_rows(tmp_path: Path) -> None:
+    """共享节点、不同列号、转义与旧格式同时出现时，落库值仍与逐条写入相同。"""
+    source = symbol_node("C:/src:copy/a.rs", "Foo::bar", 7)
+    target = symbol_node("src/other.rs", "x:y%3A", 11)
+    edges = [
+        Edge(source, target, EdgeKind.CALLS, 8, metadata={"callee_column": column})
+        for column in (3, 24)
+    ]
+    edges.extend(
+        [
+            Edge("file:C:/src:copy/a.rs", source, EdgeKind.CONTAINS),
+            Edge("src/other.rs:Foo::bar:8", "module:pkg", EdgeKind.IMPORTS),
+            Edge(source, "class:Service", EdgeKind.EXTENDS),
+        ]
+    )
+
+    def stored(name: str, batches: list[list[Edge]]) -> list[list[tuple]]:
+        store = EdgeStore(str(tmp_path / name))
+        try:
+            for batch in batches:
+                store.conn.execute("BEGIN")
+                store.upsert_edges(batch)
+            return [
+                [tuple(r) for r in store.conn.execute(sql)]
+                for sql in (
+                    "SELECT * FROM edges ORDER BY id",
+                    "SELECT * FROM path_ids ORDER BY id",
+                )
+            ]
+        finally:
+            store.close()
+
+    assert stored("batch.db", [edges]) == stored("single.db", [[e] for e in edges])

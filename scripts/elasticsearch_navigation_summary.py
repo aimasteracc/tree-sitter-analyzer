@@ -104,6 +104,8 @@ class Round:
     answers: tuple[tuple[str, int, int], ...]
     #: 探针分项；结果里没有这一项（旧结果）时为 None。
     phases: Phases | None
+    stdio_samples_ms: tuple[float, ...]
+    cold_io: tuple[tuple[str, ...], ...]
 
 
 @dataclass(frozen=True)
@@ -203,6 +205,39 @@ def load_build(path: Path) -> Build | str:
         return f"{path.name} 无法解析"
 
 
+def _observations(
+    data: dict[str, Any], index: int
+) -> tuple[tuple[float, ...], tuple[tuple[str, ...], ...]]:
+    """旧产物不补零。新产物缺样本或字段时整轮无效。"""
+    if "mcp_stdio" not in data and "cold_io" not in data:
+        return (), ()
+    samples = _samples(data["mcp_stdio"]["samples_ms"])
+    if len(samples) != len(data["mcp_in_process"]["samples_ms"]) or any(
+        not math.isfinite(value) or value < 0 for value in samples
+    ):
+        raise ValueError("stdio 样本数量或耗时无效")
+    rows = []
+    for method in ("createIndex", "createShard"):
+        item = data["cold_io"][method]
+        values = (item["pages_before"], item["pages_after"], item["read_bytes"])
+        if any(
+            value is not None and (type(value) is not int or value < 0)
+            for value in values
+        ):
+            raise ValueError("冷查询计数无效")
+        before, after, read = values
+        observed = before == 0 and after and read
+        rows.append(
+            (
+                method,
+                str(index),
+                *("不可用" if v is None else f"{v:,}" for v in values),
+                "已观测" if observed else "未验证",
+            )
+        )
+    return samples, tuple(rows)
+
+
 def load_round(path: Path, index: int) -> Round | RoundFailure:
     """读一轮结果。文件缺失、不是 JSON 或字段不全都记为失败轮，不中止汇总。"""
     if not path.is_file():
@@ -215,6 +250,7 @@ def load_round(path: Path, index: int) -> Round | RoundFailure:
         cold = data["cold_cli_after_db_evict_request_ms"]
         cli = data["cli_resident"]
         mcp = data["mcp_in_process"]
+        stdio, cold_io = _observations(data, index)
         return Round(
             index=index,
             create_index_ms=float(cold["createIndex"]),
@@ -227,6 +263,8 @@ def load_round(path: Path, index: int) -> Round | RoundFailure:
             index_bytes=int(data["index_bytes"]),
             answers=_answers(data["answers"]),
             phases=_phases(data.get("phases")),
+            stdio_samples_ms=stdio,
+            cold_io=cold_io,
         )
     except (ValueError, KeyError, TypeError):
         return RoundFailure(index, f"{path.name} 缺少字段或类型不符")
@@ -430,6 +468,40 @@ def _phases_section(rounds: Sequence[Round]) -> list[str]:
     ]
 
 
+def _transport_section(rounds: Sequence[Round], expected: int) -> list[str]:
+    """单列正式冷查询的页缓存证据与 stdio 的端到端热样本。"""
+    observed = [r for r in rounds if r.stdio_samples_ms]
+    if not observed:
+        return []
+    if len(observed) != expected:
+        verdict = f"- MCP stdio 数据不全（{len(observed)}/{expected} 轮），不作判定。"
+    else:
+        samples = [value for r in observed for value in r.stdio_samples_ms]
+        p95 = nearest_rank_p95(samples)
+        # #2081：判定始终用原值。仅当一位小数会掩盖超限时，显示可回读的精度。
+        shown = f"{p95:,.1f}"
+        if p95 > HOT_P95_LIMIT_MS and shown == f"{HOT_P95_LIMIT_MS:,.1f}":
+            shown = str(p95)
+        verdict = (
+            f"- MCP stdio 热查询 P95 ≤ {HOT_P95_LIMIT_MS:,.0f} ms："
+            f"{_verdict(p95 <= HOT_P95_LIMIT_MS)}（{len(samples)} 个样本，{shown} ms）。"
+        )
+    return [
+        "",
+        "### 正式冷查询的页缓存证据与标准流",
+        "",
+        verdict,
+        "- 仅当查询前索引驻留页数为零、查询后有驻留页且确有存储读取时记为已观测。"
+        "读取字节包含其他文件，物理介质缓存状态未验证。独立 stdio 服务不计入原宿主峰值。",
+        "",
+        _row(
+            ["方法", "轮", "查询前驻留页", "查询后驻留页", "读取字节", "冷页与存储读取"]
+        ),
+        "|---|---:|---:|---:|---:|---|",
+        *(_row(cells) for r in observed for cells in r.cold_io),
+    ]
+
+
 def _rounds_section(results_dir: Path, expected: int) -> list[str]:
     outcomes = [
         load_round(results_dir / f"round-{index}.json", index)
@@ -438,6 +510,7 @@ def _rounds_section(results_dir: Path, expected: int) -> list[str]:
     valid = [outcome for outcome in outcomes if isinstance(outcome, Round)]
     lines = [
         *_answers_section(valid),
+        *_transport_section(valid, expected),
         *_phases_section(valid),
         "",
         "### 每轮",
