@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ctypes
 import hashlib
 import json
 import math
+import mmap
 import os
 import statistics
 import subprocess
@@ -15,10 +17,12 @@ import tempfile
 import time
 from collections import Counter
 from collections.abc import Mapping
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from scripts.navigation_phase_probe import read_bytes
 from scripts.verify_elasticsearch_dispatch import EXPECTED, HASHES, REVISION, verify
 from tree_sitter_analyzer.cache.generation_routing import resolve_index_location
 from tree_sitter_analyzer.mcp.tools.callers_tool import CodeGraphCallersTool
@@ -66,6 +70,58 @@ def _evict(path: Path) -> None:
     """请求操作系统逐出数据库页。只是建议，不清除全机缓存。"""
     with path.open("rb") as db:
         os.posix_fadvise(db.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+
+
+def resident_pages(path: Path) -> int | None:
+    """逐段查询 Linux 页缓存。只取映射首地址，不读取文件内容。"""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        mincore = ctypes.CDLL(None).mincore
+        mincore.argtypes = (ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p)
+        chunk = 64 * 1024 * 1024
+        with path.open("rb") as db:
+            size = os.fstat(db.fileno()).st_size
+            if not size:
+                return None
+            resident = 0
+            for offset in range(0, size, chunk):
+                length = min(chunk, size - offset)
+                pages = (length + mmap.PAGESIZE - 1) // mmap.PAGESIZE
+                vector = (ctypes.c_ubyte * pages)()
+                # 私有映射仅用于获取地址，不向文件写入，也不预取页面。
+                with mmap.mmap(
+                    db.fileno(), length, access=mmap.ACCESS_COPY, offset=offset
+                ) as view:
+                    address = ctypes.addressof(ctypes.c_char.from_buffer(view))
+                    if mincore(address, length, vector) != 0:
+                        return None
+                    resident += sum(flag & 1 for flag in vector)
+            return resident
+    except (AttributeError, OSError, ValueError, OverflowError, MemoryError):
+        return None
+
+
+def _cold_cli(
+    root: Path, db: Path, name: str
+) -> tuple[float, dict[str, Any], dict[str, int | None]]:
+    """仅包住这次正式调用。Linux 计数包含已回收子进程的所有文件读取。"""
+    _evict(db)
+    before = resident_pages(db)
+    start = read_bytes()
+    elapsed, answer = _cli(root, name, cold=True)
+    end = read_bytes()
+    return (
+        elapsed,
+        answer,
+        {
+            "pages_before": before,
+            "pages_after": resident_pages(db),
+            "read_bytes": None
+            if start is None or end is None or end < start
+            else end - start,
+        },
+    )
 
 
 def _cli(root: Path, name: str, *, cold: bool) -> tuple[float, dict[str, Any]]:
@@ -354,6 +410,57 @@ def _stats(samples: list[float]) -> dict[str, Any]:
     }
 
 
+async def _stdio_series(
+    session: Any, samples: int, reference: Mapping[str, Any]
+) -> dict[str, Any]:
+    """同一会话的每次调用都核对原始证据。只统计预热后的 createShard。"""
+
+    async def ask(name: str) -> float:
+        args = {
+            "action": "callers",
+            "function_name": f"IndicesService.{name}",
+            "output_format": "json",
+        }
+        started = time.perf_counter()
+        reply = await session.call_tool("nav", args)
+        if reply.isError or len(reply.content) != 1 or reply.content[0].type != "text":
+            raise ValueError(f"{name} 的 MCP stdio 协议错误")
+        answer = json.loads(reply.content[0].text)
+        elapsed = (time.perf_counter() - started) * 1000
+        if not isinstance(answer, dict) or answer.get("success") is not True:
+            raise ValueError(f"{name} 的 MCP stdio 答案错误")
+        if _evidence(answer) != reference[name]:
+            raise ValueError(f"{name} 的 MCP stdio 证据与正式答案不一致")
+        return elapsed
+
+    for name in reference:
+        await ask(name)
+    return _stats([await ask("createShard") for _ in range(samples)])
+
+
+async def _stdio_samples(
+    root: Path, samples: int, reference: Mapping[str, Any]
+) -> dict[str, Any]:
+    """在原宿主关闭且记录峰值后才加载 SDK、启动真实 MCP 服务。"""
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "tree_sitter_analyzer.mcp.server", "--project-root", str(root)],
+        cwd=str(REPO),
+        env={"TSA_RESIDENT": "first-use"},
+    )
+    async with (
+        stdio_client(params) as (reader, writer),
+        ClientSession(
+            reader, writer, read_timeout_seconds=timedelta(seconds=180)
+        ) as session,
+    ):
+        await session.initialize()
+        return await _stdio_series(session, samples, reference)
+
+
 async def run(root: Path, samples: int) -> dict[str, Any]:
     import resource
 
@@ -364,10 +471,10 @@ async def run(root: Path, samples: int) -> dict[str, Any]:
     if not location.published:
         raise ValueError("需要已发布的全仓索引")
     cold = {}
+    cold_io = {}
     reference = {}
     for name in ("createIndex", "createShard"):
-        _evict(location.path)
-        cold[name], answer = _cli(root, name, cold=True)
+        cold[name], answer, cold_io[name] = _cold_cli(root, location.path, name)
         reference[name] = _evidence(answer)
     # 探针运行在正式冷查询之后，不改变正式读数（#2081）。
     probed: dict[str, dict[str, Any]] = {}
@@ -410,6 +517,7 @@ async def run(root: Path, samples: int) -> dict[str, Any]:
         resident = await _probe_resident(root, samples, reference["createShard"])
     finally:
         host.close()
+    stdio = await _stdio_samples(root, samples, reference)
     if resolve_index_location(str(root)).path != location.path:
         raise RuntimeError("复测期间索引发生换代")
     return {
@@ -417,6 +525,8 @@ async def run(root: Path, samples: int) -> dict[str, Any]:
         "index_bytes": location.path.stat().st_size,
         "cold_cli_after_db_evict_request_ms": cold,
         "hot_symbol": "IndicesService.createShard",
+        "cold_io": cold_io,
+        "mcp_stdio": stdio,
         "mcp_in_process": _stats([p[0] for p in pairs]),
         "cli_resident": _stats([p[1] for p in pairs]),
         "server_responses": respond.call_count,

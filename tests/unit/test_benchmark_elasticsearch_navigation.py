@@ -10,10 +10,14 @@ verify() 只核对标注文件里的分派候选和个别直接调用方；CLI�
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
+from scripts import benchmark_elasticsearch_navigation as bench
 from scripts.benchmark_elasticsearch_navigation import (
     NON_SEMANTIC_FIELDS,
     ORDERED_FIELDS,
@@ -459,3 +463,144 @@ def test_a_duplicated_probe_event_is_named() -> None:
     record["events"].append(dict(record["events"][0]))
     with pytest.raises(ValueError, match="execute 应恰有 1 个，实际 2 个"):
         cold_phases(record)
+
+
+def test_cold_observation_brackets_the_same_cli_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#2081 正式耗时和页计数取自同一次子进程运行。"""
+
+    events = []
+    db = tmp_path / "index.db"
+    monkeypatch.setattr(bench, "_evict", lambda path: events.append(("evict", path)))
+
+    def pages(path):
+        events.append(("pages", path))
+        return 0 if len(events) == 2 else 8
+
+    monkeypatch.setattr(bench, "resident_pages", pages)
+    reads = iter((1000, 41000))
+    monkeypatch.setattr(bench, "read_bytes", lambda: next(reads))
+
+    def cli(root, name, *, cold):
+        events.append((root, name, cold))
+        return 571.3, _answer()
+
+    monkeypatch.setattr(bench, "_cli", cli)
+    assert bench._cold_cli(tmp_path, db, "createShard") == (
+        571.3,
+        _answer(),
+        {"pages_before": 0, "pages_after": 8, "read_bytes": 40000},
+    )
+    assert events == [
+        ("evict", db),
+        ("pages", db),
+        (tmp_path, "createShard", True),
+        ("pages", db),
+    ]
+
+
+@pytest.mark.parametrize("before,after", [(None, 10), (5, None), (123, 122)])
+def test_unavailable_io_is_never_reported_as_zero(
+    before: int | None,
+    after: int | None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(bench, "_evict", lambda path: None)
+    monkeypatch.setattr(bench, "_cli", lambda *args, **kwargs: (100, _answer()))
+    monkeypatch.setattr(bench, "resident_pages", lambda path: None)
+    reads = iter((before, after))
+    monkeypatch.setattr(bench, "read_bytes", lambda: next(reads))
+    assert bench._cold_cli(tmp_path, tmp_path / "db", "createShard")[2] == {
+        "pages_before": None,
+        "pages_after": None,
+        "read_bytes": None,
+    }
+
+
+def test_unavailable_mincore_is_not_zero(tmp_path: Path) -> None:
+    assert bench.resident_pages(tmp_path / "missing") is None
+
+
+@pytest.mark.parametrize("status, expected", [(0, 2), (-1, None)])
+def test_mincore_counts_only_low_bits_including_partial_pages(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: int, expected: int | None
+) -> None:
+    """#2081 高位保留，最后一页不足整页也必须计入。"""
+    import mmap
+    from unittest.mock import Mock
+
+    def lookup(address, length, vector):
+        assert length == mmap.PAGESIZE * 2 + 1
+        vector[:] = [0x81, 0x80, 0x01]
+        return status
+
+    db = tmp_path / "db"
+    db.write_bytes(bytes(mmap.PAGESIZE * 2 + 1))
+    monkeypatch.setattr(bench.sys, "platform", "linux")
+    monkeypatch.setattr(
+        bench.ctypes,
+        "CDLL",
+        lambda _lib: SimpleNamespace(mincore=Mock(side_effect=lookup)),
+    )
+    assert bench.resident_pages(db) == expected
+
+
+# 真实建库并启动独立的 MCP 子进程，保留完整握手、预热和清理。
+@pytest.mark.slow_ok
+@pytest.mark.asyncio
+async def test_real_mcp_stdio_matches_direct_answer(tmp_path: Path) -> None:
+    """#2081 对小型真实 Java 索引走 SDK、子进程和标准流。"""
+    from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
+
+    (tmp_path / "IndicesService.java").write_text(
+        "class IndicesService { void createShard() {} void createIndex() {} "
+        "void removeIndex() {} void use() { createShard(); } }",
+        encoding="utf-8",
+    )
+    built = await CodeGraphFullIndexTool(str(tmp_path)).execute({"mode": "full"})
+    assert built["success"] is True
+    tool = bench.CodeGraphCallersTool(str(tmp_path))
+    reference = {
+        name: _evidence(
+            await tool.execute(
+                {"function_name": f"IndicesService.{name}", "output_format": "json"}
+            )
+        )
+        for name in EXPECTED
+    }
+    assert reference["createShard"]["caller_count"] == 1
+    result = await bench._stdio_samples(tmp_path, 2, reference)
+    assert len(result["samples_ms"]) == 2
+    assert result["p95_ms"] == max(result["samples_ms"])
+
+
+@pytest.mark.asyncio
+async def test_stdio_rejects_a_changed_sample_even_after_warmup() -> None:
+    def response(payload):
+        return SimpleNamespace(
+            isError=False,
+            content=[SimpleNamespace(type="text", text=json.dumps(payload))],
+        )
+
+    session = SimpleNamespace(
+        call_tool=AsyncMock(
+            side_effect=[response(_answer()), response(_answer(callers=[FAKE_CALLER]))]
+        )
+    )
+    with pytest.raises(ValueError, match="createShard.*证据"):
+        await bench._stdio_series(session, 1, {"createShard": _evidence(_answer())})
+    assert session.call_tool.call_count == 2
+
+
+@pytest.mark.parametrize("error,bad", [(True, False), (False, True)])
+@pytest.mark.asyncio
+async def test_stdio_rejects_protocol_and_application_errors(error, bad) -> None:
+    payload = _answer(success=not bad)
+    result = SimpleNamespace(
+        isError=error, content=[SimpleNamespace(type="text", text=json.dumps(payload))]
+    )
+    session = SimpleNamespace(call_tool=AsyncMock(return_value=result))
+    with pytest.raises(ValueError, match="createShard.*错误"):
+        await bench._stdio_series(session, 1, {"createShard": _evidence(_answer())})
