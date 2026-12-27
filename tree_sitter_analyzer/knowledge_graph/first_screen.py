@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import glob
 import os
+import sqlite3
 from typing import Any
 
 from ..ast_cache import ASTCache
@@ -86,6 +87,26 @@ def overview(
     return payload
 
 
+def _explorer_files(conn: sqlite3.Connection) -> sqlite3.Cursor:
+    """#2170：从两个覆盖索引读取路径与语言，避免按路径回表读取大段 AST。"""
+    # 同一语句的两次扫描共享快照。每个 rowid 各有一个路径和一种语言，
+    # MAX 只取出各列唯一的非空值，不依赖两个索引的遍历顺序或名称。
+    try:
+        return conn.execute(
+            "SELECT MAX(file_path) AS file_path, MAX(language) AS language FROM ("
+            "SELECT rowid AS id, file_path, NULL AS language FROM ast_index "
+            "UNION ALL SELECT rowid, NULL, language FROM ast_index"
+            ") GROUP BY id ORDER BY file_path"
+        )
+    except sqlite3.OperationalError as exc:
+        # 无 rowid 的表仍按原查询读取，其他错误（包括中断）直接交给调用方。
+        if str(exc) != "no such column: rowid":
+            raise
+        return conn.execute(
+            "SELECT file_path, language FROM ast_index ORDER BY file_path"
+        )
+
+
 def explorer_nodes(project_root: str) -> list[KnowledgeNode]:
     """完整图里的全部文件与 Markdown 节点，只读文件行、文件端点的边行与文档。"""
     builder = KnowledgeGraphBuilder(project_root)
@@ -93,9 +114,7 @@ def explorer_nodes(project_root: str) -> list[KnowledgeNode]:
     cache = ASTCache(builder.project_root)
     try:
         conn = cache.get_conn()
-        for row in conn.execute(
-            "SELECT file_path, language FROM ast_index ORDER BY file_path"
-        ):
+        for row in _explorer_files(conn):
             path = str(row["file_path"])
             builder._upsert_node(
                 nodes,
