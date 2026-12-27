@@ -2924,6 +2924,8 @@ tree-sitter-kotlin 1.1.0）解析不了 kotlinpoet 里 `public class Builder` �
 #2170 复核资源管理器时，原查询虽然只取路径和语言两列，仍要按路径回表。
 在 SQLite 3.55.0 的三行夹具上，原计划是一次非覆盖扫描。把两列分别投影，
 在同一语句里按 `rowid` 配对，计划变成两次覆盖扫描。
+随后按文件端点的方向分开测量，固定的 Elasticsearch 索引在源端有 580,031 行，
+目标端为 0 行。平分线程给两端会有一半线程没有数据可读。
 
 ### Lessons learned
 
@@ -2936,6 +2938,8 @@ tree-sitter-kotlin 1.1.0）解析不了 kotlinpoet 里 `public class Builder` �
 4. 本地补丁覆盖检查读的是已提交的差异；新文件提交前运行会空过，先提交再运行。
 5. 取列少不代表读页少。用 `EXPLAIN QUERY PLAN` 核对实际执行的语句，并用扫描顺序
    不同、有重复语言的样本验证路径与语言仍一一对应。
+6. 预读应给实际占用时间的方向分配有界的工作量。保留原连接上的完整查询，
+   让预读失败只影响耗时，原连接的中断仍按错误传播。
 
 ### Required guardrail
 
@@ -2946,6 +2950,8 @@ tree-sitter-kotlin 1.1.0）解析不了 kotlinpoet 里 `public class Builder` �
 （期望值都取自同一索引的完整构建，均引用 #2176）。补丁覆盖在 PR 上由 Codecov 按提交后的差异检查。
 `tests/unit/test_knowledge_graph_first_screen.py::test_explorer_reads_paths_and_languages_from_covering_indexes`
 还核对 #2170 的查询计划与旧库兼容性。
+`tests/unit/test_navigation_read_ahead.py::test_file_read_ahead_keeps_one_authoritative_endpoint_query`
+核对预读上限、失败时的回退和原查询次数。
 
 ## 2026-12 — 文档计数和旧提交不能反复占用跨平台 CI
 

@@ -110,6 +110,10 @@ whole-project snapshot, and no request builds it until a view below needs it.
   The two scans must pair values by row identity even when languages repeat
   or rows have been deleted. Older databases can still use the table.
   File order, link targets, filtering and total counts stay the same.
+  For large published SQLite generations on Linux, four read-only workers
+  may prefetch at most 262,144 source endpoints each. The original connection
+  still runs the complete endpoint query once, including target endpoints.
+  A worker failure cannot change the answer or mask an interrupted query.
 - **Placeholder language.** A placeholder node is an edge endpoint with no
   indexed definition. It takes its `language` from the first edge row that
   reaches it. The first screen reads rows file by file, so in a mixed-language

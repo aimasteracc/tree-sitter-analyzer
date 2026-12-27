@@ -28,6 +28,7 @@ from ..graph.edge_store import (
     public_target_id,
 )
 from ..graph.path_ids import decode_node_id, encode_node_id, load_batch_paths
+from ..navigation_read_ahead import prefetch_file_sources
 from .builder import (
     _DEFAULT_DOC_PATTERNS,
     KnowledgeGraphBuilder,
@@ -126,7 +127,9 @@ def explorer_nodes(project_root: str) -> list[KnowledgeNode]:
                     language=row["language"],
                 ),
             )
-        _add_edge_only_files(builder, conn, nodes)
+        paths = load_batch_paths(conn)
+        prefetch_file_sources(cache, conn, paths)
+        _add_edge_only_files(builder, conn, nodes, paths)
     finally:
         cache.close()
     builder._add_markdown_links(
@@ -140,7 +143,10 @@ def explorer_nodes(project_root: str) -> list[KnowledgeNode]:
 
 
 def _add_edge_only_files(
-    builder: KnowledgeGraphBuilder, conn: Any, nodes: dict[str, KnowledgeNode]
+    builder: KnowledgeGraphBuilder,
+    conn: Any,
+    nodes: dict[str, KnowledgeNode],
+    paths: dict[int, str] | None,
 ) -> None:
     """补上只在边行里出现、没有索引行的文件端点，与完整构建建成的占位节点相同。
 
@@ -148,7 +154,6 @@ def _add_edge_only_files(
     不重复的端点核对（本仓库 2,942 个，约 6 ms），有缺口时才按完整构建的顺序读边行，
     让占位节点取同一行的语言。
     """
-    paths = load_batch_paths(conn)
     stored = conn.execute(_FILE_ENDPOINTS).fetchall()
     if all(decode_node_id(conn, str(row[0]), paths=paths) in nodes for row in stored):
         return
