@@ -466,21 +466,28 @@ async def test_full_index_path_only_binds_digests_only_when_incremental(
     path_only_full_index, monkeypatch, mode, bound, files_indexed
 ):
     # #2196 评审（#1993）：强制重建不得复用捕获时绑定的摘要，必须重新提取。
+    from tree_sitter_analyzer import indexing_candidate_materialization
     from tree_sitter_analyzer.ast_cache import ASTCache
 
+    # 夹具模拟 Windows；POSIX 上强制重建另走冻结副本（只在 POSIX 支持），一并关掉。
+    monkeypatch.setattr(
+        indexing_candidate_materialization,
+        "secure_candidate_materialization_supported",
+        lambda: False,
+    )
     tool, source = path_only_full_index
     await _refresh_full(tool)
     seen = []
     index_project = ASTCache.index_project
 
-    def record(cache, **kwargs):
+    def record(cache, *args, **kwargs):
         seen.append(set(cache._bound_source_digests))
-        return index_project(cache, **kwargs)
+        return index_project(cache, *args, **kwargs)
 
     monkeypatch.setattr(ASTCache, "index_project", record)
     result = await tool.execute({"max_files": 10, "mode": mode})
 
-    assert result["published"] and result["scope_complete"], result
+    assert result["published"] and result["scope_complete"], str(result.get("phases"))
     assert (seen, result["phases"]["ast_cache"]["files_indexed"]) == (
         [bound],
         files_indexed,
