@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable
+from functools import partial
 
 from .read_interrupt import raise_if_interrupted
 
@@ -115,13 +117,19 @@ def _split(node_id: str) -> tuple[str, str, int | None]:
 
 def encode_node_id(conn: sqlite3.Connection, node_id: str, *, create: bool) -> str:
     """把路径换成 ``#id``。``create=False`` 时没登记的路径保持原样。"""
+    lookup = intern_path if create else token_for
+    return encode_with_lookup(node_id, partial(lookup, conn))
+
+
+def encode_with_lookup(node_id: str, lookup: Callable[[str], str | None]) -> str:
+    """只替换路径号的查找方式，批次写入与单项读写共用同一编码规则。"""
     if not node_id or node_id.startswith(("module:", "class:")):
         return node_id
     if node_id.startswith("file:"):
         path = node_id[5:]
         if _is_token(path):
             return node_id
-        token = intern_path(conn, path) if create else token_for(conn, path)
+        token = lookup(path)
         return node_id if not token else f"file:{token}"
     if node_id.startswith("#"):
         head, sep, _tail = node_id[1:].partition(":")
@@ -137,7 +145,7 @@ def encode_node_id(conn: sqlite3.Connection, node_id: str, *, create: bool) -> s
             return node_id
     if not path or _is_token(path):
         return node_id
-    token = intern_path(conn, path) if create else token_for(conn, path)
+    token = lookup(path)
     if not token:
         return node_id
     # split_node_id 会把 %3A 还原。写回时重新转义，才能和 symbol_node 的 id 相同。

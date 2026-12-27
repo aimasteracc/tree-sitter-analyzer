@@ -2723,6 +2723,8 @@ pytest 失败记录从 2 条变成 5 条，新增的是 macOS 3.12 分片 2 上 
 
 `tests/unit/resident/test_resident_loader.py::test_start_returns_at_once_while_the_load_runs`
 用阻塞的假加载断言 `start()` 返回时状态为 `loading`（引用 #2086）。
+`tests/unit/test_resolver_context_reuse_1749.py` 用内存 SQLite 验证候选分组的创建次数和修补隔离，
+将真实磁盘刷新留给已有的等价性测试（#1993，重复刷新曾在高负载下耗时 15.13 秒，进程 CPU 仅 1.02 秒）。
 
 ## 2026-12 — 包装评分器时，先去掉不算调用方的行，再判覆盖
 
