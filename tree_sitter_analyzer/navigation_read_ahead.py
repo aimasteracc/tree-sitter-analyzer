@@ -6,6 +6,7 @@ import sqlite3
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
+from itertools import pairwise
 from typing import Any, Literal
 
 from .cache.generation_routing import resolve_index_location
@@ -16,6 +17,60 @@ _LINUX = sys.platform == "linux"
 _LIMIT = 8192
 _WORKERS = 8
 _Table = Literal["edges", "ast_imports"]
+_MIN_FILE_PATHS = 8192
+_FILE_SEGMENT_LIMIT = 262_144
+_FILE_SOURCES = (
+    "SELECT count(*) FROM (SELECT source_node_id FROM edges "
+    "WHERE source_node_id >= ? AND source_node_id < ? LIMIT ?)"
+)
+
+
+def _touch_file_sources(uri: str, lower: str, upper: str) -> int:
+    """在独立只读连接里遍历一段覆盖索引，不保留端点。"""
+    with closing(sqlite3.connect(uri, uri=True, timeout=0)) as reader:
+        args = (lower, upper, _FILE_SEGMENT_LIMIT)
+        return int(reader.execute(_FILE_SOURCES, args).fetchone()[0])
+
+
+def prefetch_file_sources(
+    cache: Any, conn: sqlite3.Connection, paths: dict[int, str] | None
+) -> None:
+    """#2170：仅预读同一已发布大库的文件源端点，原连接仍要完整读取两端。"""
+    if (
+        not _LINUX
+        or paths is None
+        or len(paths) < _MIN_FILE_PATHS
+        or getattr(cache, "_read_only", False) is not True
+        or getattr(cache, "_default_locator", False) is not True
+    ):
+        return
+    from .navigation_graph import MIN_INDEX_BYTES
+
+    try:
+        location = resolve_index_location(cache.project_root)
+        if not location.published or location.path.stat().st_size < MIN_INDEX_BYTES:
+            return
+        # 原连接的中断必须传播，不能用把探测失败视为未命中的 database_of。
+        main = conn.execute("PRAGMA database_list").fetchone()
+        if main is None or main[2] != str(location.path):
+            return
+        plan = conn.execute(
+            "EXPLAIN QUERY PLAN " + _FILE_SOURCES,
+            ("file:", "file;", _FILE_SEGMENT_LIMIT),
+        )
+        if not any("SEARCH" in row[3] and "COVERING INDEX" in row[3] for row in plan):
+            return
+        # 按存储键字典序分四段。两端延伸至整个文件范围，兼顾旧版未压缩路径。
+        keys = sorted(f"file:#{fid}" for fid in paths)
+        cuts = [keys[len(keys) * i // 4] for i in (1, 2, 3)]
+        uri = location.path.as_uri() + "?mode=ro&immutable=1"
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for lo, hi in pairwise(["file:", *cuts, "file;"]):
+                pool.submit(_touch_file_sources, uri, lo, hi)
+    except sqlite3.Error as exc:
+        raise_if_interrupted(exc)
+    except (OSError, ValueError, RuntimeError):
+        return
 
 
 def _touch(uri: str, table: _Table, ids: list[int]) -> None:

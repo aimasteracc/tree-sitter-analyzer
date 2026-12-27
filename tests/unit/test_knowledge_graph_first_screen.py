@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import threading
 import urllib.request
+from contextlib import closing
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -301,6 +303,42 @@ def test_explorer_lists_the_same_files_as_the_full_graph(project: str) -> None:
     # Issue #2176：资源管理器列出与完整视图相同的文件，含未索引的链接目标
     bounded = SQLiteKnowledgeGraphQuery(project).files("", limit=5000)
     assert _file_rows(bounded) == _file_rows(_full_files(project, "", 5000))
+
+
+@pytest.mark.parametrize("schema", ["indexed", "missing", "without_rowid"])
+def test_explorer_reads_paths_and_languages_from_covering_indexes(schema: str) -> None:
+    # #2170：路径、语言和行号顺序各异，语言索引改名后仍能覆盖。
+    with closing(sqlite3.connect(":memory:")) as conn:
+        suffix = " WITHOUT ROWID" if schema == "without_rowid" else ""
+        conn.executescript(
+            "CREATE TABLE ast_index(file_path TEXT PRIMARY KEY,language TEXT,symbols_json TEXT)"
+            + suffix
+        )
+        if schema == "indexed":
+            conn.execute("CREATE INDEX other_name ON ast_index(language)")
+        conn.executescript(
+            "INSERT INTO ast_index(file_path,language) VALUES "
+            "('z.py','python'),('gone','x'),('b.py','python'),('a.ts','typescript');"
+            "DELETE FROM ast_index WHERE file_path='gone';"
+        )
+        statements: list[str] = []
+        conn.set_trace_callback(statements.append)
+        expected = [("a.ts", "typescript"), ("b.py", "python"), ("z.py", "python")]
+        assert list(first_screen._explorer_files(conn)) == expected
+        if schema == "indexed":
+            (sql,) = statements
+            plan = conn.execute("EXPLAIN QUERY PLAN " + sql)
+            scans = [row[3] for row in plan if "ast_index" in row[3]]
+            assert ["USING COVERING INDEX" in scan for scan in scans] == [True, True]
+
+
+def test_explorer_does_not_retry_an_interrupted_file_scan() -> None:
+    # #2170：中断不能触发旧库回退。
+    conn = Mock(spec=sqlite3.Connection)
+    conn.execute.side_effect = sqlite3.OperationalError("interrupted")
+    with pytest.raises(sqlite3.OperationalError, match="interrupted"):
+        first_screen._explorer_files(conn)
+    conn.execute.assert_called_once()
 
 
 def test_explorer_file_ids_on_the_fixture(project: str) -> None:
