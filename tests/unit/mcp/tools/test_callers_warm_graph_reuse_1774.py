@@ -430,3 +430,65 @@ def test_unreadable_graph_keeps_optional_scope_probes_conservative(tmp_path):
     query = _QueryGraph(lambda: (graph, "cache"))
     assert tool._single_method_name(None, "used", "widget.py", query) == "used"
     assert _sibling_methods(graph, "used", "widget.py") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "name, path, marker_reads, expected_callers",
+    [
+        ("Widget.used", "widget.py", 0, ["run"]),
+        ("used", "widget.py", 0, ["run"]),
+        ("Widget.absent", "widget.py", 0, []),
+        ("helper", "pkg/helper.py", 1, ["top"]),
+    ],
+)
+async def test_only_sql_routing_needs_the_build_marker_on_populated_graph(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    path: str,
+    marker_reads: int,
+    expected_callers: list[str],
+) -> None:
+    """#2081：限定名有边时，选择查询路径无需跨表复核全部解析目标。"""
+    tool = CodeGraphCallersTool(str(project))
+    original = tool._cache_call_graph_built
+    reads = []
+
+    def record(cache: Any) -> bool:
+        reads.append(original(cache))
+        return reads[-1]
+
+    monkeypatch.setattr(tool, "_cache_call_graph_built", record)
+    answer = await tool.execute(_args(name, path))
+    assert [c["name"] for c in answer["callers"]] == expected_callers
+    assert answer["data_source"] == ("sql" if name == "helper" else "cache")
+    if not expected_callers:
+        assert answer["verdict"] == "NOT_FOUND"
+    assert "--full-index" not in answer.get("next_step", "")
+    assert reads == [True] * marker_reads
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("built", [True, False])
+async def test_qualified_empty_graph_retains_marker_hint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, built: bool
+) -> None:
+    """#981：同一无边项目，仅未构图时才提示先建索引。"""
+    root = tmp_path / "empty"
+    root.mkdir()
+    (root / "a.py").write_text("class A:\n    def solo(self): pass\n", encoding="utf-8")
+    await _index(root)
+    tool = CodeGraphCallersTool(str(root))
+    reads = []
+
+    def marker(cache: Any) -> bool:
+        reads.append(cache.has_call_edges())
+        return built
+
+    monkeypatch.setattr(tool, "_cache_call_graph_built", marker)
+    answer = await tool.execute(_args("A.absent", "a.py"))
+    assert reads == [False]
+    assert answer["verdict"] == "NOT_FOUND"
+    assert answer["completeness"] != "complete"
+    assert ("--full-index" in answer["next_step"]) is not built
