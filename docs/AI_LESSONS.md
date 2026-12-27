@@ -3022,3 +3022,31 @@ callers）。用同一提交的这个文件重跑 TSA，答复是对的：调用
 `tests/known_answer/test_grep_cost.py` 的 CRLF 读入用例与真实 `git grep` 对照用例
 （夹具含 CRLF 文件）钉住 grep 字节；`tests/known_answer/test_scoreboard_merge.py`
 钉住缺组即失败、不写 pin，以及 `--expect` 与扫描矩阵的 label 一致。
+
+## 2026-12 — 抽样的“唯一定义”只数了类方法，同名的模块函数漏掉
+
+### Context
+
+#2181 首次夜间运行（run 52008181701）在 rich 组记下 1 个假调用方：`Progress.track`
+的裸名提问把 `test_track` 列为调用方。逐条审阅 32 个漏判与假调用方后确认这不是 TSA 的
+错：`rich/progress.py` 里还有同名的模块函数 `track`（第 104 行），裸名提问本来就指向两个
+定义，TSA 返回两者调用方的并集。抽样器 `scripts/wrong_complete/candidates.py` 声明只取
+“整个仓库只有一个定义”的名字，但计数只数类方法，模块函数与嵌套函数不在内。修正后用同一
+提交的 rich 源码对比两个种子各 40 个目标：种子 20261024 换掉 2 个（`Progress.track`，以及
+同样与模块函数 `cells.cell_len` 同名的 `Text.cell_len`），其余 38 个与顺序不变；种子
+20261101 不变。
+
+### Lessons learned
+
+1. 抽样器声明的筛选条件（“只有一个定义”）要用覆盖全部定义种类的计数来实现，并有用例
+   钉住；只数一种定义会让有歧义的目标混进来，记分板随之报出不属于 TSA 的假调用方。
+2. 修改已审阅基线所用的抽样时，把新条件放在打乱之后，其余目标与顺序不变，只需重审被
+   替换进来的目标；并用真实源码对比改前改后的抽样结果确认这一点。
+3. 计数时要按 Python 源文件自己的编码规则读取。按 UTF-8 文本解析会跳过带 BOM 或用
+   PEP 263 声明其他编码的合法文件，其中的同名定义就被漏数（PR #2190 评审 44f5e6b4）。
+   把原始字节交给 `ast.parse` 即可。
+
+### Required guardrail
+
+`tests/known_answer/test_candidates.py` 钉住三点：与模块函数同名的方法不被抽中；排除发生在
+打乱之后，其余抽样结果与顺序不变；带 UTF-8 BOM 或 PEP 263 Latin-1 声明的文件也被枚举和计数。
