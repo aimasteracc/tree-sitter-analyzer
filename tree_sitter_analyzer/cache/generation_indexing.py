@@ -17,7 +17,7 @@ from ..incremental_sync_support import SyncResult
 from ..index_source_scope import SourceScopeDescriptor, make_source_scope_descriptor
 from ..indexing_candidate_materialization import release_index_candidate_snapshot
 from ..indexing_snapshot import IndexCandidateSnapshot
-from . import stat_evidence
+from . import generation_store, stat_evidence
 from .admission import CandidateUnbound, admission_failure_of, admission_fields
 from .generation_noop import (
     NOT_PUBLISHABLE_REASON,
@@ -396,7 +396,16 @@ async def run_full_index(
             ):
                 entered = True
                 result = await tool._execute_in_place(
-                    arguments, candidate.snapshot, started_at=started_at
+                    arguments,
+                    candidate.snapshot,
+                    started_at=started_at,
+                    # 路径平台将内容摘要单独绑定到候选，快照内只有元数据和不可读标记。
+                    source_digests=(
+                        bound_digests(candidate)
+                        if generation_store._PATH_ONLY_SOURCE
+                        and arguments.get("mode", "incremental") == "incremental"
+                        else None
+                    ),
                 )
             # #1562：只有稳定单文件失败（如缺少可选语法）时照常发布，完整性如实标为
             # incomplete；与 publication_policy 对 index_project/sync 的规则一致。
