@@ -3089,4 +3089,4 @@ success 36。`ci.yml` 的推送路由只比较本次推送的 `before..sha`，�
 
 `scripts/ci_route.py --changed-since` 与 `.github/workflows/ci.yml` 的 route 作业；
 `tests/unit/test_ci_routing.py` 钉住上次成功以来的全部改动、无法比较时路由全部跟踪文件，
-以及 develop 推送的等待步骤与基准查询。
+以及 develop 推送的基准查询。

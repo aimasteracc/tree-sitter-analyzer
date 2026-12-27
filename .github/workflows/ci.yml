@@ -41,12 +41,6 @@ jobs:
       run_sql_platform_compat: ${{ steps.route.outputs.run_sql_platform_compat }}
       full_suite_required: ${{ steps.route.outputs.full_suite_required }}
     steps:
-      # #2199：develop 推送先等待 12 分钟。窗口内的新推送由上方 concurrency
-      # 取消本次运行，连续合并只整体验证最后一次。
-      - name: Wait for further develop merges
-        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
-        run: sleep 720
-
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}

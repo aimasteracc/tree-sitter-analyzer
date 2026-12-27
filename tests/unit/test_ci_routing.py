@@ -274,17 +274,6 @@ def test_real_git_reports_a_change_hidden_behind_a_later_docs_push(
     )
 
 
-def test_develop_push_waits_for_further_merges_before_routing() -> None:
-    """窗口内的新推送经 concurrency 取消等待中的运行，只让最后一次整体验证。"""
-    steps = _route_job()["steps"]
-
-    assert steps[0] == {
-        "name": "Wait for further develop merges",
-        "if": DEVELOP_PUSH,
-        "run": "sleep 720",
-    }
-
-
 def test_develop_push_routes_from_the_last_successful_develop_run() -> None:
     job = _route_job()
     steps = {step.get("name"): step for step in job["steps"]}
