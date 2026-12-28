@@ -389,7 +389,8 @@ def test_successful_runner_cleans_detached_descendant(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "rc, out",
-    [(124, b""), (124, b"42\n"), (0, b""), (0, b"bad"), (125, b"42\n")],
+    [(124, b""), (124, b"42\n"), (125, b"42\n")]
+    + [(0, out) for out in (b"", b"bad", b"0\n", b"42", b"42\n43\n")],
 )
 def test_late_spawn_requires_success_and_pid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rc: int, out: bytes

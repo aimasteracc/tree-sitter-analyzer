@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -47,9 +48,10 @@ def assert_late_spawn_cleanup(tmp_path: Path, iterations: int) -> None:
             env=dict(os.environ),
             timeout=5,
         )
-        assert rc == 0 and out.strip().isdigit(), f"子进程就绪或清理失败，rc={rc}"
+        # 只接受一条完整的正整数通知，避免把中途截断的输出当作另一个进程。
+        if rc != 0 or not re.fullmatch(rb"[1-9][0-9]*\n", out):
+            raise AssertionError(f"子进程就绪或清理失败，rc={rc}")
         child_pid = int(out)
-        assert child_pid > 0
         # 等待晚启动的孙进程发布 PID，避免把尚未写入误判为已清理。
         appear_by = time.monotonic() + 1
         while not grandchild_pid_path.exists() and time.monotonic() < appear_by:
