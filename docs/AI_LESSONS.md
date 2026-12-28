@@ -3064,3 +3064,35 @@ callers）。用同一提交的这个文件重跑 TSA，答复是对的：调用
 
 `tests/known_answer/test_candidates.py` 钉住三点：与模块函数同名的方法不被抽中；排除发生在
 打乱之后，其余抽样结果与顺序不变；带 UTF-8 BOM 或 PEP 263 Latin-1 声明的文件也被枚举和计数。
+
+## 2026-12 — change-impact 只看导入和文件名，按路径读取被改文件的测试没有被选中
+
+### Context
+
+#2199 D2 回测（2026-12-13 至 12-27，220 次 PR 的 CI 运行，Dogfood PR Check 记录的 219 份
+change-impact 选择）中，测试矩阵有 10 个失败事件（PR head × 测试文件）：5 个被选中，3 个是
+重跑即通过的不稳定测试，1 个原因不明，1 个由 PR 引起却没被选中。那一个是 #2118：它改了
+`tree_sitter_analyzer/mcp/server.py`，而 `tests/unit/mcp/test_refactoring_suggestions_tool.py`
+用 `PROJECT_ROOT / "tree_sitter_analyzer" / "mcp" / "server.py"` 把该文件当样本读取并断言
+1 条建议，CI 运行 50637526526 中得到 `assert 2 == 1`。导入图看不到这种依赖。在 develop
+`3da37123` 上只改 server.py 一行，change-impact 选出 43 个测试文件，策略是 `single_command`
+（不带完整套件），也不含该测试。回测的第一版只读 `focused_test_command`，把多步策略的选择读成
+0 个，得出 30 条记录中 27 条漏选；按全部 `verification_steps` 重算后才是上面的数字。
+
+### Lessons learned
+
+1. 测试对源码的依赖不只有导入。把源文件当作样本数据按路径读取，改动同样会让测试失败；只按导入
+   和文件名选测，按选择验证就是假绿。
+2. 选测的漏选率要用真实失败回测：按 PR head 与测试文件合并计数，先排除重跑即通过的不稳定测试，
+   并把始终运行的作业（Docs Check 等）单独列出，否则比例没有意义。
+3. 读工具输出前，先确认字段在各种策略下的含义：`focused_test_command` 只在
+   `focused_then_default` 策略下有值，多步策略的选择分散在 `verification_steps` 里。
+4. 扫描测试源码时按文件自己的编码解析（同 PR #2190 的教训），否则带 BOM 或 PEP 263 声明的
+   测试会被漏看。
+
+### Required guardrail
+
+`tests/unit/test_change_impact_path_refs.py` 钉住：五种静态路径写法（斜杠拼接、整串字面量、
+os.path 的 join、Path 构造、joinpath）都会选中读取被改文件的测试；单独的文件名、其他目录的
+同名文件、含变量的路径段都不算；带 BOM 或 Latin-1 声明的测试照常解析；经
+`_build_change_impact_result` 的完整响应中，`tests_to_run` 含该测试。

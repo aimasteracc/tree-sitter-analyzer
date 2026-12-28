@@ -21,6 +21,7 @@ from .change_impact_index_graph import (
     dependency_graph_provenance,
     load_verified_index_graph,
 )
+from .change_impact_path_refs import path_reference_tests
 from .change_impact_response import (
     LARGE_DIRTY_DIFF_THRESHOLD,
     AgentSummaryContext,
@@ -396,6 +397,7 @@ def _build_test_plan(
     include_tests: bool,
     *,
     reasons: _TestReasons | None = None,
+    project_root: str | None = None,
 ) -> tuple[dict[str, list[str]], list[str]]:
     """构建映射和去重测试列表，按需在去重前保留每条映射的依据。"""
     if not include_tests or graph is None:
@@ -408,6 +410,10 @@ def _build_test_plan(
         known_paths=nodes,
         reasons=reasons,
     )
+    if project_root is not None:
+        test_mapping = _add_path_reference_tests(
+            test_mapping, nodes, project_root, reasons
+        )
     tests_to_run = sorted(
         {
             test_path
@@ -417,6 +423,32 @@ def _build_test_plan(
         }
     )
     return test_mapping, tests_to_run
+
+
+def _add_path_reference_tests(
+    mapping: dict[str, list[str]],
+    nodes: set[str],
+    project_root: str,
+    reasons: _TestReasons | None,
+) -> dict[str, list[str]]:
+    """#2203：并入按静态路径读取被改文件的测试；导入证据的说明优先。"""
+    changed = [
+        path for path, tests in mapping.items() if DOCS_ONLY_TEST_HINT not in tests
+    ]
+    tests = [
+        node for node in nodes if _is_runnable_test_file(node, TEST_DIRS, TEST_SUFFIXES)
+    ]
+    found = path_reference_tests(project_root, changed, tests)
+    if reasons is not None:
+        for path, readers in found.items():
+            reasons[path] = {
+                **{test: {"reason": "path_reference"} for test in readers},
+                **reasons.get(path, {}),
+            }
+    return {
+        path: sorted(set(selected) | set(found.get(path, ())))
+        for path, selected in mapping.items()
+    }
 
 
 def _qualified_suite_scope(
@@ -1127,7 +1159,11 @@ def _build_change_impact_result(request: ChangeImpactRequest) -> dict[str, Any]:
             _assess_risk(request.changed_files, affected, graph) if graph else "unknown"
         )
         test_mapping, all_tests = _build_test_plan(
-            request.changed_files, graph, request.include_tests, reasons=reasons
+            request.changed_files,
+            graph,
+            request.include_tests,
+            reasons=reasons,
+            project_root=request.project_root,
         )
         provenance = dependency_graph_provenance(graph)
     default_test_command = detect_default_test_command(request.project_root)
