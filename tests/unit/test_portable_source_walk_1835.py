@@ -24,9 +24,37 @@ from tree_sitter_analyzer.index_source_scope import make_source_scope_descriptor
 from tree_sitter_analyzer.source_hash_cache import SOURCE_HASHES
 
 
-def _inventory(root: Path, deadline: float = float("inf")):
-    scope = make_source_scope_descriptor()
+def _inventory(
+    root: Path, deadline: float = float("inf"), *, roots: tuple[str, ...] = (".",)
+):
+    scope = make_source_scope_descriptor(roots=roots)
     return portable._portable_inventory(str(root), scope, deadline)
+
+
+def _sized(info: os.stat_result, size: int) -> os.stat_result:
+    values, attributes = info.__reduce__()[1]
+    sized = list(values)
+    sized[6] = size
+    return os.stat_result(sized, attributes)
+
+
+def _cold_until_listed(monkeypatch: pytest.MonkeyPatch, target: Path) -> None:
+    """#1993：模拟 Windows 冷目录：被列出之前 lstat 报大小 0，之后报 4096。"""
+    real_lstat, real_scandir = os.lstat, os.scandir
+    listed: set[Path] = set()
+
+    def listing(path):
+        listed.add(Path(path))
+        return real_scandir(path)
+
+    def cold_then_warm(path):
+        info = real_lstat(path)
+        if Path(path) != target:
+            return info
+        return _sized(info, 4096 if target in listed else 0)
+
+    monkeypatch.setattr(portable.os, "scandir", listing)
+    monkeypatch.setattr(portable.os, "lstat", cold_then_warm)
 
 
 def _tree(root: Path, *, directories: int, files: int, seed: int = 1835) -> None:
@@ -213,10 +241,10 @@ def test_directory_changed_during_the_walk_is_flagged(
         if Path(path) == target:
             reads += 1
             if reads >= 3:  # discovered, scanned, then the end-of-walk re-check
+                # #1993：目录大小不再算身份；目录项增删会改 mtime，用它模拟变化。
                 values, attributes = info.__reduce__()[1]
-                changed = list(values)
-                changed[6] = info.st_size + 1
-                return os.stat_result(changed, attributes)
+                changed = dict(attributes, st_mtime_ns=info.st_mtime_ns + 1)
+                return os.stat_result(values, changed)
         return info
 
     monkeypatch.setattr(portable.os, "lstat", changing)
@@ -225,6 +253,91 @@ def test_directory_changed_during_the_walk_is_flagged(
 
     assert unsafe == "dir_identity_changed"
     assert {row[0] for row in rows} == {"pkg/a.py"}
+
+
+def test_directory_size_settling_after_its_listing_is_not_a_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #1993：Windows 11 上，近期未打开的目录 lstat 报大小 0，枚举它之后报真实
+    # 索引大小；内容没有变化（Elasticsearch 实测 13,099 个目录中 3,380 个如此）。
+    target = tmp_path / "pkg"
+    target.mkdir()
+    (target / "a.py").write_text("a = 1\n")
+    _cold_until_listed(monkeypatch, target)
+
+    rows, unsafe = _inventory(tmp_path)
+
+    assert (unsafe, {row[0] for row in rows}) == (None, {"pkg/a.py"})
+
+
+def test_entry_added_behind_a_size_only_change_is_flagged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #2198 评审（#1993）：只差大小时要复核目录项；扫描后新增 b.py、mtime 等
+    # 其余身份字段被恢复、大小 4096 → 8192，也不能把只含 a.py 的清单认证为最新。
+    target = tmp_path / "pkg"
+    target.mkdir()
+    (target / "a.py").write_text("a = 1\n")
+    real_lstat = os.lstat
+    seen: list[os.stat_result] = []
+
+    def restored_identity(path):
+        info = real_lstat(path)
+        if Path(path) != target:
+            return info
+        if len(seen) < 2:  # discovered, then scanned
+            seen.append(_sized(info, 4096))
+            return seen[-1]
+        (target / "b.py").write_text("b = 2\n")
+        return _sized(seen[-1], 8192)
+
+    monkeypatch.setattr(portable.os, "lstat", restored_identity)
+
+    rows, unsafe = _inventory(tmp_path)
+
+    assert (unsafe, {row[0] for row in rows}) == ("dir_identity_changed", {"pkg/a.py"})
+
+
+def test_directory_that_cannot_be_relisted_after_a_size_change_is_flagged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #2198（#1993）：只差大小时要重新列出目录项；列不出（目录已删除或无权读取）
+    # 时无法确认内容未变，不能认证。
+    target = tmp_path / "pkg"
+    target.mkdir()
+    (target / "a.py").write_text("a = 1\n")
+    _cold_until_listed(monkeypatch, target)
+    cold_listing = os.scandir
+    listings = 0
+
+    def unreadable_on_relist(path):
+        nonlocal listings
+        if Path(path) == target:
+            listings += 1
+            if listings > 1:
+                raise PermissionError(path)
+        return cold_listing(path)
+
+    monkeypatch.setattr(portable.os, "scandir", unreadable_on_relist)
+
+    rows, unsafe = _inventory(tmp_path)
+
+    assert (unsafe, {row[0] for row in rows}) == ("dir_identity_changed", {"pkg/a.py"})
+
+
+@pytest.mark.parametrize(("root", "expected"), [("src", "src/a.py"), (".", "a.py")])
+def test_scope_root_size_settling_after_its_listing_is_not_a_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root: str, expected: str
+) -> None:
+    # #1993：范围根（"." 时也是项目根）同样在只差大小时按目录项复核。
+    target = tmp_path / root
+    target.mkdir(exist_ok=True)
+    (target / "a.py").write_text("a = 1\n")
+    _cold_until_listed(monkeypatch, target)
+
+    rows, unsafe = _inventory(tmp_path, roots=(root,))
+
+    assert (unsafe, {row[0] for row in rows}) == (None, {expected})
 
 
 def test_expired_deadline_cancels_the_walk(tmp_path: Path) -> None:
