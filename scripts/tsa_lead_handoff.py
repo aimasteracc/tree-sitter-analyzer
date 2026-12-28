@@ -35,6 +35,7 @@ from typing import Any
 
 #: 唯一能派工的账号（仓库所有者）。
 MAINTAINER = "aimasteracc"
+REPOSITORY_ID = 1028849208
 
 #: 去重时只认这两个账号发的在办记录（ack），按数字 id 与类型认，不按登录名。
 #: 用 gh api users/<login> 查得（2026-12-26）：维护者本人；以及用 GITHUB_TOKEN
@@ -104,6 +105,16 @@ def _via_app(comment: Mapping[str, Any]) -> str:
     return slug if _SLUG_RE.fullmatch(slug) else "unrecognized"
 
 
+def _has_id(record: Mapping[str, Any], expected: int) -> bool:
+    """GitHub IDs must be JSON integers, even when a float compares equal."""
+    value = record.get("id")
+    return type(value) is int and value == expected
+
+
+def _is_maintainer(user: Mapping[str, Any]) -> bool:
+    return user.get("login") == MAINTAINER and _has_id(user, MAINTAINER_ID)
+
+
 def _event_reason(event: Mapping[str, Any], repo: str) -> str | None:
     """事件、仓库、发件人与 Issue 的检查；返回拒绝原因，合格时返回 None。"""
     comment = _mapping(event.get("comment"))
@@ -112,11 +123,12 @@ def _event_reason(event: Mapping[str, Any], repo: str) -> str | None:
     issue = _mapping(event.get("issue"))
     if event.get("action") != "created":
         return "not-created"
-    if _mapping(event.get("repository")).get("full_name") != repo:
+    repository = _mapping(event.get("repository"))
+    if repository.get("full_name") != repo or not _has_id(repository, REPOSITORY_ID):
         return "repo-mismatch"
     if author.get("type") != "User" or sender.get("type") != "User":
         return "bot"
-    if author.get("login") != MAINTAINER or sender.get("login") != MAINTAINER:
+    if not _is_maintainer(author) or not _is_maintainer(sender):
         return "not-maintainer"
     if comment.get("author_association") != "OWNER":
         return "not-owner"
@@ -125,7 +137,7 @@ def _event_reason(event: Mapping[str, Any], repo: str) -> str | None:
         return "pull-request"
     # Issue 正文是任务范围的一部分：只接维护者自己开的 Issue，外人不能借正文下指令。
     opener = _mapping(issue.get("user"))
-    if opener.get("login") != MAINTAINER or opener.get("type") != "User":
+    if not _is_maintainer(opener) or opener.get("type") != "User":
         return "issue-not-maintainer"
     if issue.get("state") != "open":
         return "issue-closed"
