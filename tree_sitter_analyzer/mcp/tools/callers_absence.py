@@ -85,6 +85,8 @@ _SITES_NAMED = 3
 #: 同语言源码扫描的基础期限；超出即为 unknown，不以部分结果冒充普查。
 #: #1609：固定 2 s 在负载下约 3% 的答案随机降级，因此再按文件数线性放宽。
 _SCAN_DEADLINE_SECONDS = 2.0
+#: 普通查询补查未绑定文件的范围，限制小文件很多时每次查询的路径读取与 stat 次数。
+_ORDINARY_FILE_LIMIT = 2048
 #: 并行读取的线程数。
 _READ_WORKERS = 8
 #: 每个线程分到的块数（块越少调度越省，块越多期限检查越细）。
@@ -610,6 +612,22 @@ def scan_budget_seconds(files: int) -> float:
     return _SCAN_DEADLINE_SECONDS + DISCOVERY_SECONDS_PER_ENTRY * files
 
 
+def _ordinary_paths(conn: Any, languages: list[str]) -> list[str]:
+    """#2183：只用语言索引确认范围，缺索引时由上层报告未验证。"""
+    marks = ",".join("?" * len(languages))
+    source = f"FROM ast_index INDEXED BY idx_ast_language WHERE language IN ({marks})"
+    over_limit = conn.execute(
+        f"SELECT 1 {source} LIMIT 1 OFFSET ?",
+        (*languages, _ORDINARY_FILE_LIMIT),
+    ).fetchone()
+    if over_limit is not None:
+        return []
+    # 范围已确认，只有此时才按同一个索引回表读取文件名。
+    return sorted(
+        str(row[0]) for row in conn.execute(f"SELECT file_path {source}", languages)
+    )
+
+
 def redirected_call_files(
     cache: Any,
     root: str,
@@ -639,17 +657,24 @@ def redirected_call_files(
             )
         }
         paths = sorted(files - checked_paths)
-        # 条件复用还要排除未曾调用目标服务的文件中新增的调用，先查旧绑定。
-        if conditional:
-            languages = sorted({lang for _, _, lang in declarations})
-            paths.extend(
-                path
-                for path, _ in _indexed_files(conn, root, languages)
-                if path not in checked_paths and path not in files
-            )
     except (sqlite3.Error, AttributeError):
         return None
-    return _changed_mentions(cache, root, paths, bare.encode("utf-8"), deadline)
+    # 优先检查旧绑定。同语言文件集较小时，普通请求也能发现此前无绑定的新增调用。
+    languages = sorted({lang for _, _, lang in declarations})
+    needle = bare.encode("utf-8")
+    try:
+        other = (
+            (path for path, _ in _indexed_files(conn, root, languages))
+            if conditional
+            else _ordinary_paths(conn, languages)
+        )
+    except (sqlite3.Error, AttributeError):
+        # 旧库没有语言索引时不退回全表扫描，已经能证明的过期仍须返回。
+        return _changed_mentions(cache, root, paths, needle, deadline) or None
+    paths.extend(
+        path for path in other if path not in checked_paths and path not in files
+    )
+    return _changed_mentions(cache, root, paths, needle, deadline)
 
 
 def _changed_mentions(
@@ -698,7 +723,8 @@ def _changed_mentions(
     changed = stale_reference_files(
         cache, root, [{"file": path} for path in contents], contents
     )
-    return changed if complete or changed else None
+    # 即使没有余下的路径，索引探测或最后一份摘要也可能已经耗尽预算。
+    return changed if changed or (complete and time.monotonic() <= deadline) else None
 
 
 def _non_call_sites(

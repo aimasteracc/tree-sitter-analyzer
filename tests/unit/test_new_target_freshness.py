@@ -29,9 +29,9 @@ _ALIAS = nav.P + "AliasService.java"
 _OLD, _NEW = nav._QUERIES
 
 
-def _query(root, facade, surface, target, tag=None):
+def _query(root, facade, surface, target, tag=None, *, file_path=nav.SERVICE):
     if surface == "mcp":
-        args = {"action": "callers", **nav._args(target)}
+        args = {"action": "callers", **nav._args(target), "file_path": file_path}
         if tag:
             args["if_none_match"] = tag
         return asyncio.run(facade.execute(args))
@@ -41,7 +41,7 @@ def _query(root, facade, surface, target, tag=None):
         "--callers",
         target,
         "--callers-file",
-        nav.SERVICE,
+        file_path,
         "--call-no-bodies",
         "--format",
         "json",
@@ -148,46 +148,81 @@ def test_missing_source_check_must_not_shortcut():
     )
 
 
+@pytest.mark.parametrize("surface", ["cli", "mcp"])
 @pytest.mark.parametrize("nonempty", [False, True])
 @pytest.mark.slow_ok  # 改写前后分别建立索引，证明新增的直接调用。
-def test_new_caller_not_previously_bound_to_service(tmp_path, nonempty):
-    # 没有到目标服务的旧绑定。即使边层已有同名候选，条件读取也应发现新增调用。
+def test_new_caller_not_previously_bound_to_service(
+    tmp_path, monkeypatch, nonempty, surface
+):
+    # 没有到目标服务的旧绑定。即使边层已有同名候选，普通和条件读取都应发现新增调用。
     root = tmp_path / "unbound"
     nav._write_project(root)
     if nonempty:
         (root / nav._NEW_FILE[0]).write_text(nav._NEW_FILE[1], encoding="utf-8")
-    path = root / (nav.P + "NewSource.java")
+    path = root / (nav.P + "ReportService.java")
     path.write_bytes(
-        b"package org.example.indices;\npublic class NewSource {\n"
-        b"  void f(UnboundService service, String name) {\n"
-        b"    service.legacyIndex(name);\n  }\n}\n"
+        b"package org.example.indices;\n\npublic class ReportService {\n"
+        b"  void report(IndicesRecords service, String name) {\n"
+        b"    service.buildReport(name);\n  }\n}\n"
     )
     assert nav._full_index(root, "full")["published"] is True
     facade = build_nav_facade(str(root))
-    warm = nav._mcp(facade, _NEW)
+    warm = _query(root, facade, surface, _NEW)
+    tag = warm["answer_etag"]
+    old_tag = _query(root, facade, surface, _OLD)["answer_etag"]
+    control = "ClusterStateService.updateIndices"
+    other_tag = _query(root, facade, surface, control, file_path=nav.CLUSTER)[
+        "answer_etag"
+    ]
+    assert _query(root, facade, surface, _NEW, tag)["unchanged"] is True
     assert warm["caller_count"] == int(nonempty)
     assert warm["java_dispatch_sites_total"] == 1
     stamp = path.stat()
+    original = path.read_bytes()
     path.write_bytes(
-        path.read_bytes()
-        .replace(b"UnboundService", b"IndicesService")
-        .replace(b"legacyIndex", b"createIndex")
+        original.replace(b"IndicesRecords", b"IndicesService").replace(
+            b"buildReport", b"createIndex"
+        )
     )
     os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
     assert (path.stat().st_size, path.stat().st_mtime_ns) == (
         stamp.st_size,
         stamp.st_mtime_ns,
     )
-    changed = _query(root, facade, "mcp", _NEW, warm["answer_etag"])
-    assert (changed.get("unchanged"), changed.get("stale")) == (None, True)
-    assert changed["answer_etag"] != warm["answer_etag"]
-    assert "NewSource.java" in changed["next_step"]
+    plain = _query(root, facade, surface, _NEW)
+    conditional = _query(root, facade, surface, _NEW, tag)
+    for changed in (plain, conditional):
+        assert (changed.get("unchanged"), changed.get("stale")) == (None, True)
+        assert changed["answer_etag"] != tag
+        assert changed["source_evidence"]["reason"] == fresh.STALE_REASON
+        assert "ReportService.java" in changed["next_step"]
+    assert plain["answer_etag"] == conditional["answer_etag"]
+    assert _query(root, facade, surface, _OLD, old_tag)["unchanged"] is True
+    assert (
+        _query(root, facade, surface, control, other_tag, file_path=nav.CLUSTER)[
+            "unchanged"
+        ]
+        is True
+    )
+    # 超出普通请求的扩展范围时，禁止把部分复核说成全部验证。
+    with monkeypatch.context() as patch:
+        patch.setattr(checks, "_ORDINARY_FILE_LIMIT", 4)
+        scoped = _query(root, facade, surface, _NEW)
+        assert scoped["source_evidence"]["freshness"] == "unknown"
+        assert scoped["source_evidence"]["reason"] == fresh.SCOPED_REASON
+        assert scoped["completeness"] != "complete"
+        assert _query(root, facade, surface, _NEW, tag)["stale"] is True
     oracle = tmp_path / "rebuilt"
     shutil.copytree(root, oracle, ignore=shutil.ignore_patterns(".ast-cache"))
     assert nav._full_index(oracle, "full")["published"] is True
     actual = nav._direct(oracle, _NEW)
     assert actual["caller_count"] == int(nonempty) + 1
-    assert nav.P + "NewSource.java" in {entry["file"] for entry in actual["callers"]}
+    assert (nav.P + "ReportService.java", 5) in {
+        (entry["file"], entry["call_site_line"]) for entry in actual["callers"]
+    }
+    path.write_bytes(original)
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert _query(root, facade, surface, _NEW, tag)["unchanged"] is True
 
 
 def test_budget_exhausted_before_checking_previous_binding(tmp_path, monkeypatch):
@@ -199,6 +234,8 @@ def test_budget_exhausted_before_checking_previous_binding(tmp_path, monkeypatch
     assert warm["source_evidence"]["reason"] == fresh.SCOPED_REASON
     monkeypatch.setattr(evidence_file_cache, "MAX_TOTAL_BYTES", 1)
     reference_vocab.clear()
+    plain = _query(tmp_path, facade, "mcp", _NEW)
+    assert plain["source_evidence"]["reason"] == fresh.UNKNOWN_REASON
     changed = _query(tmp_path, facade, "mcp", _NEW, warm["answer_etag"])
     assert changed["source_evidence"]["reason"] == fresh.UNKNOWN_REASON
     assert "unchanged" not in changed
@@ -258,6 +295,7 @@ def test_interrupted_check_keeps_proven_difference_only(tmp_path, monkeypatch):
             )
 
         path.write_bytes(path.read_bytes().replace(b"removeIndex", b"createIndex"))
+        assert verify(seconds=-1) is None
         assert verify(_ALIAS, seconds=-1) is None
         assert verify("missing.java") is None
         assert verify(_ALIAS, "missing.java") == [_ALIAS]
@@ -284,3 +322,65 @@ def test_no_change_time_does_not_cache_negative_mention(tmp_path, monkeypatch):
         == []
     )
     assert len(reference_vocab.for_root(root)) == 0
+
+
+def test_ordinary_lookup_uses_bounded_language_index_and_keeps_old_bindings(
+    tmp_path, monkeypatch
+):
+    # 先检查索引键，超过范围时不能加载所有路径。缺少索引时仍应保留旧绑定的确证。
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.executescript("""
+            CREATE TABLE ast_index(file_path, language);
+            CREATE INDEX idx_ast_language ON ast_index(language);
+            CREATE TABLE ast_symbol_rows(file_path, line, language, name, kind);
+            INSERT INTO ast_symbol_rows VALUES ('Service.java',1,'java','createIndex','method');
+            CREATE TABLE edges(file_path, kind, callee_resolved_file);
+            CREATE INDEX idx_edges_resolved ON edges(callee_resolved_file);
+            INSERT INTO edges VALUES ('Bound.java','calls','Service.java');
+            INSERT INTO ast_index VALUES ('Bound.java','java'),('Other.py','python');
+        """)
+        conn.executemany(
+            "INSERT INTO ast_index VALUES (?,'java')",
+            [(f"F{i}.java",) for i in range(2047)],
+        )
+        cache = SimpleNamespace(get_conn=lambda: conn)
+        checked = []
+        statements = []
+        conn.set_trace_callback(statements.append)
+
+        def observe(cache, root, paths, needle, deadline):
+            checked.append(paths)
+            return []
+
+        monkeypatch.setattr(checks, "_changed_mentions", observe)
+
+        def ask(conditional=False):
+            statements.clear()
+            return checks.redirected_call_files(
+                cache,
+                str(tmp_path),
+                _NEW,
+                "Service.java",
+                checked_paths=set(),
+                conditional=conditional,
+            )
+
+        assert ask() == []
+        assert len(checked[-1]) == 2048
+        assert checked[-1][0] == "Bound.java"
+        assert "Other.py" not in checked[-1]
+        conn.execute("INSERT INTO ast_index VALUES ('Last.java','java')")
+        assert ask() == []
+        assert checked[-1] == ["Bound.java"]
+        probes = [sql for sql in statements if "FROM ast_index" in sql]
+        assert len(probes) == 1
+        assert "LIMIT 1 OFFSET 2048" in probes[0]
+        plan = conn.execute("EXPLAIN QUERY PLAN " + probes[0]).fetchall()
+        assert any("COVERING INDEX idx_ast_language" in row[3] for row in plan)
+        assert ask(conditional=True) == []
+        assert len(checked[-1]) == 2049
+        conn.execute("DROP INDEX idx_ast_language")
+        assert ask() is None
+        assert checked[-1] == ["Bound.java"]
+        monkeypatch.setattr(checks, "_changed_mentions", lambda *args: ["Bound.java"])
+        assert ask() == ["Bound.java"]
