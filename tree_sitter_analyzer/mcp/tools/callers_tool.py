@@ -1409,12 +1409,14 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         if open_step:
             next_step = f"{open_step} {next_step}" if next_step else open_step
         if bindings_only and evidence.get("reason") == SCOPED_REASON:
-            scope_step = (
+            previous_step = next_step
+            next_step = (
                 "Only previously bound calls were checked for redirects. "
                 "New callers may be missing. Recheck with if_none_match "
                 "(CLI --if-none-match) using answer_etag or refresh the index."
             )
-            next_step = f"{scope_step} {next_step}" if next_step else scope_step
+            if previous_step:
+                next_step += f" {previous_step}"
         if next_step:
             result["next_step"] = next_step
 
