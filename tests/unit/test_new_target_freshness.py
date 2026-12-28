@@ -390,6 +390,10 @@ def test_ordinary_lookup_uses_bounded_language_index_and_keeps_old_bindings(
         assert any("COVERING INDEX idx_ast_language" in row[3] for row in plan)
         assert ask(conditional=True) == checks.RedirectCheck([], bindings_only=False)
         assert len(checked[-1]) == 2049
+        with monkeypatch.context() as patch:
+            patch.setattr(checks, "_changed_mentions", lambda *args: None)
+            assert ask() is None
+            assert ask(conditional=True) is None
         conn.execute("DROP INDEX idx_ast_language")
         assert ask() is None
         assert checked[-1] == ["Bound.java"]

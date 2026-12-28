@@ -630,7 +630,7 @@ def _ordinary_paths(conn: Any, languages: list[str]) -> list[str] | None:
 
 @dataclass(frozen=True)
 class RedirectCheck:
-    """Which files changed and whether the redirect check used old bindings alone."""
+    """记录已变更的文件，以及调用改指检查是否只覆盖旧绑定。"""
 
     changed: list[str]
     bindings_only: bool
