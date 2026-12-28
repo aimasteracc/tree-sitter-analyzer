@@ -266,3 +266,229 @@ def test_reparse_point_files_use_full_realpath(tmp_path, monkeypatch) -> None:
     resolved = _realpath_of_regular_file(str(target), info, {})
 
     assert (resolved, calls) == (real(target), [str(target)])
+
+
+@pytest.fixture
+def path_only_full_index(tmp_path, monkeypatch):
+    """模拟 Windows：枚举只取文件元数据，捕获另行绑定摘要。"""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from tree_sitter_analyzer import indexing_snapshot
+    from tree_sitter_analyzer.cache import extraction
+    from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
+
+    # 只让枚举和解析走路径分支，不修改全局 os.name。
+    path_os = SimpleNamespace(**vars(os))
+    path_os.name = "nt"
+    monkeypatch.setenv("TSA_INDEX_WORKERS", "0")
+    monkeypatch.setattr(indexing_snapshot, "os", path_os)
+    monkeypatch.setattr(extraction, "os", path_os)
+    monkeypatch.setattr(generation_store, "_PATH_ONLY_SOURCE", True)
+    source = tmp_path / "app.py"
+    source.write_bytes(b"def alpha():\n    return 1\n")
+    # Windows 路径上的 ctime 表示创建时间。固定它，避免发布前的等长改写
+    # 在 POSIX 上先被元数据变化拦住，导致测试没有真正走到摘要复核。
+    created = source.stat().st_ctime_ns
+    from_stat = indexing_snapshot.IndexFileFingerprint.from_stat
+
+    def path_fingerprint(cls, info, **kwargs):
+        return replace(from_stat(info, **kwargs), ctime_ns=created)
+
+    monkeypatch.setattr(
+        indexing_snapshot.IndexFileFingerprint,
+        "from_stat",
+        classmethod(path_fingerprint),
+    )
+    return CodeGraphFullIndexTool(str(tmp_path)), source
+
+
+def _touch(source):
+    info = source.stat()
+    os.utime(source, ns=(info.st_atime_ns, info.st_mtime_ns - 60_000_000_000))
+
+
+def _replace_same_size_and_mtime(source):
+    info = source.stat()
+    source.write_bytes(b"def bravo():\n    return 2\n")
+    os.utime(source, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+
+async def _refresh_full(tool):
+    result = await tool.execute({"max_files": 10, "mode": "incremental"})
+    assert result["published"] and result["scope_complete"], result
+    return result["phases"]
+
+
+@pytest.mark.asyncio
+async def test_full_index_path_only_touch_restamps_and_publishes(
+    path_only_full_index, monkeypatch
+):
+    from tree_sitter_analyzer import incremental_sync_support
+    from tree_sitter_analyzer.cache.generation_routing import resolve_index_location
+
+    tool, source = path_only_full_index
+    await _refresh_full(tool)
+    root = str(source.parent)
+    first = resolve_index_location(root).path
+    unchanged = await _refresh_full(tool)
+    second = resolve_index_location(root).path
+    _touch(source)
+    reads = []
+    original = incremental_sync_support.file_content_hash
+
+    def record_read(path):
+        reads.append(path)
+        return original(path)
+
+    monkeypatch.setattr(incremental_sync_support, "file_content_hash", record_read)
+    touched = await _refresh_full(tool)
+    third = resolve_index_location(root).path
+
+    # 即使内容不变，full-index 仍发布新版本；新版本的索引行要带新戳记。
+    assert len({first, second, third}) == 3
+    # AST 阶段结束后同步阶段仍按原有路径核对源码。
+    assert any(os.path.samefile(path, source) for path in reads)
+    for phases in (unchanged, touched):
+        ast = phases["ast_cache"]
+        assert (ast["files_indexed"], ast["files_cached"]) == (0, 1)
+        assert phases["incremental_sync"]["updated_files"] == 0
+    connection = sqlite3.connect(third.as_uri() + "?mode=ro", uri=True)
+    try:
+        row = connection.execute("SELECT mtime_ns FROM ast_index").fetchone()
+        assert row == (source.stat().st_mtime_ns,)
+    finally:
+        connection.close()
+
+
+@pytest.mark.asyncio
+async def test_full_index_path_only_rebinds_each_run(path_only_full_index):
+    tool, source = path_only_full_index
+    await _refresh_full(tool)
+    _touch(source)
+    await _refresh_full(tool)
+    # 同一工具实例的上一轮摘要不能遮住真实改写，也不能靠同步阶段补救。
+    _replace_same_size_and_mtime(source)
+    phases = await _refresh_full(tool)
+
+    assert _published_symbols(source.parent) == ["bravo"]
+    assert phases["ast_cache"]["files_indexed"] == 1
+    assert phases["incremental_sync"]["updated_files"] == 0
+
+
+@pytest.mark.asyncio
+async def test_full_index_path_only_missing_digest_reextracts(
+    path_only_full_index, monkeypatch
+):
+    from tree_sitter_analyzer.cache import generation_indexing
+
+    tool, source = path_only_full_index
+    await _refresh_full(tool)
+    _touch(source)
+    monkeypatch.setattr(generation_indexing, "bound_digests", lambda candidate: {})
+    phases = await _refresh_full(tool)
+
+    assert phases["ast_cache"]["files_indexed"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["unreadable", "changed_before_publish"])
+async def test_full_index_path_only_rejects_unverified_source(
+    path_only_full_index, monkeypatch, failure
+):
+    from tree_sitter_analyzer import index_source_stream
+    from tree_sitter_analyzer.cache.generation_routing import resolve_index_location
+
+    tool, source = path_only_full_index
+    await _refresh_full(tool)
+    root = str(source.parent)
+    active = resolve_index_location(root).path
+    if failure == "unreadable":
+
+        def locked(*args):
+            raise index_source_stream.SourceUnreadable(PermissionError(13, "拒绝访问"))
+
+        monkeypatch.setattr(index_source_stream, "hash_source_at", locked)
+    else:
+        _touch(source)
+        publish = generation_store.GenerationStore.publish
+
+        def edit_then_publish(self, prepared):
+            _replace_same_size_and_mtime(source)
+            return publish(self, prepared)
+
+        monkeypatch.setattr(
+            generation_store.GenerationStore, "publish", edit_then_publish
+        )
+
+    result = await tool.execute({"max_files": 10})
+    assert result["published"] is False and result["success"] is False, result
+    if failure == "unreadable":
+        ast = result["phases"]["ast_cache"]
+        assert (ast["errors"], ast["files_cached"]) == (1, 0)
+        assert "source unreadable" in ast["error_details"][0]["reason"]
+    else:
+        assert result["cause_code"] == "INDEX_GENERATION_SOURCE_CHANGED"
+        assert result["changes"] == ["content: app.py"]
+    assert resolve_index_location(root).path == active
+    assert _published_symbols(source.parent) == ["alpha"]
+
+
+@pytest.mark.asyncio
+async def test_full_index_path_only_releases_binding_on_failure(
+    path_only_full_index, monkeypatch
+):
+    from tree_sitter_analyzer.ast_cache import ASTCache
+
+    tool, source = path_only_full_index
+    await _refresh_full(tool)
+    _touch(source)
+    seen = []
+
+    def fail(cache, **kwargs):
+        seen.append((cache, set(cache._bound_source_digests)))
+        raise OSError("提取中断")
+
+    monkeypatch.setattr(ASTCache, "index_project", fail)
+    result = await tool.execute({"max_files": 10})
+
+    assert result["published"] is False
+    [(cache, bound)] = seen
+    assert (bound, cache._bound_source_digests) == ({"app.py"}, {})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mode, bound, files_indexed",
+    [("incremental", {"app.py"}, 0), ("full", set(), 1)],
+)
+async def test_full_index_path_only_binds_digests_only_when_incremental(
+    path_only_full_index, monkeypatch, mode, bound, files_indexed
+):
+    # #2196 评审（#1993）：强制重建不得复用捕获时绑定的摘要，必须重新提取。
+    from tree_sitter_analyzer import indexing_candidate_materialization
+    from tree_sitter_analyzer.ast_cache import ASTCache
+
+    # 夹具模拟 Windows；POSIX 上强制重建另走冻结副本（只在 POSIX 支持），一并关掉。
+    monkeypatch.setattr(
+        indexing_candidate_materialization,
+        "secure_candidate_materialization_supported",
+        lambda: False,
+    )
+    tool, source = path_only_full_index
+    await _refresh_full(tool)
+    seen = []
+    index_project = ASTCache.index_project
+
+    def record(cache, *args, **kwargs):
+        seen.append(set(cache._bound_source_digests))
+        return index_project(cache, *args, **kwargs)
+
+    monkeypatch.setattr(ASTCache, "index_project", record)
+    result = await tool.execute({"max_files": 10, "mode": mode})
+
+    assert result["published"] and result["scope_complete"], str(result.get("phases"))
+    assert (seen, result["phases"]["ast_cache"]["files_indexed"]) == (
+        [bound],
+        files_indexed,
+    )

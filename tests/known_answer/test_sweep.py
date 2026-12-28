@@ -1,7 +1,8 @@
-"""``scripts.wrong_complete.sweep`` / ``candidates`` 的单元测试（夜间扫描的评分与抽样）。
+"""``scripts.wrong_complete.sweep`` 的单元测试（夜间扫描的评分）。
 
 RFC-0047 阶段 2（夜间档）也在这里：``judge`` 的行带 §1 记录、按标注评分、``--baseline``。
-标注的读取在 ``test_gate_labels.py``，合并成夜间板在 ``test_scoreboard_merge.py``。
+抽样在 ``test_candidates.py``，标注的读取在 ``test_gate_labels.py``，合并成夜间板在
+``test_scoreboard_merge.py``。
 """
 
 from __future__ import annotations
@@ -17,12 +18,7 @@ import pytest
 from benchmarks.callers_gate.corpus import sha256_file
 from scripts.wrong_complete import gate_labels, sweep
 from scripts.wrong_complete import scoreboard as sb
-from scripts.wrong_complete.candidates import (
-    Candidate,
-    java_methods,
-    python_methods,
-    sample,
-)
+from scripts.wrong_complete.candidates import Candidate
 from scripts.wrong_complete.grep_cost import GrepCost
 from scripts.wrong_complete.sites import POSSIBLE, Site, Target
 
@@ -142,44 +138,6 @@ def test_main_exits_zero_without_wrong_complete(
 ) -> None:
     row = sweep.judge(_CANDIDATE, _answers("unknown"), [_SITE], {}, {}, "rich", _COST)
     assert _main(tmp_path, monkeypatch, _report(row)) == 0
-
-
-def test_python_methods_are_enumerated_with_their_class(tmp_path: Path) -> None:
-    (tmp_path / "m.py").write_text(
-        "class A:\n    def run(self):\n        pass\n\n\ndef free():\n    pass\n",
-        encoding="utf-8",
-    )
-    assert python_methods(tmp_path, ["m.py"]) == [Target("m.py", "run", "A", 2)]
-
-
-def test_java_methods_skip_constructors_and_calls(tmp_path: Path) -> None:
-    text = (
-        "public final class Gson {\n"
-        "  public Gson() {\n"
-        "  }\n"
-        "  public Object getDelegateAdapter(Object a) {\n"
-        "    return toJson(a);\n"
-        "  }\n"
-        "}\n"
-    )
-    (tmp_path / "Gson.java").write_text(text, encoding="utf-8")
-    assert java_methods(tmp_path, ["Gson.java"]) == [
-        Target("Gson.java", "getDelegateAdapter", "Gson", 4)
-    ]
-
-
-def test_sample_picks_single_definition_methods_with_call_lines(tmp_path: Path) -> None:
-    # 临时目录里的小项目，不扫描本仓库（#1779 教训）。
-    files = {
-        "a.py": "class A:\n    def render_all(self):\n        return 1\n\n    def unused_one(self):\n        return 2\n",
-        "b.py": "from a import A\n\n\ndef go(x: A):\n    return x.render_all()\n",
-        "c.py": "class C:\n    def render_all(self):\n        return 3\n\n    def solo_call(self):\n        return self.render_all()\n",
-        "d.py": "def go2(c):\n    return c.solo_call()\n",
-    }
-    for rel, text in files.items():
-        (tmp_path / rel).write_text(text, encoding="utf-8")
-    picked = sample(tmp_path, "py", 1, 10, files=sorted(files))
-    assert [c.target.qualified for c in picked] == ["C.solo_call"]
 
 
 # --- RFC-0047 阶段 2：judge 的行带 §1 记录 -------------------------------------

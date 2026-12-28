@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import glob
 import os
+import sqlite3
 from typing import Any
 
 from ..ast_cache import ASTCache
@@ -27,6 +28,7 @@ from ..graph.edge_store import (
     public_target_id,
 )
 from ..graph.path_ids import decode_node_id, encode_node_id, load_batch_paths
+from ..navigation_read_ahead import prefetch_file_sources
 from .builder import (
     _DEFAULT_DOC_PATTERNS,
     KnowledgeGraphBuilder,
@@ -86,6 +88,26 @@ def overview(
     return payload
 
 
+def _explorer_files(conn: sqlite3.Connection) -> sqlite3.Cursor:
+    """#2170：从两个覆盖索引读取路径与语言，避免按路径回表读取大段 AST。"""
+    # 同一语句的两次扫描共享快照。每个 rowid 各有一个路径和一种语言，
+    # MAX 只取出各列唯一的非空值，不依赖两个索引的遍历顺序或名称。
+    try:
+        return conn.execute(
+            "SELECT MAX(file_path) AS file_path, MAX(language) AS language FROM ("
+            "SELECT rowid AS id, file_path, NULL AS language FROM ast_index "
+            "UNION ALL SELECT rowid, NULL, language FROM ast_index"
+            ") GROUP BY id ORDER BY file_path"
+        )
+    except sqlite3.OperationalError as exc:
+        # 无 rowid 的表仍按原查询读取，其他错误（包括中断）直接交给调用方。
+        if str(exc) != "no such column: rowid":
+            raise
+        return conn.execute(
+            "SELECT file_path, language FROM ast_index ORDER BY file_path"
+        )
+
+
 def explorer_nodes(project_root: str) -> list[KnowledgeNode]:
     """完整图里的全部文件与 Markdown 节点，只读文件行、文件端点的边行与文档。"""
     builder = KnowledgeGraphBuilder(project_root)
@@ -93,9 +115,7 @@ def explorer_nodes(project_root: str) -> list[KnowledgeNode]:
     cache = ASTCache(builder.project_root)
     try:
         conn = cache.get_conn()
-        for row in conn.execute(
-            "SELECT file_path, language FROM ast_index ORDER BY file_path"
-        ):
+        for row in _explorer_files(conn):
             path = str(row["file_path"])
             builder._upsert_node(
                 nodes,
@@ -107,7 +127,9 @@ def explorer_nodes(project_root: str) -> list[KnowledgeNode]:
                     language=row["language"],
                 ),
             )
-        _add_edge_only_files(builder, conn, nodes)
+        paths = load_batch_paths(conn)
+        prefetch_file_sources(cache, conn, paths)
+        _add_edge_only_files(builder, conn, nodes, paths)
     finally:
         cache.close()
     builder._add_markdown_links(
@@ -121,7 +143,10 @@ def explorer_nodes(project_root: str) -> list[KnowledgeNode]:
 
 
 def _add_edge_only_files(
-    builder: KnowledgeGraphBuilder, conn: Any, nodes: dict[str, KnowledgeNode]
+    builder: KnowledgeGraphBuilder,
+    conn: Any,
+    nodes: dict[str, KnowledgeNode],
+    paths: dict[int, str] | None,
 ) -> None:
     """补上只在边行里出现、没有索引行的文件端点，与完整构建建成的占位节点相同。
 
@@ -129,7 +154,6 @@ def _add_edge_only_files(
     不重复的端点核对（本仓库 2,942 个，约 6 ms），有缺口时才按完整构建的顺序读边行，
     让占位节点取同一行的语言。
     """
-    paths = load_batch_paths(conn)
     stored = conn.execute(_FILE_ENDPOINTS).fetchall()
     if all(decode_node_id(conn, str(row[0]), paths=paths) in nodes for row in stored):
         return

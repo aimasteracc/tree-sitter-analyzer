@@ -418,6 +418,7 @@ class CodeGraphFullIndexTool(BaseMCPTool):
         candidate_snapshot: IndexCandidateSnapshot | None = None,
         *,
         started_at: float | None = None,
+        source_digests: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         self.validate_arguments(arguments)
 
@@ -523,6 +524,7 @@ class CodeGraphFullIndexTool(BaseMCPTool):
                     exclude_patterns=exclude_patterns,
                     candidate_snapshot=candidate_snapshot,
                     source_scope=source_scope,
+                    source_digests=source_digests,
                     _cache=shared_cache,
                 )
             phases["ast_cache"] = ast_phase
@@ -809,6 +811,7 @@ class CodeGraphFullIndexTool(BaseMCPTool):
         exclude_patterns: frozenset[str] | None = None,
         candidate_snapshot: IndexCandidateSnapshot | None = None,
         source_scope: SourceScopeDescriptor | None = None,
+        source_digests: dict[str, str] | None = None,
         _cache: Any | None = None,
     ) -> dict[str, Any]:
         t0 = time.monotonic()
@@ -833,6 +836,9 @@ class CodeGraphFullIndexTool(BaseMCPTool):
                 index_kwargs["source_scope"] = source_scope
             if candidate_snapshot is not None:
                 index_kwargs["candidate_snapshot"] = candidate_snapshot
+            if source_digests:
+                # #1993：只在本次 AST 提取判定中复用捕获时的摘要。
+                cache._bound_source_digests = source_digests
             result = cache.index_project(**index_kwargs)
             elapsed = round(time.monotonic() - t0, 3)
             indexed = result.get("indexed", 0)
@@ -921,6 +927,9 @@ class CodeGraphFullIndexTool(BaseMCPTool):
                 elapsed_seconds=round(time.monotonic() - t0, 3),
             )
         finally:
+            if source_digests and cache is not None:
+                # 共享缓存交给同步阶段前清除绑定，保留同步原有的独立读取。
+                cache._bound_source_digests = {}
             if owns_cache:
                 _safe_close_cache(cache)
 

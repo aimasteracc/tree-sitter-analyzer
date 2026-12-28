@@ -118,12 +118,15 @@ Spring Framework 与 Boot。18,045 个 Java 文件逐一核对无遗漏。空库
    更新即使全是未解析的边也不能视为空表。认证用的两个部分索引仍需保留。
 2. 文件结果按块到达时只累加新行的成本，单独验证跨块、刚好触及上限、
    一条记录超过上限和末尾余量。计数用于定位重复工作，墙钟时间须独立实测。
+3. 路径平台把摘要保存在候选的独立字段里。增量刷新缺少这份证据时，仅改时间戳
+   会多提取一次，等长改写并恢复时间戳则要靠后续同步补救。需分别核对两个阶段。
 
 ### Required guardrail
 
 `tests/unit/test_ast_cache_index_project.py` 对照重建和增量路径，跟踪实际 SQL、
 索引、计量次数与批次。按 `docs/specs/index-build-throughput.md` 检查真实命令
 产生的文件范围、调用关系和认证状态。
+`tests/unit/test_refresh_perf_1673.py` 模拟路径平台，核对提取次数、发布和源码复核。
 
 ## 2026-12 — 用能暴露错误的测试校验推荐，单独核对别名导入
 
@@ -2943,6 +2946,12 @@ tree-sitter-kotlin 1.1.0）解析不了 kotlinpoet 里 `public class Builder` �
 调用与导入边，已在 Issue 上更正。本地的 `scripts/check_patch_coverage.py` 第一次在新模块提交前
 运行，读的是 `git diff`，看不见未跟踪的新文件而空过；提交后同一命令报出 8 处未覆盖。
 
+#2170 复核资源管理器时，原查询虽然只取路径和语言两列，仍要按路径回表。
+在 SQLite 3.55.0 的三行夹具上，原计划是一次非覆盖扫描。把两列分别投影，
+在同一语句里按 `rowid` 配对，计划变成两次覆盖扫描。
+随后按文件端点的方向分开测量，固定的 Elasticsearch 索引在源端有 580,031 行，
+目标端为 0 行。平分线程给两端会有一半线程没有数据可读。
+
 ### Lessons learned
 
 1. 声称“与完整视图一致”的按需读取，要用同一份真实索引把两边的节点、属性、边和顺序全部比对。
@@ -2952,6 +2961,10 @@ tree-sitter-kotlin 1.1.0）解析不了 kotlinpoet 里 `public class Builder` �
 3. 设计规则对外发布前，先用存储里的真实行核对它依赖的形状（目标是占位还是定义），
    不要从名字推断。
 4. 本地补丁覆盖检查读的是已提交的差异；新文件提交前运行会空过，先提交再运行。
+5. 取列少不代表读页少。用 `EXPLAIN QUERY PLAN` 核对实际执行的语句，并用扫描顺序
+   不同、有重复语言的样本验证路径与语言仍一一对应。
+6. 预读应给实际占用时间的方向分配有界的工作量。保留原连接上的完整查询，
+   让预读失败只影响耗时，原连接的中断仍按错误传播。
 
 ### Required guardrail
 
@@ -2960,6 +2973,10 @@ tree-sitter-kotlin 1.1.0）解析不了 kotlinpoet 里 `public class Builder` �
 `tests/unit/test_knowledge_graph_first_screen.py::test_explorer_lists_the_same_files_as_the_full_graph`
 与 `tests/unit/test_knowledge_graph_first_screen.py::test_the_first_screen_edges_are_the_full_graph_edges_among_its_nodes`
 （期望值都取自同一索引的完整构建，均引用 #2176）。补丁覆盖在 PR 上由 Codecov 按提交后的差异检查。
+`tests/unit/test_knowledge_graph_first_screen.py::test_explorer_reads_paths_and_languages_from_covering_indexes`
+还核对 #2170 的查询计划与旧库兼容性。
+`tests/unit/test_navigation_read_ahead.py::test_file_read_ahead_keeps_one_authoritative_endpoint_query`
+核对预读上限、失败时的回退和原查询次数。
 
 ## 2026-12 — 文档计数和旧提交不能反复占用跨平台 CI
 
@@ -3022,3 +3039,64 @@ callers）。用同一提交的这个文件重跑 TSA，答复是对的：调用
 `tests/known_answer/test_grep_cost.py` 的 CRLF 读入用例与真实 `git grep` 对照用例
 （夹具含 CRLF 文件）钉住 grep 字节；`tests/known_answer/test_scoreboard_merge.py`
 钉住缺组即失败、不写 pin，以及 `--expect` 与扫描矩阵的 label 一致。
+
+## 2026-12 — 抽样的“唯一定义”只数了类方法，同名的模块函数漏掉
+
+### Context
+
+#2181 首次夜间运行（run 52008181701）在 rich 组记下 1 个假调用方：`Progress.track`
+的裸名提问把 `test_track` 列为调用方。逐条审阅 32 个漏判与假调用方后确认这不是 TSA 的
+错：`rich/progress.py` 里还有同名的模块函数 `track`（第 104 行），裸名提问本来就指向两个
+定义，TSA 返回两者调用方的并集。抽样器 `scripts/wrong_complete/candidates.py` 声明只取
+“整个仓库只有一个定义”的名字，但计数只数类方法，模块函数与嵌套函数不在内。修正后用同一
+提交的 rich 源码对比两个种子各 40 个目标：种子 20261024 换掉 2 个（`Progress.track`，以及
+同样与模块函数 `cells.cell_len` 同名的 `Text.cell_len`），其余 38 个与顺序不变；种子
+20261101 不变。
+
+### Lessons learned
+
+1. 抽样器声明的筛选条件（“只有一个定义”）要用覆盖全部定义种类的计数来实现，并有用例
+   钉住；只数一种定义会让有歧义的目标混进来，记分板随之报出不属于 TSA 的假调用方。
+2. 修改已审阅基线所用的抽样时，把新条件放在打乱之后，其余目标与顺序不变，只需重审被
+   替换进来的目标；并用真实源码对比改前改后的抽样结果确认这一点。
+3. 计数时要按 Python 源文件自己的编码规则读取。按 UTF-8 文本解析会跳过带 BOM 或用
+   PEP 263 声明其他编码的合法文件，其中的同名定义就被漏数（PR #2190 评审 44f5e6b4）。
+   把原始字节交给 `ast.parse` 即可。
+
+### Required guardrail
+
+`tests/known_answer/test_candidates.py` 钉住三点：与模块函数同名的方法不被抽中；排除发生在
+打乱之后，其余抽样结果与顺序不变；带 UTF-8 BOM 或 PEP 263 Latin-1 声明的文件也被枚举和计数。
+
+## 2026-12 — Windows 冷目录的大小在枚举后才变成真实值，认证扫描把它当成目录变化
+
+### Context
+
+#1993 在 Windows 11 上对 Elasticsearch 全仓（29,908 个支持文件、13,277 个目录）做全量
+索引，第 4、5 次都不发布：认证扫描以 `dir_identity_changed` 结束。诊断钩子记下 571 和
+2,739 个目录在“扫描时”与“整遍结束后复核时”只差 `st_size`：扫描时为 0，复核时为 4096
+或更大；mtime、ctime、inode 都相同。只读实验：在 1 小时以上未访问的 ES 源码树上，对每个
+目录先读大小、再枚举、再读，13,099 个目录中 3,380 个从 0 变成真实大小；紧接着第二遍
+0 个变化；`os.lstat` 与 `GetFileInformationByName` 每次结果相同。小仓库从不出现，推定是
+因为一遍扫描中它们的目录都还“热”。
+
+第一版修复（PR #2198 `07c80c80`）把目录大小整个移出身份。负责人评审指出：扫描后新增
+文件，同时目录 mtime 被恢复、其余身份字段不变时，原本能区分的 4096 → 8192 也会被忽略，
+可能漏掉新文件。最终改为：只差大小时重新列出目录项，与扫描时所见比较。
+
+### Lessons learned
+
+1. 内容没变，文件系统元数据也可能在两次读取之间变化：Windows 上目录的大小取决于目录
+   近期是否被打开过。把一个字段放进“身份”之前，要在冷、热两种状态下各读一次，确认它
+   稳定。
+2. 小仓库上的绿色不代表大仓库：冷热状态与规模相关，只有在大仓库上真实跑一遍才看得见。
+3. 发现某个字段不稳定时，不要直接丢掉它。先问它原来能区分哪些真实变化（这里是 mtime 被
+   恢复时新增的目录项），再用更直接的证据（目录项清单）替代，而不是放宽到不再检查。
+
+### Required guardrail
+
+`tests/unit/test_portable_source_walk_1835.py`：
+`test_directory_size_settling_after_its_listing_is_not_a_change` 与
+`test_scope_root_size_settling_after_its_listing_is_not_a_change` 钉住“只差大小且目录项
+不变时仍认证”；`test_entry_added_behind_a_size_only_change_is_flagged` 钉住“只差大小但
+目录项变了，即使 mtime 被恢复也判为不安全”。
