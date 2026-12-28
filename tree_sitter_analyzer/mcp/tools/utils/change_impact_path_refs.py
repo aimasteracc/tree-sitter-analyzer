@@ -1,8 +1,9 @@
 """按路径读取被改文件的测试，也是该文件的依赖（#2203）。
 
 测试常把仓库里的源文件当作样本数据，用 ``ROOT / "pkg" / "mod.py"``、
-``"pkg/mod.py"``、``os.path.join(ROOT, "pkg", "mod.py")`` 或
-``ROOT.joinpath("pkg", "mod.py")`` 定位。导入图看不到这种依赖，只按导入和文件名
+``"pkg/mod.py"``、``os.path.join(ROOT, "pkg", "mod.py")``、
+``Path(ROOT, "pkg", "mod.py")`` 或 ``ROOT.joinpath("pkg", "mod.py")`` 定位。
+导入图看不到这种依赖，只按导入和文件名
 选测会漏掉这些测试，按选择验证就成了假绿。
 
 只认能静态读出、至少含一层目录的路径：单独的文件名太常见，不能作为证据。
@@ -18,7 +19,8 @@ from pathlib import Path, PurePosixPath
 _PATH_TYPES = frozenset(
     {"Path", "PurePath", "PosixPath", "PurePosixPath", "WindowsPath", "PureWindowsPath"}
 )
-_JOIN_CALLS = frozenset({"join", "joinpath"})
+# 参数按顺序拼成路径的调用：``os.path.join``、``joinpath`` 和多参数的 Path 构造。
+_PATH_CALLS = _PATH_TYPES | {"join", "joinpath"}
 
 
 def path_reference_tests(
@@ -65,7 +67,7 @@ def _static_paths(tree: ast.AST) -> Iterator[str]:
             yield node.value
         elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
             yield from _literal_runs(_division_operands(node))
-        elif isinstance(node, ast.Call) and _callee_name(node.func) in _JOIN_CALLS:
+        elif isinstance(node, ast.Call) and _callee_name(node.func) in _PATH_CALLS:
             yield from _literal_runs(node.args)
 
 

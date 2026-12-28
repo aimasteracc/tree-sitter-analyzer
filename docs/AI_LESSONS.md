@@ -3092,7 +3092,7 @@ change-impact 选择）中，测试矩阵有 10 个失败事件（PR head × 测
 
 ### Required guardrail
 
-`tests/unit/test_change_impact_path_refs.py` 钉住：五种静态路径写法（斜杠拼接、整串字面量、
-os.path 的 join、Path 构造、joinpath）都会选中读取被改文件的测试；单独的文件名、其他目录的
+`tests/unit/test_change_impact_path_refs.py` 钉住：六种静态路径写法（斜杠拼接、整串字面量、
+os.path 的 join、单参数与多参数的 Path 构造、joinpath）都会选中读取被改文件的测试；单独的文件名、其他目录的
 同名文件、含变量的路径段都不算；带 BOM 或 Latin-1 声明的测试照常解析；经
 `_build_change_impact_result` 的完整响应中，`tests_to_run` 含该测试。

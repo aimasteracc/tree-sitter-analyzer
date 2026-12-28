@@ -28,8 +28,10 @@ def _project(tmp_path, body: str) -> str:
         'SAMPLE = os.path.join(ROOT, "pkg", "mcp", "server.py")\n',
         'SAMPLE = Path("pkg/mcp") / "server.py"\n',
         'SAMPLE = ROOT.joinpath("pkg", "mcp", "server.py")\n',
+        # PR #2205 Codex P2：多参数的 Path 构造同样是静态路径。
+        'SAMPLE = Path(ROOT, "pkg", "mcp", "server.py")\n',
     ],
-    ids=["slash_join", "literal", "os_path_join", "path_call", "joinpath"],
+    ids=["slash_join", "literal", "os_path_join", "path_call", "joinpath", "path_args"],
 )
 def test_static_path_to_the_changed_file_selects_the_test(tmp_path, body) -> None:
     # Issue #2203: test_refactoring_suggestions_tool.py 按路径读取 mcp/server.py，
