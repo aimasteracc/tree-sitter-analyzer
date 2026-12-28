@@ -169,6 +169,8 @@ def test_new_caller_not_previously_bound_to_service(
     facade = build_nav_facade(str(root))
     warm = _query(root, facade, surface, _NEW)
     tag = warm["answer_etag"]
+    hint = "Only previously bound calls were checked for redirects"
+    assert hint not in warm.get("next_step", "")
     old_tag = _query(root, facade, surface, _OLD)["answer_etag"]
     control = "ClusterStateService.updateIndices"
     other_tag = _query(root, facade, surface, control, file_path=nav.CLUSTER)[
@@ -211,7 +213,16 @@ def test_new_caller_not_previously_bound_to_service(
         assert scoped["source_evidence"]["freshness"] == "unknown"
         assert scoped["source_evidence"]["reason"] == fresh.SCOPED_REASON
         assert scoped["completeness"] != "complete"
-        assert _query(root, facade, surface, _NEW, tag)["stale"] is True
+        assert scoped["answer_etag"] == tag
+        assert scoped["next_step"] == scoped["agent_summary"]["next_step"]
+        assert hint in scoped["next_step"]
+        assert "if_none_match" in scoped["next_step"]
+        assert "--if-none-match" in scoped["next_step"]
+        assert "refresh" in scoped["next_step"]
+        rechecked = _query(root, facade, surface, _NEW, tag)
+        assert rechecked["stale"] is True
+        assert "ReportService.java" in rechecked["next_step"]
+        assert hint not in rechecked["next_step"]
     oracle = tmp_path / "rebuilt"
     shutil.copytree(root, oracle, ignore=shutil.ignore_patterns(".ast-cache"))
     assert nav._full_index(oracle, "full")["published"] is True
@@ -365,22 +376,22 @@ def test_ordinary_lookup_uses_bounded_language_index_and_keeps_old_bindings(
                 conditional=conditional,
             )
 
-        assert ask() == []
+        assert ask() == checks.RedirectCheck([], bindings_only=False)
         assert len(checked[-1]) == 2048
         assert checked[-1][0] == "Bound.java"
         assert "Other.py" not in checked[-1]
         conn.execute("INSERT INTO ast_index VALUES ('Last.java','java')")
-        assert ask() == []
+        assert ask() == checks.RedirectCheck([], bindings_only=True)
         assert checked[-1] == ["Bound.java"]
         probes = [sql for sql in statements if "FROM ast_index" in sql]
         assert len(probes) == 1
         assert "LIMIT 1 OFFSET 2048" in probes[0]
         plan = conn.execute("EXPLAIN QUERY PLAN " + probes[0]).fetchall()
         assert any("COVERING INDEX idx_ast_language" in row[3] for row in plan)
-        assert ask(conditional=True) == []
+        assert ask(conditional=True) == checks.RedirectCheck([], bindings_only=False)
         assert len(checked[-1]) == 2049
         conn.execute("DROP INDEX idx_ast_language")
         assert ask() is None
         assert checked[-1] == ["Bound.java"]
         monkeypatch.setattr(checks, "_changed_mentions", lambda *args: ["Bound.java"])
-        assert ask() == ["Bound.java"]
+        assert ask() == checks.RedirectCheck(["Bound.java"], bindings_only=True)
