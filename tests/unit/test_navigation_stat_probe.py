@@ -70,7 +70,7 @@ def test_control_and_exception_restore_original_functions(tmp_path, monkeypatch)
     assert len(records) == 1
 
 
-def test_pairs_keep_slow_samples_and_reject_evidence_drift(tmp_path, monkeypatch):
+def _local_host(tmp_path, monkeypatch):
     host = SimpleNamespace(_root=None)
     host.bind = lambda root: setattr(host, "_root", root)
     host.close = lambda: setattr(host, "_root", None)
@@ -78,6 +78,11 @@ def test_pairs_keep_slow_samples_and_reject_evidence_drift(tmp_path, monkeypatch
     monkeypatch.setattr(probe, "HASHES", {})
     location = SimpleNamespace(published=True, path=tmp_path / "index.db")
     monkeypatch.setattr(probe, "resolve_index_location", lambda root: location)
+    return host
+
+
+def test_pairs_keep_slow_samples_and_reject_evidence_drift(tmp_path, monkeypatch):
+    host = _local_host(tmp_path, monkeypatch)
     answers = ["baseline"] * 5 + ["baseline", "changed"]
     observed: list[bool] = []
 
@@ -93,4 +98,33 @@ def test_pairs_keep_slow_samples_and_reject_evidence_drift(tmp_path, monkeypatch
     assert host._root is None
     with pytest.raises(ValueError, match="调用证据"):
         asyncio.run(probe.run(tmp_path, 1))
+    assert host._root is None
+
+
+def test_sample_rejects_only_a_change_of_scope_reason(tmp_path, monkeypatch):
+    # 两轮各一次预热和一对查询。仅第二轮的插桩请求失去范围证据。
+    host = _local_host(tmp_path, monkeypatch)
+    reasons = ["SOURCE_REVALIDATION_SCOPED"] * 5 + ["SOURCE_SCOPE_UNKNOWN"]
+
+    async def execute(project: str, request: Path) -> bytes:
+        answer = {
+            "answer_etag": "same",
+            "callers": [{"name": "unchanged"}],
+            "source_evidence": {"freshness": "unknown", "reason": reasons.pop(0)},
+        }
+        return json.dumps(answer).encode()
+
+    def cli(root, name, *, cold):
+        assert name == "createShard" and cold is False
+        reply = asyncio.run(probe.navigation._execute(str(root), root / "request"))
+        return 1.0, json.loads(reply)
+
+    monkeypatch.setattr(probe.navigation, "_execute", execute)
+    monkeypatch.setattr(probe.bench, "_cli", cli)
+    rows = asyncio.run(probe.run(tmp_path, 1))
+    assert [row["instrumented"] for row in rows] == [False, True]
+    assert host._root is None
+    with pytest.raises(ValueError, match="调用证据"):
+        asyncio.run(probe.run(tmp_path, 1))
+    assert reasons == []
     assert host._root is None
