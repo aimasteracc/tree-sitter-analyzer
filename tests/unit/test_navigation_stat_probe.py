@@ -101,18 +101,9 @@ def test_pairs_keep_slow_samples_and_reject_evidence_drift(tmp_path, monkeypatch
     assert host._root is None
 
 
-def test_sample_rejects_only_a_change_of_scope_reason(tmp_path, monkeypatch):
-    # 两轮各一次预热和一对查询。仅第二轮的插桩请求失去范围证据。
-    host = _local_host(tmp_path, monkeypatch)
-    reasons = ["SOURCE_REVALIDATION_SCOPED"] * 5 + ["SOURCE_SCOPE_UNKNOWN"]
-
+def _serve_answers(monkeypatch, answer):
     async def execute(project: str, request: Path) -> bytes:
-        answer = {
-            "answer_etag": "same",
-            "callers": [{"name": "unchanged"}],
-            "source_evidence": {"freshness": "unknown", "reason": reasons.pop(0)},
-        }
-        return json.dumps(answer).encode()
+        return json.dumps(answer()).encode()
 
     def cli(root, name, *, cold):
         assert name == "createShard" and cold is False
@@ -121,6 +112,44 @@ def test_sample_rejects_only_a_change_of_scope_reason(tmp_path, monkeypatch):
 
     monkeypatch.setattr(probe.navigation, "_execute", execute)
     monkeypatch.setattr(probe.bench, "_cli", cli)
+
+
+@pytest.mark.parametrize(
+    "tag, source, message",
+    [
+        (None, {"freshness": "unknown", "reason": "scoped"}, "answer_etag"),
+        (" ", {"freshness": "unknown", "reason": "scoped"}, "answer_etag"),
+        ("same", None, "新鲜度"),
+        ("same", {"freshness": "unknown"}, "新鲜度"),
+        ("same", {"reason": "scoped"}, "新鲜度"),
+    ],
+)
+def test_incomplete_warmup_cannot_validate_a_pair(
+    tmp_path, monkeypatch, tag, source, message
+):
+    host = _local_host(tmp_path, monkeypatch)
+    answer = {"callers": [], "source_evidence": source}
+    if tag is not None:
+        answer["answer_etag"] = tag
+    _serve_answers(monkeypatch, lambda: answer)
+    with pytest.raises(ValueError, match=message):
+        asyncio.run(probe.run(tmp_path, 1))
+    assert host._root is None
+
+
+def test_sample_rejects_only_a_change_of_scope_reason(tmp_path, monkeypatch):
+    # 两轮各一次预热和一对查询。仅第二轮的插桩请求失去范围证据。
+    host = _local_host(tmp_path, monkeypatch)
+    reasons = ["SOURCE_REVALIDATION_SCOPED"] * 5 + ["SOURCE_SCOPE_UNKNOWN"]
+
+    def answer():
+        return {
+            "answer_etag": "same",
+            "callers": [{"name": "unchanged"}],
+            "source_evidence": {"freshness": "unknown", "reason": reasons.pop(0)},
+        }
+
+    _serve_answers(monkeypatch, answer)
     rows = asyncio.run(probe.run(tmp_path, 1))
     assert [row["instrumented"] for row in rows] == [False, True]
     assert host._root is None

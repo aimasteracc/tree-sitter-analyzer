@@ -124,7 +124,17 @@ async def _sample(root: Path, enabled: bool) -> tuple[dict[str, Any], dict[str, 
     if len(records) != 1:
         raise RuntimeError("查询未恰好经过本进程常驻服务一次")
     evidence = bench._evidence(answer)
-    evidence["source_evidence"] = answer["source_evidence"]
+    # 缺失值在预热和后续请求中可能相等，不能据此判定证据稳定。
+    tag = evidence["answer_etag"]
+    source = answer.get("source_evidence")
+    if not isinstance(tag, str) or not tag.strip():
+        raise ValueError("常驻答复缺少有效的 answer_etag")
+    if not isinstance(source, dict) or not all(
+        isinstance(value, str) and value.strip()
+        for value in (source.get("freshness"), source.get("reason"))
+    ):
+        raise ValueError("常驻答复缺少新鲜度或复核原因")
+    evidence["source_evidence"] = source
     return records[0], evidence
 
 
