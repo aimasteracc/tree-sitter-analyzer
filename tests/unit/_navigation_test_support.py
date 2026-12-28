@@ -316,3 +316,43 @@ async def index_same_name_nested_project(root: Path) -> str:
     )
     assert indexed["published"] is True
     return str(root)
+
+
+INDICES_PACKAGE = "src/main/java/org/example/indices/"
+INDICES_SERVICE = INDICES_PACKAGE + "IndicesService.java"
+INDICES_CLUSTER = INDICES_PACKAGE + "ClusterStateService.java"
+# 仿照 Elasticsearch 的 IndicesClusterStateService：字段的静态类型是接口，
+# 构造器传入实现；经字段的调用只是可能分派（候选），经实现类型的调用是确定调用方。
+INDICES_FILES = {
+    INDICES_PACKAGE + "AllocatedIndices.java": (
+        "package org.example.indices;\n\npublic interface AllocatedIndices {\n"
+        "  void createIndex(String name);\n\n  void removeIndex(String name);\n}\n"
+    ),
+    INDICES_SERVICE: (
+        "package org.example.indices;\n\n"
+        "public class IndicesService implements AllocatedIndices {\n"
+        "  @Override\n  public void createIndex(String name) {}\n\n"
+        "  @Override\n  public void removeIndex(String name) {}\n}\n"
+    ),
+    INDICES_CLUSTER: (
+        "package org.example.indices;\n\npublic class ClusterStateService {\n"
+        "  private final AllocatedIndices indices;\n\n"
+        "  ClusterStateService(IndicesService service) {\n"
+        "    this.indices = service;\n  }\n\n"
+        "  void applyState(String name) {\n    indices.removeIndex(name);\n  }\n\n"
+        "  void updateIndices(String name) {\n    indices.createIndex(name);\n  }\n}\n"
+    ),
+    INDICES_PACKAGE + "AliasService.java": (
+        "package org.example.indices;\n\npublic class AliasService {\n"
+        "  void applyAliases(IndicesService service, String name) {\n"
+        "    service.removeIndex(name);\n  }\n}\n"
+    ),
+}
+SHARD_FILE = (
+    INDICES_PACKAGE + "ShardService.java",
+    "package org.example.indices;\n\npublic class ShardService {\n"
+    "  void closeShard(AllocatedIndices indices, String name) {\n"
+    "    indices.removeIndex(name);\n  }\n\n"
+    "  void openShard(IndicesService service, String name) {\n"
+    "    service.createIndex(name);\n  }\n}\n",
+)
