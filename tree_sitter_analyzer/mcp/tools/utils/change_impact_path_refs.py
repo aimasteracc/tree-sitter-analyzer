@@ -70,10 +70,12 @@ def _static_paths(tree: ast.AST) -> Iterator[str]:
 
 
 def _division_operands(node: ast.expr) -> list[ast.expr]:
-    """``a / b / c`` 左结合，展开成 ``[a, b, c]``。"""
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        return [*_division_operands(node.left), node.right]
-    return [node]
+    """``a / b / c`` 左结合，展开成 ``[a, b, c]``；用循环，不随链长递归（#2075）。"""
+    rights: list[ast.expr] = []
+    while isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        rights.append(node.right)
+        node = node.left
+    return [node, *reversed(rights)]
 
 
 def _literal_runs(parts: Sequence[ast.expr]) -> Iterator[str]:
@@ -92,15 +94,16 @@ def _literal_runs(parts: Sequence[ast.expr]) -> Iterator[str]:
 
 
 def _literal_segment(node: ast.expr) -> str | None:
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    if (
+    """字面量路径段；``Path(Path("a"))`` 逐层剥开，用循环（#2075）。"""
+    while (
         isinstance(node, ast.Call)
         and _callee_name(node.func) in _PATH_TYPES
         and len(node.args) == 1
         and not node.keywords
     ):
-        return _literal_segment(node.args[0])
+        node = node.args[0]
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
     return None
 
 
