@@ -106,7 +106,7 @@ def _via_app(comment: Mapping[str, Any]) -> str:
 
 
 def _has_id(record: Mapping[str, Any], expected: int) -> bool:
-    """GitHub IDs must be JSON integers, even when a float compares equal."""
+    """只接受 JSON 整数 ID，即使浮点数的值相等也拒绝。"""
     value = record.get("id")
     return type(value) is int and value == expected
 

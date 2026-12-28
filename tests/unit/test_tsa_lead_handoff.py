@@ -148,6 +148,22 @@ def test_requires_each_numeric_id_before_dedup(
     assert _decide(event) == _rejected(reason)
 
 
+@pytest.mark.parametrize(
+    ("section", "reason"),
+    [
+        ("sender", "not-maintainer"),
+        ("comment", "not-maintainer"),
+        ("issue", "issue-not-maintainer"),
+    ],
+)
+def test_rejects_wrong_login_with_correct_id(section: str, reason: str) -> None:
+    event = _event()
+    user = event["sender"] if section == "sender" else event[section]["user"]
+    user["login"] = "collaborator"
+    assert decide(event, repo=REPO) == _rejected(reason)
+    assert _decide(event) == _rejected(reason)
+
+
 def test_rejects_bot_author() -> None:
     event = _event(comment={"user": {"login": "aimasteracc", "type": "Bot"}})
     assert _decide(event) == _rejected("bot")
