@@ -3089,6 +3089,10 @@ change-impact 选择）中，测试矩阵有 10 个失败事件（PR head × 测
    `focused_then_default` 策略下有值，多步策略的选择分散在 `verification_steps` 里。
 4. 扫描测试源码时按文件自己的编码解析（同 PR #2190 的教训），否则带 BOM 或 PEP 263 声明的
    测试会被漏看。
+5. 本 PR 第一次推送时，CI 的 `tests/contracts/test_iterative_tree_walk.py`（#2075）因两个辅助
+   函数自调用而失败。本地只跑了 change-impact 选出的测试；这个契约测试扫描整个包，不在选择中，
+   而工具自己的建议还有第二步完整套件。扫描整个包的契约测试也是选测看不到的依赖：只跑选出的
+   测试时，要把它们一起跑；#2199 改判定之前，也要把这类依赖算进去。
 
 ### Required guardrail
 
