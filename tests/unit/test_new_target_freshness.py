@@ -418,6 +418,39 @@ def test_same_length_edit_marks_callees_stale(tmp_path, monkeypatch, surface):
 
 
 @pytest.mark.parametrize("surface", ["cli", "mcp"])
+@pytest.mark.slow_ok  # 一次真实发布，只改被调方声明文件前后各问。
+def test_callee_only_edit_marks_callees_stale(tmp_path, monkeypatch, surface):
+    # #2183 review-v4（#2197 负责人评审 8158934470）：调用方原样，只等长改写被调方
+    # 声明文件并恢复 mtime。只复核调用方文件时，这里会把旧标签当作未变。
+    root = tmp_path / "live"
+    facade, warm = _warm_callees(root, monkeypatch, surface)
+    # 字段的静态类型是接口，被调方绑定到接口的声明文件。
+    callee_file = warm["callees"][0]["file"]
+    assert callee_file == nav.P + "AllocatedIndices.java"
+    path = root / callee_file
+    original, stamp = path.read_bytes(), path.stat()
+    assert original.count(b"removeIndex(String name)") == 1
+    path.write_bytes(
+        original.replace(b"removeIndex(String name)", b"removeIndex(String nome)")
+    )
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert (path.stat().st_size, path.stat().st_mtime_ns) == (
+        stamp.st_size,
+        stamp.st_mtime_ns,
+    )
+    changed = _callees(root, facade, surface, warm["answer_etag"])
+    assert (changed.get("unchanged"), changed.get("stale")) == (None, True)
+    assert changed["source_evidence"]["reason"] == fresh.STALE_REASON
+    assert changed["verdict"] == "WARN"
+    assert callee_file in changed["next_step"]
+    assert _callee_names(changed) == ["removeIndex"]
+    path.write_bytes(original)
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert _callees(root, facade, surface, warm["answer_etag"])["unchanged"] is True
+    nav._clear_memos()
+
+
+@pytest.mark.parametrize("surface", ["cli", "mcp"])
 @pytest.mark.slow_ok  # 读取失败时的标签复用。
 def test_unverified_callee_source_cannot_reuse_the_tag(tmp_path, monkeypatch, surface):
     # #2183 review-v4：内容读不到且未证明差异时，相同标签也不能当作未变。
