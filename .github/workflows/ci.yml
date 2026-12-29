@@ -24,29 +24,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}
 
 jobs:
-  route:
-    name: Route CI
+  # #2199：develop 推送先等待 12 分钟。等待结束时若已有更新的 develop 运行在排队，
+  # 本次自行取消，由最新的运行整体验证。开始验证后不会被取消。
+  # 只有这个作业有取消权限，也只在 develop 推送时运行（#2202 负责人评审）。
+  develop-batch-wait:
+    name: Develop batch wait
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-      # 读取本工作流的运行记录（上次成功的提交、排队中的更新运行），
-      # 并取消已被更新运行取代的本次运行（#2199）。
+      # 查询排队中的更新运行，并取消已被取代的本次运行。
       actions: write
-    outputs:
-      run_quality: ${{ steps.route.outputs.run_quality }}
-      run_test_matrix: ${{ steps.route.outputs.run_test_matrix }}
-      run_build: ${{ steps.route.outputs.run_build }}
-      run_docs_check: ${{ steps.route.outputs.run_docs_check }}
-      run_e2e_smoke: ${{ steps.route.outputs.run_e2e_smoke }}
-      run_regression: ${{ steps.route.outputs.run_regression }}
-      regression_scope: ${{ steps.route.outputs.regression_scope }}
-      run_sql_platform_compat: ${{ steps.route.outputs.run_sql_platform_compat }}
-      full_suite_required: ${{ steps.route.outputs.full_suite_required }}
     steps:
-      # #2199：develop 推送先等待 12 分钟。等待结束时若已有更新的 develop 运行在
-      # 排队，本次自行取消，由最新的运行整体验证。开始验证后不会被取消。
       - name: Wait for further develop merges
-        if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_NUMBER: ${{ github.run_number }}
@@ -63,6 +52,27 @@ jobs:
           fi
         shell: bash
 
+  route:
+    name: Route CI
+    # 等待作业跳过（非 develop 推送）或失败时照常路由；只有本次运行被取消时不再路由。
+    needs: develop-batch-wait
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # 读取本工作流的运行记录，找上次成功验证的 develop 提交（#2199）。
+      actions: read
+    outputs:
+      run_quality: ${{ steps.route.outputs.run_quality }}
+      run_test_matrix: ${{ steps.route.outputs.run_test_matrix }}
+      run_build: ${{ steps.route.outputs.run_build }}
+      run_docs_check: ${{ steps.route.outputs.run_docs_check }}
+      run_e2e_smoke: ${{ steps.route.outputs.run_e2e_smoke }}
+      run_regression: ${{ steps.route.outputs.run_regression }}
+      regression_scope: ${{ steps.route.outputs.regression_scope }}
+      run_sql_platform_compat: ${{ steps.route.outputs.run_sql_platform_compat }}
+      full_suite_required: ${{ steps.route.outputs.full_suite_required }}
+    steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}

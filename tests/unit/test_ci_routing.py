@@ -18,6 +18,7 @@ from scripts.ci_route import (
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CONFIG = load_routing_config(PROJECT_ROOT / "config" / "ci-routing.yml")
 DEVELOP_PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/develop'"
+WAIT_JOB = "develop-batch-wait"
 TRACKED = "README.md\n.github/workflows/ci.yml\ntree_sitter_analyzer/__main__.py\n"
 ALL_TRACKED = [
     ".github/workflows/ci.yml",
@@ -326,7 +327,7 @@ def test_develop_push_routes_from_the_last_successful_develop_run() -> None:
     lookup = steps["Find last verified develop commit"]
     detect = steps["Detect changed files"]
 
-    assert job["permissions"] == {"contents": "read", "actions": "write"}
+    assert job["permissions"] == {"contents": "read", "actions": "read"}
     assert (lookup["id"], lookup["if"], lookup["env"]) == (
         "verified",
         DEVELOP_PUSH,
@@ -351,13 +352,38 @@ def test_develop_push_runs_are_queued_not_cancelled() -> None:
     )
 
 
-def test_only_develop_pushes_wait_before_routing() -> None:
-    first = _route_job()["steps"][0]
+def test_only_the_develop_push_wait_job_may_cancel_runs() -> None:
+    # #2202 负责人评审 8158940443：取消权限只给 develop 推送的等待作业；PR、手动运行
+    # 和其他分支的路由只读。
+    jobs = _workflow()["jobs"]
+    writers = {
+        name: job.get("if")
+        for name, job in jobs.items()
+        if (job.get("permissions") or {}).get("actions") == "write"
+    }
 
-    assert (first["name"], first["if"]) == (
-        "Wait for further develop merges",
-        DEVELOP_PUSH,
+    assert writers == {WAIT_JOB: DEVELOP_PUSH}
+    assert "permissions" not in _workflow()
+
+
+def test_wait_job_holds_only_the_wait_step() -> None:
+    job = _workflow()["jobs"][WAIT_JOB]
+
+    assert (job["permissions"], [step["name"] for step in job["steps"]]) == (
+        {"actions": "write"},
+        ["Wait for further develop merges"],
     )
+
+
+def test_route_runs_after_a_skipped_or_failed_wait() -> None:
+    # 等待作业跳过（非 develop 推送）或失败（查询、取消出错）时，路由照常运行；
+    # 只有本次运行被取消时才不再路由。
+    job = _route_job()
+
+    assert (job["needs"], job["if"]) == (WAIT_JOB, "${{ !cancelled() }}")
+    assert "Wait for further develop merges" not in [
+        step.get("name") for step in job["steps"]
+    ]
 
 
 @pytest.mark.parametrize(
@@ -390,7 +416,7 @@ def test_develop_wait_cancels_only_a_superseded_run(
     assert bash, "no usable bash (Git for Windows on Windows)"
     step = next(
         step
-        for step in _route_job()["steps"]
+        for step in _workflow()["jobs"][WAIT_JOB]["steps"]
         if step.get("name") == "Wait for further develop merges"
     )
     script = (
