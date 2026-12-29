@@ -58,6 +58,29 @@ def _same(before: os.stat_result, after: os.stat_result) -> bool:
     return _identity(before) == _identity(after)
 
 
+def _directory_unchanged(
+    path: str, before: os.stat_result, names: frozenset[str] | None
+) -> bool:
+    """整遍结束后复核一个目录：身份相同，或只差大小且目录项与扫描时所见相同。
+
+    #1993：Windows 11 上近期未打开的目录 lstat 报大小 0，枚举它之后报真实索引
+    大小，内容不变也会翻转（Elasticsearch 实测 13,099 个目录中 3,380 个）。
+    只差大小时重新列出目录项与 ``names`` 比较，所以即使 mtime 被恢复，新增或
+    删除的项仍判为变化。没有扫描记录（``names`` 为 None）时只认身份相同。
+    """
+    old, new = _identity(before), _identity(os.lstat(path))
+    if old == new:
+        return True
+    # 身份元组第 3 项是大小；其余各项都必须相同。
+    if names is None or old[:3] + old[4:] != new[:3] + new[4:]:
+        return False
+    try:
+        with os.scandir(path) as entries:
+            return frozenset(entry.name for entry in entries) == names
+    except OSError:
+        return False
+
+
 def _suffix(name: str) -> str:
     """与 ``PurePath.suffix.lower()`` 相同的扩展名规则（含 ``.bashrc`` 无扩展名）。"""
     dot = name.rfind(".")
@@ -114,8 +137,9 @@ class _Walk:
         self.limit = min(scope.certification_max_files, KNOWLEDGE_INDEX_MAX_FILES)
         self.counters = {"entries": 0, "path_bytes": 0, "input": 0, "output": 0}
         self.supported = 0
-        #: 已扫描的目录与扫描前的身份；整遍结束后逐一复核（不早于原来的复核时刻）。
-        self.scanned: list[tuple[str, os.stat_result]] = []
+        #: 已扫描的目录、扫描前的身份与所见目录项；整遍结束后逐一复核（不早于原来
+        #: 的复核时刻）。
+        self.scanned: list[tuple[str, os.stat_result, frozenset[str]]] = []
         self._lock = threading.Lock()
 
     def scan(
@@ -130,15 +154,15 @@ class _Walk:
                 or _identity(directory_before) != _identity(discovered)
             ):
                 return "dir_identity_changed"
-            with self._lock:
-                self.scanned.append((directory, directory_before))
             has_rules = False
             candidates: list[tuple[str, str, str, str | None]] = []
+            names: set[str] = set()
             with os.scandir(directory) as entries:
                 for entry in entries:
                     if time.monotonic() > self.deadline:
                         raise TimeoutError
                     name = entry.name
+                    names.add(name)
                     if name.startswith(".") and name.lower() in IGNORE_RULE_FILES:
                         has_rules = True
                     relative = (
@@ -155,6 +179,8 @@ class _Walk:
                     candidates.append((entry.path, name, relative, language))
         except OSError:
             return "walk_oserror"
+        with self._lock:
+            self.scanned.append((directory, directory_before, frozenset(names)))
         rules = self.ignore.for_directory(directory_relative, has_rules=has_rules)
         if rules is None:
             return [], [], []
@@ -349,6 +375,8 @@ def _portable_inventory(
     walk = _Walk(project_root, scope, deadline)
     # #1364/#1373 诊断:记录首个触发的安全检查名,None=安全
     unsafe_reason: str | None = None
+    #: 各已扫描目录所见的目录项，供范围根与项目根的复核使用（#1993）。
+    listed: dict[str, frozenset[str]] = {}
 
     def _flag(reason: str) -> None:
         nonlocal unsafe_reason
@@ -382,12 +410,13 @@ def _portable_inventory(
         # 已扫描目录的身份在整遍结束后复核：复核窗口覆盖原先“扫完该目录即复核”的
         # 窗口，目录项在扫描期间的增删改名同样被标为不安全。
         scanned, walk.scanned = walk.scanned, []
-        for directory, directory_before in scanned:
-            if _identity(os.lstat(directory)) != _identity(directory_before):
+        for directory, directory_before, names in scanned:
+            listed[directory] = names
+            if not _directory_unchanged(directory, directory_before, names):
                 _flag("dir_identity_changed")
-        if _identity(os.lstat(base)) != _identity(base_before):
+        if not _directory_unchanged(str(base), base_before, listed.get(str(base))):
             _flag("scope_root_identity_changed")
-    if _identity(os.lstat(project)) != _identity(root_before):
+    if not _directory_unchanged(str(project), root_before, listed.get(str(project))):
         _flag("project_root_identity_changed")
     if not walk.ignore.revalidate():
         _flag("ignore_rule_changed")
