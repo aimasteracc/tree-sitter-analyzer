@@ -183,8 +183,9 @@ class TestExtractorVersionBump:
         # v61：Kotlin 调用点记录形参与 when 类型证据。
         # v62：Java 静态重载增加形参与实参个数证据。
         # v63：Java 同行同名调用按方法名的字节列区分。
-        assert ast_cache._AST_CACHE_EXTRACTOR_VERSION == 63
-        assert _ast_cache_indexer._AST_CACHE_EXTRACTOR_VERSION == 63
+        # v64：Java 类型参数不写入接收者线索（#2217）。
+        assert ast_cache._AST_CACHE_EXTRACTOR_VERSION == 64
+        assert _ast_cache_indexer._AST_CACHE_EXTRACTOR_VERSION == 64
 
 
 def test_python_star_imported_loader_fails_closed() -> None:

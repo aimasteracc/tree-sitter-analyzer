@@ -209,6 +209,33 @@ def enclosing_fields(func_node: Any) -> list[dict[str, str]]:
     return scopes
 
 
+def _declared_type_parameters(node: Any) -> list[str]:
+    """``node`` 自己声明的类型参数名（``<G extends H>`` 里的 ``G``）。"""
+    type_params = node.child_by_field_name("type_parameters")
+    if type_params is None:
+        return []
+    return [
+        _text(part)
+        for param in type_params.named_children
+        for part in param.named_children
+        if part.type == "type_identifier"
+    ]
+
+
+def enclosing_type_parameters(func_node: Any) -> frozenset[str]:
+    """函数本身与所有外围声明的类型参数名。
+
+    静态嵌套类实际看不到外层类的类型参数；这里一并计入，宁可少记线索，也不把类型变量
+    绑到同名的项目类（#2217）。
+    """
+    names: set[str] = set()
+    node = func_node
+    while node is not None:
+        names.update(_declared_type_parameters(node))
+        node = node.parent
+    return frozenset(names)
+
+
 @dataclass(frozen=True)
 class JavaReceiverHintScope:
     """``_extract_recursive`` 的接收者线索作用域（与 Python 的 ``_ReceiverHintScope`` 同接口）。"""
@@ -219,6 +246,8 @@ class JavaReceiverHintScope:
     # 字段初始化器没有方法作用域。没有核对外围类型前，不把限定名当作确定的类。
     unverified_scope: bool = True
     static_members: frozenset[str] = frozenset()
+    # 作用域内的类型参数名（方法、构造器与所有外围类型）。
+    type_parameters: frozenset[str] = frozenset()
 
     @classmethod
     def for_program(cls, root: Any) -> JavaReceiverHintScope:
@@ -264,12 +293,8 @@ class JavaReceiverHintScope:
             ):
                 break
             # 方法和外围类型的类型参数也能遮蔽单类型导入。
-            type_params = owner.child_by_field_name("type_parameters")
-            if type_params is not None:
-                for param in type_params.named_children:
-                    for part in param.named_children:
-                        if part.type == "type_identifier":
-                            _record(locals_, _text(part), None)
+            for name in _declared_type_parameters(owner):
+                _record(locals_, name, None)
             owner = owner.parent
         return JavaReceiverHintScope(
             params,
@@ -277,11 +302,19 @@ class JavaReceiverHintScope:
             tuple(enclosing_fields(func_node)),
             owner is not None,
             self.static_members,
+            enclosing_type_parameters(func_node),
         )
 
     def hint_for(
         self, receiver: str | None, enclosing_class: str | None
     ) -> Hint | None:
+        hint = self._declared_hint(receiver)
+        # #2217：声明类型是作用域内的类型参数时，它不是同名的项目类。
+        if hint is not None and hint["type"].split(".", 1)[0] in self.type_parameters:
+            return None
+        return hint
+
+    def _declared_hint(self, receiver: str | None) -> Hint | None:
         if not receiver:
             return None
         this_field = _THIS_FIELD.match(receiver)
@@ -341,5 +374,6 @@ __all__ = [
     "class_fields",
     "declared_type",
     "enclosing_fields",
+    "enclosing_type_parameters",
     "method_variables",
 ]

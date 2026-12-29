@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 import tree_sitter
 import tree_sitter_java
 
+from tests.unit.test_java_virtual_dispatch_1743 import (
+    P,
+    _answers,
+    _callers,
+    _index,
+    _possible,
+)
 from tree_sitter_analyzer.java_receiver_hints import (
     JavaReceiverHintScope,
     anonymous_subclasses,
@@ -260,3 +269,120 @@ def test_receiver_names_ignore_comments_and_nonbinding_patterns():
     assert record.shadows_type("value")
     assert record.shadows_type("Loader")
     assert not record.shadows_type("Other")
+
+
+# --------------------------------------------------------------------------- 类型参数（#2217）
+
+
+def test_method_type_parameter_gives_no_param_hint() -> None:
+    # Issue #2217: ``<G extends H> use(G g)`` 的 ``G`` 是类型变量，不是同名的项目类 ``G``。
+    source = "class T {\n  <G extends H> String use(G g) { return g.over(1); }\n}\n"
+    scope = JavaReceiverHintScope().for_function(_methods(source)["use"])
+    assert scope.hint_for("g", None) is None
+
+
+def test_class_type_parameter_gives_no_param_hint() -> None:
+    # Issue #2217: 类级类型参数同样遮蔽同名项目类。
+    source = "class T<G extends H> {\n  String use(G g) { return g.over(1); }\n}\n"
+    scope = JavaReceiverHintScope().for_function(_methods(source)["use"])
+    assert scope.hint_for("g", None) is None
+
+
+def test_class_type_parameter_gives_no_field_hint() -> None:
+    # Issue #2217: 字段的声明类型是类型参数时也不记录。
+    source = "class T<G extends H> {\n  G item;\n  String use() { return item.over(1); }\n}\n"
+    scope = JavaReceiverHintScope().for_function(_methods(source)["use"])
+    assert scope.hint_for("item", None) is None
+
+
+def test_method_type_parameter_gives_no_local_hint() -> None:
+    # Issue #2217: 局部变量的声明类型是方法类型参数时也不记录。
+    source = "class T {\n  <G extends H> String use() { G item = null; return item.over(1); }\n}\n"
+    scope = JavaReceiverHintScope().for_function(_methods(source)["use"])
+    assert scope.hint_for("item", None) is None
+
+
+def test_outer_class_type_parameter_gives_no_hint_in_inner_class_method() -> None:
+    # Issue #2217: 内部类方法里，外围类的类型参数仍在作用域内。
+    source = "class T<G> {\n  class In {\n    String use(G g) { return g.over(1); }\n  }\n}\n"
+    scope = JavaReceiverHintScope().for_function(_methods(source)["use"])
+    assert scope.hint_for("g", None) is None
+
+
+def test_qualified_type_starting_with_a_type_parameter_name_is_not_shadowed() -> None:
+    # Issue #2217 的反向对照：``pkg.G`` 是限定名，首段 ``pkg`` 不是类型参数。
+    source = "class T<G> {\n  String use(pkg.G g) { return g.over(1); }\n}\n"
+    scope = JavaReceiverHintScope().for_function(_methods(source)["use"])
+    assert scope.hint_for("g", None) == {"type": "pkg.G", "source": "param"}
+
+
+def test_ordinary_parameter_type_still_gives_a_param_hint() -> None:
+    # Issue #2217 的对照：没有同名类型参数时，``G g`` 仍然是项目类 ``G``。
+    source = "class T {\n  String use(G g) { return g.over(1); }\n}\n"
+    scope = JavaReceiverHintScope().for_function(_methods(source)["use"])
+    assert scope.hint_for("g", None) == {"type": "G", "source": "param"}
+
+
+_TYPE_PARAM_G = (
+    'package com.ex;\npublic class G { public String over(int i) { return ""; } }\n'
+)
+_TYPE_PARAM_H = (
+    'package com.ex;\npublic class H { public String over(int i) { return ""; } }\n'
+)
+
+
+async def _index_with_user(tmp_path: Path, user_source: str) -> str:
+    """项目里有同名类 ``G`` 与 ``H``；``T.use`` 用 ``G`` 作类型参数或普通类型。"""
+    for name, source in (
+        ("G", _TYPE_PARAM_G),
+        ("H", _TYPE_PARAM_H),
+        ("T", user_source),
+    ):
+        path = tmp_path / P / (name + ".java")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source, encoding="utf-8")
+    return await _index(tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_method_type_parameter_receiver_is_not_bound_to_same_named_class(
+    tmp_path,
+) -> None:
+    # Issue #2217: ``<G extends H> use(G g)`` 里 ``g.over(1)`` 不是项目类 ``G.over`` 的调用。
+    root = await _index_with_user(
+        tmp_path,
+        "package com.ex;\nclass T {\n  <G extends H> String use(G g) { return g.over(1); }\n}\n",
+    )
+    for result in await _answers(root, "G.over", "G.java"):
+        assert _callers(result) == set()
+        assert _possible(result) == {"use"}
+        assert result["completeness"] != "complete"
+
+
+@pytest.mark.asyncio
+async def test_class_type_parameter_receiver_is_not_bound_to_same_named_class(
+    tmp_path,
+) -> None:
+    # Issue #2217: 类级类型参数 ``class T<G extends H>`` 同样遮蔽项目类 ``G``。
+    root = await _index_with_user(
+        tmp_path,
+        "package com.ex;\nclass T<G extends H> {\n  String use(G g) { return g.over(1); }\n}\n",
+    )
+    for result in await _answers(root, "G.over", "G.java"):
+        assert _callers(result) == set()
+        assert _possible(result) == {"use"}
+        assert result["completeness"] != "complete"
+
+
+@pytest.mark.asyncio
+async def test_ordinary_parameter_receiver_still_binds_to_the_named_class(
+    tmp_path,
+) -> None:
+    # Issue #2217 的对照：没有类型参数 ``G`` 时，``G g`` 仍然绑定到项目类 ``G``。
+    root = await _index_with_user(
+        tmp_path,
+        "package com.ex;\nclass T {\n  String use(G g) { return g.over(1); }\n}\n",
+    )
+    for result in await _answers(root, "G.over", "G.java"):
+        assert _callers(result) == {"use"}
+        assert result["completeness"] == "complete"
