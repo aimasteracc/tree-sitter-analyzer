@@ -165,6 +165,18 @@ _TYPE_PARAMETER_CALLERS = {
     "method": "class T {\n  <G extends H> String use(G g) { return g.over(1); }\n}\n",
     "class": "class T<G extends H> {\n  String use(G g) { return g.over(1); }\n}\n",
 }
+#: 调用类继承的成员类型 ``G`` 遮蔽同包的顶层 ``G``（Base 有 / 没有成员类型 ``G``）。
+_BASE_WITH_G = (
+    "package q;\n\npublic class Base {\n  public static class G {\n"
+    '    public String over(int i) { return ""; }\n  }\n}\n'
+)
+_BASE_PLAIN = "package q;\n\npublic class Base {}\n"
+#: 同一个调用点 ``g.over(1)``（第 6 行），调用类的父类型不同。
+_CALLER_HEADERS = {
+    "project-base": ("import q.Base;", "class T extends Base"),
+    "jdk-class": ("import java.util.List;", "class T extends Exception"),
+    "jdk-interface": ("import java.util.List;", "abstract class T implements Runnable"),
+}
 #: 同一个调用方先调用可唯一确定的静态重载，再经接收者调用另一个重载。
 _STATIC = {
     f"{P}d/G.java": (
@@ -429,6 +441,44 @@ async def test_receiver_typed_by_type_parameter_is_not_bound(tmp_path, where) ->
     }
     root = await _index(tmp_path, files)
     result = await _ask(root, "G.over", "g2/G.java")
+    assert (_callers(result), _name_only(result)) == ([], ["T.use"])
+
+
+async def _ask_inherited(tmp_path, kind: str, base: str) -> dict:
+    imp, header = _CALLER_HEADERS[kind]
+    caller = f"package g2;\n\n{imp}\n\n{header} {{\n  String use(G g) {{ return g.over(1); }}\n}}\n"
+    files = {f"{P}g2/G.java": _G2, f"{P}g2/T.java": caller, f"{P}q/Base.java": base}
+    return await _ask(await _index(tmp_path, files), "G.over", "g2/G.java")
+
+
+@pytest.mark.asyncio
+async def test_receiver_type_shadowed_by_inherited_member_type_is_not_bound(
+    tmp_path,
+) -> None:
+    # Issue #2193: Codex review — T 继承 Base.G，``G g`` 指 q.Base.G，不是 g2.G。
+    result = await _ask_inherited(tmp_path, "project-base", _BASE_WITH_G)
+    assert (_callers(result), _name_only(result)) == ([], ["T.use"])
+
+
+@pytest.mark.asyncio
+async def test_receiver_type_binds_when_supertype_has_no_such_member_type(
+    tmp_path,
+) -> None:
+    # Issue #2193: Codex review — 对照：父类 Base 没有成员类型 G，g.over(1) 照常绑定。
+    result = await _ask_inherited(tmp_path, "project-base", _BASE_PLAIN)
+    assert (_callers(result), _name_only(result)) == (
+        [(f"{P}g2/T.java", "use", 6, "inferred")],
+        [],
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["jdk-class", "jdk-interface"])
+async def test_receiver_in_class_with_library_supertype_is_not_bound(
+    tmp_path, kind
+) -> None:
+    # Issue #2193: Codex review — 库类型的成员类型无从核对，不用接收者类型作证据。
+    result = await _ask_inherited(tmp_path, kind, _BASE_PLAIN)
     assert (_callers(result), _name_only(result)) == ([], ["T.use"])
 
 

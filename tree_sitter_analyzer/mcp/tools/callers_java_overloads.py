@@ -15,7 +15,10 @@
   - ``C`` 自己的方法里的 ``m(...)`` / ``this.m(...)``：边已解析到声明文件（local），
     调用行最内层的类型就是 ``C``（不在嵌套类、局部类或匿名类里）；
   - 接收者的声明类型（``receiver_hint``）在调用文件中解析为同一个 ``C``，``C`` 的
-    全限定名只指向一个文件，且调用文件里没有同名的类型参数（类型参数会遮蔽类名）。
+    全限定名只指向一个文件，调用文件里没有同名的类型参数（类型参数会遮蔽类名），且
+    调用点外围的类型没有继承同名的成员类型（继承来的成员类型会遮蔽同包的顶层类，
+    ``resolve_type`` 不看它）：外围类型的父类型链里有项目外的类型、查不清的类型或
+    声明了该成员类型的项目类型时，一律不用接收者类型作证据。
 
 只有一个定义的方法不经过这里。
 """
@@ -293,7 +296,7 @@ def _bound_entry(
                 provenance = {}
         else:
             hint = receiver_hint_from_metadata(metadata)
-            if hint is not None and _hint_is_owner(group, hint, caller_file):
+            if hint is not None and _hint_is_owner(group, hint, caller_file, line):
                 provenance = annotated_provenance(
                     {
                         "type": group.owner,
@@ -327,14 +330,62 @@ def _innermost_is_owner(group: _Group, line: int) -> bool:
     return len(innermost) == 1 and innermost[0][2]
 
 
-def _hint_is_owner(group: _Group, hint: dict[str, Any], caller_file: str) -> bool:
-    """接收者的声明类型在调用文件中解析为 ``C``，且不是同名的类型参数。"""
+def _enclosing_bodies(parsed: Any, line: int) -> list[Any]:
+    """调用行所在的全部类型（含有类体的匿名类与枚举常量），由内到外。"""
+    found = []
+    for node in overrides._walk(parsed.root):
+        if node.type in overrides._ALL_TYPE_DECLARATIONS:
+            body = node
+        elif node.type in {"object_creation_expression", "enum_constant"}:
+            # 没有类体的 ``new Foo(...)`` 不是外围类型，不能算进来。
+            body = next((c for c in node.children if c.type == "class_body"), None)
+        else:
+            continue
+        if (
+            body is not None
+            and body.start_point[0] + 1 <= line <= body.end_point[0] + 1
+        ):
+            found.append(node)
+    return sorted(found, key=lambda node: node.end_byte - node.start_byte)
+
+
+def _member_type_may_shadow(
+    group: _Group, parsed: Any, caller_file: str, line: int, name: str
+) -> bool:
+    """调用点外围的类型继承了成员类型 ``name``，或继承关系查不清。
+
+    继承来的成员类型遮蔽同包的顶层类型，``resolve_type`` 不看它。项目外的父类型
+    （含 JDK 类型）无从核对其成员类型，同样当作可能遮蔽。
+    """
+    closure = group.reader.closure(caller_file, _enclosing_bodies(parsed, line))
+    if isinstance(closure, str):
+        return True
+    for file, node in closure:
+        if file == overrides._JDK:
+            return True
+        found = group.reader.parse(file)
+        if found is None or any(
+            member.type in overrides._ALL_TYPE_DECLARATIONS
+            and overrides._name(found, member) == name
+            for member in overrides._members(node)
+        ):
+            return True
+    return False
+
+
+def _hint_is_owner(
+    group: _Group, hint: dict[str, Any], caller_file: str, line: int
+) -> bool:
+    """接收者的声明类型在调用文件中解析为 ``C``，且没有被同名的类型参数或继承来的成员类型遮蔽。"""
     type_name = hint.get("type")
     if group.ambiguous or not isinstance(type_name, str) or not type_name:
         return False
     # 线索不记录类型参数：``<G extends H> m(G g)`` 的 ``g`` 仍记为类型 ``G``。
     parsed = group.reader.parse(caller_file)
-    if parsed is None or type_name.split(".")[0] in _type_parameter_names(parsed):
+    head = type_name.split(".")[0]
+    if parsed is None or head in _type_parameter_names(parsed):
+        return False
+    if _member_type_may_shadow(group, parsed, caller_file, line, head):
         return False
     group.index.prepare_file(caller_file)
     resolved = resolve_type(type_name, caller_file, group.context, group.index)
