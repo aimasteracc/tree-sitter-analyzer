@@ -356,13 +356,14 @@ def test_only_the_develop_push_wait_job_may_cancel_runs() -> None:
     # #2202 负责人评审 8158940443：取消权限只给 develop 推送的等待作业；PR、手动运行
     # 和其他分支的路由只读。
     jobs = _workflow()["jobs"]
-    writers = {
-        name: job.get("if")
+    writers = [
+        name
         for name, job in jobs.items()
         if (job.get("permissions") or {}).get("actions") == "write"
-    }
+    ]
 
-    assert writers == {WAIT_JOB: DEVELOP_PUSH}
+    assert writers == [WAIT_JOB]
+    assert [step.get("if") for step in jobs[WAIT_JOB]["steps"]] == [DEVELOP_PUSH]
     assert "permissions" not in _workflow()
 
 
@@ -375,12 +376,16 @@ def test_wait_job_holds_only_the_wait_step() -> None:
     )
 
 
-def test_route_runs_after_a_skipped_or_failed_wait() -> None:
-    # 等待作业跳过（非 develop 推送）或失败（查询、取消出错）时，路由照常运行；
-    # 只有本次运行被取消时才不再路由。
+def test_wait_job_is_never_skipped() -> None:
+    # #2202 PR 运行 52461143610：等待作业在 PR 上被跳过后，路由成功，但所有需要路由的
+    # 检查线都被连带跳过，Quality Gate 判定"已选中却跳过"。条件只能放在步骤上。
+    assert "if" not in _workflow()["jobs"][WAIT_JOB]
+
+
+def test_route_runs_after_the_wait_job() -> None:
     job = _route_job()
 
-    assert (job["needs"], job["if"]) == (WAIT_JOB, "${{ !cancelled() }}")
+    assert (job["needs"], "if" in job) == (WAIT_JOB, False)
     assert "Wait for further develop merges" not in [
         step.get("name") for step in job["steps"]
     ]
