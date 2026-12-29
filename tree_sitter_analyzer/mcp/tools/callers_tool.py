@@ -776,13 +776,14 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             from ..utils.format_helper import apply_output_format_to_response
 
             return apply_output_format_to_response(refusal, output_format)
+        # #2081：限定名一定走图。仅裸名选择 SQL 路径时需要预先复核构图标记。
         call_graph_built = (
-            self._cache_call_graph_built(cache) if cache is not None else False
+            cache is not None
+            and not is_qualified
+            and self._cache_call_graph_built(cache)
         )
-        call_graph_indexed = (
-            cache is not None and call_graph_built and cache.has_call_edges()
-        )
-        if call_graph_indexed and not is_qualified:
+        use_sql = call_graph_built and cache.has_call_edges()
+        if use_sql:
             callers, unattributed_call_sites = self._sql_native_callers(
                 cache, func_name, file_path, include_activation
             )
@@ -854,8 +855,13 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             # (e.g. cleared while the index actually holds 125K call edges).
             # Trust an actual edge probe in addition to the marker so a missing
             # symbol in a populated index is never mislabelled "index empty".
+            # 限定名仅在未探测到边时才需要标记来区分已建空图与未建图。
             has_any_call_edges = call_graph_built or (
-                cache is not None and cache.has_call_edges()
+                cache is not None
+                and (
+                    cache.has_call_edges()
+                    or (is_qualified and self._cache_call_graph_built(cache))
+                )
             )
 
         # A graph that holds no CALLS edges at all cannot support an absence
@@ -905,9 +911,7 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         # 默认内联有上限的调用方源码；调用者可只请求坐标和元数据。
         next_step = None
         if include_bodies:
-            body_reader = (
-                source_reader if call_graph_indexed and not is_qualified else None
-            )
+            body_reader = source_reader if use_sql else None
             next_step = self._inline_caller_bodies(cache, callers, body_reader)
 
         # RFC-0028 §1.1: declare the epistemic status of this list.  It is

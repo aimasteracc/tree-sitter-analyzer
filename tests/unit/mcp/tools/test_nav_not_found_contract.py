@@ -239,3 +239,63 @@ async def test_existing_symbol_is_never_reported_missing_from_index(
         "complete",
         "'Mixin._unused' is defined in the index and no resolved call edge reaches it.",
     )
+
+
+# 一条与目标无关的 CALLS 边（top -> helper），以及 A.solo 唯一的未决调用点 u.py:2。
+_UNRELATED_EDGE_PROJECT = {
+    "a.py": "class A:\n    def solo(self):\n        return 1\n",
+    "u.py": "def other(x):\n    return x.solo()\n",
+    "h.py": "def helper():\n    return 3\n\n\ndef top():\n    return helper()\n",
+}
+
+
+@pytest.mark.asyncio
+async def test_unrelated_edge_never_proves_qualified_absence(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #2195 评审（#2081）：限定名不再读构图标记后，索引里存在一条无关边不能证明
+    # A.solo 没有调用方；不提示空库，未决调用点按夹具真值点名，完整度不是 complete。
+    from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
+
+    for rel, text in _UNRELATED_EDGE_PROJECT.items():
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    indexed = await CodeGraphFullIndexTool(str(tmp_path)).execute(
+        {"mode": "full", "max_files": 20}
+    )
+    assert indexed["published"] is True
+    tool = CodeGraphCallersTool(str(tmp_path))
+    marker_reads: list[bool] = []
+    read_marker = tool._cache_call_graph_built
+
+    def record(cache: Any) -> bool:
+        marker_reads.append(read_marker(cache))
+        return marker_reads[-1]
+
+    monkeypatch.setattr(tool, "_cache_call_graph_built", record)
+    result = await tool.execute(
+        {"function_name": "A.solo", "file_path": "a.py", "include_bodies": False}
+    )
+
+    open_sites = sorted(
+        (site["file"], site["line"], site["caller"])
+        for key in ("name_only_sites", "unresolved_inbound_sites")
+        for site in result.get(key) or []
+    )
+    hinted = [f for f in _FORBIDDEN_HINT_FRAGMENTS if f in result["next_step"]]
+    assert (
+        marker_reads,
+        result["callers"],
+        result["verdict"],
+        result["completeness"],
+        result["completeness_reasons"],
+        open_sites,
+        hinted,
+    ) == (
+        [],
+        [],
+        "REVIEW",
+        "unknown",
+        ["NAME_ONLY_INBOUND"],
+        [("u.py", 2, "other")],
+        [],
+    )

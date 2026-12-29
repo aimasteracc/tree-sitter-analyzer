@@ -118,12 +118,15 @@ Spring Framework 与 Boot。18,045 个 Java 文件逐一核对无遗漏。空库
    更新即使全是未解析的边也不能视为空表。认证用的两个部分索引仍需保留。
 2. 文件结果按块到达时只累加新行的成本，单独验证跨块、刚好触及上限、
    一条记录超过上限和末尾余量。计数用于定位重复工作，墙钟时间须独立实测。
+3. 路径平台把摘要保存在候选的独立字段里。增量刷新缺少这份证据时，仅改时间戳
+   会多提取一次，等长改写并恢复时间戳则要靠后续同步补救。需分别核对两个阶段。
 
 ### Required guardrail
 
 `tests/unit/test_ast_cache_index_project.py` 对照重建和增量路径，跟踪实际 SQL、
 索引、计量次数与批次。按 `docs/specs/index-build-throughput.md` 检查真实命令
 产生的文件范围、调用关系和认证状态。
+`tests/unit/test_refresh_perf_1673.py` 模拟路径平台，核对提取次数、发布和源码复核。
 
 ## 2026-12 — 用能暴露错误的测试校验推荐，单独核对别名导入
 
@@ -3064,6 +3067,39 @@ callers）。用同一提交的这个文件重跑 TSA，答复是对的：调用
 
 `tests/known_answer/test_candidates.py` 钉住三点：与模块函数同名的方法不被抽中；排除发生在
 打乱之后，其余抽样结果与顺序不变；带 UTF-8 BOM 或 PEP 263 Latin-1 声明的文件也被枚举和计数。
+
+## 2026-12 — Windows 冷目录的大小在枚举后才变成真实值，认证扫描把它当成目录变化
+
+### Context
+
+#1993 在 Windows 11 上对 Elasticsearch 全仓（29,908 个支持文件、13,277 个目录）做全量
+索引，第 4、5 次都不发布：认证扫描以 `dir_identity_changed` 结束。诊断钩子记下 571 和
+2,739 个目录在“扫描时”与“整遍结束后复核时”只差 `st_size`：扫描时为 0，复核时为 4096
+或更大；mtime、ctime、inode 都相同。只读实验：在 1 小时以上未访问的 ES 源码树上，对每个
+目录先读大小、再枚举、再读，13,099 个目录中 3,380 个从 0 变成真实大小；紧接着第二遍
+0 个变化；`os.lstat` 与 `GetFileInformationByName` 每次结果相同。小仓库从不出现，推定是
+因为一遍扫描中它们的目录都还“热”。
+
+第一版修复（PR #2198 `07c80c80`）把目录大小整个移出身份。负责人评审指出：扫描后新增
+文件，同时目录 mtime 被恢复、其余身份字段不变时，原本能区分的 4096 → 8192 也会被忽略，
+可能漏掉新文件。最终改为：只差大小时重新列出目录项，与扫描时所见比较。
+
+### Lessons learned
+
+1. 内容没变，文件系统元数据也可能在两次读取之间变化：Windows 上目录的大小取决于目录
+   近期是否被打开过。把一个字段放进“身份”之前，要在冷、热两种状态下各读一次，确认它
+   稳定。
+2. 小仓库上的绿色不代表大仓库：冷热状态与规模相关，只有在大仓库上真实跑一遍才看得见。
+3. 发现某个字段不稳定时，不要直接丢掉它。先问它原来能区分哪些真实变化（这里是 mtime 被
+   恢复时新增的目录项），再用更直接的证据（目录项清单）替代，而不是放宽到不再检查。
+
+### Required guardrail
+
+`tests/unit/test_portable_source_walk_1835.py`：
+`test_directory_size_settling_after_its_listing_is_not_a_change` 与
+`test_scope_root_size_settling_after_its_listing_is_not_a_change` 钉住“只差大小且目录项
+不变时仍认证”；`test_entry_added_behind_a_size_only_change_is_flagged` 钉住“只差大小但
+目录项变了，即使 mtime 被恢复也判为不安全”。
 
 ## 2026-12 — change-impact 只看导入和文件名，按路径读取被改文件的测试没有被选中
 
