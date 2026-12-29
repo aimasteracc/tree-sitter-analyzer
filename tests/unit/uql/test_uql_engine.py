@@ -412,6 +412,44 @@ def test_a_local_callee_without_a_resolved_file_is_unresolved() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("evidence", "reasons"),
+    [
+        (
+            {"freshness": "stale", "reason": "SOURCE_INDEX_MISMATCH"},
+            ("SOURCE_INDEX_MISMATCH", C.CALLEES_COVERAGE_UNREPORTED),
+        ),
+        (
+            {"freshness": "unknown", "reason": "SOURCE_SCOPE_UNKNOWN"},
+            ("SOURCE_SCOPE_UNKNOWN", C.CALLEES_COVERAGE_UNREPORTED),
+        ),
+        (
+            {"freshness": "unknown", "reason": "SOURCE_REVALIDATION_SCOPED"},
+            (C.CALLEES_COVERAGE_UNREPORTED,),
+        ),
+    ],
+)
+def test_callees_carry_the_producer_freshness_gap(evidence, reasons) -> None:
+    # #2183 review-v4：被调方答复过期或无法复核时，阶段须点名原因，不能只报未声明覆盖。
+    callee = {
+        "name": "x",
+        "callee_resolution": "project",
+        "callee_resolved_file": "src/x.py",
+    }
+    fb = FakeBackends(
+        {"target": [sym("target")]},
+        callees={
+            "target": {
+                "success": True,
+                "callees": [callee],
+                "source_evidence": evidence,
+            }
+        },
+    )
+    ex = _run("symbol('target').callees()", fb)
+    assert ex.stages[1].own == C.Coverage("unknown", reasons)
+
+
 def test_each_node_is_asked_once_per_query() -> None:
     fb = _backends(target=callers_payload(("a", "src/b.py", 3)))
     _run("symbol('target').callers().tests()", fb)

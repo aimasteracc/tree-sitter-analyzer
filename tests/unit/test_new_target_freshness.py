@@ -1,4 +1,8 @@
-"""#2183：同一接收者的调用改指另一成员，旧标签不能掩盖新目标。"""
+"""#2183：同一接收者的调用改指另一成员，旧标签不能掩盖新目标。
+
+后续（#2183 review-v4）：被调方查询对同一同长改写也须核对内容，见
+``docs/specs/callees-source-freshness.md``。
+"""
 
 from __future__ import annotations
 
@@ -322,6 +326,170 @@ def test_no_change_time_does_not_cache_negative_mention(tmp_path, monkeypatch):
         == []
     )
     assert len(reference_vocab.for_root(root)) == 0
+
+
+_APPLY = "ClusterStateService.applyState"
+
+
+def _callees(root, facade, surface, tag=None):
+    if surface == "mcp":
+        args = {
+            "action": "callees",
+            "function_name": _APPLY,
+            "file_path": nav.CLUSTER,
+            "include_bodies": False,
+        }
+        if tag:
+            args["if_none_match"] = tag
+        return asyncio.run(facade.execute(args))
+    argv = ["--project-root", str(root), "--callees", _APPLY]
+    argv += ["--callees-file", nav.CLUSTER, "--call-no-bodies", "--format", "json"]
+    if tag:
+        argv.extend(["--if-none-match", tag])
+    printed = []
+    code = mcp_commands.handle_mcp_commands(
+        create_argument_parser().parse_args(argv),
+        printed.append,
+        pytest.fail,
+        lambda: "json",
+    )
+    assert (code, len(printed)) == (0, 1)
+    return printed[0]
+
+
+def _callee_names(answer):
+    return [entry["name"] for entry in answer["callees"]]
+
+
+def _warm_callees(root, monkeypatch, surface):
+    """建库、启用一跳视图并预热一次被调方查询，如同一直在跑的会话。"""
+    nav._write_project(root)
+    unrelated = root / (nav.P + "Other.java")
+    unrelated.write_text("class Other { void f() {} }", encoding="utf-8")
+    os.utime(unrelated, ns=(0, 0))
+    assert nav._full_index(root, "full")["published"] is True
+    monkeypatch.setattr(navigation_graph, "MIN_INDEX_BYTES", 1)
+    nav._clear_memos()
+    facade = build_nav_facade(str(root))
+    warm = _callees(root, facade, surface)
+    assert (_callee_names(warm), warm["source_evidence"]["reason"]) == (
+        ["removeIndex"],
+        fresh.SCOPED_REASON,
+    )
+    return facade, warm
+
+
+@pytest.mark.parametrize("surface", ["cli", "mcp"])
+@pytest.mark.slow_ok  # 一次真实发布，改写前后各问三次。
+def test_same_length_edit_marks_callees_stale(tmp_path, monkeypatch, surface):
+    # #2183 review-v4：applyState 等长改写并恢复 mtime，被调方答复须报告过期。
+    root = tmp_path / "live"
+    facade, warm = _warm_callees(root, monkeypatch, surface)
+    assert _callees(root, facade, surface, warm["answer_etag"])["unchanged"] is True
+    path = root / nav.CLUSTER
+    original, stamp = path.read_bytes(), path.stat()
+    nav._rewrite_same_length(path)
+    reads = []
+    safe = source_oracle.safe_index_source_path
+
+    def track(root, path, **kwargs):
+        reads.append(path)
+        return safe(root, path, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(source_oracle, "safe_index_source_path", track)
+        changed = _callees(root, facade, surface, warm["answer_etag"])
+        assert (changed.get("unchanged"), changed.get("stale")) == (None, True)
+        assert changed["answer_etag"] != warm["answer_etag"]
+        plain = _callees(root, facade, surface)
+        again = _callees(root, facade, surface, changed["answer_etag"])
+        for response in (changed, plain, again):
+            assert response["source_evidence"]["reason"] == fresh.STALE_REASON
+            assert response["verdict"] == "WARN"
+            assert nav.CLUSTER in response["next_step"]
+            assert "callees" in response
+    assert nav.CLUSTER in reads
+    assert nav.P + "Other.java" not in reads
+    path.write_bytes(original)
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    restored = _callees(root, facade, surface, warm["answer_etag"])
+    assert restored["unchanged"] is True
+    nav._clear_memos()
+
+
+@pytest.mark.parametrize("surface", ["cli", "mcp"])
+@pytest.mark.slow_ok  # 一次真实发布，只改被调方声明文件前后各问。
+def test_callee_only_edit_marks_callees_stale(tmp_path, monkeypatch, surface):
+    # #2183 review-v4（#2197 负责人评审 8158934470）：调用方原样，只等长改写被调方
+    # 声明文件并恢复 mtime。只复核调用方文件时，这里会把旧标签当作未变。
+    root = tmp_path / "live"
+    facade, warm = _warm_callees(root, monkeypatch, surface)
+    # 字段的静态类型是接口，被调方绑定到接口的声明文件。
+    callee_file = warm["callees"][0]["file"]
+    assert callee_file == nav.P + "AllocatedIndices.java"
+    path = root / callee_file
+    original, stamp = path.read_bytes(), path.stat()
+    assert original.count(b"removeIndex(String name)") == 1
+    path.write_bytes(
+        original.replace(b"removeIndex(String name)", b"removeIndex(String nome)")
+    )
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert (path.stat().st_size, path.stat().st_mtime_ns) == (
+        stamp.st_size,
+        stamp.st_mtime_ns,
+    )
+    changed = _callees(root, facade, surface, warm["answer_etag"])
+    assert (changed.get("unchanged"), changed.get("stale")) == (None, True)
+    assert changed["source_evidence"]["reason"] == fresh.STALE_REASON
+    assert changed["verdict"] == "WARN"
+    assert callee_file in changed["next_step"]
+    assert _callee_names(changed) == ["removeIndex"]
+    path.write_bytes(original)
+    os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert _callees(root, facade, surface, warm["answer_etag"])["unchanged"] is True
+    nav._clear_memos()
+
+
+@pytest.mark.parametrize("surface", ["cli", "mcp"])
+@pytest.mark.slow_ok  # 读取失败时的标签复用。
+def test_unverified_callee_source_cannot_reuse_the_tag(tmp_path, monkeypatch, surface):
+    # #2183 review-v4：内容读不到且未证明差异时，相同标签也不能当作未变。
+    root = tmp_path / "live"
+    facade, warm = _warm_callees(root, monkeypatch, surface)
+    monkeypatch.setattr(
+        source_oracle,
+        "safe_index_source_path",
+        lambda *a, **k: SimpleNamespace(kind="missing", data=None),
+    )
+    answer = _callees(root, facade, surface, warm["answer_etag"])
+    assert "unchanged" not in answer
+    assert answer["source_evidence"]["reason"] == fresh.UNKNOWN_REASON
+    assert _callee_names(answer) == ["removeIndex"]
+    nav._clear_memos()
+
+
+@pytest.mark.slow_ok  # 一次真实发布、一次增量刷新与一次独立全量重建。
+def test_refreshed_callees_equal_the_rebuild(tmp_path, monkeypatch):
+    # #2183 review-v4：增量刷新后，两个入口的被调方答复与独立重建逐项相同。
+    root = tmp_path / "live"
+    facade, _warm = _warm_callees(root, monkeypatch, "mcp")
+    nav._rewrite_same_length(root / nav.CLUSTER)
+    nav._refresh(root)
+
+    def view(answer):
+        return [(c["name"], c["file"], c["line"]) for c in answer["callees"]]
+
+    answers = {
+        surface: view(_callees(root, facade, surface)) for surface in ("cli", "mcp")
+    }
+    oracle = tmp_path / "oracle"
+    shutil.copytree(root, oracle, ignore=shutil.ignore_patterns(".ast-cache"))
+    assert nav._full_index(oracle, "full")["published"] is True
+    nav._clear_memos()
+    rebuilt = view(_callees(oracle, build_nav_facade(str(oracle)), "mcp"))
+    assert answers == {"cli": rebuilt, "mcp": rebuilt}
+    assert [name for name, _file, _line in rebuilt] == ["createIndex"]
+    nav._clear_memos()
 
 
 def test_ordinary_lookup_uses_bounded_language_index_and_keeps_old_bindings(
