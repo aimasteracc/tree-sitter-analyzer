@@ -2,7 +2,8 @@
 
 测试常把仓库里的源文件当作样本数据，用 ``ROOT / "pkg" / "mod.py"``、
 ``"pkg/mod.py"``、``os.path.join(ROOT, "pkg", "mod.py")``、
-``Path(ROOT, "pkg", "mod.py")`` 或 ``ROOT.joinpath("pkg", "mod.py")`` 定位。
+``Path(ROOT, "pkg", "mod.py")``、``ROOT.joinpath("pkg", "mod.py")``，
+或它们的混合（``ROOT.joinpath("pkg") / "mod.py"``）定位。
 导入图看不到这种依赖，只按导入和文件名
 选测会漏掉这些测试，按选择验证就成了假绿。
 
@@ -65,26 +66,51 @@ def _static_paths(tree: ast.AST) -> Iterator[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             yield node.value
-        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-            yield from _literal_runs(_division_operands(node))
-        elif isinstance(node, ast.Call) and _callee_name(node.func) in _PATH_CALLS:
-            yield from _literal_runs(node.args)
+        elif isinstance(node, ast.expr) and _path_parts(node) is not None:
+            yield from _literal_runs(_path_segments(node))
 
 
-def _division_operands(node: ast.expr) -> list[ast.expr]:
-    """``a / b / c`` 左结合，展开成 ``[a, b, c]``；用循环，不随链长递归（#2075）。"""
-    rights: list[ast.expr] = []
-    while isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        rights.append(node.right)
-        node = node.left
-    return [node, *reversed(rights)]
+def _path_parts(node: ast.AST) -> list[ast.expr] | None:
+    """按顺序拼成路径的子表达式；不是路径拼接时为 ``None``。
+
+    ``a / b``；``os.path.join(a, b)`` 与 ``Path(a, b)`` 的参数；``a.joinpath(b, c)``
+    的接收者与参数。``"/".join(...)`` 这类字符串方法只看参数，不把接收者当路径段。
+    """
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return [node.left, node.right]
+    if isinstance(node, ast.Call):
+        name = _callee_name(node.func)
+        if name == "joinpath" and isinstance(node.func, ast.Attribute):
+            return [node.func.value, *node.args]
+        if name in _PATH_CALLS:
+            return list(node.args)
+    return None
 
 
-def _literal_runs(parts: Sequence[ast.expr]) -> Iterator[str]:
+def _path_segments(node: ast.expr) -> list[str | None]:
+    """把嵌套的路径拼接展开成有序的路径段；不是字面量的段记为 ``None``。
+
+    ``ROOT.joinpath("pkg", "mcp") / "server.py"`` 展开成
+    ``[None, "pkg", "mcp", "server.py"]``。用显式栈，不随嵌套深度递归（#2075）。
+    """
+    segments: list[str | None] = []
+    stack: list[ast.expr] = [node]
+    while stack:
+        current = stack.pop()
+        parts = _path_parts(current)
+        if parts is not None:
+            stack.extend(reversed(parts))
+        elif isinstance(current, ast.Constant) and isinstance(current.value, str):
+            segments.append(current.value)
+        else:
+            segments.append(None)
+    return segments
+
+
+def _literal_runs(segments: Sequence[str | None]) -> Iterator[str]:
     """连续的字面量路径段各拼成一条路径；变量段把它们隔开。"""
     run: list[str] = []
-    for part in parts:
-        segment = _literal_segment(part)
+    for segment in segments:
         if segment is None:
             if run:
                 yield "/".join(run)
@@ -93,20 +119,6 @@ def _literal_runs(parts: Sequence[ast.expr]) -> Iterator[str]:
             run.append(segment)
     if run:
         yield "/".join(run)
-
-
-def _literal_segment(node: ast.expr) -> str | None:
-    """字面量路径段；``Path(Path("a"))`` 逐层剥开，用循环（#2075）。"""
-    while (
-        isinstance(node, ast.Call)
-        and _callee_name(node.func) in _PATH_TYPES
-        and len(node.args) == 1
-        and not node.keywords
-    ):
-        node = node.args[0]
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    return None
 
 
 def _callee_name(func: ast.expr) -> str | None:

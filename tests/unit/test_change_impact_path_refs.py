@@ -10,6 +10,7 @@ from tree_sitter_analyzer.mcp.tools.utils.change_impact_path_refs import (
 
 SOURCE = "pkg/mcp/server.py"
 READER = "tests/test_reader.py"
+IMPORTER = "tests/test_importer.py"
 
 
 def _project(tmp_path, body: str) -> str:
@@ -30,8 +31,20 @@ def _project(tmp_path, body: str) -> str:
         'SAMPLE = ROOT.joinpath("pkg", "mcp", "server.py")\n',
         # PR #2205 Codex P2：多参数的 Path 构造同样是静态路径。
         'SAMPLE = Path(ROOT, "pkg", "mcp", "server.py")\n',
+        # PR #2205 负责人评审 8158940795：joinpath 与斜杠混合拼接。
+        'SAMPLE = ROOT.joinpath("pkg", "mcp") / "server.py"\n',
+        'SAMPLE = (ROOT / "pkg").joinpath("mcp", "server.py")\n',
     ],
-    ids=["slash_join", "literal", "os_path_join", "path_call", "joinpath", "path_args"],
+    ids=[
+        "slash_join",
+        "literal",
+        "os_path_join",
+        "path_call",
+        "joinpath",
+        "path_args",
+        "joinpath_then_slash",
+        "slash_then_joinpath",
+    ],
 )
 def test_static_path_to_the_changed_file_selects_the_test(tmp_path, body) -> None:
     # Issue #2203: test_refactoring_suggestions_tool.py 按路径读取 mcp/server.py，
@@ -49,6 +62,8 @@ def test_static_path_to_the_changed_file_selects_the_test(tmp_path, body) -> Non
         'SAMPLE = "pkg/mcp/server.pyc"\n',
         "X = 1\n",
         'SAMPLE = make()(ROOT, "pkg", "mcp", "server.py")\n',
+        'SAMPLE = ROOT.joinpath("pkg", name) / "server.py"\n',
+        'SAMPLE = ROOT.joinpath("other", "mcp") / "server.py"\n',
     ],
     ids=[
         "bare_name",
@@ -57,6 +72,8 @@ def test_static_path_to_the_changed_file_selects_the_test(tmp_path, body) -> Non
         "longer_name",
         "no_mention",
         "indirect_call",
+        "mixed_dynamic_segment",
+        "mixed_other_directory",
     ],
 )
 def test_path_that_does_not_name_the_changed_file_selects_nothing(
@@ -159,6 +176,16 @@ def test_test_reasons_name_the_path_reference(tmp_path, monkeypatch) -> None:
     root = _project(tmp_path, 'SAMPLE = ROOT / "pkg" / "mcp" / "server.py"\n')
     result = _change_impact(monkeypatch, root, details=True)
     assert result["test_reasons"] == {SOURCE: {READER: {"reason": "path_reference"}}}
+
+
+def test_mixed_path_reader_is_selected_beside_an_importer(
+    tmp_path, monkeypatch
+) -> None:
+    # PR #2205 负责人评审 8158940795：已有导入测试时，混合拼接的读取测试也须选中。
+    root = _project(tmp_path, 'SAMPLE = ROOT.joinpath("pkg", "mcp") / "server.py"\n')
+    (tmp_path / IMPORTER).write_text("import pkg.mcp.server\n", encoding="utf-8")
+    result = _change_impact(monkeypatch, root, importers=[IMPORTER])
+    assert result["tests_to_run"] == [IMPORTER, READER]
 
 
 def test_import_reason_wins_over_the_path_reference(tmp_path, monkeypatch) -> None:
