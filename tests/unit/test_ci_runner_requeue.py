@@ -107,6 +107,13 @@ def test_guards_block_the_requeue(
     assert why in decision.reason
 
 
+def test_an_older_listed_run_does_not_supersede() -> None:
+    # #2214 (2026-12-29)：develop 运行 52523616613 只有 macOS 失联，列表接口却把
+    # 2026-12-26 的运行 51941704535 当作最新，本次运行没有被重跑。
+    decision = decide(_run(), [STRANDED, GATE], {1: [NOT_ACQUIRED]}, RUN_ID - 1)
+    assert decision.requeue
+
+
 def test_failure_without_stranded_jobs_is_left_alone() -> None:
     decision = decide(_run(), [GATE, PASSED], {}, RUN_ID)
     assert not decision.requeue
@@ -117,7 +124,10 @@ class FakeGh:
     """Serves canned ``gh api`` responses and records every call."""
 
     def __init__(
-        self, jobs: list[dict[str, Any]], notes: dict[int, list[str]], latest: int
+        self,
+        jobs: list[dict[str, Any]],
+        notes: dict[int, list[str]],
+        latest: int | list[int],
     ) -> None:
         self.jobs = jobs
         self.notes = notes
@@ -136,7 +146,8 @@ class FakeGh:
         if path.startswith(
             f"repos/{REPO}/actions/workflows/7/runs?branch=develop&event=push"
         ):
-            return {"workflow_runs": [{"id": self.latest}]}
+            listed = self.latest if isinstance(self.latest, list) else [self.latest]
+            return {"workflow_runs": [{"id": run_id} for run_id in listed]}
         if path.endswith("/rerun-failed-jobs"):
             return None
         raise AssertionError(f"unexpected gh call {method} {path}")
@@ -173,6 +184,16 @@ def test_main_does_not_post_on_dry_run_or_superseded(
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     gh = FakeGh([STRANDED, GATE], {1: [NOT_ACQUIRED]}, latest)
     assert main(["--repo", REPO, "--run-id", str(RUN_ID), *argv_extra], gh=gh) == 0
+    assert _posted(gh) == []
+
+
+def test_main_takes_the_highest_listed_run_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #2214 (2026-12-29)：列表接口的第一条不一定是最新的运行。
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    gh = FakeGh([STRANDED, GATE], {1: [NOT_ACQUIRED]}, [RUN_ID - 1, RUN_ID + 1])
+    assert main(["--repo", REPO, "--run-id", str(RUN_ID)], gh=gh) == 0
     assert _posted(gh) == []
 
 
