@@ -221,6 +221,21 @@ jobs:
           done
           exit "$failed"
 
+      # #2081 诊断（只在本测量分支上加，不合入）：在同一已发布索引上，用 #2211 的
+      # 探针交替运行未插桩与插桩的热查询，按调用点记录每次请求的 stat 次数、去重路径
+      # 数和耗时。基准轮失败（例如与冻结答案不同）时仍运行，建库失败时探针自己报错。
+      - name: Run per-request stat probe
+        if: ${{ !cancelled() }}
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          set -uo pipefail
+          uv run --no-sync python -m scripts.navigation_stat_probe "$ES_DIR" --pairs 20 \
+            > "$RESULTS_DIR/stat-probe.json" 2> "$RUNNER_TEMP/stat-probe.err"
+          status=$?
+          tail -n 100 "$RUNNER_TEMP/stat-probe.err" | tee "$RESULTS_DIR/stat-probe-stderr-tail.txt"
+          exit "$status"
+
       - name: Write measurement summary
         if: always()
         shell: bash
