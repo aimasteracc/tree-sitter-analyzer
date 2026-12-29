@@ -842,7 +842,7 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             possible_callers = graph.possible_callers_of(func_name, file_path)
             # #2193：Java 限定名覆盖本类的同名重载组，有独立证据的同名匹配列为调用方。
             group_callers, possible_callers = overload_group_callers(
-                graph, cache, func_name, file_path, possible_callers
+                graph, cache, func_name, file_path, possible_callers, self.project_root
             )
             name_only_inbound = len(possible_callers)
             callers = label_graph_relations(

@@ -6,15 +6,16 @@
 限定名问的是「谁调用 ``C`` 的 ``m``」，答案覆盖 ``C`` 自己声明的整组重载。同名匹配的
 调用方只在接收者、文件与目标都有独立证据时才列为调用方，其余保持同名匹配：
 
-* 组：声明文件里只有一个名为 ``C`` 的类型（索引按简单类名登记类），且不是枚举
-  （隐式父类 ``java.lang.Enum`` 不在索引里，常量类体的方法记在枚举名下）；``C`` 的祖先都
+* 组：声明文件里只有一个名为 ``C`` 的类型（索引按简单类名登记类），且源码中它是普通
+  类或接口：不是枚举（隐式父类 ``java.lang.Enum`` 不在索引里，常量类体的方法记在枚举名
+  下），也不是 record（生成的组件访问器不在索引里，索引把 record 记为 class）；``C`` 的祖先都
   不声明 ``m``（祖先的重载可能才是目标，项目外的祖先无从核对）；``m`` 不是
   ``java.lang.Object`` 的方法名；组内每个重载的形参个数固定（没有可变参数）且互不相同。
 * 调用点（满足其一）：
   - ``C`` 自己的方法里的 ``m(...)`` / ``this.m(...)``：边已解析到声明文件（local），
     调用行最内层的类型就是 ``C``（不在嵌套类、局部类或匿名类里）；
-  - 接收者的声明类型（``receiver_hint``）在调用文件中解析为同一个 ``C``，且 ``C`` 的
-    全限定名只指向一个文件。
+  - 接收者的声明类型（``receiver_hint``）在调用文件中解析为同一个 ``C``，``C`` 的
+    全限定名只指向一个文件，且调用文件里没有同名的类型参数（类型参数会遮蔽类名）。
 
 只有一个定义的方法不经过这里。
 """
@@ -55,6 +56,8 @@ _OBJECT_METHOD_NAMES = frozenset(
 #: 指向外围类自身的接收者：裸调用与 ``this.m()``。
 _OWN_QUALIFIERS = frozenset({"", "this"})
 _TYPE_KINDS = frozenset({"class", "enum"})
+#: 源码中可以成组的声明：没有索引看不到的生成成员或隐式父类。
+_PLAIN_DECLARATIONS = frozenset({"class_declaration", "interface_declaration"})
 _EDGE_SQL = (
     "SELECT file_path, caller_name, caller_line, line, callee_full, "
     "callee_resolution, callee_resolved_file, metadata "
@@ -78,6 +81,8 @@ class _Group:
     spans: tuple[tuple[int, int, bool], ...]
     index: Any
     context: Any
+    #: 读取并解析项目源码（``callers_java_overrides._Reader``）。
+    reader: Any
 
 
 def overload_group_callers(
@@ -86,12 +91,13 @@ def overload_group_callers(
     func_name: str,
     file_path: str | None,
     possible: list[dict[str, Any]],
+    project_root: str | None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """``(列为调用方的条目, 其余同名匹配)``；不是重载组或证据读不到时原样返回。"""
-    if not possible or cache is None:
+    if not possible or cache is None or not project_root:
         return [], possible
     try:
-        group = _group(graph, cache, func_name, file_path)
+        group = _group(graph, cache, func_name, file_path, project_root)
         sites = {} if group is None else _sites_by_caller(cache, group.method)
     except Exception as exc:  # noqa: BLE001 — 证据读不到：不提升，保持同名匹配。
         raise_if_interrupted(exc)
@@ -131,7 +137,7 @@ def _identity(caller: dict[str, Any]) -> tuple[Any, Any, Any]:
 
 
 def _group(
-    graph: Any, cache: Any, func_name: str, file_path: str | None
+    graph: Any, cache: Any, func_name: str, file_path: str | None, project_root: str
 ) -> _Group | None:
     owner, _, method = func_name.rpartition(".")
     if not owner.isidentifier() or method in _OBJECT_METHOD_NAMES:
@@ -156,6 +162,10 @@ def _group(
     # 枚举不成组：隐式父类 java.lang.Enum 的方法（name() 等）不在索引里，
     # 常量类体的方法又被记在枚举名下。
     if owners != ["class"]:
+        return None
+    reader = overrides._Reader(cache, project_root)
+    (owner_line,) = [int(s.get("line") or 0) for s in types if s.get("name") == owner]
+    if not _plain_declaration(reader.parse(decl_file), owner, owner_line):
         return None
     declared = [
         s
@@ -197,7 +207,42 @@ def _group(
         spans,
         index,
         ctx,
+        reader,
     )
+
+
+def _plain_declaration(parsed: Any, owner: str, line: int) -> bool:
+    """源码里唯一名为 ``owner`` 的声明就在索引记录的行上，且是普通类或接口。
+
+    源码读不到、解析出错或与索引对不上（文件已改动）时不成组。
+    """
+    if parsed is None:
+        return False
+    found = [
+        node
+        for node in overrides._type_declarations(parsed.root)
+        if overrides._name(parsed, node) == owner
+    ]
+    return (
+        len(found) == 1
+        and found[0].start_point[0] + 1 == line
+        and found[0].type in _PLAIN_DECLARATIONS
+    )
+
+
+def _type_parameter_names(parsed: Any) -> set[str]:
+    """文件里声明的全部类型参数名（方法与类型的类型参数都算）。
+
+    ``type_parameter`` 没有 name 字段，名字是它的 ``type_identifier`` 子节点
+    （与 ``java_receiver_hints.JavaReceiverHintScope.for_function`` 同一读法）。
+    """
+    return {
+        parsed.source[part.start_byte : part.end_byte].decode("utf-8", "replace")
+        for node in overrides._walk(parsed.root)
+        if node.type == "type_parameter"
+        for part in node.named_children
+        if part.type == "type_identifier"
+    }
 
 
 def _arity(params: Any) -> int | None:
@@ -283,9 +328,13 @@ def _innermost_is_owner(group: _Group, line: int) -> bool:
 
 
 def _hint_is_owner(group: _Group, hint: dict[str, Any], caller_file: str) -> bool:
-    """接收者的声明类型在调用文件中解析为 ``C``。"""
+    """接收者的声明类型在调用文件中解析为 ``C``，且不是同名的类型参数。"""
     type_name = hint.get("type")
     if group.ambiguous or not isinstance(type_name, str) or not type_name:
+        return False
+    # 线索不记录类型参数：``<G extends H> m(G g)`` 的 ``g`` 仍记为类型 ``G``。
+    parsed = group.reader.parse(caller_file)
+    if parsed is None or type_name.split(".")[0] in _type_parameter_names(parsed):
         return False
     group.index.prepare_file(caller_file)
     resolved = resolve_type(type_name, caller_file, group.context, group.index)

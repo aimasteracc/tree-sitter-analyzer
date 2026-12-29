@@ -3,7 +3,8 @@
 ``C`` 声明多个 ``m`` 时，限定名 ``C.m`` 曾列出 0 个调用方：每个调用点都只是同名匹配
 （``NAME_ONLY_INBOUND``），而裸名把它们全部列出。调用点只在接收者、文件与目标都有
 独立证据时才成为调用方；同文件的别的类、匿名子类、别的包的同名类、祖先里的同名方法、
-可变参数、形参个数相同的重载、``Object`` 的方法名、枚举、被遮蔽或有歧义的接收者都不绑定；
+可变参数、形参个数相同的重载、``Object`` 的方法名、枚举、record、被遮蔽或有歧义的接收者、
+类型参数类型的接收者都不绑定；
 已绑定的调用方不重复列出。
 """
 
@@ -143,6 +144,26 @@ _ENUMS = {
         '\n  public String name(int i, int j) { return ""; }\n'
         "\n  public String use() { return name(); }\n}\n"
     ),
+}
+#: record 的组件 ``value`` 生成零参数访问器 ``value()``，索引里没有它。
+_RECORD = {
+    f"{P}k/R.java": (
+        "package k;\n\npublic record R(int value) {\n"
+        '  public String value(int i) { return ""; }\n'
+        '\n  public String value(int i, int j) { return ""; }\n'
+        "\n  public int use() { return value(); }\n}\n"
+    ),
+}
+_G2 = (
+    "package g2;\n\npublic class G {\n"
+    '  public String over(int i) { return ""; }\n'
+    '\n  public String over(int i, int j) { return ""; }\n}\n'
+)
+_H2 = 'package g2;\n\npublic class H {\n  public String over(int i) { return ""; }\n}\n'
+#: 类型参数 ``G`` 遮蔽了同包的类 ``G``：``g.over(1)`` 调用的是 ``H.over``。
+_TYPE_PARAMETER_CALLERS = {
+    "method": "class T {\n  <G extends H> String use(G g) { return g.over(1); }\n}\n",
+    "class": "class T<G extends H> {\n  String use(G g) { return g.over(1); }\n}\n",
 }
 #: 同一个调用方先调用可唯一确定的静态重载，再经接收者调用另一个重载。
 _STATIC = {
@@ -387,6 +408,28 @@ async def test_enum_inherited_member_call_is_not_bound(enums) -> None:
         ["N.use"],
         "unknown",
     )
+
+
+@pytest.mark.asyncio
+async def test_record_accessor_call_is_not_bound(tmp_path) -> None:
+    # Issue #2193: Codex review — value() 调用 record 生成的访问器，不是 R 声明的重载。
+    root = await _index(tmp_path, _RECORD)
+    result = await _ask(root, "R.value", "k/R.java")
+    assert (_callers(result), _name_only(result)) == ([], ["R.use"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("where", sorted(_TYPE_PARAMETER_CALLERS))
+async def test_receiver_typed_by_type_parameter_is_not_bound(tmp_path, where) -> None:
+    # Issue #2193: Codex review — 形参类型 G 是类型参数（上界 H），不是类 g2.G。
+    files = {
+        f"{P}g2/G.java": _G2,
+        f"{P}g2/H.java": _H2,
+        f"{P}g2/T.java": "package g2;\n\n" + _TYPE_PARAMETER_CALLERS[where],
+    }
+    root = await _index(tmp_path, files)
+    result = await _ask(root, "G.over", "g2/G.java")
+    assert (_callers(result), _name_only(result)) == ([], ["T.use"])
 
 
 @pytest.mark.asyncio
