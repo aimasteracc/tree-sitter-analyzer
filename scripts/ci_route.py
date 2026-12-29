@@ -11,9 +11,13 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+GitRunner = Callable[..., tuple[int, str]]
 
 DEFAULT_OUTPUTS = {
     "run_quality": True,
@@ -183,6 +187,47 @@ def route_changed_files(
     return outputs
 
 
+def _run_git(*args: str) -> tuple[int, str]:
+    completed = subprocess.run(
+        ["git", *args],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    return completed.returncode, completed.stdout
+
+
+def _paths(output: str) -> list[str]:
+    return sorted({line.strip() for line in output.splitlines() if line.strip()})
+
+
+def files_since_verified(
+    verified: str, run_git: GitRunner | None = None
+) -> tuple[list[str], str]:
+    """列出上次验证成功的提交到 HEAD 的全部改动，并给出判定依据。
+
+    #2199：develop 推送只比较本次推送时，被取消运行中的代码改动会被后一次
+    只改文档的推送掩盖。无法比较（没有成功记录、记录不在 HEAD 的历史中、
+    git 出错）时返回全部跟踪文件，按完整验证路由。
+    """
+    git = run_git or _run_git
+    if not verified:
+        reason = "no-verified-commit"
+    elif git("merge-base", "--is-ancestor", verified, "HEAD")[0] != 0:
+        reason = "verified-not-ancestor"
+    else:
+        # 重命名拆成删除和新增，两侧路径都参与路由。
+        code, output = git("diff", "--name-only", "--no-renames", verified, "HEAD")
+        if code == 0:
+            return _paths(output), "since-verified"
+        reason = "diff-failed"
+    code, output = git("ls-files")
+    if code != 0:
+        raise RuntimeError("git ls-files failed; cannot route a full validation")
+    return _paths(output), reason
+
+
 def _read_changed_files(args: argparse.Namespace) -> list[str]:
     paths: list[str] = []
     for file_list in args.files:
@@ -212,7 +257,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--files", action="append", default=[])
     parser.add_argument("--github-output")
     parser.add_argument("--force-full", action="store_true")
+    parser.add_argument(
+        "--changed-since",
+        metavar="SHA",
+        help="print files changed since SHA (all tracked files if not comparable)",
+    )
     args = parser.parse_args(argv)
+
+    if args.changed_since is not None:
+        files, reason = files_since_verified(args.changed_since)
+        print(f"changed-since: {reason}, {len(files)} files", file=sys.stderr)
+        sys.stdout.write("".join(f"{path}\n" for path in files))
+        return 0
 
     config = load_routing_config(Path(args.config))
     outputs = route_changed_files(

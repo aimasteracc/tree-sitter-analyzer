@@ -28,6 +28,7 @@ from .index_rebuild_signal import (
     rebuild_in_progress_next_step,
 )
 from .relation_freshness import (
+    UNKNOWN_REASON,
     apply_source_evidence,
     not_in_index_hint,
     relation_files,
@@ -268,11 +269,13 @@ class CodeGraphCalleesTool(CodeGraphRelationToolMixin, BaseMCPTool):
             )
 
         # dogfood 2026-10-14：答案必须声明它所依据的索引是否已落后于源码。
+        # #2183：与 callers 相同，同长改写且恢复 mtime 时只有内容摘要能发现差异。
         evidence, stale_files = relation_source_evidence(
             cache,
             self.project_root,
             relation_files(cache, func_name, callees),
             absence=not callees,
+            verify_content=True,
         )
 
         warnings_list: list[str] = []
@@ -354,10 +357,15 @@ class CodeGraphCalleesTool(CodeGraphRelationToolMixin, BaseMCPTool):
         apply_source_evidence(result, evidence, stale_files)
         result["answer_etag"] = answer_etag(result)
         requested_etag = str(arguments.get("if_none_match") or "").strip()
+        # #2183：未能复核内容时 freshness 仍是 unknown，标签不变，但不能当作未变。
+        unverified = (result.get("source_evidence") or {}).get(
+            "reason"
+        ) == UNKNOWN_REASON
         if (
             requested_etag
             and requested_etag == result["answer_etag"]
             and not result.get("stale")
+            and not unverified
         ):
             from ..utils.format_helper import apply_output_format_to_response
 

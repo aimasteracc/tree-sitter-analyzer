@@ -440,7 +440,10 @@ def test_ci_routing_uses_merge_parent_when_event_base_is_stale(tmp_path: Path) -
     command = command.replace("${{ github.sha }}", merge_sha)
     argv = shlex.split(command)
     assert git(*argv[1 : argv.index(">")]).splitlines() == ["proposal.md"]
-    assert steps[0]["with"]["ref"] == "${{ github.sha }}"
+    checkout = next(
+        step for step in steps if step.get("uses", "").startswith("actions/checkout@")
+    )
+    assert checkout["with"]["ref"] == "${{ github.sha }}"
 
 
 @pytest.mark.parametrize("force_full", [False, True])
