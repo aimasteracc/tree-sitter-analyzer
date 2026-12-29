@@ -3100,3 +3100,29 @@ callers）。用同一提交的这个文件重跑 TSA，答复是对的：调用
 `test_scope_root_size_settling_after_its_listing_is_not_a_change` 钉住“只差大小且目录项
 不变时仍认证”；`test_entry_added_behind_a_size_only_change_is_flagged` 钉住“只差大小但
 目录项变了，即使 mtime 被恢复也判为不安全”。
+
+## 2026-12 — develop 的 CI 只比较本次推送，被取消运行中的代码改动在后一次文档推送后显示为绿
+
+### Context
+
+#2199 统计 develop 最近 100 次推送 CI（2026-12-05 至 12-27）：cancelled 53、failure 11、
+success 36。`ci.yml` 的推送路由只比较本次推送的 `before..sha`，而同一分支的新推送会取消
+进行中的运行。实测 2 例：`a34e1e74`（27 个文件，含 `tree_sitter_analyzer/__main__.py`、
+`pyproject.toml`）的运行被取消，之后只改 README 的 `ea0119e0` 被判为只改文档，运行
+50937415674 跳过测试矩阵并判为 success；`1af1cd7e`（含工作流、脚本和测试）之后的
+`885bd3f5` 运行 51933582492 同样如此。develop 是绿的，但这些代码改动没有被任何成功的
+测试矩阵验证过。
+
+### Lessons learned
+
+1. 会被取消的验证，其“改动集合”必须从上一次成功的验证算起，而不是从上一次触发算起；
+   否则取消就等于丢弃改动，后续的成功不代表它们。
+2. 找不到可比较的基准（没有成功记录、基准不在 HEAD 的历史中、git 出错）时要按完整验证
+   处理，不能退回到更小的差异。
+3. 判断 CI 是否可信，不能只看最新一次的结论，要看每个改动是否被某次成功的运行覆盖。
+
+### Required guardrail
+
+`scripts/ci_route.py --changed-since` 与 `.github/workflows/ci.yml` 的 route 作业；
+`tests/unit/test_ci_routing.py` 钉住上次成功以来的全部改动、无法比较时路由全部跟踪文件，
+以及 develop 推送的基准查询。
