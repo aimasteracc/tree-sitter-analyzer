@@ -65,7 +65,7 @@ from .callers_dispatch import narrow_to_target
 from .callers_external_producers import drop_external_producers
 from .callers_graph_bindings import drop_graph_bound, graph_bindings
 from .callers_java_dispatch import attach_dispatch, dispatch_sites
-from .callers_java_overloads import overload_group_callers
+from .callers_java_overloads import merge_group_callers, overload_group_callers
 from .callers_name_only import (
     name_only_fields,
     name_only_lines_exact,
@@ -848,8 +848,7 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             callers = label_graph_relations(
                 graph, func_name, file_path, callers, inbound=True
             )
-            if group_callers:
-                callers = sorted(callers + group_callers, key=caller_file_key)
+            callers = merge_group_callers(callers, group_callers)
             # RFC-0040: the cache-built graph drops module-level edges without a
             # call line, so this path used to fix the count at 0 without looking.
             unattributed_call_sites = _view_fact(

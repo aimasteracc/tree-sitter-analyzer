@@ -3,7 +3,8 @@
 ``C`` 声明多个 ``m`` 时，限定名 ``C.m`` 曾列出 0 个调用方：每个调用点都只是同名匹配
 （``NAME_ONLY_INBOUND``），而裸名把它们全部列出。调用点只在接收者、文件与目标都有
 独立证据时才成为调用方；同文件的别的类、匿名子类、别的包的同名类、祖先里的同名方法、
-可变参数、形参个数相同的重载、``Object`` 的方法名、被遮蔽或有歧义的接收者都不绑定。
+可变参数、形参个数相同的重载、``Object`` 的方法名、枚举、被遮蔽或有歧义的接收者都不绑定；
+已绑定的调用方不重复列出。
 """
 
 from __future__ import annotations
@@ -117,6 +118,41 @@ _TWO = {
         '    String over(Object o, int i, int j) { return ""; }\n  }\n}\n'
     ),
 }
+#: 枚举：索引把常量类体的方法记在枚举名下，也不记录隐式的父类 ``java.lang.Enum``。
+_ENUMS = {
+    #: 常量类体自己声明了 ``over(Object, Object)``，枚举只声明 ``over(Object)``。
+    f"{P}p/E.java": (
+        "package p;\n\npublic enum E {\n  A {\n"
+        '    public String over(Object o, Object q) { return ""; }\n'
+        "\n    public String inBody() { return over(1, 2); }\n  };\n"
+        '\n  public String over(Object o) { return ""; }\n'
+        "\n  public String useOver() { return over(1); }\n}\n"
+    ),
+    #: 常量类体不声明 ``over``，只在类体里调用它。
+    f"{P}w/F.java": (
+        "package w;\n\npublic enum F {\n  A {\n"
+        "    public String inBody() { return over(1); }\n  };\n"
+        '\n  public String over(Object o) { return ""; }\n'
+        '\n  public String over(Object o, Object q) { return ""; }\n'
+        "\n  public String useOver() { return over(1); }\n}\n"
+    ),
+    #: ``name()`` 调用的是继承自 ``java.lang.Enum`` 的方法，不在 N 声明的重载里。
+    f"{P}n/N.java": (
+        "package n;\n\npublic enum N {\n  A;\n"
+        '\n  public String name(int i) { return ""; }\n'
+        '\n  public String name(int i, int j) { return ""; }\n'
+        "\n  public String use() { return name(); }\n}\n"
+    ),
+}
+#: 同一个调用方先调用可唯一确定的静态重载，再经接收者调用另一个重载。
+_STATIC = {
+    f"{P}d/G.java": (
+        "package d;\n\npublic class G {\n"
+        '  static String over(int a) { return ""; }\n'
+        '\n  static String over(int a, int b) { return ""; }\n'
+        "\n  static void use(G g) { over(1); g.over(1, 2); }\n}\n"
+    ),
+}
 
 
 def _write(root: Path, files: dict[str, str]) -> None:
@@ -160,6 +196,11 @@ async def repro(tmp_path) -> str:
 @pytest.fixture
 async def project(tmp_path) -> str:
     return await _index(tmp_path, _PROJECT)
+
+
+@pytest.fixture
+async def enums(tmp_path) -> str:
+    return await _index(tmp_path, _ENUMS)
 
 
 @pytest.mark.asyncio
@@ -316,3 +357,44 @@ async def test_two_same_named_types_in_one_file_are_not_a_group(tmp_path) -> Non
     root = await _index(tmp_path, _TWO)
     result = await _ask(root, "G.over", "v/Two.java")
     assert (_callers(result), "G.use" in _name_only(result)) == ([], True)
+
+
+@pytest.mark.asyncio
+async def test_enum_constant_body_overload_refuses_the_group(enums) -> None:
+    # Issue #2193: enum constant body 声明的 over(Object, Object) 不属于 E，
+    # 索引却记在 E 名下；inBody 调用的是它，枚举不成组（曾误答 complete）。
+    result = await _ask(enums, "E.over", "p/E.java")
+    assert (_callers(result), _name_only(result), result["completeness"]) == (
+        [],
+        ["E.inBody", "E.useOver"],
+        "unknown",
+    )
+
+
+@pytest.mark.asyncio
+async def test_enum_constant_body_call_is_not_bound(enums) -> None:
+    # Issue #2193: enum constant body 是 F 的匿名子类，可能覆盖 over；枚举整组不绑定。
+    result = await _ask(enums, "F.over", "w/F.java")
+    assert (_callers(result), _name_only(result)) == ([], ["F.inBody", "F.useOver"])
+
+
+@pytest.mark.asyncio
+async def test_enum_inherited_member_call_is_not_bound(enums) -> None:
+    # Issue #2193: Codex review — name() 调用 java.lang.Enum.name()，索引不记隐式父类。
+    result = await _ask(enums, "N.name", "n/N.java")
+    assert (_callers(result), _name_only(result), result["completeness"]) == (
+        [],
+        ["N.use"],
+        "unknown",
+    )
+
+
+@pytest.mark.asyncio
+async def test_promoted_caller_already_bound_is_listed_once(tmp_path) -> None:
+    # Issue #2193: Codex review — use 经 over(1) 已绑定，g.over(1, 2) 的提升不能再列一次。
+    root = await _index(tmp_path, _STATIC)
+    result = await _ask(root, "G.over", "d/G.java")
+    assert (_callers(result), result["caller_count"]) == (
+        [(f"{P}d/G.java", "use", 8, "proven")],
+        1,
+    )

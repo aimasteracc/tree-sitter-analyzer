@@ -6,7 +6,8 @@
 限定名问的是「谁调用 ``C`` 的 ``m``」，答案覆盖 ``C`` 自己声明的整组重载。同名匹配的
 调用方只在接收者、文件与目标都有独立证据时才列为调用方，其余保持同名匹配：
 
-* 组：声明文件里只有一个名为 ``C`` 的类型（索引按简单类名登记类）；``C`` 的祖先都
+* 组：声明文件里只有一个名为 ``C`` 的类型（索引按简单类名登记类），且不是枚举
+  （隐式父类 ``java.lang.Enum`` 不在索引里，常量类体的方法记在枚举名下）；``C`` 的祖先都
   不声明 ``m``（祖先的重载可能才是目标，项目外的祖先无从核对）；``m`` 不是
   ``java.lang.Object`` 的方法名；组内每个重载的形参个数固定（没有可变参数）且互不相同。
 * 调用点（满足其一）：
@@ -110,6 +111,25 @@ def overload_group_callers(
     return bound, rest
 
 
+def merge_group_callers(
+    callers: list[dict[str, Any]], group_callers: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """按调用方身份 ``(file, name, line)`` 合并；已绑定的条目优先。
+
+    ``possible_callers_of`` 按单个目标排除已确定的调用方，不按整组：同一调用方可能
+    对一个重载已确定、对另一个重载只是同名匹配。
+    """
+    bound = {_identity(caller) for caller in callers}
+    extra = [caller for caller in group_callers if _identity(caller) not in bound]
+    if not extra:
+        return callers
+    return sorted([*callers, *extra], key=caller_file_key)
+
+
+def _identity(caller: dict[str, Any]) -> tuple[Any, Any, Any]:
+    return caller.get("file"), caller.get("name"), caller.get("line")
+
+
 def _group(
     graph: Any, cache: Any, func_name: str, file_path: str | None
 ) -> _Group | None:
@@ -132,7 +152,10 @@ def _group(
     payload = json.loads(raw[0]) if raw else {}
     symbols = payload.get("symbols") or []
     types = [s for s in symbols if s.get("kind") in _TYPE_KINDS]
-    if sum(1 for s in types if s.get("name") == owner) != 1:
+    owners = [s.get("kind") for s in types if s.get("name") == owner]
+    # 枚举不成组：隐式父类 java.lang.Enum 的方法（name() 等）不在索引里，
+    # 常量类体的方法又被记在枚举名下。
+    if owners != ["class"]:
         return None
     declared = [
         s
@@ -269,4 +292,4 @@ def _hint_is_owner(group: _Group, hint: dict[str, Any], caller_file: str) -> boo
     return bool(resolved == (group.file, group.owner))
 
 
-__all__ = ["overload_group_callers"]
+__all__ = ["merge_group_callers", "overload_group_callers"]
