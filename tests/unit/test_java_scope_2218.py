@@ -1,14 +1,9 @@
 """#2218：Java 声明类型的绑定只绑定调用点看得见的类型。
 
-单一定义的类型绑定在索引时把边存下。以前 ``resolve_type`` 不看调用点在哪个类里，
-所以三种情形会把调用绑到别的类上并报 ``complete``：
-
-1. 继承来的成员类型（``class T extends Base`` 里的 ``G`` 是 ``Base.G``）；
-2. 不在作用域内的嵌套同名类（同文件、同包的别的文件）；
-3. 继承来的字段遮蔽外层字段（``Inner extends Base`` 里的 ``g`` 是 ``Base.g``）。
-
-每个情形都有反例（必须不再是 ``complete`` 的错误调用者）和对照（仍然绑定）。
-项目外的基类型是已知限制：不新增拒绝，由单独的用例固定当前行为。
+以前 ``resolve_type`` 不看调用点在哪个类里，三种情形会把调用绑到别的类上并报
+``complete``：继承来的成员类型、不在作用域内的嵌套同名类、继承来的字段遮蔽外层字段。
+每个情形有反例和对照；证据不明（限定名被同名类遮蔽、基类型解析不唯一、字段声明在匿名类里）
+也不绑。项目外的基类型是已知限制：不新增拒绝，由单独的用例固定当前行为。
 """
 
 from __future__ import annotations
@@ -72,14 +67,16 @@ async def _index(root: Path, files: dict[str, str]) -> str:
     return str(root)
 
 
-async def _ask(root: str, rel_path: str) -> dict:
+async def _ask(root: str, rel_path: str, name: str = "G.over") -> dict:
     return await CodeGraphCallersTool(root).execute(
-        {"function_name": "G.over", "file_path": rel_path, "include_bodies": False}
+        {"function_name": name, "file_path": rel_path, "include_bodies": False}
     )
 
 
-async def _bound(root: str, rel_path: str) -> tuple[set[str], str]:
-    result = await _ask(root, rel_path)
+async def _bound(
+    root: str, rel_path: str, name: str = "G.over"
+) -> tuple[set[str], str]:
+    result = await _ask(root, rel_path, name)
     return _callers(result), result["completeness"]
 
 
@@ -89,9 +86,7 @@ _BASE_PLAIN = _src("class Base {\n  int other() {\n    return 0;\n  }\n}")
 
 
 @pytest.mark.asyncio
-async def test_inherited_member_type_is_not_bound_to_the_top_level_class(
-    tmp_path,
-) -> None:
+async def test_inherited_member_type_does_not_bind_top_level_class(tmp_path) -> None:
     # Issue #2218: ``T extends Base`` 里的 ``G`` 是 ``Base.G``，不是同包的顶层 ``G``。
     # 顶层 ``G`` 放在 ``A.java``，先于 ``Base.java`` 登记（改动前绑到先登记的那个）。
     files = {
@@ -107,9 +102,7 @@ async def test_inherited_member_type_is_not_bound_to_the_top_level_class(
 
 
 @pytest.mark.asyncio
-async def test_inherited_member_type_is_not_bound_through_a_grandparent(
-    tmp_path,
-) -> None:
+async def test_inherited_member_type_via_grandparent_is_not_bound(tmp_path) -> None:
     # Issue #2218: 成员类型来自祖父类，同样遮蔽顶层 ``G``。
     files = {
         P + "A.java": _G,
@@ -124,9 +117,7 @@ async def test_inherited_member_type_is_not_bound_through_a_grandparent(
 
 
 @pytest.mark.asyncio
-async def test_superclass_without_a_member_type_still_binds_the_top_level_class(
-    tmp_path,
-) -> None:
+async def test_superclass_without_member_type_binds_top_level_class(tmp_path) -> None:
     # Issue #2218 的对照：``Base`` 没有成员类型 ``G``，``G`` 仍是同包的顶层类。
     files = {
         P + "A.java": _G,
@@ -160,7 +151,7 @@ async def same_file_project(tmp_path) -> str:
 
 
 @pytest.mark.asyncio
-async def test_out_of_scope_nested_class_in_the_same_file_is_not_bound(
+async def test_out_of_scope_nested_class_in_same_file_not_bound(
     same_file_project,
 ) -> None:
     # Issue #2218: ``T.use`` 调的是导入的 ``q.G.over``，不是同文件里 ``Holder.G`` 的。
@@ -170,9 +161,7 @@ async def test_out_of_scope_nested_class_in_the_same_file_is_not_bound(
 
 
 @pytest.mark.asyncio
-async def test_import_binds_the_imported_class_not_the_nested_one(
-    same_file_project,
-) -> None:
+async def test_import_binds_imported_class_not_nested_one(same_file_project) -> None:
     # Issue #2218 的对照：``import q.G`` 解析到顶层的 ``q.G``。
     assert await _bound(same_file_project, J + "q/G.java") == ({"use"}, "complete")
 
@@ -186,18 +175,14 @@ _USE = "int use(G g) {\n    return g.over(1);\n  }"
     [f"\n\n  {_USE}", f"\n\n  static class Other {{\n    {_USE}\n  }}"],
     ids=["enclosing_class", "sibling_nested_class"],
 )
-async def test_nested_class_binds_where_its_enclosing_class_is_in_scope(
-    tmp_path, extra: str
-) -> None:
+async def test_nested_class_binds_in_enclosing_scope(tmp_path, extra: str) -> None:
     # Issue #2218 的对照：嵌套的 ``G`` 在外围类（及其兄弟嵌套类）里是作用域内的类型。
     root = await _index(tmp_path, {P + "Holder.java": _holder(extra=extra)})
     assert await _bound(root, P + "Holder.java") == ({"use"}, "complete")
 
 
 @pytest.mark.asyncio
-async def test_nested_class_of_another_file_in_the_package_is_not_bound(
-    tmp_path,
-) -> None:
+async def test_nested_class_of_other_file_in_package_not_bound(tmp_path) -> None:
     # Issue #2218: 嵌套类登记为 ``com.ex.G``，但同包的 ``T`` 里的 ``G`` 不是 ``Holder.G``。
     root = await _index(tmp_path, {P + "Holder.java": _holder(), P + "T.java": _user()})
     callers, completeness = await _bound(root, P + "Holder.java")
@@ -206,9 +191,7 @@ async def test_nested_class_of_another_file_in_the_package_is_not_bound(
 
 
 @pytest.mark.asyncio
-async def test_top_level_class_is_bound_when_a_nested_one_shares_its_name(
-    tmp_path,
-) -> None:
+async def test_top_level_class_binds_over_same_named_nested(tmp_path) -> None:
     # Issue #2218 的对照：同包既有顶层 ``G`` 又有 ``Holder.G``，绑定到顶层的。
     files = {P + "Holder.java": _holder(), P + "Zeta.java": _G, P + "T.java": _user()}
     root = await _index(tmp_path, files)
@@ -270,18 +253,14 @@ async def test_inherited_field_shadows_the_outer_field_hint(tmp_path, receiver) 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("receiver", ["g", "this.g"])
-async def test_superclass_without_that_field_keeps_the_outer_field_binding(
-    tmp_path, receiver
-) -> None:
+async def test_superclass_without_field_keeps_outer_binding(tmp_path, receiver) -> None:
     # Issue #2218 的对照：``Base`` 没有字段 ``g``，``g`` 仍是外层的 ``G g``。
     root = await _index(tmp_path, _field_project(_BASE_WITHOUT_G, receiver))
     assert await _bound(root, P + "G.java") == ({"use"}, "complete")
 
 
 @pytest.mark.asyncio
-async def test_field_type_resolves_in_the_declaring_class_not_the_inner_one(
-    tmp_path,
-) -> None:
+async def test_field_type_resolves_in_declaring_class(tmp_path) -> None:
     # Issue #2218: 外层字段 ``G g`` 的 ``G`` 在 ``Outer`` 里解析（顶层 ``G``），
     # 不是调用所在的 ``Inner`` 里同名的成员类型。
     use = "int use() {\n      return g.over(1);\n    }"
@@ -297,9 +276,7 @@ async def test_field_type_resolves_in_the_declaring_class_not_the_inner_one(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("parent", ["java.util.ArrayList<String>", "Missing"])
-async def test_unresolvable_supertype_keeps_binding_the_top_level_class(
-    tmp_path, parent: str
-) -> None:
+async def test_unresolvable_supertype_keeps_binding(tmp_path, parent: str) -> None:
     # Issue #2218 已知限制：基类型在项目外（JDK / 缺失），它可能带来同名成员类型，
     # 但这里没有 JDK 成员表，也不拒绝所有有库超类的类：绑定与改动前相同。
     root = await _index(tmp_path, {P + "G.java": _G, P + "T.java": _user(parent)})
@@ -307,14 +284,102 @@ async def test_unresolvable_supertype_keeps_binding_the_top_level_class(
 
 
 @pytest.mark.asyncio
-async def test_unresolvable_inner_supertype_keeps_binding_the_outer_field(
-    tmp_path,
-) -> None:
+async def test_unresolvable_inner_supertype_keeps_outer_field(tmp_path) -> None:
     # Issue #2218 已知限制：内层类的基类型在项目外，外层字段的绑定与改动前相同。
     library = "java.util.ArrayList<String>"
     outer = _src(_OUTER.format(receiver="g").replace("Base", library))
     root = await _index(tmp_path, {P + "G.java": _G, P + "Outer.java": outer})
     assert await _bound(root, P + "G.java") == ({"use"}, "complete")
+
+
+# ------------------------------------------------ 失败即拒绝：限定名、不确定的基类型、无声明类的字段
+
+_RUN = "int run() {\n    return 1;\n  }"
+_P_G = _src(f"public class G {{\n  {_RUN}\n}}", "p")
+
+
+def _use_run(param: str, imports: str = "") -> str:
+    body = f"class T {{\n  int use({param} g) {{\n    return g.run();\n  }}\n}}"
+    return _src(body, imports=imports)
+
+
+@pytest.fixture
+async def obscured_project(tmp_path) -> str:
+    # JLS 6.4.2：作用域内的类型 ``p`` 遮蔽同名的包 ``p``，``p.G`` 是 ``q.T.p.G``。
+    nested = f"static class p {{\n    static class G {{\n      {_RUN}\n    }}\n  }}"
+    use = "int use(p.G g) {\n    return g.run();\n  }"
+    text = _src(f"class T {{\n  {nested}\n\n  {use}\n}}", "q")
+    return await _index(tmp_path, {J + "p/G.java": _P_G, J + "q/T.java": text})
+
+
+@pytest.mark.asyncio
+async def test_type_named_like_package_obscures_qualified_hint(
+    obscured_project,
+) -> None:
+    # Issue #2218: ``p.G`` 不是顶层的 ``p.G``，``T.use`` 不能是它的调用方。
+    result = await _ask(obscured_project, J + "p/G.java", "G.run")
+    assert _callers(result) == set()
+
+
+@pytest.mark.asyncio
+async def test_obscuring_type_binds_the_nested_class(obscured_project) -> None:
+    # Issue #2218 的对照：``p.G`` 按类型解析，绑定到 ``T.p.G``。
+    found = await _bound(obscured_project, J + "q/T.java", "G.run")
+    assert found == ({"use"}, "complete")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["outer_class", "package"])
+async def test_qualified_type_still_binds(tmp_path, kind: str) -> None:
+    # Issue #2218 的对照：``Outer.Inner`` 的 ``Outer`` 是项目类；``p.G`` 没有项目类叫 ``p``。
+    if kind == "outer_class":
+        inner = f"class Outer {{\n  static class Inner {{\n    {_RUN}\n  }}\n}}"
+        files = {P + "Outer.java": _src(inner), P + "T.java": _use_run("Outer.Inner")}
+        target = (P + "Outer.java", "Inner.run")
+    else:
+        files = {J + "p/G.java": _P_G, P + "T.java": _use_run("p.G")}
+        target = (J + "p/G.java", "G.run")
+    root = await _index(tmp_path, files)
+    assert await _bound(root, *target) == ({"use"}, "complete")
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_supertype_with_member_type_is_not_bound(tmp_path) -> None:
+    # Issue #2218: ``Base`` 在两个按需导入的包里各有一个，解析不唯一；其中一个声明了 ``G``。
+    files = {
+        P + "G.java": _G,
+        J + "q1/Base.java": _src(f"public class Base {{\n  {_NESTED_G}\n}}", "q1"),
+        J + "q2/Base.java": _src("public class Base {\n}", "q2"),
+        P + "T.java": _user("Base", imports="import q1.*;\nimport q2.*;\n\n"),
+    }
+    root = await _index(tmp_path, files)
+    callers, completeness = await _bound(root, P + "G.java")
+    assert callers == set()
+    assert completeness != "complete"
+
+
+@pytest.mark.asyncio
+async def test_unique_supertype_declaring_nothing_still_binds(tmp_path) -> None:
+    # Issue #2218 的对照：按需导入的 ``Base`` 唯一，没有成员类型 ``G``。
+    files = {
+        P + "G.java": _G,
+        J + "q2/Base.java": _src("public class Base {\n}", "q2"),
+        P + "T.java": _user("Base", imports="import q2.*;\n\n"),
+    }
+    root = await _index(tmp_path, files)
+    assert await _bound(root, P + "G.java") == ({"use"}, "complete")
+
+
+@pytest.mark.asyncio
+async def test_field_declared_in_an_anonymous_class_is_not_bound(tmp_path) -> None:
+    # Issue #2218: 字段在匿名类里声明，具名的外围类都没有它，无法核对声明处的作用域。
+    anon = "Object make() {\n    return new Object() {\n      G g;\n\n      int use() {\n        return g.over(1);\n      }\n    };\n  }"
+    root = await _index(
+        tmp_path, {P + "G.java": _G, P + "T.java": _src(f"class T {{\n  {anon}\n}}")}
+    )
+    callers, completeness = await _bound(root, P + "G.java")
+    assert callers == set()
+    assert completeness != "complete"
 
 
 # -------------------------------------------------------------------- 单元：保守的位置判断
@@ -331,12 +396,9 @@ def _names(table: FileScopes, line: int) -> list[str]:
 _NESTED = (("A", 1, 20), ("B", 5, 15), ("C", 8, 10), ("D", 12, 14))
 
 
-def test_enclosing_classes_are_listed_innermost_first() -> None:
-    assert _names(_scopes(*_NESTED), 9) == ["C", "B", "A"]
-
-
-def test_line_between_nested_classes_is_enclosed_only_by_the_outer_ones() -> None:
-    assert _names(_scopes(*_NESTED), 11) == ["B", "A"]
+@pytest.mark.parametrize(("line", "expected"), [(9, ["C", "B", "A"]), (11, ["B", "A"])])
+def test_enclosing_classes_are_listed_innermost_first(line, expected) -> None:
+    assert _names(_scopes(*_NESTED), line) == expected
 
 
 def test_classes_with_the_same_span_cannot_be_told_apart() -> None:
@@ -356,10 +418,7 @@ def test_unsure_classes_do_not_affect_other_names_in_the_file() -> None:
 
 
 def _context(spans: dict[str, list[ClassSpan]]):
-    index = jt.JavaTypeIndex(
-        classes={path: {s.name: [] for s in items} for path, items in spans.items()},
-        class_spans=spans,
-    )
+    index = jt.JavaTypeIndex(class_spans=spans)
     return JavaResolverContext(file_package=dict.fromkeys(spans, "p")), index
 
 

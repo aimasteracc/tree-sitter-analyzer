@@ -12,10 +12,13 @@
 和继承来的字段（情形 3）不去绑，返回 None 回到原有级联。再依次是同文件顶层类、单类型导入、
 同包、按需导入，同包与按需导入只认顶层类（情形 2）。
 
-已知限制（不新增拒绝，也不内置 JDK 成员表）：基类型解析不到项目类（JDK / 第三方 / 缺失）时，
-它可能带来的同名成员类型或字段看不见，按原来的办法绑定。匿名类、局部类的捕获变量、
-声明在形参之后的局部类也不在这里处理。位置信息不足以分清嵌套时（同一行上的多个类声明）
-返回 None，不猜。
+限定名 ``p.G``：项目里有叫 ``p`` 的类时只按类型解析（JLS 6.4.2，类型遮蔽同名的包）。
+
+已知限制（不新增拒绝，也不内置 JDK 成员表）：基类型解析不到项目类（JDK / 第三方 / 缺失）、
+且项目里也没有同名的类时，它可能带来的同名成员类型或字段看不见，按原来的办法绑定；
+同名的类存在但解析不唯一、位置不明时不算项目外，返回 None。匿名类里声明的字段不绑。
+局部类的捕获变量、声明在形参之后的局部类也不在这里处理。位置信息不足以分清嵌套时
+（同一行上的多个类声明）返回 None，不猜。
 """
 
 from __future__ import annotations
@@ -148,6 +151,17 @@ def _top_level_types(index: JavaTypeIndex) -> dict[str, list[_Hit]]:
     return index.top_level
 
 
+def _span_names(index: JavaTypeIndex) -> frozenset[str]:
+    """项目里所有类（嵌套的、任何文件的）的名字。缓存在索引对象上，与 ``top_level`` 同样懒建。"""
+    cached = getattr(index, "_span_names", None)
+    if cached is None:
+        cached = frozenset(
+            span.name for spans in index.class_spans.values() for span in spans
+        )
+        index._span_names = cached  # type: ignore[attr-defined]  # noqa: SLF001
+    return cached
+
+
 def _package_top_level(
     package: str, name: str, jctx: JavaResolverContext, index: JavaTypeIndex
 ) -> list[_Hit] | None:
@@ -212,13 +226,12 @@ def _lookup_qualified(
     index: JavaTypeIndex,
     depth: int,
 ) -> _Hit | None:
-    package, _, simple = name.rpartition(".")
-    full = _package_top_level(package, simple, jctx, index)
-    if full is None or len(full) > 1:
-        return None
-    if full:
-        return full[0]
     head, _, rest = name.partition(".")
+    if head not in _span_names(index):
+        package, _, simple = name.rpartition(".")
+        full = _package_top_level(package, simple, jctx, index)
+        return full[0] if full is not None and len(full) == 1 else None
+    # JLS 6.4.2：项目里有叫 ``head`` 的类时，它可能遮蔽同名的包，只能按类型解析。
     outer = _lookup(head, file_path, chain, jctx, index, depth + 1)
     if outer is None or "." in rest:
         return None
@@ -272,7 +285,7 @@ def _supertypes_declare(
 ) -> bool:
     """类 ``start`` 的项目超类型闭包里有没有满足 ``declares`` 的类。
 
-    深度用尽、位置不明时算有（宁可不绑）。解析不到项目类的基类型跳过：已知限制。
+    深度用尽、位置不明时算有（宁可不绑）。项目外的基类型（项目里没有同名类）跳过：已知限制。
     """
     seen: set[_Hit] = {(file_path, start)}
     pending = [(file_path, start, outer, depth)]
@@ -285,7 +298,13 @@ def _supertypes_declare(
             return True
         for parent in table.spans[i].parents:
             hit = _lookup(parent, current, scope, jctx, index, level + 1)
-            if hit is None or hit in seen:
+            if hit is None:
+                # 项目里有同名的类：解析不唯一或位置不明，不能当作项目外的基类型。
+                simple = parent.split("<", 1)[0].strip().rpartition(".")[2]
+                if simple in _span_names(index):
+                    return True
+                continue
+            if hit in seen:
                 continue
             seen.add(hit)
             parent_table = scope_table(index, hit[0])
@@ -321,7 +340,8 @@ def resolve_hint_type(
     """线索类型在调用点（``file_path`` 第 ``line`` 行）看得见的项目类；不确定为 None。
 
     字段线索的类型按字段声明处所在的类解析，外层字段若可能被内层类继承来的
-    同名字段遮蔽（情形 3），也不绑。调用方先确认该文件有类范围。
+    同名字段遮蔽（情形 3），也不绑；具名的外围类都没有该字段（声明在匿名类里）时同样不绑。
+    调用方先确认该文件有类范围。
     """
     table = scope_table(index, file_path)
     chain = table.enclosing(line) if table is not None else None
@@ -339,19 +359,20 @@ def resolve_hint_type(
             ),
             None,
         )
-        if declaring is not None:
-            for position in range(declaring):
-                if _supertypes_declare(
-                    file_path,
-                    chain[position],
-                    chain[position + 1 :],
-                    jctx,
-                    index,
-                    _declares_field(field_name),
-                    0,
-                ):
-                    return None
-            chain = chain[declaring:]
+        if declaring is None:
+            return None  # 字段声明在匿名类里：看不到声明处，不猜
+        for position in range(declaring):
+            if _supertypes_declare(
+                file_path,
+                chain[position],
+                chain[position + 1 :],
+                jctx,
+                index,
+                _declares_field(field_name),
+                0,
+            ):
+                return None
+        chain = chain[declaring:]
     return _key(_lookup(str(hint["type"]), file_path, chain, jctx, index, 0), index)
 
 
