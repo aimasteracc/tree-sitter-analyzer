@@ -151,10 +151,38 @@ def ancestors_may_declare(
     closure = reader.closure(decl_file, [declaration])
     if isinstance(closure, str):
         return True
-    return any(
+    if any(
         file == overrides._JDK or reader.declares(file, node, method)
         for file, node in closure
+    ):
+        return True
+    # 词法解析看不到外围类型继承来的成员类型：嵌套类型的父类型名可能指它（Codex 第八轮）。
+    return any(
+        _supertype_may_be_inherited_member(reader, file, node)
+        for file, node in [(decl_file, declaration), *closure]
     )
+
+
+def _supertype_may_be_inherited_member(reader: Any, file: str, node: Any) -> bool:
+    """嵌套类型 ``node`` 的某个直接父类型名可能是外围类型继承来的成员类型。
+
+    ``class Outer extends Base { static class G extends Parent {} }`` 里的 ``Parent`` 先找
+    Outer 继承来的 ``Base.Parent``，再找同包的顶层类；``_Reader`` 只做后者。顶层类型的
+    父类型名不受外围类型影响。
+    """
+    if file == overrides._JDK or owner_scope(node) is None:
+        return False
+    parsed = reader.parse(file)
+    if parsed is None:
+        return True
+    line = node.start_point[0] + 1
+    for supertype in overrides._direct_supertypes(node):
+        if isinstance(supertype, tuple):  # 枚举常量的类体：父类型是同文件的枚举
+            continue
+        name = overrides._simple_type_name(parsed, supertype)
+        if name is None or member_may_shadow(reader, parsed, file, line, name):
+            return True
+    return False
 
 
 def owner_scope(declaration: Any) -> Scope:

@@ -363,3 +363,60 @@ async def test_package_qualified_type_keeps_name_only_matching(tmp_path) -> None
     files = {f"{P}p/G.java": _P_G, f"{P}q/T.java": text}
     result = await _ask(await _index(tmp_path, files), "G.over", "p/G.java")
     assert (_callers(result), _name_only(result)) == ([], ["T.use"])
+
+
+#: 外层类 Outer 的嵌套类 G 以简单名 ``Parent`` 为父类，两个重载个数不同；``use`` 的
+#: ``over(1)`` 只能是继承来的单参数重载。
+_G_EXTENDS_PARENT = (
+    "  static class G extends Parent {\n"
+    "    int over(int a, int b) { return a; }\n"
+    "    int over(int a, int b, int c) { return a; }\n"
+    "    int use() { return over(1); }\n  }\n}\n"
+)
+
+
+@pytest.mark.asyncio
+async def test_group_is_not_formed_when_the_parent_is_an_inherited_member_type(
+    tmp_path,
+) -> None:
+    # #2193 Codex 第八轮：Outer 继承了 q.Base 的成员类 Parent，G 的 ``Parent`` 是它，
+    # 不是同包的顶层 p.Parent；Base.Parent 声明 over(int)，``use`` 不属于 G 的重载组。
+    files = {
+        f"{P}q/Base.java": (
+            "package q;\n\npublic class Base {\n  public static class Parent {\n"
+            "    public int over(int a) { return a; }\n  }\n}\n"
+        ),
+        f"{P}p/Parent.java": "package p;\n\npublic class Parent {\n}\n",
+        f"{P}p/Outer.java": (
+            "package p;\n\nimport q.Base;\n\npublic class Outer extends Base {\n"
+            + _G_EXTENDS_PARENT
+        ),
+    }
+    result = await _ask(await _index(tmp_path, files), "G.over", "p/Outer.java")
+    assert (_callers(result), _name_only(result)) == ([], ["G.use"])
+
+
+@pytest.mark.asyncio
+async def test_group_is_formed_when_the_inherited_types_do_not_include_the_parent(
+    tmp_path,
+) -> None:
+    # #2193 Codex 第八轮：对照——Outer 继承的 Base 没有成员类 Parent，``Parent`` 就是同包的
+    # 顶层 p.Parent（空类），``use`` 的 ``over(1)`` 只能是 G 自己的单参数重载。
+    g = (
+        "  static class G extends Parent {\n"
+        "    int over(int a) { return a; }\n"
+        "    int over(int a, int b) { return a; }\n"
+        "    int use() { return over(1); }\n  }\n}\n"
+    )
+    files = {
+        f"{P}q/Base.java": "package q;\n\npublic class Base {\n}\n",
+        f"{P}p/Parent.java": "package p;\n\npublic class Parent {\n}\n",
+        f"{P}p/Outer.java": (
+            "package p;\n\nimport q.Base;\n\npublic class Outer extends Base {\n" + g
+        ),
+    }
+    result = await _ask(await _index(tmp_path, files), "G.over", "p/Outer.java")
+    assert (_callers(result), _name_only(result)) == (
+        [(f"{P}p/Outer.java", "use", 9, "proven")],
+        [],
+    )
