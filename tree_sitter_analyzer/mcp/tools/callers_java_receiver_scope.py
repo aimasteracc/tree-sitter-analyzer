@@ -101,14 +101,17 @@ def member_may_shadow(
     line: int,
     type_name: str,
     field: str | None = None,
+    seen: set[tuple[str, int, int]] | None = None,
 ) -> bool:
     """调用点外围的类型继承了成员类型 ``type_name`` 或字段 ``field``，或继承关系查不清。
 
     继承来的成员类型遮蔽同包的顶层类型，继承来的字段遮蔽外层类的同名字段；
     ``resolve_type`` 与提取线索都不看它们。项目外的父类型（含 JDK 类型）无从核对
     其成员，同样当作可能遮蔽。``field`` 为 None 时只查成员类型；一次父类型链遍历两样都查。
+    ``seen`` 记下已在核对父类型名的嵌套类型，避免互相递归。
     """
-    closure = reader.closure(caller_file, enclosing_bodies(parsed, line))
+    bodies = enclosing_bodies(parsed, line)
+    closure = reader.closure(caller_file, bodies)
     if isinstance(closure, str):
         return True
     for file, node in closure:
@@ -120,7 +123,13 @@ def member_may_shadow(
             for member in overrides._members(node)
         ):
             return True
-    return False
+    # 外围的嵌套类型（或它的祖先）的父类型名可能是继承来的成员类型，上面的祖先链
+    # 就按同包的同名类走错了路（Codex 第九轮）。
+    checked = set() if seen is None else seen
+    return any(
+        _supertype_may_be_inherited_member(reader, file, node, checked)
+        for file, node in [*((caller_file, body) for body in bodies), *closure]
+    )
 
 
 def _declares(parsed: Any, member: Any, type_name: str, field: str | None) -> bool:
@@ -163,15 +172,25 @@ def ancestors_may_declare(
     )
 
 
-def _supertype_may_be_inherited_member(reader: Any, file: str, node: Any) -> bool:
+def _supertype_may_be_inherited_member(
+    reader: Any,
+    file: str,
+    node: Any,
+    seen: set[tuple[str, int, int]] | None = None,
+) -> bool:
     """嵌套类型 ``node`` 的某个直接父类型名可能是外围类型继承来的成员类型。
 
     ``class Outer extends Base { static class G extends Parent {} }`` 里的 ``Parent`` 先找
     Outer 继承来的 ``Base.Parent``，再找同包的顶层类；``_Reader`` 只做后者。顶层类型的
-    父类型名不受外围类型影响。
+    父类型名不受外围类型影响。已在 ``seen`` 里的类型正在核对或已核对为否，不再重复。
     """
     if file == overrides._JDK or owner_scope(node) is None:
         return False
+    checked = set() if seen is None else seen
+    key = (file, node.start_byte, node.end_byte)
+    if key in checked:
+        return False
+    checked.add(key)
     parsed = reader.parse(file)
     if parsed is None:
         return True
@@ -180,7 +199,9 @@ def _supertype_may_be_inherited_member(reader: Any, file: str, node: Any) -> boo
         if isinstance(supertype, tuple):  # 枚举常量的类体：父类型是同文件的枚举
             continue
         name = overrides._simple_type_name(parsed, supertype)
-        if name is None or member_may_shadow(reader, parsed, file, line, name):
+        if name is None or member_may_shadow(
+            reader, parsed, file, line, name, seen=checked
+        ):
             return True
     return False
 

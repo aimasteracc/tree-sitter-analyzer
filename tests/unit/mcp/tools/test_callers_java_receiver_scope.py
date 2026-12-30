@@ -420,3 +420,46 @@ async def test_group_is_formed_when_the_inherited_types_do_not_include_the_paren
         [(f"{P}p/Outer.java", "use", 9, "proven")],
         [],
     )
+
+
+def _inner_extends_parent(base_body: str) -> dict[str, str]:
+    """Outer 继承 q.Base；嵌套类 Inner 以简单名 ``Parent`` 为父类，用接收者类型 ``G``。"""
+    return {
+        f"{P}q/Base.java": f"package q;\n\npublic class Base {{\n{base_body}}}\n",
+        f"{P}p/Parent.java": "package p;\n\npublic class Parent {\n}\n",
+        f"{P}p/G.java": _P_G,
+        f"{P}p/Outer.java": (
+            "package p;\n\nimport q.Base;\n\npublic class Outer extends Base {\n"
+            "  static class Inner extends Parent {\n"
+            "    int use(G g) { return g.over(1); }\n  }\n}\n"
+        ),
+    }
+
+
+@pytest.mark.asyncio
+async def test_caller_is_not_promoted_when_its_parent_is_an_inherited_member_type(
+    tmp_path,
+) -> None:
+    # #2193 Codex 第九轮：Outer 继承了 q.Base 的成员类 Parent，Inner 的 ``Parent`` 是它，
+    # ``G`` 是继承来的 Base.Parent.G，不是同包的顶层 p.G；``use`` 不能提升为 p.G 的调用方。
+    files = _inner_extends_parent(
+        "  public static class Parent {\n    public static class G {\n"
+        "      public int over(int a) { return a; }\n    }\n  }\n"
+    )
+    result = await _ask(await _index(tmp_path, files), "G.over", "p/G.java")
+    assert (_callers(result), _name_only(result)) == ([], ["Inner.use"])
+
+
+@pytest.mark.asyncio
+async def test_caller_is_promoted_when_the_inherited_types_do_not_include_its_parent(
+    tmp_path,
+) -> None:
+    # #2193 Codex 第九轮：对照——Base 没有成员类 Parent，``Parent`` 是同包的空类 p.Parent，
+    # ``G`` 是同包的顶层 p.G，``use`` 按接收者类型提升为它的重载组的调用方（inferred）。
+    result = await _ask(
+        await _index(tmp_path, _inner_extends_parent("")), "G.over", "p/G.java"
+    )
+    assert (_callers(result), _name_only(result)) == (
+        [(f"{P}p/Outer.java", "use", 7, "inferred")],
+        [],
+    )
