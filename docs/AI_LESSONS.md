@@ -83,6 +83,8 @@ Elasticsearch 固定快照的历史尝试用时 4,214 秒，未发布。后续�
 成功发布了 29,907 个文件。在 Apple M5、macOS 26.6.2、Python 3.12.13 上复测
 同一快照，受限环境中的首次尝试用时 32.404 秒，选中 29,908 个文件，却在
 冻结源码时收到 `DIFF_SNAPSHOT_TIMEOUT`，写入 0 个文件，发布失败。
+Linux 共享运行机上的 `72fb8eec` 两次选中 29,908 个文件，均在固定 10 秒的
+复制时限处停止。原先只在每个文件开始前检查，最后一次写入可能超时而未被发现。
 在检查器只验证发布和文件清单时，6 个错连或重复的反例未被识别。
 首次提交时，重复写入的 40 位公开提交号触发了密钥扫描。现有的分派验证脚本
 已固定了同一快照，改用它的版本常量。
@@ -96,11 +98,15 @@ Elasticsearch 固定快照的历史尝试用时 4,214 秒，未发布。后续�
 3. 独立从原始源码取预期，按路径、调用行、目标文件和声明行核对，保留重复次数。
 4. 同一组基准复用 `scripts/verify_elasticsearch_dispatch.py` 中的版本号，
    避免各个脚本分别更新语料，保留提交时的密钥检查。
+5. 复制预算按实际文件数计算，末次写完仍须检查。复制和首次复核共享从冻结开始
+   计算的 35 秒总时限，复核不得重新起算。超时后清理私有副本。
 
 ### Required guardrail
 
 按 `docs/specs/java-call-position-replay.md` 复测。每次成功后执行
 `scripts/check_elasticsearch_index.py`，反例见 `tests/unit/test_check_elasticsearch_index.py`。
+用 `tests/unit/test_ast_cache_materialization.py` 检查实际文件数、末次写入超时和
+冻结后首次复核的共享截止点。
 
 ## 2026-12 — 文件收齐和两轮结果一致仍可能选错 Java 重载
 

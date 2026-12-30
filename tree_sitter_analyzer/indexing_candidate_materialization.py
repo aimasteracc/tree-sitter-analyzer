@@ -22,7 +22,10 @@ _MAX_FILE_BYTES = 64 * 1024 * 1024
 _MAX_TOTAL_BYTES = 512 * 1024 * 1024
 _MAX_FILES = 100_000
 _MAX_READ_CHUNK = 1024 * 1024
-_MATERIALIZE_SECONDS = 10.0
+_MIN_COPY_SECONDS = 10.0
+_COPY_FILES_PER_SECOND = 1_000
+_COPY_TIMEOUT = "INDEX_CANDIDATE_MATERIALIZATION_DEADLINE"
+_RESERVED_VERIFY_SECONDS = 10.0
 _FROZEN_READ_SECONDS = 35.0
 _CLEANUP_WARNING_CHARS = 240
 
@@ -405,7 +408,11 @@ def materialize_index_candidate_snapshot(
     root_fd: int | None = None
     root_identity: tuple[int, int] | None = None
     started = time.monotonic()
-    deadline = started + _MATERIALIZE_SECONDS
+    # #1993：仅按本批实际工作量划分原有总预算，给首次复核留出时间。
+    copy_seconds = max(_MIN_COPY_SECONDS, len(selected) / _COPY_FILES_PER_SECOND)
+    deadline = started + min(
+        copy_seconds, _FROZEN_READ_SECONDS - _RESERVED_VERIFY_SECONDS
+    )
     read_deadline = started + _FROZEN_READ_SECONDS
     total = 0
     replacements: dict[str, Any] = {}
@@ -417,9 +424,7 @@ def materialize_index_candidate_snapshot(
         root_identity = (int(root_info.st_dev), int(root_info.st_ino))
         for ordinal, entry in enumerate(selected):
             if time.monotonic() >= deadline:
-                raise CandidateMaterializationError(
-                    "INDEX_CANDIDATE_MATERIALIZATION_DEADLINE"
-                )
+                raise CandidateMaterializationError(_COPY_TIMEOUT)
             fingerprint = entry.fingerprint
             if fingerprint is None or not fingerprint.content_hash:
                 raise CandidateMaterializationError(
@@ -456,6 +461,8 @@ def materialize_index_candidate_snapshot(
         entries = tuple(
             replacements.get(entry.rel_path, entry) for entry in snapshot.entries
         )
+        if time.monotonic() >= deadline:
+            raise CandidateMaterializationError(_COPY_TIMEOUT)
         return replace(
             snapshot,
             entries=entries,
