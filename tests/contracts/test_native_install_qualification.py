@@ -13,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from _native_late_spawn import assert_late_spawn_cleanup  # noqa: E402
 from _native_trusted_verifier_helpers import trusted_verifier_result  # noqa: E402
 from _test_native_qualification_helpers import (  # noqa: E402
     ROOT,
@@ -24,7 +25,6 @@ from _test_native_qualification_helpers import (  # noqa: E402
     github_env,
     manifest,
     mutate_wheel_record,
-    pid_is_live,
     report,
 )
 
@@ -387,70 +387,19 @@ def test_successful_runner_cleans_detached_descendant(tmp_path: Path) -> None:
     assert_success_cleanup(tmp_path)
 
 
-def _assert_late_spawn_cleanup(tmp_path: Path, iterations: int) -> None:
-    import time
+@pytest.mark.parametrize(
+    "rc, out",
+    [(124, b""), (124, b"42\n"), (125, b"42\n")]
+    + [(0, out) for out in (b"", b"bad", b"0\n", b"42", b"42\n43\n")],
+)
+def test_late_spawn_requires_success_and_pid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rc: int, out: bytes
+) -> None:
+    import native_qualification_lib as owner
 
-    from native_qualification_lib import run
-
-    observed: list[tuple[int, bool, bool]] = []
-    for iteration in range(iterations):
-        ready = tmp_path / f"late-child-{iteration}.ready"
-        child_pid_path = tmp_path / f"late-child-{iteration}.pid"
-        grandchild_pid_path = tmp_path / f"late-grandchild-{iteration}.pid"
-        # PID files are published with os.replace: the cleanup under test may
-        # kill a writer mid-write, and a truncated file read back as '' made
-        # int() raise (flaky on CI). The grandchild records its own PID, so a
-        # grandchild that never started leaves no file instead of a torn one.
-        grandchild = (
-            "import os,pathlib,time;"
-            f"t=pathlib.Path({str(grandchild_pid_path)!r}+'.tmp');"
-            f"t.write_text(str(os.getpid()));os.replace(t,{str(grandchild_pid_path)!r});"
-            "time.sleep(60)"
-        )
-        child = (
-            "import os,pathlib,signal,subprocess,sys,time;"
-            "signal.signal(signal.SIGTERM,signal.SIG_IGN);"
-            f"t=pathlib.Path({str(child_pid_path)!r}+'.tmp');"
-            f"t.write_text(str(os.getpid()));os.replace(t,{str(child_pid_path)!r});"
-            f"pathlib.Path({str(ready)!r}).write_text('ready');time.sleep(0.25);"
-            f"subprocess.Popen([sys.executable,'-c',{grandchild!r}],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True);"
-            "time.sleep(60)"
-        )
-        parent = (
-            "import pathlib,subprocess,sys,time;"
-            f"subprocess.Popen([sys.executable,'-c',{child!r}],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True);"
-            f"p=pathlib.Path({str(ready)!r});deadline=time.monotonic()+2;"
-            "exec('while not p.exists() and time.monotonic()<deadline:\\n time.sleep(0.005)')"
-        )
-        rc, _, _, _ = run(
-            [sys.executable, "-c", parent],
-            cwd=tmp_path,
-            env=dict(os.environ),
-            timeout=5,
-        )
-        child_pid = int(child_pid_path.read_text())
-        # A grandchild the cleanup missed still publishes its PID once it runs,
-        # so give a late starter time to show up before trusting "no file".
-        appear_by = time.monotonic() + 1
-        while not grandchild_pid_path.exists() and time.monotonic() < appear_by:
-            time.sleep(0.01)
-        # No file: the cleanup stopped the child before the grandchild started.
-        grandchild_pid = (
-            int(grandchild_pid_path.read_text())
-            if grandchild_pid_path.exists()
-            else None
-        )
-
-        def _live(pid: int | None) -> bool:
-            return pid is not None and pid_is_live(pid)
-
-        deadline = time.monotonic() + 2
-        while time.monotonic() < deadline and (
-            _live(child_pid) or _live(grandchild_pid)
-        ):
-            time.sleep(0.01)
-        observed.append((rc, _live(child_pid), _live(grandchild_pid)))
-    assert observed == [(0, False, False)] * iterations
+    monkeypatch.setattr(owner, "run", lambda *_a, **_k: (rc, out, b"", 0.0))
+    with pytest.raises(AssertionError, match=f"rc={rc}"):
+        assert_late_spawn_cleanup(tmp_path, 1)
 
 
 @pytest.mark.skipif(
@@ -459,7 +408,7 @@ def _assert_late_spawn_cleanup(tmp_path: Path, iterations: int) -> None:
 )
 def test_runner_cleans_grace_period_detached_grandchild(tmp_path: Path) -> None:
     # Incident 2026-07-02: a one-shot token scan leaked this late grandchild.
-    _assert_late_spawn_cleanup(tmp_path, 1)
+    assert_late_spawn_cleanup(tmp_path, 1)
 
 
 @pytest.mark.skipif(
@@ -468,7 +417,7 @@ def test_runner_cleans_grace_period_detached_grandchild(tmp_path: Path) -> None:
 )
 def test_runner_late_detached_grandchild_cleanup_stress(tmp_path: Path) -> None:
     # Incident 2026-07-02: repeated spawning exercises cleanup rescan stability.
-    _assert_late_spawn_cleanup(tmp_path, 10)
+    assert_late_spawn_cleanup(tmp_path, 10)
 
 
 def test_cleanup_fallback_certifies_two_quiet_scans(

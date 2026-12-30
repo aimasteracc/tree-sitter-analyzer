@@ -341,6 +341,16 @@ async def _walk_helper(
 _RESOLVED_CALLEES = frozenset({"project", "local"})
 
 
+def _freshness_gap(response: dict[str, Any]) -> str | None:
+    """生产者的源码证据不能支撑答案时的原因；与 callers 的新鲜度门同一判定。"""
+    evidence = response.get("source_evidence")
+    if not isinstance(evidence, dict):
+        return None
+    from ..mcp.tools.callers_absence import _freshness_gap as callers_gap
+
+    return callers_gap(evidence)
+
+
 async def callees(backends: Backends, inputs: list[Row]) -> RelationResult:
     """通过 ``nav action=callees`` 获取项目内的 callees（跨文件与同文件）。
 
@@ -388,6 +398,10 @@ async def callees(backends: Backends, inputs: list[Row]) -> RelationResult:
             if unresolved
             else gap(UNKNOWN, CALLEES_COVERAGE_UNREPORTED)
         )
+        stale = _freshness_gap(response)
+        if stale:
+            # #2183：过期或未能复核的列表连下界都不是，原因放在首位。
+            cov = gap(UNKNOWN, stale, *cov.reasons)
         if response.get("success") is False:
             cov = from_producer(response)
         covs.append(cov)

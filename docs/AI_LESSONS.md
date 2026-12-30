@@ -1,5 +1,30 @@
 # AI Lessons
 
+## 2026-12 — 类型参数与同名项目类要分开（#2217）
+
+### Context
+
+项目里有类 `G` 和 `H`，`T.use` 声明 `<G extends H> String use(G g)` 并调用 `g.over(1)`。
+这里的 `G` 是类型参数，上界是 `H`，调用实际指向 `H.over`。
+`G.over` 的调用方查询却返回 `complete`，并把 `T.use` 列为 `inferred` 调用方。
+类级写法 `class T<G extends H>` 同样出错。
+原因是 `java_receiver_hints.py` 只把类型参数名记进局部名字表，用来遮蔽单类型导入，
+形参、局部变量与字段的声明类型没有核对它们。接收者线索写成 `{"type": "G"}` 后，
+解析阶段把 `G` 解析成项目类。`H.over` 一侧只是名称匹配，没有出错。
+
+### Lessons learned
+
+1. 声明类型的首段是作用域内的类型参数时，它不是项目类。方法、构造器和所有外围类型的类型参数都要算上。
+2. 修复只停止错误绑定，不去解析类型参数的上界。上界解析是另一项功能，需要自己的证据。
+3. 接收者线索写进了索引。提取行为变了，就必须升提取版本，否则旧索引里的错误线索在增量更新后依然存在。
+   本次升到 64，单文件与全库两处同步。
+4. 字段的类型要在字段声明处的作用域里判断，不能用调用它的方法的类型参数（Codex 指出 `class T { G field; <G> void use() { field.over(1); } }` 的字段 `G` 仍是项目类）。
+
+### Required guardrail
+
+`tests/unit/test_java_receiver_hints_1743.py` 检查形参、局部变量、字段与内部类中的类型参数不产生线索，普通 `G g` 仍有线索。
+`tests/unit/test_java_virtual_dispatch_1743.py` 用真实索引检查方法级与类级类型参数不再绑定到同名项目类，普通形参仍然绑定。
+`tests/unit/test_symbols_json_enrichment.py` 钉住两处提取版本号。
 ## 2026-12 — 可复用的数据库仍会对应改写前的源码（#2183）
 
 ### Context
@@ -3100,6 +3125,32 @@ callers）。用同一提交的这个文件重跑 TSA，答复是对的：调用
 `test_scope_root_size_settling_after_its_listing_is_not_a_change` 钉住“只差大小且目录项
 不变时仍认证”；`test_entry_added_behind_a_size_only_change_is_flagged` 钉住“只差大小但
 目录项变了，即使 mtime 被恢复也判为不安全”。
+
+## 2026-12 — develop 的 CI 只比较本次推送，被取消运行中的代码改动在后一次文档推送后显示为绿
+
+### Context
+
+#2199 统计 develop 最近 100 次推送 CI（2026-12-05 至 12-27）：cancelled 53、failure 11、
+success 36。`ci.yml` 的推送路由只比较本次推送的 `before..sha`，而同一分支的新推送会取消
+进行中的运行。实测 2 例：`a34e1e74`（27 个文件，含 `tree_sitter_analyzer/__main__.py`、
+`pyproject.toml`）的运行被取消，之后只改 README 的 `ea0119e0` 被判为只改文档，运行
+50937415674 跳过测试矩阵并判为 success；`1af1cd7e`（含工作流、脚本和测试）之后的
+`885bd3f5` 运行 51933582492 同样如此。develop 是绿的，但这些代码改动没有被任何成功的
+测试矩阵验证过。
+
+### Lessons learned
+
+1. 会被取消的验证，其“改动集合”必须从上一次成功的验证算起，而不是从上一次触发算起；
+   否则取消就等于丢弃改动，后续的成功不代表它们。
+2. 找不到可比较的基准（没有成功记录、基准不在 HEAD 的历史中、git 出错）时要按完整验证
+   处理，不能退回到更小的差异。
+3. 判断 CI 是否可信，不能只看最新一次的结论，要看每个改动是否被某次成功的运行覆盖。
+
+### Required guardrail
+
+`scripts/ci_route.py --changed-since` 与 `.github/workflows/ci.yml` 的 route 作业；
+`tests/unit/test_ci_routing.py` 钉住上次成功以来的全部改动、无法比较时路由全部跟踪文件，
+以及 develop 推送的基准查询。
 
 ## 2026-12 — change-impact 只看导入和文件名，按路径读取被改文件的测试没有被选中
 

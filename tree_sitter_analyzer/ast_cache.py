@@ -91,7 +91,8 @@ from ._ast_cache_query_mixin import ASTCacheQueryMixin
 # v61：Kotlin 调用点记录形参与 when 类型证据。
 # v62：Java 静态重载按形参与实参个数绑定。
 # v63：Java 同行同名调用按方法名的字节列区分。
-_AST_CACHE_EXTRACTOR_VERSION = 63
+# v64：Java 声明类型是作用域内的类型参数时，不再写入 receiver_hint（#2217）。
+_AST_CACHE_EXTRACTOR_VERSION = 64
 
 # Preserve the historical public exception identity after implementation split.
 SchemaIntegrityError.__module__ = __name__

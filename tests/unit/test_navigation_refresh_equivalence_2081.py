@@ -1,7 +1,7 @@
 """#2081：索引导航与同一份源码的完整重建逐项对照。
 
 用大索引的一跳视图（门限降为 1 字节）和增量 ``--full-index`` 刷新，分别通过
-CLI 和 MCP 核对原始、同长同时间戳改写、新增文件和排除认证读四种状态。
+CLI 和 MCP 核对原始、同长改写、调用方改名、新增文件和排除认证读。
 反例中即使两个入口都给出同一旧答案，差分门仍须失败并列出差异。
 """
 
@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from tests.unit import _navigation_test_support as projects
 from tests.unit._navigation_oracle_diff import (
     HEADER,
     check_against_oracle,
@@ -41,50 +42,24 @@ from tree_sitter_analyzer.mcp.tools.nav_facade import build_nav_facade
 # 每个状态做一次真实建库、一次增量刷新和一次强制全量重建（基准）。
 pytestmark = pytest.mark.slow_ok
 
-P = "src/main/java/org/example/indices/"
-SERVICE = P + "IndicesService.java"
-CLUSTER = P + "ClusterStateService.java"
-# 仿照 Elasticsearch 的 IndicesClusterStateService：字段的静态类型是接口，
-# 构造器传入实现；经字段的调用只是可能分派（候选），经实现类型的调用是确定调用方。
-_FILES = {
-    P + "AllocatedIndices.java": (
-        "package org.example.indices;\n\npublic interface AllocatedIndices {\n"
-        "  void createIndex(String name);\n\n  void removeIndex(String name);\n}\n"
-    ),
-    SERVICE: (
-        "package org.example.indices;\n\n"
-        "public class IndicesService implements AllocatedIndices {\n"
-        "  @Override\n  public void createIndex(String name) {}\n\n"
-        "  @Override\n  public void removeIndex(String name) {}\n}\n"
-    ),
-    CLUSTER: (
-        "package org.example.indices;\n\npublic class ClusterStateService {\n"
-        "  private final AllocatedIndices indices;\n\n"
-        "  ClusterStateService(IndicesService service) {\n"
-        "    this.indices = service;\n  }\n\n"
-        "  void applyState(String name) {\n    indices.removeIndex(name);\n  }\n\n"
-        "  void updateIndices(String name) {\n    indices.createIndex(name);\n  }\n}\n"
-    ),
-    P + "AliasService.java": (
-        "package org.example.indices;\n\npublic class AliasService {\n"
-        "  void applyAliases(IndicesService service, String name) {\n"
-        "    service.removeIndex(name);\n  }\n}\n"
-    ),
-}
-# 同长编辑：两个方法名等长，字节数不变；mtime 也恢复成编辑前的值。
+P = projects.INDICES_PACKAGE
+SERVICE = projects.INDICES_SERVICE
+CLUSTER = projects.INDICES_CLUSTER
+_FILES = projects.INDICES_FILES
+_NEW_FILE = projects.SHARD_FILE
 _OLD_CALL = b"indices.removeIndex(name);"
 _NEW_CALL = b"indices.createIndex(name);"
-_NEW_FILE = (
-    P + "ShardService.java",
-    "package org.example.indices;\n\npublic class ShardService {\n"
-    "  void closeShard(AllocatedIndices indices, String name) {\n"
-    "    indices.removeIndex(name);\n  }\n\n"
-    "  void openShard(IndicesService service, String name) {\n"
-    "    service.createIndex(name);\n  }\n}\n",
-)
 _QUERIES = ("IndicesService.removeIndex", "IndicesService.createIndex")
 _SURFACES = ("cli", "mcp")
-_STATES = ("original", "same_length_edit", "new_file", "degraded_fallback")
+#: 每次提问的认证读记录（实测）：降级状态一次也不进入，其余状态各拿到一次快照。
+_READS = {
+    "original": [True],
+    "same_length_edit": [True],
+    "caller_rename": [True],
+    "new_file": [True],
+    "degraded_fallback": [],
+}
+_STATES = tuple(_READS)
 _AN_HOUR_NS = 3600 * 1_000_000_000
 #: 每次提问的（入口，查询）键，顺序与 ``_ask`` 相同。
 _KEYS = tuple((surface, query) for query in _QUERIES for surface in _SURFACES)
@@ -94,6 +69,7 @@ _KEYS = tuple((surface, query) for query in _QUERIES for surface in _SURFACES)
 class _State:
     """答案与逐次观测：每个（入口，查询）各自记下认证读与一跳视图的结果。"""
 
+    before: dict[tuple[str, str], dict[str, Any]]
     answers: dict[tuple[str, str], dict[str, Any]]
     oracle: dict[str, dict[str, Any]]
     certified_reads: dict[tuple[str, str], list[bool]]
@@ -119,24 +95,31 @@ def _full_index(root: Path, mode: str) -> dict[str, Any]:
 
 
 def _refresh(root: Path) -> None:
-    _full_index(root, "incremental")
+    assert _full_index(root, "incremental")["published"] is True
 
 
 def _no_refresh(root: Path) -> None:
     """反例：增量刷新不生效，索引保留旧答案。"""
 
 
-def _rewrite_same_length(path: Path) -> None:
+def _rewrite_same_length(
+    path: Path, old: bytes = _OLD_CALL, new: bytes = _NEW_CALL
+) -> None:
     before = path.stat()
     data = path.read_bytes()
-    assert data.count(_OLD_CALL) == 1
-    path.write_bytes(data.replace(_OLD_CALL, _NEW_CALL))
+    assert data.count(old) == 1
+    path.write_bytes(data.replace(old, new))
+    assert path.read_bytes() != data
     os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
     after = path.stat()
     assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
 
 
 def _change(root: Path, state: str) -> None:
+    if state == "caller_rename":
+        _rewrite_same_length(
+            root / P / "AliasService.java", b"applyAliases", b"applyIndexes"
+        )
     if state in ("same_length_edit", "degraded_fallback"):
         _rewrite_same_length(root / CLUSTER)
     if state in ("new_file", "degraded_fallback"):
@@ -244,9 +227,11 @@ def _build(base: Path, state: str, refresh: Callable[[Path], None]) -> _State:
             patch.setattr(callers_tool, "_certification_ruled_out", lambda _root: True)
         root = base / "subject"
         _write_project(root)
+        if state == "caller_rename":
+            _change(root, "new_file")
         assert _full_index(root, "full")["published"] is True
         facade = build_nav_facade(str(root))
-        _ask(root, facade, events)  # 预热：如同一直在跑的会话
+        before, _, _ = _ask(root, facade, events)  # 预热并保留负对照
         _change(root, state)
         refresh(root)
         answers, reads, views = _ask(root, facade, events)
@@ -255,7 +240,7 @@ def _build(base: Path, state: str, refresh: Callable[[Path], None]) -> _State:
         patch.setattr(navigation_graph, "MIN_INDEX_BYTES", 2**62)
         oracle, oracle_views = _oracle(root, base / "oracle", events)
         _clear_memos()
-        return _State(answers, oracle, reads, views, oracle_views)
+        return _State(before, answers, oracle, reads, views, oracle_views)
 
 
 @pytest.fixture(scope="module")
@@ -295,6 +280,29 @@ def _on_both(expected: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def test_indexed_navigation_equals_the_full_rebuild(states, state: str) -> None:
     # #2081：CLI 与 MCP 的每个答案都与同一源码的完整重建逐项相同。
     check_against_oracle(states(state).answers, states(state).oracle)
+
+
+def test_renamed_caller_matches_rebuild(states) -> None:
+    # #1993：完整答案由上面的参数化用例比较，这里另核对新鲜度和负对照。
+    state = states("caller_rename")
+    for key in _KEYS:
+        expected = state.oracle[key[1]]["source_evidence"]
+        actual = state.answers[key]["source_evidence"]
+        assert actual["freshness"] == expected["freshness"]
+        assert actual["reason"] == expected["reason"]
+
+    target = "IndicesService.removeIndex"
+    for surface in _SURFACES:
+        old = state.before[surface, target]
+        sites = navigation_differences(old, state.oracle[target])["call_sites"]
+        for side, name in (
+            ("only_in_answer", "applyAliases"),
+            ("only_in_oracle", "applyIndexes"),
+        ):
+            assert [
+                (row["receiver"], row["name"], row["call_site_line"])
+                for row in sites[side]
+            ] == [("AliasService", name, 5)]
 
 
 def test_same_length_edit_drops_the_old_call(states) -> None:
@@ -338,15 +346,6 @@ def test_new_file_caller_is_visible(states) -> None:
             "dispatch": [("ClusterStateService.updateIndices", 15)],
         }
     )
-
-
-#: 每次提问的认证读记录（实测）：降级状态一次也不进入，其余状态各拿到一次快照。
-_READS = {
-    "original": [True],
-    "same_length_edit": [True],
-    "new_file": [True],
-    "degraded_fallback": [],
-}
 
 
 @pytest.mark.parametrize("state", _STATES)

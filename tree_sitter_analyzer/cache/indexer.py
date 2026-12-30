@@ -153,7 +153,8 @@ _warned_extensions: set[str] = set()
 # v61：Kotlin 调用点记录形参与 when 类型证据。
 # v62：Java 静态重载按声明形参与调用实参个数绑定，重抽旧索引中的按名称首选结果。
 # v63：Java 同行同名调用按方法名的字节列区分。
-_AST_CACHE_EXTRACTOR_VERSION = 63
+# v64：Java 声明类型是作用域内的类型参数时，不再写入 receiver_hint（#2217）。
+_AST_CACHE_EXTRACTOR_VERSION = 64
 # #1673：写入方核验符号投影的期限（秒）。未核完会被当作不精确并重写全部投影，
 # 因此写入方不使用读者的 5 秒期限；与认证盖戳的期限（120 秒）一致。
 _WRITER_PROJECTION_SECONDS = 120.0
