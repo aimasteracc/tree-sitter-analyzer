@@ -333,6 +333,13 @@ def test_local_shadowing_a_type_parameter_field_is_not_recorded() -> None:
     assert scope.hint_for("x", None) is None
 
 
+def test_local_shadowing_a_primitive_field_keeps_its_hint() -> None:
+    # #2219 复核：字段没有可用类型（``int``）时，同名局部的线索照旧记录。
+    source = "class T {\n  int x;\n  void h() { Square x = null; x.m(); }\n}\n"
+    scope = JavaReceiverHintScope().for_function(_methods(source)["h"])
+    assert scope.hint_for("x", None) == {"type": "Square", "source": "local"}
+
+
 def test_method_type_parameter_gives_no_local_hint() -> None:
     # Issue #2217: 局部变量的声明类型是方法类型参数时也不记录。
     source = "class T {\n  <G extends H> String use() { G item = null; return item.over(1); }\n}\n"

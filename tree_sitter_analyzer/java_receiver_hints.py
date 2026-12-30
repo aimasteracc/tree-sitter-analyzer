@@ -344,7 +344,13 @@ class JavaReceiverHintScope:
                 ):
                     return None
                 shadowed = self._lookup_field(receiver)
-                if source == "local" and shadowed and shadowed[0] != type_name:
+                # 字段没有可用类型（基本类型、冲突）时与改动前一样，不阻止局部的线索。
+                if (
+                    source == "local"
+                    and shadowed
+                    and shadowed[0]
+                    and shadowed[0] != type_name
+                ):
                     # 声明之前的 ``x`` 指向同名字段：无法按位置区分时不记录。
                     return None
                 return {"type": type_name, "source": source}
