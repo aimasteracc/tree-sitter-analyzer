@@ -330,3 +330,36 @@ async def test_field_hint_is_bound_in_a_member_class_that_captures_nothing(
         [(f"{P}g2/Outer.java", "use", 6, "inferred")],
         [],
     )
+
+
+#: 顶层 ``p.G``：两个重载个数不同。
+_P_G = (
+    "package p;\n\npublic class G {\n"
+    "  public int over(int a) { return a; }\n"
+    "  public int over(int a, int b) { return a; }\n}\n"
+)
+
+
+@pytest.mark.asyncio
+async def test_qualified_type_is_not_bound_when_its_head_is_a_member_type(
+    tmp_path,
+) -> None:
+    # #2193 Codex 第七轮：T 的成员类 ``p`` 里有 ``G``，``p.G`` 指 ``q.T.p.G``，不是包 p 的顶层类。
+    text = (
+        "package q;\n\npublic class T {\n"
+        "  static class p {\n    static class G {\n"
+        "      int over(int a) { return a; }\n    }\n  }\n"
+        "  int use(p.G g) { return g.over(1); }\n}\n"
+    )
+    files = {f"{P}p/G.java": _P_G, f"{P}q/T.java": text}
+    result = await _ask(await _index(tmp_path, files), "G.over", "p/G.java")
+    assert (_callers(result), _name_only(result)) == ([], ["T.use"])
+
+
+@pytest.mark.asyncio
+async def test_package_qualified_type_keeps_name_only_matching(tmp_path) -> None:
+    # #2193 Codex 第七轮：取舍——限定名一律不提升；没有同名成员类时 ``p.G`` 也只算同名匹配。
+    text = "package q;\n\npublic class T {\n  int use(p.G g) { return g.over(1); }\n}\n"
+    files = {f"{P}p/G.java": _P_G, f"{P}q/T.java": text}
+    result = await _ask(await _index(tmp_path, files), "G.over", "p/G.java")
+    assert (_callers(result), _name_only(result)) == ([], ["T.use"])

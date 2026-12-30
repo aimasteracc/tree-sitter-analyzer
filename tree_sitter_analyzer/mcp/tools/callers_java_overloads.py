@@ -357,7 +357,8 @@ def _hint_is_owner(
     类型不能被同名的类型参数或继承来的成员类型遮蔽，嵌套的 ``C`` 要在调用点可见；
     字段线索的字段名不能被继承来的字段遮蔽，也不能被局部类 / 匿名类捕获的外围变量遮蔽；
     嵌套的 ``C`` 不用字段线索（字段的类型在声明处解析，调用点的简单名可能指别的类型）；
-    局部类型的 ``C`` 不用接收者线索（它之前声明的变量的类型不是它）。
+    局部类型的 ``C`` 不用接收者线索（它之前声明的变量的类型不是它）；
+    限定名不用（``p.G`` 的首段可能是作用域里的类型而不是包）。
     """
     type_name = hint.get("type")
     if (
@@ -365,6 +366,9 @@ def _hint_is_owner(
         or group.local
         or not isinstance(type_name, str)
         or not type_name
+        # ``resolve_type`` 先按包路径匹配限定名；``p`` 若是外围类的成员类，``p.G`` 指它的
+        # 嵌套类，会认错类型。只用简单名的线索。
+        or "." in type_name
     ):
         return False
     field = None
@@ -377,13 +381,12 @@ def _hint_is_owner(
             return False
     # 线索不记录类型参数：``<G extends H> m(G g)`` 的 ``g`` 仍记为类型 ``G``。
     parsed = group.reader.parse(caller_file)
-    head = type_name.split(".")[0]
-    if parsed is None or head in type_parameter_names(parsed):
+    if parsed is None or type_name in type_parameter_names(parsed):
         return False
     # 局部类 / 匿名类捕获外围方法的形参与局部变量，它们遮蔽线索指的字段。
     if field is not None and may_capture_variables(parsed, line):
         return False
-    if member_may_shadow(group.reader, parsed, caller_file, line, head, field):
+    if member_may_shadow(group.reader, parsed, caller_file, line, type_name, field):
         return False
     group.index.prepare_file(caller_file)
     resolved = resolve_type(type_name, caller_file, group.context, group.index)
