@@ -47,7 +47,7 @@ jobs:
     permissions:
       contents: read
     env:
-      ROUNDS: ${{ inputs.rounds || 3 }}
+      ROUNDS: ${{ inputs.rounds || 1 }}
       SAMPLES: "20"
       # 建库预算留出余量，让后面的基准、汇总和上传仍在 360 分钟内完成。
       BUILD_TIMEOUT_MINUTES: "290"
@@ -183,6 +183,13 @@ jobs:
           tail -n 20 "$log"
           df -h "$ES_DIR"
           exit "$status"
+
+      - name: "Diagnose #2221 type resolution (diag branch only)"
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          uv run --no-sync python scripts/diag_2221_es_scope.py "$ES_DIR" | tee "$RESULTS_DIR/diag-2221.txt"
 
       - name: Run navigation benchmark rounds
         shell: bash
