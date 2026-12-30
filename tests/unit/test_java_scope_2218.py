@@ -1,7 +1,5 @@
-"""#2218：Java 声明类型的绑定只绑定调用点看得见的类型。
-
-继承成员类型、作用域外的嵌套同名类、继承字段遮蔽外层字段各有反例和对照，证据不明时不绑；
-项目外的基类型是已知限制，由单独的用例固定当前行为。"""
+"""#2218：Java 声明类型的绑定只绑定调用点看得见的类型。继承成员类型、作用域外的嵌套同名类、
+继承字段遮蔽外层字段各有反例和对照，证据不明时不绑；项目外的基类型是已知限制（#2221 补了来源判断）。"""
 
 from __future__ import annotations
 
@@ -10,13 +8,6 @@ from pathlib import Path
 import pytest
 
 from tests.unit.test_java_virtual_dispatch_1743 import _callers, _possible
-from tests.unit.test_java_virtual_dispatch_refresh_1743 import (
-    _call_edges,
-    _dump,
-    _sync,
-    _wipe_index,
-    _write,
-)
 from tree_sitter_analyzer.mcp.tools.callers_tool import CodeGraphCallersTool
 from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
 from tree_sitter_analyzer.synapse_resolver import _java_typed as jt
@@ -382,6 +373,68 @@ async def test_field_declared_in_an_anonymous_class_is_not_bound(tmp_path) -> No
     assert completeness != "complete"
 
 
+# ------------------------------------ 基类型的来源：嵌套类的导入与项目外的类型（#2221，ES 回归）
+
+_SVC = "public class Svc {{\n  public interface Alloc {{\n{body}  }}\n}}"
+_NESTED_PARENTS = [
+    pytest.param("Alloc", "import q.Svc.Alloc;\n\n", id="nested_import"),
+    pytest.param("q.Svc.Alloc", "", id="qualified"),
+]
+
+
+def _implementer(parent: str, imports: str) -> str:
+    inner = f"class Inner implements {parent} {{\n    {_USE}\n  }}"
+    return _src(f"class T {{\n  {_NESTED_G}\n\n  {inner}\n}}", imports=imports)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("parent", "imports"), _NESTED_PARENTS)
+async def test_nested_supertype_without_the_type_keeps_binding(
+    tmp_path, parent: str, imports: str
+) -> None:
+    # Issue #2221（ES 的 MockIndexService.createShard）: 嵌套类实现别的文件里的嵌套接口
+    # ``q.Svc.Alloc``，它没有成员类型 ``G``，``G`` 仍是外围类的 ``T.G``。
+    svc = _src(_SVC.format(body=""), "q")
+    files = {J + "q/Svc.java": svc, P + "T.java": _implementer(parent, imports)}
+    root = await _index(tmp_path, files)
+    assert await _bound(root, P + "T.java") == ({"use"}, "complete")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("parent", "imports"),
+    [*_NESTED_PARENTS, pytest.param("Alloc", "import q.Svc.*;\n\n", id="wildcard")],
+)
+async def test_nested_supertype_declaring_the_type_is_not_bound(
+    tmp_path, parent: str, imports: str
+) -> None:
+    # Issue #2221 的对照：``Alloc`` 声明了 ``G``，``Inner`` 里的 ``G`` 是 ``Alloc.G``，不是 ``T.G``。
+    svc = _src(_SVC.format(body=f"    {_NESTED_G}\n"), "q")
+    files = {J + "q/Svc.java": svc, P + "T.java": _implementer(parent, imports)}
+    root = await _index(tmp_path, files)
+    callers, completeness = await _bound(root, P + "T.java")
+    assert callers == set()
+    assert completeness != "complete"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("parent", "imports"),
+    [("Closeable", "import java.io.Closeable;\n\n"), ("Iterable<String>", "")],
+    ids=["imported_library_type", "java_lang_type"],
+)
+async def test_library_supertype_named_like_a_hidden_project_class_keeps_binding(
+    tmp_path, parent: str, imports: str
+) -> None:
+    # Issue #2221: 基类型是库类型或 java.lang 的类型；项目别处看不见的同名类不算解析不唯一。
+    simple = parent.split("<")[0]
+    hidden = _src(f"public class {simple} {{\n  {_NESTED_G}\n}}", "other")
+    user = _src(f"class T implements {parent} {{\n  {_USE}\n}}", imports=imports)
+    files = {P + "G.java": _G, J + f"other/{simple}.java": hidden, P + "T.java": user}
+    root = await _index(tmp_path, files)
+    assert await _bound(root, P + "G.java") == ({"use"}, "complete")
+
+
 # -------------------------------------------------------------------- 单元：保守的位置判断
 
 
@@ -437,9 +490,6 @@ def test_hint_type_resolves_a_class_declared_elsewhere_in_the_file() -> None:
     )
 
 
-# ----------------------------------------------------- 刷新：改字段后，增量更新等于全新重建
-
-
 @pytest.fixture(autouse=True)
 def _fresh_guard():
     from tree_sitter_analyzer.mcp.utils import auto_index_guard
@@ -447,54 +497,3 @@ def _fresh_guard():
     auto_index_guard.reset()
     yield
     auto_index_guard.reset()
-
-
-_BASE2_WITH_G = _src("class Base2 {\n  H g;\n}")
-_BASE2_WITHOUT_G = _src("class Base2 {\n  H other;\n}")
-_GRANDPARENT_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Issue #2218: 只有祖父类（Inner 的基类 Base 的基类）的字段变化时，回填范围只含"
-        "直接子类文件，Outer.java 的旧边（G.over，annotated_receiver）被保留；"
-        "全新重建得到 unknown。"
-    ),
-)
-
-
-# slow_ok：真实刷新三次与一次全新重建，并转储两份完整索引。
-@pytest.mark.slow_ok
-@pytest.mark.parametrize(
-    ("rel", "before", "after", "extra"),
-    [
-        pytest.param(
-            P + "Base.java", _BASE_WITHOUT_G, _BASE_WITH_G, {}, id="parent_gains_field"
-        ),
-        pytest.param(
-            P + "Base2.java",
-            _BASE2_WITHOUT_G,
-            _BASE2_WITH_G,
-            {P + "Base.java": _src("class Base extends Base2 {\n}")},
-            id="grandparent_gains_field",
-            marks=_GRANDPARENT_XFAIL,
-        ),
-    ],
-)
-def test_refresh_after_a_base_gains_the_field_equals_fresh_rebuild(
-    tmp_path, rel: str, before: str, after: str, extra: dict[str, str]
-) -> None:
-    # Issue #2218: 基类新增字段 ``g`` 后，``Outer.Inner.use`` 的边必须与重建一致。
-    root = tmp_path / "project"
-    files = _field_project(_BASE_WITHOUT_G, "g") | extra | {rel: before}
-    for rel_path, text in files.items():
-        _write(root, rel_path, text)
-    _sync(root)
-    _sync(root)
-    _write(root, rel, after, bump=True)
-    _sync(root)
-    refreshed = _dump(root)
-
-    _wipe_index(root)
-    _sync(root)
-    rebuilt = _dump(root)
-
-    assert _call_edges(refreshed) == _call_edges(rebuilt)

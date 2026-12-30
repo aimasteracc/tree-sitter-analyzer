@@ -14,9 +14,12 @@
 
 限定名 ``p.G``：调用点看得见叫 ``p`` 的类型时只按类型解析（JLS 6.4.2，类型遮蔽同名的包）。
 
-已知限制（不新增拒绝，也不内置 JDK 成员表）：基类型解析不到项目类（JDK / 第三方 / 缺失）、
-且项目里也没有同名的类时，它可能带来的同名成员类型或字段看不见，按原来的办法绑定；
-同名的类存在但解析不唯一、位置不明时不算项目外，返回 None。匿名类里声明的字段不绑。
+导入与限定名按规范名 ``包.顶层类.成员类`` 解析，嵌套类也能找到（#2221）。
+
+已知限制（不新增拒绝，也不内置 JDK 成员表）：基类型确定不是项目类型（导入的是项目外的类，
+或调用点看得见的范围里没有这个名字的项目类型，如 java.lang）时，它可能带来的同名成员类型
+或字段看不见，按原来的办法绑定；查不清（解析不唯一、位置不明）时返回 None。项目别处
+看不见的同名类不算数（#2221：大仓库里同名类很多）。匿名类里声明的字段不绑。
 局部类的捕获变量、声明在形参之后的局部类也不在这里处理。位置信息不足以分清嵌套时
 （同一行上的多个类声明）返回 None，不猜。
 """
@@ -37,6 +40,9 @@ MAX_DEPTH = 8
 
 #: (文件, 该文件内的类序号)
 _Hit = tuple[str, int]
+
+#: ``_lookup`` 的第三种结果：确定不是项目类型（项目外的类型，或不存在）。None 是查不清。
+MISSING: _Hit = ("", -1)
 
 
 @dataclass(frozen=True)
@@ -186,7 +192,10 @@ def _lookup(
     index: JavaTypeIndex,
     depth: int,
 ) -> _Hit | None:
-    """``chain``（由内到外的外围类）里看得见的叫 ``name`` 的项目类型；不确定为 None。"""
+    """``chain``（由内到外的外围类）里看得见的叫 ``name`` 的项目类型。
+
+    确定不是项目类型时为 ``MISSING``，查不清时为 None。
+    """
     name = name.split("<", 1)[0].strip()
     table = scope_table(index, file_path)
     if not name or table is None or depth > MAX_DEPTH:
@@ -228,12 +237,12 @@ def _lookup_qualified(
 ) -> _Hit | None:
     head, _, rest = name.partition(".")
     if not _may_see_type(head, file_path, chain, jctx, index, depth):
-        package, _, simple = name.rpartition(".")
-        full = _package_top_level(package, simple, jctx, index)
-        return full[0] if full is not None and len(full) == 1 else None
+        return _canonical(name, jctx, index)
     # JLS 6.4.2：调用点看得见叫 ``head`` 的类型时，它遮蔽同名的包，只能按类型解析。
     outer = _lookup(head, file_path, chain, jctx, index, depth + 1)
-    if outer is None or "." in rest:
+    if outer is None or outer == MISSING:
+        return outer  # 项目外类型的成员类型也在项目外
+    if "." in rest:
         return None
     table = scope_table(index, outer[0])
     inner = table.members(outer[1], rest) if table is not None else None
@@ -279,26 +288,58 @@ def _may_see_type(
     return any(_package_top_level(pkg, name, jctx, index) != [] for pkg in packages)
 
 
+def _canonical(
+    name: str, jctx: JavaResolverContext, index: JavaTypeIndex
+) -> _Hit | None:
+    """规范名 ``包.顶层类.成员类…`` 指的项目类型；没有哪种切分落到项目的顶层类时为 MISSING。"""
+    parts = name.split(".")
+    found: list[_Hit] = []
+    for cut in range(len(parts) - 1, 0, -1):
+        tops = _package_top_level(".".join(parts[:cut]), parts[cut], jctx, index)
+        if tops is None or len(tops) > 1:
+            return None
+        if not tops:
+            continue
+        hit = tops[0]
+        for member in parts[cut + 1 :]:
+            table = scope_table(index, hit[0])
+            inner = table.members(hit[1], member) if table is not None else None
+            if not inner or len(inner) > 1:
+                return None  # 可能是继承来的成员类型，或位置不明
+            hit = (hit[0], inner[0])
+        found.append(hit)
+    if len(found) > 1:
+        return None
+    return found[0] if found else MISSING
+
+
 def _lookup_imported(
     name: str, file_path: str, jctx: JavaResolverContext, index: JavaTypeIndex
 ) -> _Hit | None:
     imported = jctx.simple_to_fqn_by_file.get(file_path, {}).get(name)
     if imported:
-        # 导入的不是项目的顶层类（项目外，或只是同名的嵌套类）：不绑定。
-        hits = _package_top_level(imported.rpartition(".")[0], name, jctx, index)
-        return hits[0] if hits is not None and len(hits) == 1 else None
-    packages = [jctx.file_package.get(file_path, "")] + list(
-        jctx.wildcard_pkgs_by_file.get(file_path, [])
-    )
+        # 单类型导入（含嵌套类、静态导入的成员）按规范名解析；同名的导入不止一条时查不清。
+        if (file_path, name) in jctx.ambiguous_imports:
+            return None
+        return _canonical(imported, jctx, index)
+    own = jctx.file_package.get(file_path, "")
+    wildcards = list(jctx.wildcard_pkgs_by_file.get(file_path, []))
     found: set[_Hit] = set()
-    for package in packages:
+    for package in [own, *wildcards]:
         if not package:
             continue
         hits = _package_top_level(package, name, jctx, index)
         if hits is None:
             return None
         found.update(hits)
-    return found.pop() if len(found) == 1 else None
+    if found:
+        return found.pop() if len(found) == 1 else None
+    # 没找到：无名包与按需导入的项目类（它的成员类型）都可能带来这个名字，排除后才是项目外。
+    if not own and _package_top_level("", name, jctx, index) != []:
+        return None
+    if any(_canonical(w, jctx, index) != MISSING for w in wildcards):
+        return None
+    return MISSING
 
 
 def _declares_member(name: str) -> Callable[[FileScopes, int], bool]:
@@ -324,7 +365,7 @@ def _supertypes_declare(
 ) -> bool:
     """类 ``start`` 的项目超类型闭包里有没有满足 ``declares`` 的类。
 
-    深度用尽、位置不明时算有（宁可不绑）。项目外的基类型（项目里没有同名类）跳过：已知限制。
+    深度用尽、查不清时算有（宁可不绑）。确定不是项目类型的基类型（MISSING）跳过：已知限制。
     """
     seen: set[_Hit] = {(file_path, start)}
     pending = [(file_path, start, outer, depth)]
@@ -338,12 +379,8 @@ def _supertypes_declare(
         for parent in table.spans[i].parents:
             hit = _lookup(parent, current, scope, jctx, index, level + 1)
             if hit is None:
-                # 项目里有同名的类：解析不唯一或位置不明，不能当作项目外的基类型。
-                simple = parent.split("<", 1)[0].strip().rpartition(".")[2]
-                if simple in _span_names(index):
-                    return True
-                continue
-            if hit in seen:
+                return True  # 查不清：可能是项目类型，不能当作项目外的基类型
+            if hit == MISSING or hit in seen:
                 continue
             seen.add(hit)
             parent_table = scope_table(index, hit[0])
@@ -357,7 +394,7 @@ def _supertypes_declare(
 
 
 def _key(hit: _Hit | None, index: JavaTypeIndex) -> ClassKey | None:
-    if hit is None:
+    if hit is None or hit == MISSING:
         return None
     table = scope_table(index, hit[0])
     return (hit[0], table.spans[hit[1]].name) if table is not None else None
