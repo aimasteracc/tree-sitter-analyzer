@@ -303,6 +303,14 @@ def _row(cells: Sequence[str]) -> str:
     return "| " + " | ".join(cells) + " |"
 
 
+def _hot_p95_text(p95: float) -> str:
+    """仅当一位小数会掩盖超限时，显示可回读的精度。"""
+    shown = f"{p95:,.1f}"
+    if p95 > HOT_P95_LIMIT_MS and shown == f"{HOT_P95_LIMIT_MS:,.1f}":
+        return str(p95)
+    return shown
+
+
 def _round_row(outcome: Round | RoundFailure) -> str:
     if isinstance(outcome, RoundFailure):
         return _row([str(outcome.index), f"失败：{outcome.reason}", *[EMPTY] * 5])
@@ -311,8 +319,8 @@ def _round_row(outcome: Round | RoundFailure) -> str:
             str(outcome.index),
             f"{outcome.create_index_ms / 1000:,.3f}",
             f"{outcome.create_shard_ms / 1000:,.3f}",
-            f"{outcome.cli_p95_ms:,.1f}",
-            f"{outcome.mcp_p95_ms:,.1f}",
+            _hot_p95_text(outcome.cli_p95_ms),
+            _hot_p95_text(outcome.mcp_p95_ms),
             f"{outcome.peak_mib:,.1f}",
             f"{outcome.index_bytes:,}",
         ]
@@ -366,8 +374,8 @@ def _pooled_section(pooled: Pooled, valid: int, expected: int) -> list[str]:
                 f"合并（{valid}/{expected} 轮有效）",
                 f"{pooled.create_index_max_ms / 1000:,.3f}",
                 f"{pooled.create_shard_max_ms / 1000:,.3f}",
-                f"{pooled.cli_p95_ms:,.1f}",
-                f"{pooled.mcp_p95_ms:,.1f}",
+                _hot_p95_text(pooled.cli_p95_ms),
+                _hot_p95_text(pooled.mcp_p95_ms),
                 f"{pooled.peak_max_mib:,.1f}",
                 EMPTY,
             ]
@@ -386,10 +394,10 @@ def _pooled_section(pooled: Pooled, valid: int, expected: int) -> list[str]:
         f"（{under}/{total} 次）",
         f"- CLI 常驻 P95 ≤ {HOT_P95_LIMIT_MS:,.0f} ms："
         f"{_verdict(pooled.cli_p95_ms <= HOT_P95_LIMIT_MS)}"
-        f"（合并 {pooled.cli_p95_ms:,.1f} ms）",
+        f"（合并 {_hot_p95_text(pooled.cli_p95_ms)} ms）",
         f"- MCP 进程内 P95 ≤ {HOT_P95_LIMIT_MS:,.0f} ms："
         f"{_verdict(pooled.mcp_p95_ms <= HOT_P95_LIMIT_MS)}"
-        f"（合并 {pooled.mcp_p95_ms:,.1f} ms）",
+        f"（合并 {_hot_p95_text(pooled.mcp_p95_ms)} ms）",
         f"- 峰值 ≤ {PEAK_LIMIT_MIB:,.0f} MiB："
         f"{_verdict(pooled.peak_max_mib <= PEAK_LIMIT_MIB)}"
         f"（最大 {pooled.peak_max_mib:,.1f} MiB）",
@@ -478,10 +486,7 @@ def _transport_section(rounds: Sequence[Round], expected: int) -> list[str]:
     else:
         samples = [value for r in observed for value in r.stdio_samples_ms]
         p95 = nearest_rank_p95(samples)
-        # #2081：判定始终用原值。仅当一位小数会掩盖超限时，显示可回读的精度。
-        shown = f"{p95:,.1f}"
-        if p95 > HOT_P95_LIMIT_MS and shown == f"{HOT_P95_LIMIT_MS:,.1f}":
-            shown = str(p95)
+        shown = _hot_p95_text(p95)
         verdict = (
             f"- MCP stdio 热查询 P95 ≤ {HOT_P95_LIMIT_MS:,.0f} ms："
             f"{_verdict(p95 <= HOT_P95_LIMIT_MS)}（{len(samples)} 个样本，{shown} ms）。"
