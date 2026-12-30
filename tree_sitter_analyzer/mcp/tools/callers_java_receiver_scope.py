@@ -6,7 +6,9 @@
 
 * 类型参数与继承来的成员类型遮蔽类名；
 * 继承来的字段遮蔽外层类的同名字段（线索只记录词法上声明的字段）；
-* 嵌套的拥有者类型只在声明它的类体 / 块里按简单名可见，索引却把它登记为 ``package.G``。
+* 嵌套的拥有者类型只在声明它的类体 / 块里按简单名可见，索引却把它登记为 ``package.G``；
+* 局部类与匿名类捕获外围方法的变量，遮蔽字段线索指的字段；局部类型在声明处之后才可见，
+  不改写更早声明的变量的类型（线索只记简单名）。
 
 另有两处要在「声明处」而不是「使用处」解析：重载组所在类的祖先按声明它的词法作用域
 解析（``resolve_type`` 偏向同文件的同名类，会漏掉导入的那个）；字段的类型在字段声明处
@@ -19,6 +21,19 @@ from typing import Any
 
 from . import callers_java_overrides as overrides
 
+#: 声明它们的节点会让内部的类型成为「可执行代码里的类型」：方法、构造器、lambda、
+#: 初始化块里的局部类，以及匿名类体里的成员类型。这些类型可以捕获外围的变量。
+_EXECUTABLE_KINDS = frozenset(
+    {
+        "method_declaration",
+        "constructor_declaration",
+        "compact_constructor_declaration",
+        "lambda_expression",
+        "static_initializer",
+        "block",
+        "object_creation_expression",
+    }
+)
 #: 嵌套拥有者的可见范围：声明它的类体或块的 1 起行范围 ``(起行, 止行)``；顶层类型为 None。
 Scope = tuple[int, int] | None
 
@@ -55,6 +70,28 @@ def enclosing_bodies(parsed: Any, line: int) -> list[Any]:
         ):
             found.append(node)
     return sorted(found, key=lambda node: node.end_byte - node.start_byte)
+
+
+def in_executable_code(node: Any) -> bool:
+    """``node`` 自己或它在 ``program`` 之前的某个祖先是可执行代码（或匿名类）。
+
+    成员类型（类体 / 接口体 / 枚举体里直接声明的）不是；局部类、匿名类、它们的成员类型是。
+    ``enum_constant`` 的类体不属于可执行代码：它捕获不到方法的变量。
+    """
+    current = node
+    while current is not None and current.type != "program":
+        if current.type in _EXECUTABLE_KINDS:
+            return True
+        current = current.parent
+    return False
+
+
+def may_capture_variables(parsed: Any, line: int) -> bool:
+    """调用点外围的某个类型可能捕获外围方法的变量（局部类、匿名类及其成员类型）。
+
+    被捕获的变量遮蔽同名字段；提取线索只看字段声明，不知道这一点。
+    """
+    return any(in_executable_code(node) for node in enclosing_bodies(parsed, line))
 
 
 def member_may_shadow(

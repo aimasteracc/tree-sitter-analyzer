@@ -47,6 +47,8 @@ from .callers_annotated import annotated_provenance
 from .callers_java_receiver_scope import (
     Scope,
     ancestors_may_declare,
+    in_executable_code,
+    may_capture_variables,
     member_may_shadow,
     owner_scope,
     owner_visible,
@@ -101,6 +103,9 @@ class _Group:
     reader: Any
     #: ``C`` 的可见范围：顶层为 None，嵌套 / 局部类型是声明它的类体或块的行范围。
     scope: Scope
+    #: ``C`` 是局部类型（声明在方法、lambda、初始化块或匿名类体里）：声明处之后才可见，
+    #: 更早声明的变量的类型不会变成它，线索（只记简单名）无从区分。
+    local: bool
 
 
 def overload_group_callers(
@@ -231,6 +236,7 @@ def _group(
         ctx,
         reader,
         owner_scope(declaration),
+        in_executable_code(declaration),
     )
 
 
@@ -349,11 +355,17 @@ def _hint_is_owner(
     """接收者的声明类型在调用文件中解析为 ``C``，且在调用点的词法作用域里确是 ``C``。
 
     类型不能被同名的类型参数或继承来的成员类型遮蔽，嵌套的 ``C`` 要在调用点可见；
-    字段线索的字段名不能被继承来的字段遮蔽，嵌套的 ``C`` 不用字段线索（字段的类型
-    在声明处解析，调用点的简单名可能指别的类型）。
+    字段线索的字段名不能被继承来的字段遮蔽，也不能被局部类 / 匿名类捕获的外围变量遮蔽；
+    嵌套的 ``C`` 不用字段线索（字段的类型在声明处解析，调用点的简单名可能指别的类型）；
+    局部类型的 ``C`` 不用接收者线索（它之前声明的变量的类型不是它）。
     """
     type_name = hint.get("type")
-    if group.ambiguous or not isinstance(type_name, str) or not type_name:
+    if (
+        group.ambiguous
+        or group.local
+        or not isinstance(type_name, str)
+        or not type_name
+    ):
         return False
     field = None
     if hint.get("source") == "field":
@@ -367,6 +379,9 @@ def _hint_is_owner(
     parsed = group.reader.parse(caller_file)
     head = type_name.split(".")[0]
     if parsed is None or head in type_parameter_names(parsed):
+        return False
+    # 局部类 / 匿名类捕获外围方法的形参与局部变量，它们遮蔽线索指的字段。
+    if field is not None and may_capture_variables(parsed, line):
         return False
     if member_may_shadow(group.reader, parsed, caller_file, line, head, field):
         return False

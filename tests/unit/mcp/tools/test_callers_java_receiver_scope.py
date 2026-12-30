@@ -221,3 +221,112 @@ async def test_param_hint_is_bound_for_a_nested_owner_inside_its_body(tmp_path) 
         [(f"{P}p/Outer.java", "use", 12, "inferred")],
         [],
     )
+
+
+def _local_owner(use: str) -> dict[str, str]:
+    """``T.use`` 里声明局部类 ``G``（两个重载），参数 ``G g`` 是导入的 q.G；调用在第 11 行。"""
+    text = (
+        "package p;\n\nimport q.G;\n\nclass T {\n  int use(G g) {\n"
+        "    class G {\n      int over(int a) { return a; }\n"
+        "      int over(int a, int b) { return a; }\n    }\n"
+        f"    {use}\n  }}\n}}\n"
+    )
+    return {f"{P}p/T.java": text, f"{P}q/G.java": _Q_G}
+
+
+@pytest.mark.asyncio
+async def test_param_typed_by_import_is_not_bound_to_a_later_local_owner(
+    tmp_path,
+) -> None:
+    # #2193 Codex 第六轮：形参 ``g`` 的类型是 q.G，局部类 G 声明在它之后，不会改写它的类型；
+    # 线索只记 ``G``，``resolve_type`` 却取同文件的局部类。
+    files = _local_owner("return g.over(1);")
+    result = await _ask(await _index(tmp_path, files), "G.over", "p/T.java")
+    assert (_callers(result), _name_only(result)) == ([], ["T.use"])
+
+
+@pytest.mark.asyncio
+async def test_local_owner_still_binds_its_own_bare_call(tmp_path) -> None:
+    # #2193 Codex 第六轮：对照——局部类 G 自己的方法里的裸调用走自身限定名的路径，不受影响。
+    files = _local_owner("return 0;")
+    text = files[f"{P}p/T.java"].replace(
+        "      int over(int a, int b) { return a; }\n",
+        "      int over(int a, int b) { return a; }\n"
+        "      int self() { return over(1); }\n",
+    )
+    files[f"{P}p/T.java"] = text
+    result = await _ask(await _index(tmp_path, files), "G.over", "p/T.java")
+    assert (_callers(result), _name_only(result)) == (
+        [(f"{P}p/T.java", "self", 10, "proven")],
+        [],
+    )
+
+
+def _captured(body: str) -> dict[str, str]:
+    """``Outer`` 有字段 ``G g``，``body`` 紧跟在它后面（调用 ``g.over(1)`` 在第 7 行）。"""
+    outer = f"package g2;\n\nclass Outer {{\n  G g;\n{body}}}\n"
+    return {
+        f"{P}g2/G.java": _G2,
+        f"{P}g2/H.java": _H2,
+        f"{P}g2/Outer.java": outer,
+    }
+
+
+#: 匿名类的项目内父类型（``new Object() {}`` 的 JDK 父类型本来就让字段线索作废）。
+_BASE = {f"{P}g2/Base.java": "package g2;\n\nclass Base {}\n"}
+
+
+@pytest.mark.asyncio
+async def test_field_hint_is_not_bound_when_a_local_class_captures_the_parameter(
+    tmp_path,
+) -> None:
+    # #2193 Codex 第六轮：局部类里的 ``g`` 是被捕获的形参 ``H g``，不是字段 ``G g``。
+    body = (
+        "  int m(H g) {\n    class Inner {\n"
+        "      int use() { return g.over(1); }\n    }\n    return 0;\n  }\n"
+    )
+    result = await _ask(await _index(tmp_path, _captured(body)), "G.over", "g2/G.java")
+    assert (_callers(result), _name_only(result)) == ([], ["Inner.use"])
+
+
+@pytest.mark.asyncio
+async def test_field_hint_is_not_bound_when_an_anonymous_class_captures_the_parameter(
+    tmp_path,
+) -> None:
+    # #2193 Codex 第六轮：匿名类里的 ``g`` 同样是被捕获的形参 ``H g``。父类型取项目内的
+    # Base：``new Object() {}`` 的 JDK 父类型本来就会让字段线索作废，测不到捕获检查。
+    body = (
+        "  int m(H g) {\n    return new Base() {\n"
+        "      int use() { return g.over(1); }\n    }.use();\n  }\n"
+    )
+    files = {**_captured(body), **_BASE}
+    result = await _ask(await _index(tmp_path, files), "G.over", "g2/G.java")
+    assert (_callers(result), _name_only(result)) == ([], ["use"])
+
+
+@pytest.mark.asyncio
+async def test_field_hint_is_not_bound_inside_an_anonymous_class_of_a_field_initializer(
+    tmp_path,
+) -> None:
+    # #2193 Codex 第六轮：保守取舍——字段初始化器里的匿名类捕获不到方法变量，但匿名类体一律
+    # 当作可能捕获（与提取线索的 ``unverified_scope`` 同一口径），不用字段线索。
+    body = "  Object o = new Base() {\n    int use() { return g.over(1); }\n  };\n"
+    files = {**_captured(body), **_BASE}
+    result = await _ask(await _index(tmp_path, files), "G.over", "g2/G.java")
+    assert (_callers(result), _name_only(result)) == ([], ["Outer.use"])
+
+
+@pytest.mark.asyncio
+async def test_field_hint_is_bound_in_a_member_class_that_captures_nothing(
+    tmp_path,
+) -> None:
+    # #2193 Codex 第六轮：对照——Inner 是成员类（不在方法里），``g`` 就是外层类的字段 ``G g``。
+    body = (
+        "  class Inner {\n    int use() { return g.over(1); }\n  }\n"
+        "  int m(H g) { return 0; }\n"
+    )
+    result = await _ask(await _index(tmp_path, _captured(body)), "G.over", "g2/G.java")
+    assert (_callers(result), _name_only(result)) == (
+        [(f"{P}g2/Outer.java", "use", 6, "inferred")],
+        [],
+    )
