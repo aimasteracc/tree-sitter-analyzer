@@ -1108,6 +1108,7 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             empty_evidence_base=None if cache is None else empty_evidence_base,
         )
         edges = prove_edges(ledger, total_callers)
+        bindings_only = False
         # #2183：边层提前结束时，下面的缺席复核不会扫描新出现的引用。
         if (
             edges.completeness != "complete"
@@ -1127,9 +1128,11 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             )
             if additional is None:
                 evidence = {**evidence, "reason": UNKNOWN_REASON}
-            elif additional:
+            elif additional.changed:
                 evidence = {**evidence, "freshness": "stale", "reason": STALE_REASON}
-                stale_files = additional
+                stale_files = additional.changed
+            else:
+                bindings_only = additional.bindings_only
         # #1593 / #1594：调用边通过后，还须通过新鲜度与非调用引用等复核门。
         absence = assess_completeness(
             cache,
@@ -1411,6 +1414,15 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
         open_step = open_sites_step(func_name, result)
         if open_step:
             next_step = f"{open_step} {next_step}" if next_step else open_step
+        if bindings_only and evidence.get("reason") == SCOPED_REASON:
+            previous_step = next_step
+            next_step = (
+                "Only previously bound calls were checked for redirects. "
+                "New callers may be missing. Recheck with if_none_match "
+                "(CLI --if-none-match) using answer_etag or refresh the index."
+            )
+            if previous_step:
+                next_step += f" {previous_step}"
         if next_step:
             result["next_step"] = next_step
 
