@@ -420,3 +420,79 @@ class TestCodegraphStatus:
         assert has_info, (
             f"codegraph_status response has no index information:\n{text[:500]}"
         )
+
+
+@pytest.mark.parametrize(
+    ("file", "target", "caller", "line", "source", "edit", "sites"),
+    [
+        (
+            "a.py",
+            "target",
+            "middle",
+            1,
+            "def target():\n    return 1\n\ndef middle():\n    return target()\n",
+            ("return target()", "target()\n    return target()"),
+            [5, 6],
+        ),
+        (
+            "Demo.java",
+            "leaf",
+            "use",
+            2,
+            "class Demo {\n    int leaf() { return 1; }\n"
+            "    int use() { return leaf(); }\n}\n",
+            ("return leaf();", "return leaf() + leaf();"),
+            [3, 3],
+        ),
+    ],
+)
+def test_trace_sites_match_stdio_and_cli(
+    mcp_server, tmp_path, file, target, caller, line, source, edit, sites
+):
+    """#2170：重复调用保留两个图位置，导航仍只列一个调用方。"""
+    from tests.unit import _navigation_test_support as helpers
+    from tree_sitter_analyzer.knowledge_graph.trace import call_trace
+
+    client = initialized(mcp_server)
+    node = f"{file}:{target}:{line}"
+
+    def query(root):
+        args = {"action": "callers", "function_name": target, "file_path": file}
+        args.update(include_bodies=False, output_format="json")
+        wire = _json_text_payload(client.call("nav", args))
+        cli = helpers.cli_trace_callers(root, target, file)
+        graph = call_trace(str(root), node, depth=1)
+        assert graph["attributes"]["truncated"] is False
+        edges = graph["edges"]
+        assert {e["source"].split(":")[1] for e in edges} == {caller}
+        coords = sorted(
+            (e["attributes"]["line"], e["attributes"]["callee_column"]) for e in edges
+        )
+        for answer in (wire, cli):
+            assert answer["caller_count"] == 1
+            assert not answer.get("truncated")
+            (row,) = answer["callers"]
+            assert (row["file"], row["name"]) == (file, caller)
+            assert row["call_site_line"] in [pos[0] for pos in coords]
+        assert wire["callers"] == cli["callers"]
+        return coords, wire["callers"]
+
+    def build(name, code):
+        root = tmp_path / name
+        root.mkdir()
+        (root / file).write_text(code, encoding="utf-8")
+        helpers.publish_trace_fixture(root, "full")
+        bound = client.call("set_project_path", {"project_path": str(root)})
+        assert _json_text_payload(bound)["project_root"] == str(root.resolve())
+        return root
+
+    live = build("live", source)
+    assert len(query(live)[0]) == 1
+    changed = source.replace(*edit)
+    (live / file).write_text(changed, encoding="utf-8")
+    helpers.publish_trace_fixture(live, "incremental")
+    after = query(live)
+    assert [pos[0] for pos in after[0]] == sites
+    if file == "Demo.java":
+        assert after[0] == [(3, 24), (3, 33)]
+    assert after == query(build("rebuilt", changed))

@@ -1,5 +1,6 @@
 """导航测试的共享项目构造器，避免测试主页重复膨胀。"""
 
+import asyncio
 import os
 import sqlite3
 from contextlib import contextmanager
@@ -14,6 +15,31 @@ from tree_sitter_analyzer.mcp.tools.search_facade import build_search_facade
 
 INDEXED_SOURCE = "def target():\n    return 'INDEXED_MARKER'\n"
 MOVED_SOURCE = "# MOVED_MARKER\n\ndef target():\n    return 'CURRENT_MARKER'\n"
+
+
+def publish_trace_fixture(root: Path, mode: str) -> None:
+    """#2170：要求真实发布完成，让星图和导航读取同一份索引。"""
+    result = asyncio.run(
+        CodeGraphFullIndexTool(str(root)).execute({"mode": mode, "max_files": 50})
+    )
+    assert result["published"] is True
+
+
+def cli_trace_callers(root: Path, target: str, file: str) -> dict[str, Any]:
+    """保留 CLI 的参数解析、调用方路由及 JSON 输出。"""
+    from tree_sitter_analyzer.cli.commands import mcp_commands
+    from tree_sitter_analyzer.cli_main import create_argument_parser
+
+    args = create_argument_parser().parse_args(
+        ["--project-root", str(root), "--callers", target, "--callers-file", file]
+        + ["--call-no-bodies", "--format", "json"]
+    )
+    output: list[dict[str, Any]] = []
+    code = mcp_commands.handle_mcp_commands(
+        args, output.append, pytest.fail, lambda: "json"
+    )
+    assert (code, len(output)) == (0, 1)
+    return output[0]
 
 
 def reject_certified_capture(monkeypatch: Any) -> None:
