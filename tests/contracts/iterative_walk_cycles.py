@@ -21,6 +21,14 @@ _MUTUAL: dict[frozenset[tuple[str, str]], str] = {
     ): "声明符链在递归前检查 depth > 16",
     frozenset(
         {
+            ("tree_sitter_analyzer/synapse_resolver/_java_scope.py", "_lookup"),
+            ("tree_sitter_analyzer/synapse_resolver/_java_scope.py", "_lookup_qualified"),
+            ("tree_sitter_analyzer/synapse_resolver/_java_scope.py", "_may_see_type"),
+            ("tree_sitter_analyzer/synapse_resolver/_java_scope.py", "_supertypes_declare"),
+        }
+    ): "回到 _lookup 时深度加一，_lookup 在 depth > MAX_DEPTH（8）时返回 None",
+    frozenset(
+        {
             (
                 "tree_sitter_analyzer/synapse_resolver/_javascript_object_exports.py",
                 "ObjectExportResolver._local_value",
