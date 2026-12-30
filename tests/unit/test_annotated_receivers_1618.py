@@ -240,7 +240,7 @@ def test_extractor_version_is_bumped_for_receiver_hints() -> None:
         indexer._AST_CACHE_EXTRACTOR_VERSION,
         # v40 引入接收者线索；v41（#1669）在其上停止按唯一方法名绑定。
         # v42（#1670）在其上记录改名导入的来源。
-    ) == (64, 64)  # v64：Java 类型参数不写入接收者线索
+    ) == (65, 65)  # v65：Java 声明类型按调用点的作用域解析
 
 
 @pytest.mark.asyncio

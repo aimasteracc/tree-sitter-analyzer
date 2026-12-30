@@ -295,7 +295,12 @@ def _resolve_annotated(row: Any, ctx: Any) -> Any:
         from ..synapse_resolver._java_typed import resolve_java_typed_receiver
 
         return resolve_java_typed_receiver(
-            hint, row["callee_name"], row["caller_file"], ctx
+            hint,
+            row["callee_name"],
+            row["caller_file"],
+            ctx,
+            int(_row_value(row, "line") or 0),
+            str(_row_value(row, "callee_full") or ""),
         )
     return resolve_annotated_receiver(
         hint, row["callee_name"], row["caller_file"], row["caller_name"] or "", ctx
