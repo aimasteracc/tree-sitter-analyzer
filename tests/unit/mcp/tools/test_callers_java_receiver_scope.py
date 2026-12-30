@@ -145,3 +145,79 @@ async def test_field_hint_shadowed_by_inherited_interface_constant_is_not_bound(
     )
     result = await _ask(await _index(tmp_path, files), "G.over", "g2/G.java")
     assert (_callers(result), _name_only(result)) == ([], ["Inner.use"])
+
+
+def _inherited_over(base_body: str) -> dict[str, str]:
+    """``G extends q.Base``（导入）；同文件另有无关的 ``Holder.Base``。``use`` 在第 8 行。"""
+    text = (
+        "package p;\n\nimport q.Base;\n\nclass G extends Base {\n"
+        "  int over(int a, int b) { return a; }\n"
+        "  int over(int a, int b, int c) { return a; }\n"
+        "  int use() { return over(1); }\n}\n"
+        "\nclass Holder {\n  static class Base { }\n}\n"
+    )
+    return {
+        f"{P}p/G.java": text,
+        f"{P}q/Base.java": f"package q;\n\npublic class Base {{\n{base_body}}}\n",
+    }
+
+
+@pytest.mark.asyncio
+async def test_group_is_refused_when_the_imported_base_declares_the_method(
+    tmp_path,
+) -> None:
+    # #2193 Codex 第五轮：``resolve_type`` 把 ``Base`` 取成同文件的 Holder.Base，漏掉导入的
+    # q.Base.over(int)；``over(1)`` 实际调用继承来的 q.Base.over，不是 G.over。
+    files = _inherited_over("  public int over(int a) { return a; }\n")
+    result = await _ask(await _index(tmp_path, files), "G.over", "p/G.java")
+    assert (_callers(result), _name_only(result)) == ([], ["G.use"])
+
+
+@pytest.mark.asyncio
+async def test_group_is_formed_when_the_imported_base_does_not_declare_the_method(
+    tmp_path,
+) -> None:
+    # #2193 Codex 第五轮：对照——q.Base 没有 over，``over(1)`` 只能指 G 自己的重载组。
+    result = await _ask(
+        await _index(tmp_path, _inherited_over("")), "G.over", "p/G.java"
+    )
+    assert (_callers(result), _name_only(result)) == (
+        [(f"{P}p/G.java", "use", 8, "proven")],
+        [],
+    )
+
+
+def _field_in_outer(use: str) -> dict[str, str]:
+    """``Outer.g`` 的类型是导入的 q.Other；内部类 Inner 里有同名的嵌套 ``Other``。"""
+    text = (
+        "package p;\n\nimport q.Other;\n\nclass Outer {\n  Other g;\n  class Inner {\n"
+        "    static class Other {\n      int over(int a) { return a; }\n"
+        "      int over(int a, int b) { return a; }\n    }\n"
+        f"    {use}\n  }}\n}}\n"
+    )
+    return {
+        f"{P}p/Outer.java": text,
+        f"{P}q/Other.java": "package q;\n\npublic class Other {\n  public int over(int a) { return a; }\n}\n",
+    }
+
+
+@pytest.mark.asyncio
+async def test_field_hint_type_is_not_resolved_at_the_call_site_for_a_nested_owner(
+    tmp_path,
+) -> None:
+    # #2193 Codex 第五轮：字段 ``g`` 的类型在 Outer 里解析为 q.Other，线索却只记 ``Other``，
+    # 调用点在 Inner 里会把它当成 Inner.Other；嵌套拥有者的字段线索一律不用。
+    files = _field_in_outer("int use() { return g.over(1); }")
+    result = await _ask(await _index(tmp_path, files), "Other.over", "p/Outer.java")
+    assert (_callers(result), _name_only(result)) == ([], ["Inner.use"])
+
+
+@pytest.mark.asyncio
+async def test_param_hint_is_bound_for_a_nested_owner_inside_its_body(tmp_path) -> None:
+    # #2193 Codex 第五轮：对照——形参 ``Other o`` 就声明在 Inner 里，类型确是 Inner.Other。
+    files = _field_in_outer("int use(Other o) { return o.over(1); }")
+    result = await _ask(await _index(tmp_path, files), "Other.over", "p/Outer.java")
+    assert (_callers(result), _name_only(result)) == (
+        [(f"{P}p/Outer.java", "use", 12, "inferred")],
+        [],
+    )

@@ -7,6 +7,10 @@
 * 类型参数与继承来的成员类型遮蔽类名；
 * 继承来的字段遮蔽外层类的同名字段（线索只记录词法上声明的字段）；
 * 嵌套的拥有者类型只在声明它的类体 / 块里按简单名可见，索引却把它登记为 ``package.G``。
+
+另有两处要在「声明处」而不是「使用处」解析：重载组所在类的祖先按声明它的词法作用域
+解析（``resolve_type`` 偏向同文件的同名类，会漏掉导入的那个）；字段的类型在字段声明处
+解析（线索只记简单名，嵌套拥有者的调用点可能看见另一个同名类型）。
 """
 
 from __future__ import annotations
@@ -96,6 +100,24 @@ def _declares(parsed: Any, member: Any, type_name: str, field: str | None) -> bo
             for declarator in member.children_by_field_name("declarator")
         )
     return False
+
+
+def ancestors_may_declare(
+    reader: Any, decl_file: str, declaration: Any, method: str
+) -> bool:
+    """重载组所在类的祖先（按声明它的词法作用域解析）可能声明 ``method``。
+
+    ``ancestor_may_declare`` 用 ``resolve_type`` 解析父类型，它偏向同文件的同名类，
+    会把 ``import q.Base`` 的 ``Base`` 解析成无关的 ``Holder.Base``。这里按源码的词法
+    作用域再走一遍父类型链；查不清、含 JDK 类型或任一项目类型声明了 ``method`` 时为 True。
+    """
+    closure = reader.closure(decl_file, [declaration])
+    if isinstance(closure, str):
+        return True
+    return any(
+        file == overrides._JDK or reader.declares(file, node, method)
+        for file, node in closure
+    )
 
 
 def owner_scope(declaration: Any) -> Scope:

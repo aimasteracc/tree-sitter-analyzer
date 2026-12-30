@@ -9,7 +9,8 @@
 * 组：声明文件里只有一个名为 ``C`` 的类型（索引按简单类名登记类），且源码中它是普通
   类或接口：不是枚举（隐式父类 ``java.lang.Enum`` 不在索引里，常量类体的方法记在枚举名
   下），也不是 record（生成的组件访问器不在索引里，索引把 record 记为 class）；``C`` 的祖先都
-  不声明 ``m``（祖先的重载可能才是目标，项目外的祖先无从核对）；``m`` 不是
+  不声明 ``m``（祖先的重载可能才是目标，项目外的祖先无从核对；祖先按声明处的
+  词法作用域解析，不取同文件里无关的同名类）；``m`` 不是
   ``java.lang.Object`` 的方法名；组内每个重载的形参个数固定（没有可变参数）且互不相同。
 * 调用点（满足其一）：
   - ``C`` 自己的方法里的 ``m(...)`` / ``this.m(...)``：边已解析到声明文件（local），
@@ -20,7 +21,8 @@
     ``resolve_type`` 不看它）：外围类型的父类型链里有项目外的类型、查不清的类型或
     声明了该成员类型的项目类型时，一律不用接收者类型作证据；嵌套的 ``C`` 只在调用点
     同文件、且在声明它的类体里按简单名可见；字段线索的字段名也不能被继承来的字段遮蔽
-    （判定见 ``callers_java_receiver_scope``）。
+    （判定见 ``callers_java_receiver_scope``）；字段的类型在字段声明处解析，线索只记简单名，
+    嵌套的 ``C`` 因此不用字段线索。
 
 只有一个定义的方法不经过这里。
 """
@@ -44,6 +46,7 @@ from . import callers_java_overrides as overrides
 from .callers_annotated import annotated_provenance
 from .callers_java_receiver_scope import (
     Scope,
+    ancestors_may_declare,
     member_may_shadow,
     owner_scope,
     owner_visible,
@@ -207,6 +210,9 @@ def _group(
     index.methods_for(cls)  # 载入声明文件：基类型与导入。
     if ancestor_may_declare(cls, method, ctx, index):
         return None
+    # ``resolve_type`` 不看词法作用域：再按声明处的作用域走一遍祖先链。
+    if ancestors_may_declare(reader, decl_file, declaration, method):
+        return None
     package = ctx.file_package.get(decl_file, "")
     spans = tuple(
         (int(s.get("line") or 0), int(s.get("end_line") or 0), s.get("name") == owner)
@@ -343,7 +349,8 @@ def _hint_is_owner(
     """接收者的声明类型在调用文件中解析为 ``C``，且在调用点的词法作用域里确是 ``C``。
 
     类型不能被同名的类型参数或继承来的成员类型遮蔽，嵌套的 ``C`` 要在调用点可见；
-    字段线索的字段名不能被继承来的字段遮蔽。
+    字段线索的字段名不能被继承来的字段遮蔽，嵌套的 ``C`` 不用字段线索（字段的类型
+    在声明处解析，调用点的简单名可能指别的类型）。
     """
     type_name = hint.get("type")
     if group.ambiguous or not isinstance(type_name, str) or not type_name:
@@ -351,7 +358,10 @@ def _hint_is_owner(
     field = None
     if hint.get("source") == "field":
         field = receiver_field_name(qualifier)
-        if field is None:
+        # 字段的类型在字段声明处解析，线索却只记简单名。顶层拥有者的调用点检查是其超集
+        # （``resolve_type`` 按文件解析，类型参数按文件取，成员类型遮蔽查遍外围类体）；
+        # 嵌套拥有者在字段声明处是否可见无从证明，保持同名匹配。
+        if field is None or group.scope is not None:
             return False
     # 线索不记录类型参数：``<G extends H> m(G g)`` 的 ``g`` 仍记为类型 ``G``。
     parsed = group.reader.parse(caller_file)
