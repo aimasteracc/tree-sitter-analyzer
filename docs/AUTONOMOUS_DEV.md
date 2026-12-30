@@ -182,12 +182,12 @@ trade that away. Level 4 makes more sense for closed/private projects.
 | 条件 | 不成立时的代码 |
 |---|---|
 | 事件是新建评论（不是编辑或删除） | `not-created` |
-| 事件属于本仓库 | `repo-mismatch` |
+| 仓库全名与运行仓库一致，且整数 ID 为 `1028849208` | `repo-mismatch` |
 | 评论作者和发件人都是 `User`（不是机器人） | `bot` |
-| 评论作者和发件人都是 `aimasteracc` | `not-maintainer` |
+| 评论作者和发件人都是 `aimasteracc`，且各自的整数 ID 均为 `190050735` | `not-maintainer` |
 | `author_association` 是 `OWNER` | `not-owner` |
 | 评论在 Issue 上，不在 PR 上（含 fork 的 PR） | `pull-request` |
-| Issue 由维护者本人打开（正文是任务范围） | `issue-not-maintainer` |
+| Issue 由维护者本人打开，核对 `User`、登录名及整数 ID `190050735` | `issue-not-maintainer` |
 | Issue 未关闭 | `issue-closed` |
 | 第一行不是 `tsa-claude` 回复 | `claude-reply` |
 | 第一行恰好是派工标记（N、K 为不带前导零的正整数） | `malformed-marker`、`lead-note`、`marker-not-first-line`、`no-marker` |

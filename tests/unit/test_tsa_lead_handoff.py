@@ -41,18 +41,18 @@ BASE_EVENT: dict[str, Any] = {
         "state": "open",
         "title": "ci: let a maintainer hand off a single TSA task to Claude Code",
         "body": "## 目标\r\n\r\n维护者在 GitHub 指定一项任务。\r\n\r\n## 验收\r\n\r\n- [ ] 有正例。",
-        "user": {"login": "aimasteracc", "type": "User"},
+        "user": MAINTAINER.copy(),
         "author_association": "OWNER",
     },
     "comment": {
         "id": 8088650080,
         "body": DISPATCH + "\r\n请按 Issue 正文开发，只做这一项。",
-        "user": {"login": "aimasteracc", "type": "User"},
+        "user": MAINTAINER.copy(),
         "author_association": "OWNER",
         "performed_via_github_app": None,
     },
-    "repository": {"full_name": REPO, "default_branch": "main"},
-    "sender": {"login": "aimasteracc", "type": "User"},
+    "repository": {"id": 1028849208, "full_name": REPO, "default_branch": "main"},
+    "sender": MAINTAINER.copy(),
 }
 ACCEPTED = Decision(
     accept=True,
@@ -114,6 +114,54 @@ def test_rejects_deleted_comment() -> None:
 def test_rejects_event_from_another_repository() -> None:
     event = _event(repository={"full_name": "someone/fork-of-tsa"})
     assert _decide(event) == _rejected("repo-mismatch")
+
+
+@pytest.mark.parametrize(
+    ("section", "reason"),
+    [
+        ("repository", "repo-mismatch"),
+        ("sender", "not-maintainer"),
+        ("comment", "not-maintainer"),
+        ("issue", "issue-not-maintainer"),
+    ],
+)
+@pytest.mark.parametrize(
+    "variant", ["missing", "wrong", "text", "float", "bool", "null"]
+)
+def test_requires_each_numeric_id_before_dedup(
+    section: str, reason: str, variant: str
+) -> None:
+    event = _event()
+    actor = event[section]
+    if section in ("comment", "issue"):
+        actor = actor["user"]
+    original = actor.pop("id")
+    if variant != "missing":
+        actor["id"] = {
+            "wrong": original + 1,
+            "text": str(original),
+            "float": float(original),
+            "bool": True,
+            "null": None,
+        }[variant]
+    assert decide(event, repo=REPO) == _rejected(reason)
+    assert _decide(event) == _rejected(reason)
+
+
+@pytest.mark.parametrize(
+    ("section", "reason"),
+    [
+        ("sender", "not-maintainer"),
+        ("comment", "not-maintainer"),
+        ("issue", "issue-not-maintainer"),
+    ],
+)
+def test_rejects_wrong_login_with_correct_id(section: str, reason: str) -> None:
+    event = _event()
+    user = event["sender"] if section == "sender" else event[section]["user"]
+    user["login"] = "collaborator"
+    assert decide(event, repo=REPO) == _rejected(reason)
+    assert _decide(event) == _rejected(reason)
 
 
 def test_rejects_bot_author() -> None:
