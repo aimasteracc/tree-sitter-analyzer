@@ -12,7 +12,7 @@
 和继承来的字段（情形 3）不去绑，返回 None 回到原有级联。再依次是同文件顶层类、单类型导入、
 同包、按需导入，同包与按需导入只认顶层类（情形 2）。
 
-限定名 ``p.G``：项目里有叫 ``p`` 的类时只按类型解析（JLS 6.4.2，类型遮蔽同名的包）。
+限定名 ``p.G``：调用点看得见叫 ``p`` 的类型时只按类型解析（JLS 6.4.2，类型遮蔽同名的包）。
 
 已知限制（不新增拒绝，也不内置 JDK 成员表）：基类型解析不到项目类（JDK / 第三方 / 缺失）、
 且项目里也没有同名的类时，它可能带来的同名成员类型或字段看不见，按原来的办法绑定；
@@ -227,17 +227,56 @@ def _lookup_qualified(
     depth: int,
 ) -> _Hit | None:
     head, _, rest = name.partition(".")
-    if head not in _span_names(index):
+    if not _may_see_type(head, file_path, chain, jctx, index, depth):
         package, _, simple = name.rpartition(".")
         full = _package_top_level(package, simple, jctx, index)
         return full[0] if full is not None and len(full) == 1 else None
-    # JLS 6.4.2：项目里有叫 ``head`` 的类时，它可能遮蔽同名的包，只能按类型解析。
+    # JLS 6.4.2：调用点看得见叫 ``head`` 的类型时，它遮蔽同名的包，只能按类型解析。
     outer = _lookup(head, file_path, chain, jctx, index, depth + 1)
     if outer is None or "." in rest:
         return None
     table = scope_table(index, outer[0])
     inner = table.members(outer[1], rest) if table is not None else None
     return (outer[0], inner[0]) if inner and len(inner) == 1 else None
+
+
+def _may_see_type(
+    name: str,
+    file_path: str,
+    chain: list[int],
+    jctx: JavaResolverContext,
+    index: JavaTypeIndex,
+    depth: int,
+) -> bool:
+    """调用点可能看得见叫 ``name`` 的类型（查不清也算），它会遮蔽同名的包。
+
+    来源：单类型导入（含项目外的类型）、外围类声明或继承来的成员类型、同文件顶层类、
+    同包与按需导入的顶层类。别处没有导入的同名类看不见，不遮蔽包。
+    """
+    if jctx.simple_to_fqn_by_file.get(file_path, {}).get(name):
+        return True
+    if name not in _span_names(index):
+        return False
+    table = scope_table(index, file_path)
+    if table is None:
+        return True
+    for position, i in enumerate(chain):
+        if table.members(i, name) != [] or _supertypes_declare(
+            file_path,
+            i,
+            chain[position + 1 :],
+            jctx,
+            index,
+            _declares_member(name),
+            depth,
+        ):
+            return True
+    if table.members(None, name) != []:
+        return True
+    packages = [jctx.file_package.get(file_path, "")] + list(
+        jctx.wildcard_pkgs_by_file.get(file_path, [])
+    )
+    return any(_package_top_level(pkg, name, jctx, index) != [] for pkg in packages)
 
 
 def _lookup_imported(

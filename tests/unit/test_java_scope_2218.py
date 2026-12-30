@@ -1,10 +1,7 @@
 """#2218：Java 声明类型的绑定只绑定调用点看得见的类型。
 
-以前 ``resolve_type`` 不看调用点在哪个类里，三种情形会把调用绑到别的类上并报
-``complete``：继承来的成员类型、不在作用域内的嵌套同名类、继承来的字段遮蔽外层字段。
-每个情形有反例和对照；证据不明（限定名被同名类遮蔽、基类型解析不唯一、字段声明在匿名类里）
-也不绑。项目外的基类型是已知限制：不新增拒绝，由单独的用例固定当前行为。
-"""
+继承成员类型、作用域外的嵌套同名类、继承字段遮蔽外层字段各有反例和对照，证据不明时不绑；
+项目外的基类型是已知限制，由单独的用例固定当前行为。"""
 
 from __future__ import annotations
 
@@ -329,15 +326,18 @@ async def test_obscuring_type_binds_the_nested_class(obscured_project) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["outer_class", "package"])
+@pytest.mark.parametrize("kind", ["outer_class", "package", "hidden_p"])
 async def test_qualified_type_still_binds(tmp_path, kind: str) -> None:
-    # Issue #2218 的对照：``Outer.Inner`` 的 ``Outer`` 是项目类；``p.G`` 没有项目类叫 ``p``。
+    # Issue #2218 的对照：``Outer.Inner`` 的 ``Outer`` 是项目类；``p.G`` 的 ``p`` 在调用点看不见
+    # （没有类叫 ``p``，或只有没导入的 ``unrelated.p``；Codex 指出它不遮蔽包 ``p``）。
     if kind == "outer_class":
         inner = f"class Outer {{\n  static class Inner {{\n    {_RUN}\n  }}\n}}"
         files = {P + "Outer.java": _src(inner), P + "T.java": _use_run("Outer.Inner")}
         target = (P + "Outer.java", "Inner.run")
     else:
         files = {J + "p/G.java": _P_G, P + "T.java": _use_run("p.G")}
+        if kind == "hidden_p":
+            files[J + "unrelated/p.java"] = _src("public class p {\n}", "unrelated")
         target = (J + "p/G.java", "G.run")
     root = await _index(tmp_path, files)
     assert await _bound(root, *target) == ({"use"}, "complete")
