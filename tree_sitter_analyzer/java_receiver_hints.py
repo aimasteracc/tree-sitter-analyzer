@@ -236,6 +236,20 @@ def enclosing_type_parameters(func_node: Any) -> frozenset[str]:
     return frozenset(names)
 
 
+def enclosing_field_type_parameters(func_node: Any) -> list[frozenset[str]]:
+    """与 ``enclosing_fields`` 一一对应：字段声明处（类体所属声明）作用域内的类型参数名。
+
+    字段类型在字段声明处解析，不在调用它的方法里解析（#2217）。
+    """
+    scopes: list[frozenset[str]] = []
+    node = func_node.parent
+    while node is not None:
+        if node.type in _NESTED_SCOPES:
+            scopes.append(enclosing_type_parameters(node.parent))
+        node = node.parent
+    return scopes
+
+
 @dataclass(frozen=True)
 class JavaReceiverHintScope:
     """``_extract_recursive`` 的接收者线索作用域（与 Python 的 ``_ReceiverHintScope`` 同接口）。"""
@@ -246,8 +260,10 @@ class JavaReceiverHintScope:
     # 字段初始化器没有方法作用域。没有核对外围类型前，不把限定名当作确定的类。
     unverified_scope: bool = True
     static_members: frozenset[str] = frozenset()
-    # 作用域内的类型参数名（方法、构造器与所有外围类型）。
+    # 函数作用域内的类型参数名（方法、构造器与所有外围类型）：判断形参与局部变量的类型。
     type_parameters: frozenset[str] = frozenset()
+    # 与 ``fields`` 一一对应：各字段声明处作用域内的类型参数名：判断字段的类型。
+    field_type_parameters: tuple[frozenset[str], ...] = ()
 
     @classmethod
     def for_program(cls, root: Any) -> JavaReceiverHintScope:
@@ -303,16 +319,13 @@ class JavaReceiverHintScope:
             owner is not None,
             self.static_members,
             enclosing_type_parameters(func_node),
+            tuple(enclosing_field_type_parameters(func_node)),
         )
 
     def hint_for(
         self, receiver: str | None, enclosing_class: str | None
     ) -> Hint | None:
-        hint = self._declared_hint(receiver)
-        # #2217：声明类型是作用域内的类型参数时，它不是同名的项目类。
-        if hint is not None and hint["type"].split(".", 1)[0] in self.type_parameters:
-            return None
-        return hint
+        return self._declared_hint(receiver)
 
     def _declared_hint(self, receiver: str | None) -> Hint | None:
         if not receiver:
@@ -325,21 +338,44 @@ class JavaReceiverHintScope:
         for source, names in (("local", self.locals), ("param", self.params)):
             if receiver in names:
                 type_name = names[receiver]
-                if not type_name:
+                # #2217：声明类型是函数作用域内的类型参数时，它不是同名的项目类。
+                if not type_name or self._is_type_parameter(
+                    type_name, self.type_parameters
+                ):
                     return None
-                shadowed = self._field(receiver)
-                if source == "local" and shadowed and shadowed["type"] != type_name:
+                shadowed = self._lookup_field(receiver)
+                if source == "local" and shadowed and shadowed[0] != type_name:
                     # 声明之前的 ``x`` 指向同名字段：无法按位置区分时不记录。
                     return None
                 return {"type": type_name, "source": source}
         return self._field(receiver)
 
-    def _field(self, name: str) -> Hint | None:
-        for scope in self.fields:
+    @staticmethod
+    def _is_type_parameter(type_name: str, type_parameters: frozenset[str]) -> bool:
+        return type_name.split(".", 1)[0] in type_parameters
+
+    def _lookup_field(self, name: str) -> tuple[str, bool] | None:
+        """最内层的同名字段：``(声明类型, 该类型是否为字段声明处的类型参数)``。
+
+        字段类型在字段声明处的作用域里判断，不看调用它的方法（#2217）。声明类型为空串
+        （基本类型、冲突）时不是可用类型；没有同名字段时为 None。
+        """
+        for index, scope in enumerate(self.fields):
             if name in scope:
                 type_name = scope[name]
-                return {"type": type_name, "source": "field"} if type_name else None
+                declared_in = (
+                    self.field_type_parameters[index]
+                    if index < len(self.field_type_parameters)
+                    else frozenset()
+                )
+                return type_name, self._is_type_parameter(type_name, declared_in)
         return None
+
+    def _field(self, name: str) -> Hint | None:
+        found = self._lookup_field(name)
+        if found is None or not found[0] or found[1]:
+            return None
+        return {"type": found[0], "source": "field"}
 
 
 def anonymous_subclasses(root: Any) -> list[dict[str, Any]]:
@@ -373,6 +409,7 @@ __all__ = [
     "anonymous_subclasses",
     "class_fields",
     "declared_type",
+    "enclosing_field_type_parameters",
     "enclosing_fields",
     "enclosing_type_parameters",
     "method_variables",

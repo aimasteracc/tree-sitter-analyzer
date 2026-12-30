@@ -295,6 +295,44 @@ def test_class_type_parameter_gives_no_field_hint() -> None:
     assert scope.hint_for("item", None) is None
 
 
+def test_method_type_parameter_does_not_shadow_a_field_type() -> None:
+    # #2217 Codex：字段类型按字段声明处的作用域判断，方法的 <G> 与字段类型 G 无关。
+    source = "class T {\n  G field;\n  <G> void use() { field.over(1); }\n}\n"
+    scope = JavaReceiverHintScope().for_function(_methods(source)["use"])
+    assert scope.hint_for("field", None) == {"type": "G", "source": "field"}
+
+
+def test_method_type_parameter_does_not_shadow_a_this_field_type() -> None:
+    # #2217 Codex：``this.field`` 同样按字段声明处的作用域判断。
+    source = "class T {\n  G field;\n  <G> void use() { this.field.over(1); }\n}\n"
+    scope = JavaReceiverHintScope().for_function(_methods(source)["use"])
+    assert scope.hint_for("this.field", None) == {"type": "G", "source": "field"}
+
+
+def test_outer_class_type_parameter_gives_no_field_hint_in_inner_method() -> None:
+    # #2217 Codex：外层字段的类型是 Outer 的类型参数；内部方法自己的 <H> 不改变这点。
+    source = "class Outer<G> {\n  G f;\n  class Inner {\n    <H> void m() { f.over(1); }\n  }\n}\n"
+    scope = JavaReceiverHintScope().for_function(_methods(source)["m"])
+    assert scope.hint_for("f", None) is None
+
+
+def test_generic_method_type_parameter_gives_no_field_hint_in_local_class() -> None:
+    # #2217 Codex：局部类的字段声明处在泛型方法内，方法的类型参数在字段的作用域里。
+    source = (
+        "class T {\n  <G> void use() {\n"
+        "    class L { G f; void m() { f.over(1); } }\n  }\n}\n"
+    )
+    scope = JavaReceiverHintScope().for_function(_methods(source)["m"])
+    assert scope.hint_for("f", None) is None
+
+
+def test_local_shadowing_a_type_parameter_field_is_not_recorded() -> None:
+    # #2217 Codex：字段类型是类型参数时，声明前的 ``x`` 仍指向该字段，局部的线索不能顶替它。
+    source = "class T<G> {\n  G x;\n  void h() { x.m(); Square x = null; }\n}\n"
+    scope = JavaReceiverHintScope().for_function(_methods(source)["h"])
+    assert scope.hint_for("x", None) is None
+
+
 def test_method_type_parameter_gives_no_local_hint() -> None:
     # Issue #2217: 局部变量的声明类型是方法类型参数时也不记录。
     source = "class T {\n  <G extends H> String use() { G item = null; return item.over(1); }\n}\n"
@@ -372,6 +410,20 @@ async def test_class_type_parameter_receiver_is_not_bound_to_same_named_class(
         assert _callers(result) == set()
         assert _possible(result) == {"use"}
         assert result["completeness"] != "complete"
+
+
+@pytest.mark.asyncio
+async def test_field_type_is_not_shadowed_by_a_method_type_parameter(
+    tmp_path,
+) -> None:
+    # #2217 Codex：字段 ``G field`` 是项目类 ``G``，方法的 <G> 与它无关，调用仍绑定。
+    root = await _index_with_user(
+        tmp_path,
+        "package com.ex;\nclass T {\n  G field;\n  <G> void use() { field.over(1); }\n}\n",
+    )
+    for result in await _answers(root, "G.over", "G.java"):
+        assert _callers(result) == {"use"}
+        assert result["completeness"] == "complete"
 
 
 @pytest.mark.asyncio
