@@ -463,3 +463,38 @@ async def test_caller_is_promoted_when_the_inherited_types_do_not_include_its_pa
         [(f"{P}p/Outer.java", "use", 7, "inferred")],
         [],
     )
+
+
+def _nested_parents(levels: int) -> dict[str, str]:
+    """Outer 里 ``levels`` 层嵌套类，每层都以同包的空类 ``Parent`` 为父类；最内层用 ``G``。"""
+    lines = ["package p;\n\npublic class Outer {\n"]
+    lines += [
+        f"{'  ' * k}static class N{k} extends Parent {{\n" for k in range(1, levels + 1)
+    ]
+    lines.append(f"{'  ' * (levels + 1)}int use(G g) {{ return g.over(1); }}\n")
+    lines += [f"{'  ' * k}}}\n" for k in range(levels, -1, -1)]
+    return {
+        f"{P}p/Parent.java": "package p;\n\npublic class Parent {\n}\n",
+        f"{P}p/G.java": _P_G,
+        f"{P}p/Outer.java": "".join(lines),
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("levels", "expected"),
+    [
+        pytest.param(
+            8, ([(f"{P}p/Outer.java", "use", 12, "inferred")], []), id="at_cap"
+        ),
+        pytest.param(9, ([], ["N9.use"]), id="beyond_cap"),
+    ],
+)
+async def test_nested_parent_check_stops_at_the_depth_cap(
+    tmp_path, levels, expected
+) -> None:
+    # #2215（#2075 互调守卫）：逐层核对嵌套类型的父类型名会互相递归，深度硬顶 8；用尽时不提升。
+    result = await _ask(
+        await _index(tmp_path, _nested_parents(levels)), "G.over", "p/G.java"
+    )
+    assert (_callers(result), _name_only(result)) == expected

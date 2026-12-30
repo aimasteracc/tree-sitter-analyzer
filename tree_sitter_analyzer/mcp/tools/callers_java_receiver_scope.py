@@ -36,6 +36,8 @@ _EXECUTABLE_KINDS = frozenset(
 )
 #: 嵌套拥有者的可见范围：声明它的类体或块的 1 起行范围 ``(起行, 止行)``；顶层类型为 None。
 Scope = tuple[int, int] | None
+#: 逐层核对嵌套类型的父类型名时互相递归的最大层数；用尽时当作可能遮蔽（#2075 互调守卫）。
+_NESTING_MAX = 8
 
 
 def type_parameter_names(parsed: Any) -> set[str]:
@@ -102,13 +104,14 @@ def member_may_shadow(
     type_name: str,
     field: str | None = None,
     seen: set[tuple[str, int, int]] | None = None,
+    depth: int = 0,
 ) -> bool:
     """调用点外围的类型继承了成员类型 ``type_name`` 或字段 ``field``，或继承关系查不清。
 
     继承来的成员类型遮蔽同包的顶层类型，继承来的字段遮蔽外层类的同名字段；
     ``resolve_type`` 与提取线索都不看它们。项目外的父类型（含 JDK 类型）无从核对
     其成员，同样当作可能遮蔽。``field`` 为 None 时只查成员类型；一次父类型链遍历两样都查。
-    ``seen`` 记下已在核对父类型名的嵌套类型，避免互相递归。
+    ``seen`` 记下已在核对父类型名的嵌套类型，避免重复；``depth`` 是互相递归的层数。
     """
     bodies = enclosing_bodies(parsed, line)
     closure = reader.closure(caller_file, bodies)
@@ -127,7 +130,7 @@ def member_may_shadow(
     # 就按同包的同名类走错了路（Codex 第九轮）。
     checked = set() if seen is None else seen
     return any(
-        _supertype_may_be_inherited_member(reader, file, node, checked)
+        _supertype_may_be_inherited_member(reader, file, node, checked, depth)
         for file, node in [*((caller_file, body) for body in bodies), *closure]
     )
 
@@ -177,12 +180,14 @@ def _supertype_may_be_inherited_member(
     file: str,
     node: Any,
     seen: set[tuple[str, int, int]] | None = None,
+    depth: int = 0,
 ) -> bool:
     """嵌套类型 ``node`` 的某个直接父类型名可能是外围类型继承来的成员类型。
 
     ``class Outer extends Base { static class G extends Parent {} }`` 里的 ``Parent`` 先找
     Outer 继承来的 ``Base.Parent``，再找同包的顶层类；``_Reader`` 只做后者。顶层类型的
     父类型名不受外围类型影响。已在 ``seen`` 里的类型正在核对或已核对为否，不再重复。
+    层数用尽（``_NESTING_MAX``）时当作可能（宁可不提升）。
     """
     if file == overrides._JDK or owner_scope(node) is None:
         return False
@@ -190,6 +195,8 @@ def _supertype_may_be_inherited_member(
     key = (file, node.start_byte, node.end_byte)
     if key in checked:
         return False
+    if depth >= _NESTING_MAX:
+        return True
     checked.add(key)
     parsed = reader.parse(file)
     if parsed is None:
@@ -200,7 +207,7 @@ def _supertype_may_be_inherited_member(
             continue
         name = overrides._simple_type_name(parsed, supertype)
         if name is None or member_may_shadow(
-            reader, parsed, file, line, name, seen=checked
+            reader, parsed, file, line, name, seen=checked, depth=depth + 1
         ):
             return True
     return False
