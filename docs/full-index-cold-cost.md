@@ -283,3 +283,11 @@ Java 专用解析直接读取符号元组和名称表，未请求通用解析器
 `tracemalloc`。保留 `state = read_context_state(conn)` 并立即记录
 `tracemalloc.get_traced_memory()`。这只覆盖生成解析上下文输入时分配的
 Python 对象。全量首建的进程峰值仍须单独测量。
+
+## #1993 等长改名后的调用答案
+
+在 #2081 的 Java 样本中加入 ShardService，共五个文件。建库并预热 CLI 和 MCP，
+把 AliasService 中的 `applyAliases` 改为 `applyIndexes`，保留文件大小和原 mtime。
+增量刷新后，对 removeIndex 和 createIndex 分别比较一跳查询和独立目录中全量重建
+的全图结果。核对调用方及顺序、调用点、分派、完整性和新鲜度。改名前的答案必须
+能检出 removeIndex 的调用方名称差异。此项不替代 Elasticsearch 跨版本对照。
