@@ -224,6 +224,22 @@ def test_hot_p95_of_exactly_500_ms_meets_the_target(tmp_path: Path) -> None:
     ]
 
 
+def test_hot_tables_and_verdicts_preserve_small_overruns(tmp_path: Path) -> None:
+    edge = _round(
+        (1200.0, 900.0),
+        ([500.04] * 20, 500.04),
+        ([500.000001] * 20, 500.000001),
+        300.0,
+    )
+    text = render(_results(tmp_path, BUILD_OK, {1: edge}), 1)
+    for prefix in ("| 1 |", "| 合并"):
+        assert _line(text, prefix).split(" | ")[3:5] == ["500.04", "500.000001"]
+    assert _verdicts(text)[1:3] == [
+        "- CLI 常驻 P95 ≤ 500 ms：未达标（合并 500.04 ms）",
+        "- MCP 进程内 P95 ≤ 500 ms：未达标（合并 500.000001 ms）",
+    ]
+
+
 def test_mcp_p95_above_500_ms_misses_the_target(tmp_path: Path) -> None:
     slow = _round(
         (1200.0, 900.0), (_series(100.0), 118.0), (_series(600.0), 618.0), 300.0

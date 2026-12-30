@@ -49,6 +49,31 @@
 以及匿名类、祖先重载、同名类型等其余拒绝条件。
 用 `tests/unit/test_java_virtual_dispatch_1743.py` 保留不能唯一绑定的重载用例。
 
+## 2026-12 — 类型参数与同名项目类要分开（#2217）
+
+### Context
+
+项目里有类 `G` 和 `H`，`T.use` 声明 `<G extends H> String use(G g)` 并调用 `g.over(1)`。
+这里的 `G` 是类型参数，上界是 `H`，调用实际指向 `H.over`。
+`G.over` 的调用方查询却返回 `complete`，并把 `T.use` 列为 `inferred` 调用方。
+类级写法 `class T<G extends H>` 同样出错。
+原因是 `java_receiver_hints.py` 只把类型参数名记进局部名字表，用来遮蔽单类型导入，
+形参、局部变量与字段的声明类型没有核对它们。接收者线索写成 `{"type": "G"}` 后，
+解析阶段把 `G` 解析成项目类。`H.over` 一侧只是名称匹配，没有出错。
+
+### Lessons learned
+
+1. 声明类型的首段是作用域内的类型参数时，它不是项目类。方法、构造器和所有外围类型的类型参数都要算上。
+2. 修复只停止错误绑定，不去解析类型参数的上界。上界解析是另一项功能，需要自己的证据。
+3. 接收者线索写进了索引。提取行为变了，就必须升提取版本，否则旧索引里的错误线索在增量更新后依然存在。
+   本次升到 64，单文件与全库两处同步。
+4. 字段的类型要在字段声明处的作用域里判断，不能用调用它的方法的类型参数（Codex 指出 `class T { G field; <G> void use() { field.over(1); } }` 的字段 `G` 仍是项目类）。
+
+### Required guardrail
+
+`tests/unit/test_java_receiver_hints_1743.py` 检查形参、局部变量、字段与内部类中的类型参数不产生线索，普通 `G g` 仍有线索。
+`tests/unit/test_java_virtual_dispatch_1743.py` 用真实索引检查方法级与类级类型参数不再绑定到同名项目类，普通形参仍然绑定。
+`tests/unit/test_symbols_json_enrichment.py` 钉住两处提取版本号。
 ## 2026-12 — 可复用的数据库仍会对应改写前的源码（#2183）
 
 ### Context
@@ -107,6 +132,8 @@ Elasticsearch 固定快照的历史尝试用时 4,214 秒，未发布。后续�
 成功发布了 29,907 个文件。在 Apple M5、macOS 26.6.2、Python 3.12.13 上复测
 同一快照，受限环境中的首次尝试用时 32.404 秒，选中 29,908 个文件，却在
 冻结源码时收到 `DIFF_SNAPSHOT_TIMEOUT`，写入 0 个文件，发布失败。
+Linux 共享运行机上的 `72fb8eec` 两次选中 29,908 个文件，均在固定 10 秒的
+复制时限处停止。原先只在每个文件开始前检查，最后一次写入可能超时而未被发现。
 在检查器只验证发布和文件清单时，6 个错连或重复的反例未被识别。
 首次提交时，重复写入的 40 位公开提交号触发了密钥扫描。现有的分派验证脚本
 已固定了同一快照，改用它的版本常量。
@@ -120,11 +147,15 @@ Elasticsearch 固定快照的历史尝试用时 4,214 秒，未发布。后续�
 3. 独立从原始源码取预期，按路径、调用行、目标文件和声明行核对，保留重复次数。
 4. 同一组基准复用 `scripts/verify_elasticsearch_dispatch.py` 中的版本号，
    避免各个脚本分别更新语料，保留提交时的密钥检查。
+5. 复制预算按实际文件数计算，末次写完仍须检查。复制和首次复核共享从冻结开始
+   计算的 35 秒总时限，复核不得重新起算。超时后清理私有副本。
 
 ### Required guardrail
 
 按 `docs/specs/java-call-position-replay.md` 复测。每次成功后执行
 `scripts/check_elasticsearch_index.py`，反例见 `tests/unit/test_check_elasticsearch_index.py`。
+用 `tests/unit/test_ast_cache_materialization.py` 检查实际文件数、末次写入超时和
+冻结后首次复核的共享截止点。
 
 ## 2026-12 — 文件收齐和两轮结果一致仍可能选错 Java 重载
 

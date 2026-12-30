@@ -20,6 +20,10 @@ this script asks GitHub to re-run the failed jobs instead -- but only when:
   cancels in-progress runs of the same ref, so re-running a superseded run
   could cancel the newer one.
 
+#2214：列表接口返回的第一条不一定是最新的运行（2026-12-29 曾把三天前的运行
+排在第一）。所以取一页中最大的运行编号，只有比本次更大才算被取代。
+
+
 #2091：原生安装证明绑定本次运行尝试。缺少 runner 或部分重跑缺构建作业时，
 仅在没有其他轴的真实失败时才重跑整个工作流，绝不拼接不同尝试的产物。
 
@@ -90,7 +94,7 @@ def decide(
     attempt = int(run.get("run_attempt") or 1)
     if attempt >= max_attempts:
         return Decision(False, f"attempt {attempt} reached the limit {max_attempts}")
-    if latest_run_id != run.get("id"):
+    if latest_run_id is None or latest_run_id > int(run.get("id") or 0):
         return Decision(False, f"superseded by newer run {latest_run_id}")
 
     native = run.get("name") == NATIVE
@@ -182,10 +186,10 @@ def evaluate_run(repo: str, run_id: int, gh: GhApi = _gh_api) -> Decision:
             annotations[int(job["id"])] = [str(n.get("message", "")) for n in notes]
     newest_path = (
         f"repos/{repo}/actions/workflows/{run.get('workflow_id')}/runs"
-        f"?branch={run.get('head_branch')}&event={run.get('event')}&per_page=1"
+        f"?branch={run.get('head_branch')}&event={run.get('event')}&per_page=20"
     )
     newest = (gh(newest_path, "GET") or {}).get("workflow_runs") or []
-    latest_run_id = int(newest[0]["id"]) if newest else None
+    latest_run_id = max((int(r["id"]) for r in newest), default=None)
     return decide(run, jobs, annotations, latest_run_id)
 
 
