@@ -137,8 +137,13 @@ def test_the_harvest_is_not_vacuous() -> None:
     # #1995（Codex 评审）：有超限文件被跳过且未命中时的说明由 3 个字符串常量
     # 拼成，190 -> 193。
     # 按当前树实测重设（#2070：零条已认证死代码的首句挪进 no_dead_code_step，新增 2 个常量）：203 -> 206，词汇 14 -> 14。
-    assert len(harvest) == 206, (
-        f"expected 206 next_step string constants, harvested {len(harvest)}; "
+    # #2183：只复核旧绑定时的提示正文新增一个常量，路由词汇保持不变。
+    assert any(
+        module == "callers_tool.py" and "Only previously bound calls" in text
+        for module, text in harvest
+    )
+    assert len(harvest) == 207, (
+        f"expected 207 next_step string constants, harvested {len(harvest)}; "
         "update this constant if the phrasing changed, otherwise the AST walk is "
         "no longer matching how next_step is assigned"
     )
