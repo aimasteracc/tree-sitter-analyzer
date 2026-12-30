@@ -612,7 +612,7 @@ def scan_budget_seconds(files: int) -> float:
     return _SCAN_DEADLINE_SECONDS + DISCOVERY_SECONDS_PER_ENTRY * files
 
 
-def _ordinary_paths(conn: Any, languages: list[str]) -> list[str]:
+def _ordinary_paths(conn: Any, languages: list[str]) -> list[str] | None:
     """#2183：只用语言索引确认范围，缺索引时由上层报告未验证。"""
     marks = ",".join("?" * len(languages))
     source = f"FROM ast_index INDEXED BY idx_ast_language WHERE language IN ({marks})"
@@ -621,11 +621,19 @@ def _ordinary_paths(conn: Any, languages: list[str]) -> list[str]:
         (*languages, _ORDINARY_FILE_LIMIT),
     ).fetchone()
     if over_limit is not None:
-        return []
+        return None
     # 范围已确认，只有此时才按同一个索引回表读取文件名。
     return sorted(
         str(row[0]) for row in conn.execute(f"SELECT file_path {source}", languages)
     )
+
+
+@dataclass(frozen=True)
+class RedirectCheck:
+    """记录已变更的文件，以及调用改指检查是否只覆盖旧绑定。"""
+
+    changed: list[str]
+    bindings_only: bool
 
 
 def redirected_call_files(
@@ -636,7 +644,7 @@ def redirected_call_files(
     *,
     checked_paths: set[str],
     conditional: bool,
-) -> list[str] | None:
+) -> RedirectCheck | None:
     """#2183：同名入边挡住引用复核时，检查可能改指此目标的调用文件。"""
     owner, _, bare = func_name.rpartition(".")
     declarations = _declarations(cache, bare, owner, file_path)
@@ -670,11 +678,16 @@ def redirected_call_files(
         )
     except (sqlite3.Error, AttributeError):
         # 旧库没有语言索引时不退回全表扫描，已经能证明的过期仍须返回。
-        return _changed_mentions(cache, root, paths, needle, deadline) or None
-    paths.extend(
-        path for path in other if path not in checked_paths and path not in files
-    )
-    return _changed_mentions(cache, root, paths, needle, deadline)
+        changed = _changed_mentions(cache, root, paths, needle, deadline)
+        return RedirectCheck(changed, bindings_only=True) if changed else None
+    if other is not None:
+        paths.extend(
+            path for path in other if path not in checked_paths and path not in files
+        )
+    changed = _changed_mentions(cache, root, paths, needle, deadline)
+    if changed is None:
+        return None
+    return RedirectCheck(changed, bindings_only=other is None)
 
 
 def _changed_mentions(

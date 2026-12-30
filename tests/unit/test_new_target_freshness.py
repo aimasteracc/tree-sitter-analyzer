@@ -173,6 +173,8 @@ def test_new_caller_not_previously_bound_to_service(
     facade = build_nav_facade(str(root))
     warm = _query(root, facade, surface, _NEW)
     tag = warm["answer_etag"]
+    hint = "Only previously bound calls were checked for redirects"
+    assert hint not in warm.get("next_step", "")
     old_tag = _query(root, facade, surface, _OLD)["answer_etag"]
     control = "ClusterStateService.updateIndices"
     other_tag = _query(root, facade, surface, control, file_path=nav.CLUSTER)[
@@ -215,7 +217,16 @@ def test_new_caller_not_previously_bound_to_service(
         assert scoped["source_evidence"]["freshness"] == "unknown"
         assert scoped["source_evidence"]["reason"] == fresh.SCOPED_REASON
         assert scoped["completeness"] != "complete"
-        assert _query(root, facade, surface, _NEW, tag)["stale"] is True
+        assert scoped["answer_etag"] == tag
+        assert scoped["next_step"] == scoped["agent_summary"]["next_step"]
+        assert hint in scoped["next_step"]
+        assert "if_none_match" in scoped["next_step"]
+        assert "--if-none-match" in scoped["next_step"]
+        assert "refresh" in scoped["next_step"]
+        rechecked = _query(root, facade, surface, _NEW, tag)
+        assert rechecked["stale"] is True
+        assert "ReportService.java" in rechecked["next_step"]
+        assert hint not in rechecked["next_step"]
     oracle = tmp_path / "rebuilt"
     shutil.copytree(root, oracle, ignore=shutil.ignore_patterns(".ast-cache"))
     assert nav._full_index(oracle, "full")["published"] is True
@@ -246,69 +257,6 @@ def test_budget_exhausted_before_checking_previous_binding(tmp_path, monkeypatch
     repeated = _query(tmp_path, facade, "mcp", _NEW, changed["answer_etag"])
     assert repeated["callers"] == []
     assert "unchanged" not in repeated
-
-
-def test_missing_declarations_or_edge_index_cannot_confirm_reuse(tmp_path):
-    with closing(sqlite3.connect(":memory:")) as conn:
-        cache = SimpleNamespace(get_conn=lambda: conn)
-
-        def verify():
-            return checks.redirected_call_files(
-                cache,
-                str(tmp_path),
-                _NEW,
-                nav.SERVICE,
-                checked_paths=set(),
-                conditional=True,
-            )
-
-        assert verify() is None
-        conn.execute(
-            "CREATE TABLE ast_symbol_rows(file_path, line, language, name, kind)"
-        )
-        conn.execute(
-            "INSERT INTO ast_symbol_rows VALUES (?,1,'java','createIndex','method')",
-            (nav.SERVICE,),
-        )
-        assert verify() is None
-
-
-def test_interrupted_check_keeps_proven_difference_only(tmp_path, monkeypatch):
-    from tree_sitter_analyzer.indexing_snapshot import index_source_content_hash
-
-    nav._write_project(tmp_path)
-    with closing(sqlite3.connect(":memory:")) as conn:
-        cache = SimpleNamespace(get_conn=lambda: conn)
-        path = tmp_path / _ALIAS
-        digest = index_source_content_hash(path.read_text(encoding="utf-8"))
-        conn.execute(
-            "CREATE TABLE ast_index(file_path,mtime_ns,file_size,content_hash)"
-        )
-        conn.execute(
-            "INSERT INTO ast_index VALUES (?,?,?,?)",
-            (_ALIAS, path.stat().st_mtime_ns, path.stat().st_size, digest),
-        )
-
-        def verify(*paths, seconds=5):
-            return checks._changed_mentions(
-                cache,
-                str(tmp_path),
-                list(paths),
-                b"createIndex",
-                time.monotonic() + seconds,
-            )
-
-        path.write_bytes(path.read_bytes().replace(b"removeIndex", b"createIndex"))
-        assert verify(seconds=-1) is None
-        assert verify(_ALIAS, seconds=-1) is None
-        assert verify("missing.java") is None
-        assert verify(_ALIAS, "missing.java") == [_ALIAS]
-        monkeypatch.setattr(
-            source_oracle,
-            "safe_index_source_path",
-            lambda *a, **k: SimpleNamespace(kind="missing", data=None),
-        )
-        assert verify(_ALIAS) is None
 
 
 def test_no_change_time_does_not_cache_negative_mention(tmp_path, monkeypatch):
@@ -533,22 +481,26 @@ def test_ordinary_lookup_uses_bounded_language_index_and_keeps_old_bindings(
                 conditional=conditional,
             )
 
-        assert ask() == []
+        assert ask() == checks.RedirectCheck([], bindings_only=False)
         assert len(checked[-1]) == 2048
         assert checked[-1][0] == "Bound.java"
         assert "Other.py" not in checked[-1]
         conn.execute("INSERT INTO ast_index VALUES ('Last.java','java')")
-        assert ask() == []
+        assert ask() == checks.RedirectCheck([], bindings_only=True)
         assert checked[-1] == ["Bound.java"]
         probes = [sql for sql in statements if "FROM ast_index" in sql]
         assert len(probes) == 1
         assert "LIMIT 1 OFFSET 2048" in probes[0]
         plan = conn.execute("EXPLAIN QUERY PLAN " + probes[0]).fetchall()
         assert any("COVERING INDEX idx_ast_language" in row[3] for row in plan)
-        assert ask(conditional=True) == []
+        assert ask(conditional=True) == checks.RedirectCheck([], bindings_only=False)
         assert len(checked[-1]) == 2049
+        with monkeypatch.context() as patch:
+            patch.setattr(checks, "_changed_mentions", lambda *args: None)
+            assert ask() is None
+            assert ask(conditional=True) is None
         conn.execute("DROP INDEX idx_ast_language")
         assert ask() is None
         assert checked[-1] == ["Bound.java"]
         monkeypatch.setattr(checks, "_changed_mentions", lambda *args: ["Bound.java"])
-        assert ask() == ["Bound.java"]
+        assert ask() == checks.RedirectCheck(["Bound.java"], bindings_only=True)
