@@ -18,7 +18,9 @@
     全限定名只指向一个文件，调用文件里没有同名的类型参数（类型参数会遮蔽类名），且
     调用点外围的类型没有继承同名的成员类型（继承来的成员类型会遮蔽同包的顶层类，
     ``resolve_type`` 不看它）：外围类型的父类型链里有项目外的类型、查不清的类型或
-    声明了该成员类型的项目类型时，一律不用接收者类型作证据。
+    声明了该成员类型的项目类型时，一律不用接收者类型作证据；嵌套的 ``C`` 只在调用点
+    同文件、且在声明它的类体里按简单名可见；字段线索的字段名也不能被继承来的字段遮蔽
+    （判定见 ``callers_java_receiver_scope``）。
 
 只有一个定义的方法不经过这里。
 """
@@ -40,6 +42,14 @@ from ...synapse_resolver._java_typed import (
 )
 from . import callers_java_overrides as overrides
 from .callers_annotated import annotated_provenance
+from .callers_java_receiver_scope import (
+    Scope,
+    member_may_shadow,
+    owner_scope,
+    owner_visible,
+    receiver_field_name,
+    type_parameter_names,
+)
 from .codegraph_relation_tool import classify_callee_resolution
 
 #: ``java.lang.Object`` 的方法名（含 final 方法）：项目外的 Object 也可能提供同名重载。
@@ -86,6 +96,8 @@ class _Group:
     context: Any
     #: 读取并解析项目源码（``callers_java_overrides._Reader``）。
     reader: Any
+    #: ``C`` 的可见范围：顶层为 None，嵌套 / 局部类型是声明它的类体或块的行范围。
+    scope: Scope
 
 
 def overload_group_callers(
@@ -168,7 +180,8 @@ def _group(
         return None
     reader = overrides._Reader(cache, project_root)
     (owner_line,) = [int(s.get("line") or 0) for s in types if s.get("name") == owner]
-    if not _plain_declaration(reader.parse(decl_file), owner, owner_line):
+    declaration = _plain_declaration(reader.parse(decl_file), owner, owner_line)
+    if declaration is None:
         return None
     declared = [
         s
@@ -211,41 +224,29 @@ def _group(
         index,
         ctx,
         reader,
+        owner_scope(declaration),
     )
 
 
-def _plain_declaration(parsed: Any, owner: str, line: int) -> bool:
-    """源码里唯一名为 ``owner`` 的声明就在索引记录的行上，且是普通类或接口。
+def _plain_declaration(parsed: Any, owner: str, line: int) -> Any | None:
+    """源码里唯一名为 ``owner`` 的声明节点：就在索引记录的行上，且是普通类或接口。
 
-    源码读不到、解析出错或与索引对不上（文件已改动）时不成组。
+    源码读不到、解析出错或与索引对不上（文件已改动）时为 None，不成组。
     """
     if parsed is None:
-        return False
+        return None
     found = [
         node
         for node in overrides._type_declarations(parsed.root)
         if overrides._name(parsed, node) == owner
     ]
-    return (
+    if (
         len(found) == 1
         and found[0].start_point[0] + 1 == line
         and found[0].type in _PLAIN_DECLARATIONS
-    )
-
-
-def _type_parameter_names(parsed: Any) -> set[str]:
-    """文件里声明的全部类型参数名（方法与类型的类型参数都算）。
-
-    ``type_parameter`` 没有 name 字段，名字是它的 ``type_identifier`` 子节点
-    （与 ``java_receiver_hints.JavaReceiverHintScope.for_function`` 同一读法）。
-    """
-    return {
-        parsed.source[part.start_byte : part.end_byte].decode("utf-8", "replace")
-        for node in overrides._walk(parsed.root)
-        if node.type == "type_parameter"
-        for part in node.named_children
-        if part.type == "type_identifier"
-    }
+    ):
+        return found[0]
+    return None
 
 
 def _arity(params: Any) -> int | None:
@@ -296,7 +297,9 @@ def _bound_entry(
                 provenance = {}
         else:
             hint = receiver_hint_from_metadata(metadata)
-            if hint is not None and _hint_is_owner(group, hint, caller_file, line):
+            if hint is not None and _hint_is_owner(
+                group, hint, qualifier, caller_file, line
+            ):
                 provenance = annotated_provenance(
                     {
                         "type": group.owner,
@@ -330,66 +333,38 @@ def _innermost_is_owner(group: _Group, line: int) -> bool:
     return len(innermost) == 1 and innermost[0][2]
 
 
-def _enclosing_bodies(parsed: Any, line: int) -> list[Any]:
-    """调用行所在的全部类型（含有类体的匿名类与枚举常量），由内到外。"""
-    found = []
-    for node in overrides._walk(parsed.root):
-        if node.type in overrides._ALL_TYPE_DECLARATIONS:
-            body = node
-        elif node.type in {"object_creation_expression", "enum_constant"}:
-            # 没有类体的 ``new Foo(...)`` 不是外围类型，不能算进来。
-            body = next((c for c in node.children if c.type == "class_body"), None)
-        else:
-            continue
-        if (
-            body is not None
-            and body.start_point[0] + 1 <= line <= body.end_point[0] + 1
-        ):
-            found.append(node)
-    return sorted(found, key=lambda node: node.end_byte - node.start_byte)
-
-
-def _member_type_may_shadow(
-    group: _Group, parsed: Any, caller_file: str, line: int, name: str
-) -> bool:
-    """调用点外围的类型继承了成员类型 ``name``，或继承关系查不清。
-
-    继承来的成员类型遮蔽同包的顶层类型，``resolve_type`` 不看它。项目外的父类型
-    （含 JDK 类型）无从核对其成员类型，同样当作可能遮蔽。
-    """
-    closure = group.reader.closure(caller_file, _enclosing_bodies(parsed, line))
-    if isinstance(closure, str):
-        return True
-    for file, node in closure:
-        if file == overrides._JDK:
-            return True
-        found = group.reader.parse(file)
-        if found is None or any(
-            member.type in overrides._ALL_TYPE_DECLARATIONS
-            and overrides._name(found, member) == name
-            for member in overrides._members(node)
-        ):
-            return True
-    return False
-
-
 def _hint_is_owner(
-    group: _Group, hint: dict[str, Any], caller_file: str, line: int
+    group: _Group,
+    hint: dict[str, Any],
+    qualifier: str,
+    caller_file: str,
+    line: int,
 ) -> bool:
-    """接收者的声明类型在调用文件中解析为 ``C``，且没有被同名的类型参数或继承来的成员类型遮蔽。"""
+    """接收者的声明类型在调用文件中解析为 ``C``，且在调用点的词法作用域里确是 ``C``。
+
+    类型不能被同名的类型参数或继承来的成员类型遮蔽，嵌套的 ``C`` 要在调用点可见；
+    字段线索的字段名不能被继承来的字段遮蔽。
+    """
     type_name = hint.get("type")
     if group.ambiguous or not isinstance(type_name, str) or not type_name:
         return False
+    field = None
+    if hint.get("source") == "field":
+        field = receiver_field_name(qualifier)
+        if field is None:
+            return False
     # 线索不记录类型参数：``<G extends H> m(G g)`` 的 ``g`` 仍记为类型 ``G``。
     parsed = group.reader.parse(caller_file)
     head = type_name.split(".")[0]
-    if parsed is None or head in _type_parameter_names(parsed):
+    if parsed is None or head in type_parameter_names(parsed):
         return False
-    if _member_type_may_shadow(group, parsed, caller_file, line, head):
+    if member_may_shadow(group.reader, parsed, caller_file, line, head, field):
         return False
     group.index.prepare_file(caller_file)
     resolved = resolve_type(type_name, caller_file, group.context, group.index)
-    return bool(resolved == (group.file, group.owner))
+    return resolved == (group.file, group.owner) and owner_visible(
+        group.scope, type_name, group.file, caller_file, line
+    )
 
 
 __all__ = ["merge_group_callers", "overload_group_callers"]

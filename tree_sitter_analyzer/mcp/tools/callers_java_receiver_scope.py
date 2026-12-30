@@ -1,0 +1,125 @@
+"""#2193：接收者的声明类型 / 字段名要在调用点的词法作用域里解析。
+
+``callers_java_overloads`` 用接收者的声明类型（``receiver_hint``）把同名匹配提升为
+重载组的调用方。``resolve_type`` 与提取线索都不看调用点的词法作用域，这里补上三类
+会让线索指向别处的情形，一律不用它作证据：
+
+* 类型参数与继承来的成员类型遮蔽类名；
+* 继承来的字段遮蔽外层类的同名字段（线索只记录词法上声明的字段）；
+* 嵌套的拥有者类型只在声明它的类体 / 块里按简单名可见，索引却把它登记为 ``package.G``。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from . import callers_java_overrides as overrides
+
+#: 嵌套拥有者的可见范围：声明它的类体或块的 1 起行范围 ``(起行, 止行)``；顶层类型为 None。
+Scope = tuple[int, int] | None
+
+
+def type_parameter_names(parsed: Any) -> set[str]:
+    """文件里声明的全部类型参数名（方法与类型的类型参数都算）。
+
+    ``type_parameter`` 没有 name 字段，名字是它的 ``type_identifier`` 子节点
+    （与 ``java_receiver_hints.JavaReceiverHintScope.for_function`` 同一读法）。
+    """
+    return {
+        parsed.source[part.start_byte : part.end_byte].decode("utf-8", "replace")
+        for node in overrides._walk(parsed.root)
+        if node.type == "type_parameter"
+        for part in node.named_children
+        if part.type == "type_identifier"
+    }
+
+
+def enclosing_bodies(parsed: Any, line: int) -> list[Any]:
+    """调用行所在的全部类型（含有类体的匿名类与枚举常量），由内到外。"""
+    found = []
+    for node in overrides._walk(parsed.root):
+        if node.type in overrides._ALL_TYPE_DECLARATIONS:
+            body = node
+        elif node.type in {"object_creation_expression", "enum_constant"}:
+            # 没有类体的 ``new Foo(...)`` 不是外围类型，不能算进来。
+            body = next((c for c in node.children if c.type == "class_body"), None)
+        else:
+            continue
+        if (
+            body is not None
+            and body.start_point[0] + 1 <= line <= body.end_point[0] + 1
+        ):
+            found.append(node)
+    return sorted(found, key=lambda node: node.end_byte - node.start_byte)
+
+
+def member_may_shadow(
+    reader: Any,
+    parsed: Any,
+    caller_file: str,
+    line: int,
+    type_name: str,
+    field: str | None = None,
+) -> bool:
+    """调用点外围的类型继承了成员类型 ``type_name`` 或字段 ``field``，或继承关系查不清。
+
+    继承来的成员类型遮蔽同包的顶层类型，继承来的字段遮蔽外层类的同名字段；
+    ``resolve_type`` 与提取线索都不看它们。项目外的父类型（含 JDK 类型）无从核对
+    其成员，同样当作可能遮蔽。``field`` 为 None 时只查成员类型；一次父类型链遍历两样都查。
+    """
+    closure = reader.closure(caller_file, enclosing_bodies(parsed, line))
+    if isinstance(closure, str):
+        return True
+    for file, node in closure:
+        if file == overrides._JDK:
+            return True
+        found = reader.parse(file)
+        if found is None or any(
+            _declares(found, member, type_name, field)
+            for member in overrides._members(node)
+        ):
+            return True
+    return False
+
+
+def _declares(parsed: Any, member: Any, type_name: str, field: str | None) -> bool:
+    """成员是名为 ``type_name`` 的类型，或（给了 ``field`` 时）名为 ``field`` 的字段 / 枚举常量。"""
+    if member.type in overrides._ALL_TYPE_DECLARATIONS:
+        return overrides._name(parsed, member) == type_name
+    if field is None:
+        return False
+    if member.type == "enum_constant":
+        return overrides._name(parsed, member) == field
+    if member.type in {"field_declaration", "constant_declaration"}:
+        return any(
+            overrides._name(parsed, declarator) == field
+            for declarator in member.children_by_field_name("declarator")
+        )
+    return False
+
+
+def owner_scope(declaration: Any) -> Scope:
+    """拥有者声明的可见范围：顶层类型为 None，否则是声明它的类体 / 块的行范围。"""
+    parent = declaration.parent
+    if parent is None or parent.type == "program":
+        return None
+    return parent.start_point[0] + 1, parent.end_point[0] + 1
+
+
+def owner_visible(
+    scope: Scope, type_name: str, owner_file: str, caller_file: str, line: int
+) -> bool:
+    """调用点按简单名能看见拥有者类型。顶层类型恒可见；嵌套类型要在声明它的类体里。
+
+    行范围取严格不等号：单行源码里类体的起止行相同，不能靠行号凑出可见性。
+    """
+    if scope is None:
+        return True
+    start, end = scope
+    return "." not in type_name and caller_file == owner_file and start < line < end
+
+
+def receiver_field_name(qualifier: str) -> str | None:
+    """字段线索的字段名：``x`` 或 ``this.x``；不是单个标识符时为 None。"""
+    name = qualifier.removeprefix("this.")
+    return name if name.isidentifier() else None
