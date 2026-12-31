@@ -23,15 +23,17 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from ..cached_annotated_binding import ANNOTATED_RECEIVER
+from ._java_scope import MAX_DEPTH, add_class_span, resolve_hint_type, scope_table
 
 if TYPE_CHECKING:
     from . import ResolvedCallee
     from ._context import ResolverContext
     from ._java_context import JavaResolverContext
+    from ._java_scope import ClassSpan, FileScopes
 
 #: 与 Python 注解绑定相同的置信度（声明类型同样不保证运行时类型）。
 JAVA_TYPED_CONFIDENCE = 0.8
-_MAX_DEPTH = 8
+_MAX_DEPTH = MAX_DEPTH
 
 ClassKey = tuple[str, str]  # (文件, 类名)
 
@@ -59,6 +61,10 @@ class JavaTypeIndex:
     parent_scopes: dict[str, list[tuple[int, int, list[str]]]] = field(
         default_factory=dict
     )
+    # #2218：每个文件的类行范围（只在索引时加载），调用点据此判断类型名的作用域。
+    class_spans: dict[str, list[ClassSpan]] = field(default_factory=dict)
+    scope_tables: dict[str, FileScopes | None] = field(default_factory=dict)
+    top_level: dict[str, list[tuple[str, int]]] | None = None
 
     def register_class(self, file_path: str, name: str, symbol: dict[str, Any]) -> None:
         self.classes.setdefault(file_path, {})[name] = [
@@ -120,6 +126,7 @@ def _load(conn: Any, index: JavaTypeIndex) -> None:
             if kind in ("class", "enum") and name:
                 index.declared_types.setdefault(file_path, set()).add(name)
                 index.register_class(file_path, name, symbol)
+                add_class_span(index.class_spans, file_path, symbol)
             elif kind in ("method", "function") and name and symbol.get("class"):
                 line = int(symbol.get("line") or 0)
                 sym_id = by_position.get((file_path, name, line))
@@ -495,8 +502,14 @@ def resolve_java_typed_receiver(
     method: str,
     caller_file: str,
     ctx: ResolverContext,
+    line: int = 0,
+    callee_full: str = "",
 ) -> ResolvedCallee | None:
-    """按声明类型绑定 ``x.method()``；无法判定时为 None。"""
+    """按声明类型绑定 ``x.method()``；无法判定时为 None。
+
+    给出调用行 ``line`` 时按调用点的作用域解析类型名（#2218，``_java_scope``）；
+    没有行号或该文件没有类范围（手工构造的索引）时按文件与包解析。
+    """
     if not hint or not method or not hint.get("type"):
         return None
     jctx = ctx.lang_context("java")
@@ -505,7 +518,10 @@ def resolve_java_typed_receiver(
     from . import ResolvedCallee
 
     index = java_type_index(ctx)
-    cls = resolve_type(str(hint["type"]), caller_file, jctx, index)
+    if line > 0 and scope_table(index, caller_file) is not None:
+        cls = resolve_hint_type(hint, callee_full, caller_file, line, jctx, index)
+    else:
+        cls = resolve_type(str(hint["type"]), caller_file, jctx, index)
     if cls is None:
         return None
     bound = find_method(cls, method, jctx, index)

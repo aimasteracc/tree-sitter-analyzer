@@ -184,8 +184,9 @@ class TestExtractorVersionBump:
         # v62：Java 静态重载增加形参与实参个数证据。
         # v63：Java 同行同名调用按方法名的字节列区分。
         # v64：Java 类型参数不写入接收者线索（#2217）。
-        assert ast_cache._AST_CACHE_EXTRACTOR_VERSION == 64
-        assert _ast_cache_indexer._AST_CACHE_EXTRACTOR_VERSION == 64
+        # v65：Java 声明类型按调用点的作用域解析（#2218）。
+        assert ast_cache._AST_CACHE_EXTRACTOR_VERSION == 65
+        assert _ast_cache_indexer._AST_CACHE_EXTRACTOR_VERSION == 65
 
 
 def test_python_star_imported_loader_fails_closed() -> None:
