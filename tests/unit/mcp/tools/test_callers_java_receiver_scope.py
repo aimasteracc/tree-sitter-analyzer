@@ -683,3 +683,40 @@ async def test_local_hint_needs_a_declaration_before_the_call(
     files = _captured_before_local(local_first, outer)
     result = await _ask(await _index(tmp_path, files), "G.over", "p/G.java")
     assert (_callers(result), _name_only(result)) == expected
+
+
+def _captured_same_type(inherits: bool) -> dict[str, str]:
+    """外围方法先声明 ``G g``；局部类 L（``inherits`` 时继承字段 ``H g``）的 ``use`` 先调用后声明。"""
+    extends = " extends Base" if inherits else ""
+    return {
+        f"{P}p/Base.java": "package p;\n\npublic class Base {\n  protected H g;\n}\n",
+        f"{P}p/H.java": (
+            "package p;\n\npublic class H {\n  public int over(int a) { return a; }\n}\n"
+        ),
+        f"{P}p/G.java": _P_G,
+        f"{P}p/T.java": (
+            "package p;\n\npublic class T {\n  int run() {\n    G g = new G();\n"
+            f"    class L{extends} {{\n      int use() {{\n"
+            "        int result = g.over(1);\n        G g = new G();\n"
+            "        return result;\n      }\n    }\n    return 0;\n  }\n}\n"
+        ),
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "inherits",
+    [
+        pytest.param(True, id="inherited_field_shadows_the_captured_local"),
+        pytest.param(False, id="captured_local_of_the_same_type"),
+    ],
+)
+async def test_local_hint_ignores_declarations_outside_the_innermost_type(
+    tmp_path, inherits
+) -> None:
+    # #2215 Codex 第十三轮：外围方法的 ``G g`` 与调用之间隔着 L 的类体，L 继承的字段 ``H g``
+    # 遮蔽它，调用 H.over。同一方法里局部变量不能互相遮蔽，能插进来的绑定只有类体的成员；
+    # 只认调用点最内层外围类型里的声明。L 不继承字段时调用的确是 G.over，同样不提升（宁可不提升）。
+    files = _captured_same_type(inherits)
+    result = await _ask(await _index(tmp_path, files), "G.over", "p/G.java")
+    assert (_callers(result), _name_only(result)) == ([], ["L.use"])

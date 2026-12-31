@@ -357,8 +357,8 @@ def _hint_is_owner(
 
     类型不能被同名的类型参数或继承来的成员类型遮蔽，嵌套的 ``C`` 要在调用点可见；
     字段线索的字段名不能被继承来的字段遮蔽，也不能被局部类 / 匿名类捕获的外围变量遮蔽；
-    局部变量线索要有调用行看得见、在它之前的同类型声明（线索不记声明位置，之前的同名接收者
-    可能是继承来的字段或捕获的外围变量）；
+    局部变量线索要有调用行看得见、在它之前、在最内层外围类型里的同类型声明（线索不记声明
+    位置，之前的同名接收者可能是继承来的字段或捕获的外围变量）；
     嵌套的 ``C`` 不用字段线索（字段的类型在声明处解析，调用点的简单名可能指别的类型）；
     局部类型的 ``C`` 不用接收者线索（它之前声明的变量的类型不是它）；
     限定名不用（``p.G`` 的首段可能是作用域里的类型而不是包）。
@@ -386,7 +386,7 @@ def _hint_is_owner(
     parsed = group.reader.parse(caller_file)
     if parsed is None or type_name in type_parameter_names(parsed):
         return False
-    # 局部变量线索不记位置：调用行要看得见同类型的局部声明（Codex 第十二轮）。
+    # 局部变量线索不记位置：调用行要看得见同类型的局部声明（Codex 第十二、十三轮）。
     if hint.get("source") == "local" and not local_declared_before(
         parsed, line, qualifier, type_name
     ):

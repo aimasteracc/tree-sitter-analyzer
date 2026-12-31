@@ -1,14 +1,15 @@
 """#2193：接收者的声明类型 / 字段名要在调用点的词法作用域里解析。
 
 ``callers_java_overloads`` 用接收者的声明类型（``receiver_hint``）把同名匹配提升为
-重载组的调用方。``resolve_type`` 与提取线索都不看调用点的词法作用域，这里补上三类
+重载组的调用方。``resolve_type`` 与提取线索都不看调用点的词法作用域，这里补上下列
 会让线索指向别处的情形，一律不用它作证据：
 
 * 类型参数与继承来的成员类型遮蔽类名；
 * 继承来的字段遮蔽外层类的同名字段（线索只记录词法上声明的字段）；
 * 嵌套的拥有者类型只在声明它的类体 / 块里按简单名可见，索引却把它登记为 ``package.G``；
 * 局部类与匿名类捕获外围方法的变量，遮蔽字段线索指的字段；局部类型在声明处之后才可见，
-  不改写更早声明的变量的类型（线索只记简单名）。
+  不改写更早声明的变量的类型（线索只记简单名）；
+* 局部变量线索不记位置：只认调用点最内层外围类型里、调用行之前看得见的声明。
 
 另有两处要在「声明处」而不是「使用处」解析：重载组所在类的祖先按声明它的词法作用域
 解析（``resolve_type`` 偏向同文件的同名类，会漏掉导入的那个）；字段的类型在字段声明处
@@ -281,15 +282,26 @@ def local_declared_before(parsed: Any, line: int, name: str, type_name: str) -> 
     局部变量线索把整个方法的局部变量一起收集，不记位置（Codex 第十一、十二轮）：声明在
     调用之后、或作用域不含调用行时，调用点的 ``name`` 是字段、捕获的外围变量或静态导入的
     成员。声明与调用在同一行时分不清先后，不算。
+
+    只认调用点最内层外围类型里的声明（Codex 第十三轮）：同一方法里局部变量不能互相遮蔽，
+    能插在外围声明与调用之间的绑定只有类体的成员（含继承来的字段），隔着类体的外围变量
+    不作证据。
     """
+    bodies = enclosing_bodies(parsed, line)
+    innermost = bodies[0] if bodies else None
     best: tuple[int, Any] | None = None
     for node in overrides._walk(parsed.root):
         found = _local_declaration(parsed, node, name)
         if found is None:
             continue
         declared_line, scope, type_node = found
-        if declared_line < line <= scope.end_point[0] + 1 and (
-            best is None or node.start_byte > best[0]
+        if (
+            declared_line < line <= scope.end_point[0] + 1
+            and (
+                innermost is None
+                or innermost.start_byte <= node.start_byte < innermost.end_byte
+            )
+            and (best is None or node.start_byte > best[0])
         ):
             best = (node.start_byte, type_node)
     return best is not None and declared_type(best[1]) == type_name
