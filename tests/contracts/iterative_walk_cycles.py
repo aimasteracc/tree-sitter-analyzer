@@ -92,6 +92,18 @@ _MUTUAL: dict[frozenset[tuple[str, str]], str] = {
             ),
         }
     ): "进入下一层 closure 之前检查 depth > 128",
+    frozenset(
+        {
+            (
+                "tree_sitter_analyzer/mcp/tools/callers_java_receiver_scope.py",
+                "_supertype_may_be_inherited_member",
+            ),
+            (
+                "tree_sitter_analyzer/mcp/tools/callers_java_receiver_scope.py",
+                "member_may_shadow",
+            ),
+        }
+    ): "递归前检查 depth >= _NESTING_MAX（8），每回一层加一",
 }
 
 

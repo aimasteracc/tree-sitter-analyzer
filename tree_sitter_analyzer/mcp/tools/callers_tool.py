@@ -65,6 +65,7 @@ from .callers_dispatch import narrow_to_target
 from .callers_external_producers import drop_external_producers
 from .callers_graph_bindings import drop_graph_bound, graph_bindings
 from .callers_java_dispatch import attach_dispatch, dispatch_sites
+from .callers_java_overloads import merge_group_callers, overload_group_callers
 from .callers_name_only import (
     name_only_fields,
     name_only_lines_exact,
@@ -839,10 +840,15 @@ class CodeGraphCallersTool(CodeGraphRelationToolMixin, BaseMCPTool):
             bound_targets = graph_bound_targets(graph, func_name, file_path)
             # #1578：仅同名匹配、无法绑定到目标的入边——它们存在时不能宣称 complete。
             possible_callers = graph.possible_callers_of(func_name, file_path)
+            # #2193：Java 限定名覆盖本类的同名重载组，有独立证据的同名匹配列为调用方。
+            group_callers, possible_callers = overload_group_callers(
+                graph, cache, func_name, file_path, possible_callers, self.project_root
+            )
             name_only_inbound = len(possible_callers)
             callers = label_graph_relations(
                 graph, func_name, file_path, callers, inbound=True
             )
+            callers = merge_group_callers(callers, group_callers)
             # RFC-0040: the cache-built graph drops module-level edges without a
             # call line, so this path used to fix the count at 0 without looking.
             unattributed_call_sites = _view_fact(
