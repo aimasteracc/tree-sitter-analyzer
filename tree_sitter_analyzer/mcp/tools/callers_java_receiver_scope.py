@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ...java_receiver_hints import declared_type
 from . import callers_java_overrides as overrides
 
 #: 声明它们的节点会让内部的类型成为「可执行代码里的类型」：方法、构造器、lambda、
@@ -272,6 +273,60 @@ def owner_visible(
         return True
     start, end = scope
     return "." not in type_name and caller_file == owner_file and start < line < end
+
+
+def local_declared_before(parsed: Any, line: int, name: str, type_name: str) -> bool:
+    """调用行看得见的、最近声明的局部变量 ``name`` 的声明类型是 ``type_name``。
+
+    局部变量线索把整个方法的局部变量一起收集，不记位置（Codex 第十一、十二轮）：声明在
+    调用之后、或作用域不含调用行时，调用点的 ``name`` 是字段、捕获的外围变量或静态导入的
+    成员。声明与调用在同一行时分不清先后，不算。
+    """
+    best: tuple[int, Any] | None = None
+    for node in overrides._walk(parsed.root):
+        found = _local_declaration(parsed, node, name)
+        if found is None:
+            continue
+        declared_line, scope, type_node = found
+        if declared_line < line <= scope.end_point[0] + 1 and (
+            best is None or node.start_byte > best[0]
+        ):
+            best = (node.start_byte, type_node)
+    return best is not None and declared_type(best[1]) == type_name
+
+
+def _local_declaration(
+    parsed: Any, node: Any, name: str
+) -> tuple[int, Any, Any] | None:
+    """``node`` 声明了局部变量 ``name`` 时：``(声明结束的行, 作用域节点, 类型节点)``。
+
+    与 ``java_receiver_hints._collect_locals`` 记下类型的几种一致：局部变量、增强 for、
+    catch 参数（单一类型）、带类型的 lambda 形参。
+    """
+    kind = node.type
+    if kind == "local_variable_declaration":
+        names = [
+            overrides._name(parsed, d)
+            for d in node.children_by_field_name("declarator")
+        ]
+        if name in names:
+            return node.end_point[0] + 1, node.parent, node.child_by_field_name("type")
+    elif kind in ("enhanced_for_statement", "catch_formal_parameter"):
+        if overrides._name(parsed, node) == name:
+            type_node = node.child_by_field_name("type")
+            if kind == "catch_formal_parameter":
+                types = [c for c in node.children if c.type == "catch_type"]
+                single = len(types) == 1 and len(types[0].named_children) == 1
+                type_node = types[0].named_children[0] if single else None
+            scope = node if kind == "enhanced_for_statement" else node.parent
+            line = node.child_by_field_name("name").end_point[0] + 1
+            return line, scope, type_node
+    elif kind == "formal_parameter" and overrides._name(parsed, node) == name:
+        lambda_node = node.parent.parent if node.parent is not None else None
+        if lambda_node is not None and lambda_node.type == "lambda_expression":
+            line = node.end_point[0] + 1
+            return line, lambda_node, node.child_by_field_name("type")
+    return None
 
 
 def receiver_field_name(qualifier: str) -> str | None:

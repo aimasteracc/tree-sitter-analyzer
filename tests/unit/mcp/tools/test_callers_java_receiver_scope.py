@@ -593,36 +593,93 @@ async def test_receiver_scope_local_class_counts_after_its_declaration(
     assert (_callers(result), _name_only(result)) == expected
 
 
-def _local_after_call(base_body: str) -> dict[str, str]:
-    """T 继承 Base；``g.over(1)`` 在第 5 行，局部变量 ``G g`` 在它之后才声明。"""
+#: ``use`` 方法体：调用 ``g.over(1)`` 与局部变量 ``G g`` 的相对位置。
+_G_LAYOUTS = {
+    "after": "    int result = g.over(1);\n    G g = new G();\n",
+    "first": "    G g = new G();\n    int result = g.over(1);\n",
+    "closed_block": "    { G g = new G(); }\n    int result = g.over(1);\n",
+    "same_line": "    int result = g.over(1); G g = new G();\n",
+}
+
+
+def _inherited_g(layout: str) -> dict[str, str]:
+    """T 继承 Base 的字段 ``H g``；``use`` 里的局部变量 ``G g`` 按 ``layout`` 摆放。"""
     return {
-        f"{P}p/Base.java": f"package p;\n\npublic class Base {{\n{base_body}}}\n",
+        f"{P}p/Base.java": "package p;\n\npublic class Base {\n  protected H g;\n}\n",
         f"{P}p/H.java": (
             "package p;\n\npublic class H {\n  public int over(int a) { return a; }\n}\n"
         ),
         f"{P}p/G.java": _P_G,
         f"{P}p/T.java": (
             "package p;\n\npublic class T extends Base {\n  int use() {\n"
-            "    int result = g.over(1);\n    G g = new G();\n    return result;\n  }\n}\n"
+            f"{_G_LAYOUTS[layout]}    return result;\n  }}\n}}\n"
         ),
     }
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("base_body", "expected"),
+    ("layout", "expected"),
     [
-        pytest.param("  protected H g;\n", ([], ["T.use"]), id="inherited_field"),
+        pytest.param("after", ([], ["T.use"]), id="inherited_field_before_local"),
+        pytest.param("closed_block", ([], ["T.use"]), id="local_in_a_closed_block"),
+        pytest.param("same_line", ([], ["T.use"]), id="same_line"),
         pytest.param(
-            "", ([(f"{P}p/T.java", "use", 5, "inferred")], []), id="no_inherited_field"
+            "first", ([(f"{P}p/T.java", "use", 6, "inferred")], []), id="local_first"
         ),
     ],
 )
-async def test_local_hint_is_not_used_when_an_inherited_field_has_the_name(
-    tmp_path, base_body, expected
+async def test_inherited_field_is_the_receiver_unless_a_local_is_in_scope(
+    tmp_path, layout, expected
 ) -> None:
-    # #2215 Codex 第十一轮：局部变量的线索不看声明位置，``G g`` 声明之前的 ``g`` 是继承来的
-    # Base.g（类型 H），``g.over(1)`` 调用 H.over。提取时只核对词法上的同名字段。
-    files = _local_after_call(base_body)
+    # #2215 Codex 第十一轮：局部变量的线索不看声明位置，``G g`` 声明之前（或所在块之外）的
+    # ``g`` 是继承来的 Base.g（类型 H），调用 H.over。同一行分不清先后，不提升。
+    # 对照：先声明的局部变量遮蔽继承来的字段。
+    files = _inherited_g(layout)
+    result = await _ask(await _index(tmp_path, files), "G.over", "p/G.java")
+    assert (_callers(result), _name_only(result)) == expected
+
+
+def _captured_before_local(local_first: bool, outer: str) -> dict[str, str]:
+    """局部类 L 的 ``use`` 调用 ``g.over(1)``，外围方法的形参或局部变量是 ``H g``。"""
+    call, local = "        int result = g.over(1);\n", "        G g = new G();\n"
+    body = local + call if local_first else call + local
+    head = {
+        "param": "  int run(H g) {\n",
+        "local": "  int run() {\n    H g = new H();\n",
+    }[outer]
+    return {
+        f"{P}p/H.java": (
+            "package p;\n\npublic class H {\n  public int over(int a) { return a; }\n}\n"
+        ),
+        f"{P}p/G.java": _P_G,
+        f"{P}p/T.java": (
+            f"package p;\n\npublic class T {{\n{head}    class L {{\n"
+            f"      int use() {{\n{body}        return result;\n      }}\n    }}\n"
+            "    return 0;\n  }\n}\n"
+        ),
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("local_first", "outer", "expected"),
+    [
+        pytest.param(False, "param", ([], ["L.use"]), id="captured_parameter"),
+        pytest.param(False, "local", ([], ["L.use"]), id="captured_local"),
+        pytest.param(
+            True,
+            "param",
+            ([(f"{P}p/T.java", "use", 8, "inferred")], []),
+            id="local_first",
+        ),
+    ],
+)
+async def test_local_hint_needs_a_declaration_before_the_call(
+    tmp_path, local_first, outer, expected
+) -> None:
+    # #2215 Codex 第十二轮：``G g`` 声明之前的 ``g`` 是捕获的外围形参或局部变量 ``H g``，调用
+    # H.over。线索把整个方法的局部变量一起收集，不记位置；调用行看得见的最近声明要是同类型。
+    files = _captured_before_local(local_first, outer)
     result = await _ask(await _index(tmp_path, files), "G.over", "p/G.java")
     assert (_callers(result), _name_only(result)) == expected
