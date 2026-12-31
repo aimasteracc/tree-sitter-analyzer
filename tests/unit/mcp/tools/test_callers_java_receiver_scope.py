@@ -591,3 +591,38 @@ async def test_receiver_scope_local_class_counts_after_its_declaration(
     files = {**_local_order(sub, "Base", q_body, base_first), f"{P}p/G.java": _P_G}
     result = await _ask(await _index(tmp_path, files), "G.over", "p/G.java")
     assert (_callers(result), _name_only(result)) == expected
+
+
+def _local_after_call(base_body: str) -> dict[str, str]:
+    """T 继承 Base；``g.over(1)`` 在第 5 行，局部变量 ``G g`` 在它之后才声明。"""
+    return {
+        f"{P}p/Base.java": f"package p;\n\npublic class Base {{\n{base_body}}}\n",
+        f"{P}p/H.java": (
+            "package p;\n\npublic class H {\n  public int over(int a) { return a; }\n}\n"
+        ),
+        f"{P}p/G.java": _P_G,
+        f"{P}p/T.java": (
+            "package p;\n\npublic class T extends Base {\n  int use() {\n"
+            "    int result = g.over(1);\n    G g = new G();\n    return result;\n  }\n}\n"
+        ),
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("base_body", "expected"),
+    [
+        pytest.param("  protected H g;\n", ([], ["T.use"]), id="inherited_field"),
+        pytest.param(
+            "", ([(f"{P}p/T.java", "use", 5, "inferred")], []), id="no_inherited_field"
+        ),
+    ],
+)
+async def test_local_hint_is_not_used_when_an_inherited_field_has_the_name(
+    tmp_path, base_body, expected
+) -> None:
+    # #2215 Codex 第十一轮：局部变量的线索不看声明位置，``G g`` 声明之前的 ``g`` 是继承来的
+    # Base.g（类型 H），``g.over(1)`` 调用 H.over。提取时只核对词法上的同名字段。
+    files = _local_after_call(base_body)
+    result = await _ask(await _index(tmp_path, files), "G.over", "p/G.java")
+    assert (_callers(result), _name_only(result)) == expected

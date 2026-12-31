@@ -356,6 +356,7 @@ def _hint_is_owner(
 
     类型不能被同名的类型参数或继承来的成员类型遮蔽，嵌套的 ``C`` 要在调用点可见；
     字段线索的字段名不能被继承来的字段遮蔽，也不能被局部类 / 匿名类捕获的外围变量遮蔽；
+    局部变量线索的变量名也不能与继承来的字段同名（线索不记声明位置）；
     嵌套的 ``C`` 不用字段线索（字段的类型在声明处解析，调用点的简单名可能指别的类型）；
     局部类型的 ``C`` 不用接收者线索（它之前声明的变量的类型不是它）；
     限定名不用（``p.G`` 的首段可能是作用域里的类型而不是包）。
@@ -386,7 +387,10 @@ def _hint_is_owner(
     # 局部类 / 匿名类捕获外围方法的形参与局部变量，它们遮蔽线索指的字段。
     if field is not None and may_capture_variables(parsed, line):
         return False
-    if member_may_shadow(group.reader, parsed, caller_file, line, type_name, field):
+    # 局部变量的线索不看声明位置：声明之前的同名接收者可能是继承来的字段（Codex 第十一轮）。
+    # 提取时对词法上的同名字段已这样处理，这里对继承来的字段同样不用它。
+    shadow = receiver_field_name(qualifier) if hint.get("source") == "local" else field
+    if member_may_shadow(group.reader, parsed, caller_file, line, type_name, shadow):
         return False
     group.index.prepare_file(caller_file)
     resolved = resolve_type(type_name, caller_file, group.context, group.index)
