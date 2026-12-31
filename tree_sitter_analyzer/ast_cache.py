@@ -92,7 +92,8 @@ from ._ast_cache_query_mixin import ASTCacheQueryMixin
 # v62：Java 静态重载按形参与实参个数绑定。
 # v63：Java 同行同名调用按方法名的字节列区分。
 # v64：Java 声明类型是作用域内的类型参数时，不再写入 receiver_hint（#2217）。
-_AST_CACHE_EXTRACTOR_VERSION = 64
+# v65：Java 声明类型按调用点的作用域解析（#2218）。解析结果存在边里，旧索引的边要重算。
+_AST_CACHE_EXTRACTOR_VERSION = 65
 
 # Preserve the historical public exception identity after implementation split.
 SchemaIntegrityError.__module__ = __name__

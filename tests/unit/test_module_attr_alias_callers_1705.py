@@ -198,7 +198,7 @@ def test_extractor_version_is_bumped_for_module_attribute_aliases() -> None:
     assert (
         ast_cache._AST_CACHE_EXTRACTOR_VERSION,
         indexer._AST_CACHE_EXTRACTOR_VERSION,
-    ) == (64, 64)  # v64：Java 类型参数不写入接收者线索
+    ) == (65, 65)  # v65：Java 声明类型按调用点的作用域解析
 
 
 def _context(tmp_path: Path, imports: list, files: dict[str, str]):
