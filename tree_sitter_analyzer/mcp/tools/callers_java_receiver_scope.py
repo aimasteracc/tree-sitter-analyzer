@@ -12,7 +12,8 @@
 
 另有两处要在「声明处」而不是「使用处」解析：重载组所在类的祖先按声明它的词法作用域
 解析（``resolve_type`` 偏向同文件的同名类，会漏掉导入的那个）；字段的类型在字段声明处
-解析（线索只记简单名，嵌套拥有者的调用点可能看见另一个同名类型）。
+解析（线索只记简单名，嵌套拥有者的调用点可能看见另一个同名类型）。走重载组的祖先与
+调用点外围类型的祖先时，都核对局部父类型的声明次序：之后才声明的局部类不是父类型（JLS 6.3）。
 """
 
 from __future__ import annotations
@@ -38,6 +39,45 @@ _EXECUTABLE_KINDS = frozenset(
 Scope = tuple[int, int] | None
 #: 逐层核对嵌套类型的父类型名时互相递归的最大层数；用尽时当作可能遮蔽（#2075 互调守卫）。
 _NESTING_MAX = 8
+#: 成员类型所在的容器。其他容器（块、switch 分支）里的是局部类型，作用域从声明处开始。
+_MEMBER_CONTAINERS = frozenset(
+    {
+        "program",
+        "class_body",
+        "interface_body",
+        "enum_body",
+        "enum_body_declarations",
+        "annotation_type_body",
+    }
+)
+
+
+def _ordered_closure(reader: Any, file: str, starts: list[Any]) -> list[Any] | str:
+    """``reader.closure``，再核对局部父类型的声明次序；不合时返回原因（当作查不清）。
+
+    局部类型的作用域从声明处开始（JLS 6.3），``_Reader`` 只看所在的块：子类型之后才声明的
+    同名局部类不是它的父类型，父类型名指外层或导入的类型（Codex 第十轮）。
+    """
+    closure: list[Any] | str = reader.closure(file, starts)
+    if isinstance(closure, str):
+        return closure
+    for current, node in [*((file, start) for start in starts), *closure]:
+        if current == overrides._JDK:
+            continue
+        for supertype in overrides._direct_supertypes(node):
+            if isinstance(supertype, tuple):  # 枚举常量的类体：父类型是同文件的枚举
+                continue
+            found = reader._resolve(current, node, supertype)
+            if isinstance(found, str) or found[0] != current:
+                continue
+            container = found[1].parent
+            if (
+                container is not None
+                and container.type not in _MEMBER_CONTAINERS
+                and found[1].start_byte > node.start_byte
+            ):
+                return "a local supertype is declared after the type that names it"
+    return closure
 
 
 def type_parameter_names(parsed: Any) -> set[str]:
@@ -114,7 +154,7 @@ def member_may_shadow(
     ``seen`` 记下已在核对父类型名的嵌套类型，避免重复；``depth`` 是互相递归的层数。
     """
     bodies = enclosing_bodies(parsed, line)
-    closure = reader.closure(caller_file, bodies)
+    closure = _ordered_closure(reader, caller_file, bodies)
     if isinstance(closure, str):
         return True
     for file, node in closure:
@@ -160,7 +200,7 @@ def ancestors_may_declare(
     会把 ``import q.Base`` 的 ``Base`` 解析成无关的 ``Holder.Base``。这里按源码的词法
     作用域再走一遍父类型链；查不清、含 JDK 类型或任一项目类型声明了 ``method`` 时为 True。
     """
-    closure = reader.closure(decl_file, [declaration])
+    closure = _ordered_closure(reader, decl_file, [declaration])
     if isinstance(closure, str):
         return True
     if any(

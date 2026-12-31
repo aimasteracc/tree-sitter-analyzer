@@ -498,3 +498,96 @@ async def test_nested_parent_check_stops_at_the_depth_cap(
         await _index(tmp_path, _nested_parents(levels)), "G.over", "p/G.java"
     )
     assert (_callers(result), _name_only(result)) == expected
+
+
+def _local_order(sub: str, base: str, q_body: str, base_first: bool) -> dict[str, str]:
+    """方法体里的局部类 ``sub`` 以 ``base`` 为父类，同名的空局部类在它之前或之后声明。"""
+    local = f"    class {base} {{\n    }}\n"
+    return {
+        f"{P}q/{base}.java": f"package q;\n\npublic class {base} {{\n{q_body}}}\n",
+        f"{P}p/Holder.java": (
+            f"package p;\n\nimport q.{base};\n\nclass Holder {{\n  int run() {{\n"
+            f"{local + sub if base_first else sub + local}    return 0;\n  }}\n}}\n"
+        ),
+    }
+
+
+#: 重载组 G 以 ``Parent`` 为父类；导入的 q.Parent 有单参数的 ``over``，G 没有。
+_G_GROUP = (
+    "class G extends Parent {\n    int over(int a, int b) { return a; }\n"
+    "    int over(int a, int b, int c) { return a; }\n  }\n"
+)
+_Q_OVER = "  public int over(int a) { return a; }\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("base_first", "expected"),
+    [
+        pytest.param(False, ([], ["G.use"]), id="local_parent_declared_after"),
+        pytest.param(
+            True, ([(f"{P}p/Holder.java", "use", 12, "proven")], []), id="before"
+        ),
+    ],
+)
+async def test_group_ancestor_local_class_counts_after_its_declaration(
+    tmp_path, base_first, expected
+) -> None:
+    # #2215 Codex 第十轮：局部类的作用域从声明处开始（JLS 6.3）。之后才声明的 Parent 不是 G 的
+    # 父类，``Parent`` 指导入的 q.Parent，它的 ``over(int)`` 才是 ``over(1)`` 的目标。
+    g = (
+        "    class G extends Parent {\n      int over(int a, int b) { return a; }\n"
+        "      int over(int a, int b, int c) { return a; }\n"
+        "      int use() { return over(1); }\n    }\n"
+    )
+    files = _local_order(g, "Parent", _Q_OVER, base_first)
+    result = await _ask(await _index(tmp_path, files), "G.over", "p/Holder.java")
+    assert (_callers(result), _name_only(result)) == expected
+
+
+@pytest.mark.asyncio
+async def test_group_ancestor_member_class_is_visible_before_its_declaration(
+    tmp_path,
+) -> None:
+    # #2215 Codex 第十轮：对照——成员类型在整个类体里可见（JLS 6.3），后声明的成员类 Parent
+    # 仍是 G 的父类（空类），``g.over(1)`` 提升为 G 的重载组的调用方。
+    text = (
+        "package p;\n\nimport q.Parent;\n\nclass Holder {\n  static "
+        + _G_GROUP
+        + "  static class Parent {\n  }\n  int run(G g) { return g.over(1); }\n}\n"
+    )
+    files = {
+        f"{P}q/Parent.java": f"package q;\n\npublic class Parent {{\n{_Q_OVER}}}\n",
+        f"{P}p/Holder.java": text,
+    }
+    result = await _ask(await _index(tmp_path, files), "G.over", "p/Holder.java")
+    assert (_callers(result), _name_only(result)) == (
+        [(f"{P}p/Holder.java", "run", 12, "inferred")],
+        [],
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("base_first", "expected"),
+    [
+        pytest.param(False, ([], ["L.use"]), id="local_base_declared_after"),
+        pytest.param(
+            True, ([(f"{P}p/Holder.java", "use", 10, "inferred")], []), id="before"
+        ),
+    ],
+)
+async def test_receiver_scope_local_class_counts_after_its_declaration(
+    tmp_path, base_first, expected
+) -> None:
+    # #2215 Codex 第十轮（同一类问题）：L 的父类 ``Base`` 是导入的 q.Base 时，``G`` 是它的成员类，
+    # 不是同包的 p.G。
+    q_body = (
+        "  public static class G {\n    public int over(int a) { return a; }\n  }\n"
+    )
+    sub = (
+        "    class L extends Base {\n      int use(G g) { return g.over(1); }\n    }\n"
+    )
+    files = {**_local_order(sub, "Base", q_body, base_first), f"{P}p/G.java": _P_G}
+    result = await _ask(await _index(tmp_path, files), "G.over", "p/G.java")
+    assert (_callers(result), _name_only(result)) == expected
