@@ -73,6 +73,10 @@ Codex、Claude Code 和 Nanolize 通过现有 CLI 或 MCP 查询 TSA。
 位于第 3 行的第 24、33 列。星图追踪保留两处位置，CLI 和 MCP 各列一个调用方，
 调用行须落在已知位置中。所有入口均不得把截断结果计为通过。
 此处直接读取星图追踪函数，浏览器、HTTP 和全量历史样本另行验证。
+依历史结果重建的 15 步刷新场景（Python 多调用点 5 步、Python 单调用点 6 步、Java 4 步）
+现已在 MCP stdio、CLI 与星图 HTTP `/api/trace` 上回放：每一步分别在增量更新后和独立全量重建后，
+对照三个入口的唯一调用方、调用点（含列号）、截断与完整性字段，并与钉死的期望表比对，
+见 `tests/e2e/test_graph_studio_scenarios_2170.py`。浏览器渲染仍另行验证。
 
 ## Drawbacks
 
