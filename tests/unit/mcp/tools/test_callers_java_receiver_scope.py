@@ -720,3 +720,45 @@ async def test_local_hint_ignores_declarations_outside_the_innermost_type(
     files = _captured_same_type(inherits)
     result = await _ask(await _index(tmp_path, files), "G.over", "p/G.java")
     assert (_callers(result), _name_only(result)) == ([], ["L.use"])
+
+
+#: ``use`` 方法体：增强 for 的变量 ``G g`` 与调用 ``g.over(1)`` 的相对位置。
+_FOR_EACH = {
+    "iterable": "    for (G g :\n        g.over(1)) {\n      return 1;\n    }\n",
+    "body": "    for (G g : list) {\n      g.over(1);\n    }\n",
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("layout", "expected"),
+    [
+        pytest.param("iterable", ([], ["T.use"]), id="call_in_the_iterable"),
+        pytest.param(
+            "body",
+            ([(f"{P}p/T.java", "use", 6, "inferred")], []),
+            id="call_in_the_body",
+        ),
+    ],
+)
+async def test_for_each_variable_is_visible_only_in_the_loop_body(
+    tmp_path, layout, expected
+) -> None:
+    # #2215 Codex 第十四轮：增强 for 的变量只在循环体里可见（JLS 6.3）。可迭代表达式换行写在
+    # 变量之后时，里面的 ``g`` 是继承来的字段 ``H g``，调用 H.over。对照：循环体里的 ``g`` 是
+    # ``G g``。字段写在 T 自己的类体里时提取线索已拒绝类型不同的局部变量，所以用继承来的。
+    files = {
+        f"{P}p/Base.java": "package p;\n\npublic class Base {\n  protected H g;\n}\n",
+        f"{P}p/H.java": (
+            "package p;\n\npublic class H {\n"
+            "  public java.util.List<G> over(int a) { return null; }\n}\n"
+        ),
+        f"{P}p/G.java": _P_G,
+        f"{P}p/T.java": (
+            "package p;\n\npublic class T extends Base {\n"
+            "  int use(java.util.List<G> list) {\n"
+            f"{_FOR_EACH[layout]}    return 0;\n  }}\n}}\n"
+        ),
+    }
+    result = await _ask(await _index(tmp_path, files), "G.over", "p/G.java")
+    assert (_callers(result), _name_only(result)) == expected

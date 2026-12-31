@@ -310,10 +310,11 @@ def local_declared_before(parsed: Any, line: int, name: str, type_name: str) -> 
 def _local_declaration(
     parsed: Any, node: Any, name: str
 ) -> tuple[int, Any, Any] | None:
-    """``node`` 声明了局部变量 ``name`` 时：``(声明结束的行, 作用域节点, 类型节点)``。
+    """``node`` 声明了局部变量 ``name`` 时：``(变量可见之前的最后一行, 作用域节点, 类型节点)``。
 
     与 ``java_receiver_hints._collect_locals`` 记下类型的几种一致：局部变量、增强 for、
-    catch 参数（单一类型）、带类型的 lambda 形参。
+    catch 参数（单一类型）、带类型的 lambda 形参。增强 for 的变量只在循环体里可见，不含
+    可迭代表达式（JLS 6.3，Codex 第十四轮）：第一项取可迭代表达式的末行，作用域取循环体。
     """
     kind = node.type
     if kind == "local_variable_declaration":
@@ -323,16 +324,21 @@ def _local_declaration(
         ]
         if name in names:
             return node.end_point[0] + 1, node.parent, node.child_by_field_name("type")
-    elif kind in ("enhanced_for_statement", "catch_formal_parameter"):
+    elif kind == "enhanced_for_statement":
         if overrides._name(parsed, node) == name:
-            type_node = node.child_by_field_name("type")
-            if kind == "catch_formal_parameter":
-                types = [c for c in node.children if c.type == "catch_type"]
-                single = len(types) == 1 and len(types[0].named_children) == 1
-                type_node = types[0].named_children[0] if single else None
-            scope = node if kind == "enhanced_for_statement" else node.parent
+            value = node.child_by_field_name("value")
+            return (
+                value.end_point[0] + 1,
+                node.child_by_field_name("body"),
+                node.child_by_field_name("type"),
+            )
+    elif kind == "catch_formal_parameter":
+        if overrides._name(parsed, node) == name:
+            types = [c for c in node.children if c.type == "catch_type"]
+            single = len(types) == 1 and len(types[0].named_children) == 1
+            type_node = types[0].named_children[0] if single else None
             line = node.child_by_field_name("name").end_point[0] + 1
-            return line, scope, type_node
+            return line, node.parent, type_node
     elif kind == "formal_parameter" and overrides._name(parsed, node) == name:
         lambda_node = node.parent.parent if node.parent is not None else None
         if lambda_node is not None and lambda_node.type == "lambda_expression":
