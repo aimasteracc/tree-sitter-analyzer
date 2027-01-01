@@ -98,10 +98,11 @@ def _alias_uses(
     function: _Function, line: int, bare: str
 ) -> tuple[str, list[int]] | None:
     """``line`` 上的别名名字及其生存期内的读取行；该行不是别名绑定时为 None。"""
+    # 只认函数自己这一层的赋值：嵌套类体里的同形赋值是类属性，不是函数的局部变量。
     statement = next(
         (
             node
-            for node in ast.walk(function)
+            for node in _own_nodes(function)
             if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.lineno == line
         ),
         None,
@@ -297,14 +298,11 @@ def _binds(scope: ast.AST, local: str) -> bool:
     ``nonlocal`` 声明的名字与外层共用：不算绑定，其中的写入作为外层的改绑结束生存期。
     推导式只由 ``for`` 目标绑定；其中的海象赋值绑定在外层，同样作为外层的改绑。"""
     own = list(_own_nodes(scope))
-    declared = {
-        type(node): set(node.names)
-        for node in own
-        if isinstance(node, (ast.Global, ast.Nonlocal))
-    }
-    if local in declared.get(ast.Nonlocal, set()):
+    if any(isinstance(node, ast.Nonlocal) and local in node.names for node in own):
         return False
-    if local in declared.get(ast.Global, set()) or _type_params_bind(scope, local):
+    if any(isinstance(node, ast.Global) and local in node.names for node in own):
+        return True
+    if _type_params_bind(scope, local):
         return True
     if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
         if any(param.arg == local for param in _params(scope.args)):
