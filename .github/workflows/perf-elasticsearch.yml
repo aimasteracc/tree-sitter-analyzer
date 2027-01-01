@@ -144,9 +144,10 @@ jobs:
           echo "Elasticsearch checked out at $head_sha"
           df -h "$ES_DIR"
 
-      # 仅测量分支（#1993 第 2 项）：同一台 Linux 机器上对照 empty、nochange、touch、
+      # 仅测量分支（#1993 第 1、2 项）：同一台 Linux 机器上对照 empty、nochange、touch、
       # edit、rename、delete 与强制全量重建（oracle）。脚本与 Windows 七步运行
       # （#1993 评论 8120107608）相同，只是不剪长路径、复制时保留符号链接。
+      # 第 2 次：编辑改为在未调用 createIndex 的方法里新增一处调用，并给各段计时。
       - name: Run seven-step comparison (#1993)
         shell: bash
         timeout-minutes: 330
@@ -163,6 +164,8 @@ jobs:
             [ -f "$out/$f" ] && cp "$out/$f" "$RESULTS_DIR/$f"
           done
           [ -d "$out/raw" ] && cp -r "$out/raw" "$RESULTS_DIR/raw"
+          # 第 1 项：各段计时（timing/sitecustomize.py 写的每步记录）。
+          [ -d "$out/timing" ] && cp -r "$out/timing" "$RESULTS_DIR/timing"
           df -h "$RUNNER_TEMP"
           exit "$status"
 

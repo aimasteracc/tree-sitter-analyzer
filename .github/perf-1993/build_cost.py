@@ -117,14 +117,18 @@ class Bench:
             diag = Path(__file__).parent / "diag"
             self.env["PYTHONPATH"] = str(diag) + os.pathsep + str(worktree)
             self.env["TSA_DIAG_LOG"] = str(out / "diag.log")
+        if plan.get("timing"):
+            # #1993 项目 1：建库各段计时（timing/sitecustomize.py），只在建库进程里生效。
+            timing = Path(__file__).parent / "timing"
+            self.env["PYTHONPATH"] = str(timing) + os.pathsep + self.env["PYTHONPATH"]
         self.steps: list[dict[str, Any]] = []
         self.answers: dict[str, dict[str, Any]] = {}
 
-    def cli(self, root: Path, *args: str, timeout: float = 4 * 3600) -> dict[str, Any]:
+    def cli(self, root: Path, *args: str, timeout: float = 4 * 3600, extra_env: dict[str, str] | None = None) -> dict[str, Any]:
         # Windows 未开长路径时，可用扩展长度前缀 \\?\ 让 Win32 API 读取超过 260 字符的路径。
         root_arg = "\\\\?\\" + str(root) if self.plan.get("extended_root") else str(root)
         cmd = [sys.executable, "-X", "utf8", "-m", "tree_sitter_analyzer", "--project-root", root_arg, *args, "--format", "json"]
-        return run_measured(cmd, self.env, self.out, timeout)
+        return run_measured(cmd, {**self.env, **(extra_env or {})}, self.out, timeout)
 
     def save_raw(self, step: str, rec: dict[str, Any]) -> None:
         raw = self.out / "raw"
@@ -133,7 +137,8 @@ class Bench:
 
     def index(self, root: Path, step: str, mode: str) -> dict[str, Any]:
         before = active_generation(root)
-        rec = self.cli(root, "--full-index", "--full-index-mode", mode, "--full-index-max-files", str(self.plan.get("max_files", 60000)))
+        timing_env = {"TSA_TIMING_DIR": str(self.out / "timing" / step)} if self.plan.get("timing") else None
+        rec = self.cli(root, "--full-index", "--full-index-mode", mode, "--full-index-max-files", str(self.plan.get("max_files", 60000)), extra_env=timing_env)
         self.save_raw(step, rec)
         a = rec["answer"] or {}
         ast = (a.get("phases") or {}).get("ast_cache") or {}

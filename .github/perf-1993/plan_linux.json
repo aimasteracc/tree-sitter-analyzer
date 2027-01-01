@@ -13,13 +13,14 @@
   ],
   "edit": {
     "file": "server/src/main/java/org/elasticsearch/cluster/metadata/MetadataIndexAliasesService.java",
-    "old": "indexService = indicesService.createIndex(index, emptyList(), false);",
-    "new": "indexService = indicesService.createIndex(index, emptyList(), false);\n                    indicesService.createIndex(index, emptyList(), false);"
+    "old": "    ClusterStateTaskExecutor<ApplyAliasesTask> getExecutor() {\n        return executor;\n    }",
+    "new": "    ClusterStateTaskExecutor<ApplyAliasesTask> getExecutor() {\n        try {\n            indicesService.createIndex(null, emptyList(), false);\n        } catch (IOException e) {\n            throw new ElasticsearchException(\"probe\", e);\n        }\n        return executor;\n    }"
   },
   "rename": {
     "from": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
     "to": "server/src/main/java/org/elasticsearch/indices/cluster/moved/IndicesClusterStateService.java"
   },
   "delete": "server/src/test/java/org/elasticsearch/indices/IndicesLifecycleListenerSingleNodeTests.java",
-  "prune_long_paths": false
+  "prune_long_paths": false,
+  "timing": true
 }
