@@ -221,6 +221,31 @@ jobs:
           done
           exit "$failed"
 
+      # 仅测量分支（#2170 第 6 项）：用同一台机器、同一份已发布索引，测 Graph Studio
+      # 服务端首屏与展开的耗时。脚本只读，不建库；失败不影响导航测量的结论。
+      - name: Time Graph Studio server (#2170)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        shell: bash
+        timeout-minutes: 60
+        run: |
+          set -uo pipefail
+          /usr/bin/time -v -o "$RESULTS_DIR/graph-studio-time.txt" \
+            uv run --no-sync python -m scripts.benchmark_graph_studio_server "$ES_DIR" \
+              --rounds 3 --repeat 10 --depth 2 \
+              --symbol createIndex:653 --symbol getEngineFactory:852 \
+              --symbol validateFilter:237 --symbol createShard \
+              --output "$RESULTS_DIR/graph-studio.json" \
+            2> "$RESULTS_DIR/graph-studio-stderr.txt"
+          status=$?
+          echo "graph studio benchmark exit code: $status"
+          tail -n 50 "$RESULTS_DIR/graph-studio-stderr.txt"
+          grep -E "Elapsed|Maximum resident" "$RESULTS_DIR/graph-studio-time.txt" || true
+          if [ -s "$RESULTS_DIR/graph-studio.json" ]; then
+            jq . "$RESULTS_DIR/graph-studio.json"
+          fi
+          exit "$status"
+
       - name: Write measurement summary
         if: always()
         shell: bash
