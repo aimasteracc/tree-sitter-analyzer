@@ -582,3 +582,97 @@ def test_unreadable_call_edges_make_the_scan_unknown(tmp_path) -> None:
     assert call_edge_lines(_Cache(), "size") is None
     declarations = [("a.py", 1, "python")]
     assert _non_call_sites(_Cache(), str(tmp_path), "size", declarations) is None
+
+
+_CONSOLE_WIDGET = "class Console:\n    def render_lines(self, x):\n        return x\n"
+#: 第 6 行把绑定方法存进局部变量，第 8 行经它调用；第 16 行的 `render_lines` 只是
+#: 另一个函数的形参（不在绑定函数的行范围内）。
+_LAYOUT = (
+    "from .widget import Console\n\n\n"
+    "def render(console: Console, items):\n"
+    "    out = []\n"
+    "    render_lines = console.render_lines\n"
+    "    for item in items:\n"
+    "        out.append(render_lines(item))\n"
+    "    return out\n\n\n"
+    "def direct(console: Console):\n"
+    "    return console.render_lines(1)\n\n\n"
+    "def unrelated(render_lines):\n"
+    "    return render_lines(2)\n"
+)
+#: 局部变量改名：第 5 行绑定，第 6 行经 `rl` 调用。
+_RENAMED = (
+    "from .widget import Console\n\n\n"
+    "def renamed(console: Console, items):\n"
+    "    rl = console.render_lines\n"
+    "    return [rl(item) for item in items]\n"
+)
+
+
+@pytest.fixture
+async def local_alias_root(tmp_path):
+    from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
+
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    for name, text in {
+        "__init__.py": "",
+        "widget.py": _CONSOLE_WIDGET,
+        "layout.py": _LAYOUT,
+        "renamed.py": _RENAMED,
+    }.items():
+        (pkg / name).write_text(text, encoding="utf-8")
+    indexed = await CodeGraphFullIndexTool(str(tmp_path)).execute(
+        {"mode": "full", "max_files": 20}
+    )
+    assert indexed["published"] is True
+    return str(tmp_path)
+
+
+def _file_sites(result: dict, file: str) -> list[dict]:
+    return [s for s in result["non_call_reference_sites"] if s["file"] == file]
+
+
+@pytest.mark.asyncio
+async def test_call_through_same_named_local_alias_is_named(local_alias_root) -> None:
+    # Issue #2224：`render_lines = console.render_lines` 之后经局部变量的调用不能沉默。
+    result = await _callers(local_alias_root, "Console.render_lines")
+
+    assert _file_sites(result, "pkg/layout.py") == [
+        {"file": "pkg/layout.py", "line": 6},
+        {"file": "pkg/layout.py", "line": 8, "alias": "render_lines"},
+        {"file": "pkg/layout.py", "line": 16},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_call_through_renamed_local_alias_is_named(local_alias_root) -> None:
+    # Issue #2224：局部变量改名（`rl = console.render_lines`）时按变量名点名调用行。
+    result = await _callers(local_alias_root, "Console.render_lines")
+
+    assert _file_sites(result, "pkg/renamed.py") == [
+        {"file": "pkg/renamed.py", "line": 5},
+        {"file": "pkg/renamed.py", "line": 6, "alias": "rl"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_same_local_name_in_another_function_is_not_named(
+    local_alias_root,
+) -> None:
+    # Issue #2224：别的函数里的同名形参（第 16 行）只是普通引用，其调用（第 17 行）
+    # 不属于绑定函数的范围，不得点名。
+    result = await _callers(local_alias_root, "Console.render_lines")
+
+    assert [s["line"] for s in _file_sites(result, "pkg/layout.py")] == [6, 8, 16]
+
+
+@pytest.mark.asyncio
+async def test_local_alias_sites_only_add_evidence(local_alias_root) -> None:
+    # Issue #2224：点名别名调用行只增加证据，完整性结论与改动前一致。
+    result = await _callers(local_alias_root, "Console.render_lines")
+
+    assert (result["completeness"], result["completeness_reason"]) == (
+        "incomplete",
+        "NON_CALL_REFERENCES",
+    )
