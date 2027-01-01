@@ -9,16 +9,21 @@ Python 的裸调用按设计不绑定到方法（解析到 ``unknown``，也不�
 ``local = <表达式>.<bare>``（可带注解）时，``local`` 是目标方法在该函数内的局部
 别名。按 Python 语法树点名别名的读取：
 
-* 生存期：从绑定行之后，到同一作用域里第一次改绑 ``local`` 的那一行为止
-  （赋值、``for`` / ``with`` 目标、``del``、同名的 ``def`` / ``class``、``except ... as``、
-  ``import ... as``、``match`` 的捕获）；改绑那一行的读取仍算（``rl = rl(x)``）。
-* 作用域：内层函数、lambda、推导式、类体若在它自己这一层绑定 ``local``（同名形参或
-  赋值；更深一层函数里的赋值不算），其中的读取指的是它自己的变量，不点名；不绑定的
-  内层作用域读到的是外层别名，照常点名。
+按 Python 语言参考“执行模型”的名字绑定与解析规则（§4.2）判定：
 
-判定不看控制流：生存期按行序止于第一次改绑（分支里的改绑之后也不再点名）；
-``nonlocal`` / ``global`` 声明与推导式里的海象赋值不作特别处理。这些情形多列或少列的
-只是证据，完整性结论不受影响。
+* 生存期：从绑定行之后，到第一次改绑这个变量的那一行为止（赋值、``for`` / ``with``
+  目标、``del``、同名的 ``def`` / ``class`` / ``type``、``except ... as``、
+  ``import ... as``、``match`` 的捕获；还有内层 ``nonlocal`` 声明后的写入、推导式里的
+  海象赋值）；改绑那一行的读取仍算（``rl = rl(x)``）。只有注解的 ``rl: T`` 不改绑。
+* 作用域：内层函数、lambda、推导式、类体若自己绑定 ``local``（同名形参或类型形参、
+  ``global`` 声明、它这一层的写入，含只有注解的声明与其中推导式里的海象赋值；
+  ``nonlocal`` 声明的不算），其中的读取指的是它自己的变量，不点名；定义时在外层求值的
+  部分（装饰器、默认值、注解、基类、推导式的第一个迭代器）照常点名——有同名类型形参时
+  只剩装饰器（PEP 695）。类体的绑定只在类体内可见：类体中的函数、lambda、推导式读到的
+  仍是外层别名，照常点名。
+
+判定不看控制流：生存期按行序止于第一次改绑（分支里、内层函数里的改绑之后也不再点名）。
+多列或少列的只是证据，完整性结论不受影响。
 
 范围只到绑定所在的函数；模块级别名、元组赋值、其他语言不在此处理。源码无法解析时
 不点名：绑定行本身仍留在 ``non_call_reference_sites``，答复仍非 ``complete``。
@@ -37,16 +42,14 @@ from typing import Any
 _BINDING = r"^\s*([A-Za-z_]\w*)\s*(?::[^=\n]+)?=\s*[A-Za-z_][\w.]*\.{bare}[ \t\r]*$"
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
+_COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 #: 自成作用域的节点：其中对 ``local`` 的绑定不影响外层别名。
 _SCOPES = (
     ast.FunctionDef,
     ast.AsyncFunctionDef,
     ast.Lambda,
     ast.ClassDef,
-    ast.ListComp,
-    ast.SetComp,
-    ast.DictComp,
-    ast.GeneratorExp,
+    *_COMPREHENSIONS,
 )
 
 
@@ -107,8 +110,20 @@ def _alias_uses(
     if local is None:
         return None
     nodes = list(_scope_nodes(function, local))
+    # 只有注解、没有值的 ``rl: object`` 不改绑（但仍让名字成为所在作用域的局部名）。
+    annotation_only = {
+        id(node.target)
+        for node in nodes
+        if isinstance(node, ast.AnnAssign) and node.value is None
+    }
     end = min(
-        (_line(node) for node in nodes if _line(node) > line and _rebinds(node, local)),
+        (
+            _line(node)
+            for node in nodes
+            if _line(node) > line
+            and id(node) not in annotation_only
+            and _rebinds(node, local)
+        ),
         default=function.end_lineno or line,
     )
     uses = {
@@ -159,11 +174,63 @@ def _scope_nodes(root: ast.AST, local: str) -> list[ast.AST]:
     while stack:
         node = stack.pop()
         found.append(node)
-        if isinstance(node, _SCOPES) and _binds(node, local):
-            stack.extend(_outer_parts(node))
-        else:
-            stack.extend(ast.iter_child_nodes(node))
+        stack.extend(_visible_parts(node, local))
     return found
+
+
+def _visible_parts(node: ast.AST, local: str) -> list[ast.AST]:
+    """``node`` 的子节点里仍看得到外层 ``local`` 的部分。"""
+    if _type_params_bind(node, local):
+        # 同名类型形参：除装饰器与 ``type`` 语句的名字外，都在类型形参的作用域里求值（PEP 695）。
+        name = getattr(node, "name", None)
+        named = [name] if isinstance(name, ast.AST) else []
+        return [*getattr(node, "decorator_list", ()), *named]
+    if not (isinstance(node, _SCOPES) and _binds(node, local)):
+        return list(ast.iter_child_nodes(node))
+    if isinstance(node, ast.ClassDef):
+        return [*_outer_parts(node), *_through_class(node, local)]
+    return _outer_parts(node)
+
+
+def _through_class(cls: ast.ClassDef, local: str) -> list[ast.AST]:
+    """类体的绑定只在类体内可见：类体中不自己绑定 ``local`` 的函数、lambda、推导式、
+    嵌套类，其内部读到的仍是外层别名。它们定义时求值的部分在类体里，读到的是类变量。"""
+    parts: list[ast.AST] = []
+    classes = [cls]
+    while classes:
+        for inner in _own_nodes(classes.pop()):
+            if not isinstance(inner, _SCOPES):
+                continue
+            if not _binds(inner, local):
+                parts.extend(_inner_parts(inner))
+            elif isinstance(inner, ast.ClassDef) and not _type_params_bind(
+                inner, local
+            ):
+                classes.append(inner)
+    return parts
+
+
+def _inner_parts(scope: ast.AST) -> list[ast.AST]:
+    """内层作用域里在它自己的作用域中求值的部分（``_outer_parts`` 以外）。"""
+    if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return list(scope.body)
+    if isinstance(scope, ast.Lambda):
+        return [scope.body]
+    if isinstance(scope, ast.DictComp):
+        elements = [scope.key, scope.value]
+    elif isinstance(scope, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+        elements = [scope.elt]
+    else:
+        return []
+    first, *rest = scope.generators
+    return [*elements, first.target, *first.ifs, *rest]
+
+
+def _type_params_bind(node: ast.AST, local: str) -> bool:
+    """``node`` 有名为 ``local`` 的类型形参（Python 3.12 起；更早的版本没有 ``type_params``）。"""
+    return any(
+        getattr(p, "name", None) == local for p in getattr(node, "type_params", ())
+    )
 
 
 def _outer_parts(scope: ast.AST) -> list[ast.AST]:
@@ -183,7 +250,7 @@ def _outer_parts(scope: ast.AST) -> list[ast.AST]:
     if isinstance(scope, ast.ClassDef):
         keywords = [keyword.value for keyword in scope.keywords]
         return [*scope.decorator_list, *scope.bases, *keywords]
-    if isinstance(scope, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+    if isinstance(scope, _COMPREHENSIONS):
         return [scope.generators[0].iter]
     return []
 
@@ -199,21 +266,56 @@ def _params(arguments: ast.arguments) -> list[ast.arg]:
 
 def _own_nodes(scope: ast.AST) -> Iterator[ast.AST]:
     """``scope`` 自己这一层作用域的节点：更内层的作用域只给出节点本身（它的名字属于
-    ``scope``），不进入其内部——那里的绑定是它自己的。"""
+    ``scope``），不进入其内部——那里的绑定是它自己的。例外是推导式里海象赋值的目标：
+    它绑定在外层（PEP 572），一并给出。"""
     stack = list(ast.iter_child_nodes(scope))
     while stack:
         node = stack.pop()
         yield node
         if not isinstance(node, _SCOPES):
             stack.extend(ast.iter_child_nodes(node))
+        elif isinstance(node, _COMPREHENSIONS):
+            yield from _walrus_targets(node)
+
+
+def _walrus_targets(comprehension: ast.AST) -> list[ast.AST]:
+    """推导式（含其中嵌套的推导式）里海象赋值的目标。"""
+    targets: list[ast.AST] = []
+    stack = list(ast.iter_child_nodes(comprehension))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.NamedExpr):
+            targets.append(node.target)
+        if not isinstance(node, _SCOPES) or isinstance(node, _COMPREHENSIONS):
+            stack.extend(ast.iter_child_nodes(node))
+    return targets
 
 
 def _binds(scope: ast.AST, local: str) -> bool:
-    """内层作用域自己绑定 ``local``：同名形参，或它自己这一层对 ``local`` 的写入。"""
+    """内层作用域自己绑定 ``local``：同名形参或类型形参、``global`` 声明，或它自己这一层
+    对 ``local`` 的写入（含只有注解的 ``rl: int`` 与其中推导式里的海象赋值）。
+    ``nonlocal`` 声明的名字与外层共用：不算绑定，其中的写入作为外层的改绑结束生存期。
+    推导式只由 ``for`` 目标绑定；其中的海象赋值绑定在外层，同样作为外层的改绑。"""
+    own = list(_own_nodes(scope))
+    declared = {
+        type(node): set(node.names)
+        for node in own
+        if isinstance(node, (ast.Global, ast.Nonlocal))
+    }
+    if local in declared.get(ast.Nonlocal, set()):
+        return False
+    if local in declared.get(ast.Global, set()) or _type_params_bind(scope, local):
+        return True
     if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
         if any(param.arg == local for param in _params(scope.args)):
             return True
-    return any(_rebinds(node, local) for node in _own_nodes(scope))
+    if isinstance(scope, _COMPREHENSIONS):
+        return any(
+            _rebinds(node, local)
+            for generator in scope.generators
+            for node in ast.walk(generator.target)
+        )
+    return any(_rebinds(node, local) for node in own)
 
 
 def _rebinds(node: ast.AST, local: str) -> bool:
