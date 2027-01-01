@@ -144,92 +144,45 @@ jobs:
           echo "Elasticsearch checked out at $head_sha"
           df -h "$ES_DIR"
 
-      - name: Build full index from an empty cache
+      # 仅测量分支（#1993 第 2 项）：同一台 Linux 机器上对照 empty、nochange、touch、
+      # edit、rename、delete 与强制全量重建（oracle）。脚本与 Windows 七步运行
+      # （#1993 评论 8120107608）相同，只是不剪长路径、复制时保留符号链接。
+      - name: Run seven-step comparison (#1993)
         shell: bash
-        timeout-minutes: 295
+        timeout-minutes: 330
         run: |
-          # shell: bash 默认带 -e（bash -eo pipefail）。必须显式关掉，
-          # 建库失败或超时时才能走到 status=$? 并留下 build.json 与日志尾部。
           set +e
           set -uo pipefail
-          test -x /usr/bin/time || { sudo apt-get update && sudo apt-get install -y time; }
-          log="$RUNNER_TEMP/build.log"
-          start="$(date +%s.%N)"
-          # timeout 超时后先发 TERM，2 分钟后强杀；GNU time 记录最大 RSS。
-          /usr/bin/time -v -o "$RESULTS_DIR/build-time.txt" \
-            timeout --kill-after=2m "${BUILD_TIMEOUT_MINUTES}m" \
-            uv run --no-sync python -m tree_sitter_analyzer \
-              --project-root "$ES_DIR" \
-              --full-index --full-index-mode full \
-              --full-index-max-files "$FULL_INDEX_MAX_FILES" \
-              --format json \
-            > "$RESULTS_DIR/build-result.json" 2> "$log"
+          out="$RUNNER_TEMP/cost"
+          uv run --no-sync python .github/perf-1993/build_cost.py \
+            "$GITHUB_WORKSPACE" "$ES_DIR" "$out" .github/perf-1993/plan_linux.json \
+            2> "$RUNNER_TEMP/cost.err"
           status=$?
-          end="$(date +%s.%N)"
-          tail -n 200 "$log" > "$RESULTS_DIR/build-log-tail.txt"
-          elapsed_s="$(awk -v s="$start" -v e="$end" 'BEGIN { printf "%.3f", e - s }')"
-          max_rss_kib="$(awk -F': ' '/Maximum resident set size/ { print $2 }' \
-            "$RESULTS_DIR/build-time.txt")"
-          jq -n \
-            --argjson exit_code "$status" \
-            --argjson elapsed_s "$elapsed_s" \
-            --argjson timeout_s "$((BUILD_TIMEOUT_MINUTES * 60))" \
-            --arg max_rss_kib "$max_rss_kib" \
-            '{exit_code: $exit_code, elapsed_s: $elapsed_s, timeout_s: $timeout_s,
-              max_rss_kib: (if $max_rss_kib == "" then null
-                            else ($max_rss_kib | tonumber) end)}' \
-            > "$RESULTS_DIR/build.json"
-          cat "$RESULTS_DIR/build.json"
-          tail -n 20 "$log"
-          df -h "$ES_DIR"
-          exit "$status"
-
-      - name: Run navigation benchmark rounds
-        shell: bash
-        timeout-minutes: 40
-        run: |
-          set -uo pipefail
-          # 冻结文件经人工审阅首次结果后才提交；没有它时只记录答案投影（#2081）。
-          frozen_file=scripts/elasticsearch_navigation_frozen.json
-          frozen=()
-          if [ -f "$frozen_file" ]; then
-            frozen=(--frozen "$frozen_file")
-            echo "Comparing answers with $frozen_file"
-          else
-            echo "No $frozen_file; recording answers without comparison"
-          fi
-          failed=0
-          for i in $(seq 1 "$ROUNDS"); do
-            echo "::group::round $i"
-            if uv run --no-sync python -m scripts.benchmark_elasticsearch_navigation \
-                "$ES_DIR" --samples "$SAMPLES" "${frozen[@]}" \
-                > "$RUNNER_TEMP/round-$i.out" 2> "$RUNNER_TEMP/round-$i.err"; then
-              # 只有成功的一轮才留下 round-<i>.json；失败轮由汇总列为失败。
-              mv "$RUNNER_TEMP/round-$i.out" "$RESULTS_DIR/round-$i.json"
-            else
-              echo "::error::benchmark round $i failed"
-              failed=1
-              # 冻结比对失败时脚本已打印完整结果；留作 round-<i>-failed.json 供审阅，
-              # 汇总只按 round-<i>.json 取成功轮，所以它仍算失败轮。
-              if [ -s "$RUNNER_TEMP/round-$i.out" ]; then
-                mv "$RUNNER_TEMP/round-$i.out" "$RESULTS_DIR/round-$i-failed.json"
-              fi
-            fi
-            tail -n 100 "$RUNNER_TEMP/round-$i.err" \
-              | tee "$RESULTS_DIR/round-$i-stderr-tail.txt"
-            echo "::endgroup::"
+          tail -n 100 "$RUNNER_TEMP/cost.err" | tee "$RESULTS_DIR/cost-stderr-tail.txt"
+          for f in steps.json answers.json meta.json; do
+            [ -f "$out/$f" ] && cp "$out/$f" "$RESULTS_DIR/$f"
           done
-          exit "$failed"
+          [ -d "$out/raw" ] && cp -r "$out/raw" "$RESULTS_DIR/raw"
+          df -h "$RUNNER_TEMP"
+          exit "$status"
 
       - name: Write measurement summary
         if: always()
         shell: bash
         run: |
-          set -euo pipefail
-          mkdir -p "$RESULTS_DIR"
-          # 汇总脚本只用标准库，环境没装好时也能运行。
-          python3 scripts/elasticsearch_navigation_summary.py "$RESULTS_DIR" \
-            --rounds "$ROUNDS" | tee -a "$GITHUB_STEP_SUMMARY"
+          set -uo pipefail
+          if [ -f "$RESULTS_DIR/steps.json" ]; then
+            {
+              echo '| step | mode | s | exit | published | tree RSS MiB | index.db bytes | .ast-cache bytes | kept | phases |'
+              echo '|---|---|---|---|---|---|---|---|---|---|'
+              jq -r '.[] | "| \(.step) | \(.mode) | \(.seconds) | \(.exit) | \(.published) | \(.peak_tree_rss_mib) | \(.index_db_bytes) | \(.ast_cache_bytes) | \(.generations_kept) | \(.phase_seconds | tostring) |"' "$RESULTS_DIR/steps.json"
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f "$RESULTS_DIR/meta.json" ]; then
+            jq '{diff_final_vs_oracle, negative_control_pre_edit_vs_oracle, copy_seconds,
+                 disk_free_gib_before, disk_free_gib_after}' "$RESULTS_DIR/meta.json" \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload measurement evidence
         if: always()

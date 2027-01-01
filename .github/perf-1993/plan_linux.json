@@ -1,0 +1,25 @@
+{
+  "max_files": 60000,
+  "workers": 3,
+  "queries": [
+    [
+      "IndicesService.createIndex",
+      "server/src/main/java/org/elasticsearch/indices/IndicesService.java"
+    ],
+    [
+      "IndicesService.createShard",
+      "server/src/main/java/org/elasticsearch/indices/IndicesService.java"
+    ]
+  ],
+  "edit": {
+    "file": "server/src/main/java/org/elasticsearch/cluster/metadata/MetadataIndexAliasesService.java",
+    "old": "indexService = indicesService.createIndex(index, emptyList(), false);",
+    "new": "indexService = indicesService.createIndex(index, emptyList(), false);\n                    indicesService.createIndex(index, emptyList(), false);"
+  },
+  "rename": {
+    "from": "server/src/main/java/org/elasticsearch/indices/cluster/IndicesClusterStateService.java",
+    "to": "server/src/main/java/org/elasticsearch/indices/cluster/moved/IndicesClusterStateService.java"
+  },
+  "delete": "server/src/test/java/org/elasticsearch/indices/IndicesLifecycleListenerSingleNodeTests.java",
+  "prune_long_paths": false
+}
