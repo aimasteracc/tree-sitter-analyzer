@@ -851,7 +851,8 @@ def _reference_scan(
             )
         if language in _PY_LANGUAGES:
             # #2224：经局部变量别名调用绑定方法的行，另外按别名点名。
-            foreign.extend(local_alias_sites(cache, rel_path, text, bare, open_lines))
+            source = _data.decode("utf-8", "replace")
+            foreign.extend(local_alias_sites(rel_path, source, text, bare, open_lines))
         sites.extend({"file": rel_path, "line": line} for line in open_lines)
     return _with_foreign(sites, foreign), contents
 

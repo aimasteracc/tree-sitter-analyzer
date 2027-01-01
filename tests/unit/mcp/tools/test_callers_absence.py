@@ -607,26 +607,52 @@ _RENAMED = (
     "    rl = console.render_lines\n"
     "    return [rl(item) for item in items]\n"
 )
+#: 别名的生存期与作用域：第 5 行绑定、第 6 行使用、第 7 行改绑、第 8 行是改绑后的使用；
+#: 第 12 行绑定，第 14–15 行的内层函数用同名形参遮蔽它，第 17 行把别名作为实参传递。
+_SCOPES = (
+    "from .widget import Console\n\n\n"
+    "def rebound(console: Console, items, other):\n"
+    "    rl = console.render_lines\n"
+    "    first = rl(items[0])\n"
+    "    rl = other\n"
+    "    return first, rl(items[1])\n\n\n"
+    "def shadowed(console: Console):\n"
+    "    rl = console.render_lines\n\n"
+    "    def inner(rl):\n"
+    "        return rl(1)\n\n"
+    "    return inner(rl)\n"
+)
 
 
-@pytest.fixture
-async def local_alias_root(tmp_path):
+async def _index_package(root, files: dict[str, str]) -> str:
     from tree_sitter_analyzer.mcp.tools.full_index_tool import CodeGraphFullIndexTool
 
-    pkg = tmp_path / "pkg"
+    pkg = root / "pkg"
     pkg.mkdir()
     for name, text in {
         "__init__.py": "",
         "widget.py": _CONSOLE_WIDGET,
-        "layout.py": _LAYOUT,
-        "renamed.py": _RENAMED,
+        **files,
     }.items():
         (pkg / name).write_text(text, encoding="utf-8")
-    indexed = await CodeGraphFullIndexTool(str(tmp_path)).execute(
+    indexed = await CodeGraphFullIndexTool(str(root)).execute(
         {"mode": "full", "max_files": 20}
     )
     assert indexed["published"] is True
-    return str(tmp_path)
+    return str(root)
+
+
+@pytest.fixture
+async def local_alias_root(tmp_path):
+    return await _index_package(
+        tmp_path, {"layout.py": _LAYOUT, "renamed.py": _RENAMED}
+    )
+
+
+@pytest.fixture
+async def alias_scopes_root(tmp_path):
+    # non_call_reference_sites 最多列 5 个位置，生存期 / 作用域的夹具单独建索引。
+    return await _index_package(tmp_path, {"scopes.py": _SCOPES})
 
 
 def _file_sites(result: dict, file: str) -> list[dict]:
@@ -676,3 +702,28 @@ async def test_local_alias_sites_only_add_evidence(local_alias_root) -> None:
         "incomplete",
         "NON_CALL_REFERENCES",
     )
+
+
+@pytest.mark.asyncio
+async def test_alias_uses_end_at_the_rebinding(alias_scopes_root) -> None:
+    # Issue #2224（Codex P2）：`rl = other` 之后的 `rl(...)` 不再是目标方法，不得点名。
+    result = await _callers(alias_scopes_root, "Console.render_lines")
+
+    assert [s for s in _file_sites(result, "pkg/scopes.py") if s["line"] <= 8] == [
+        {"file": "pkg/scopes.py", "line": 5},
+        {"file": "pkg/scopes.py", "line": 6, "alias": "rl"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_nested_function_shadowing_the_alias_is_not_named(
+    alias_scopes_root,
+) -> None:
+    # Issue #2224（Codex P2）：内层函数的同名形参遮蔽别名，其中的使用不得点名；
+    # 外层把别名作为实参传递（第 17 行）仍要点名。
+    result = await _callers(alias_scopes_root, "Console.render_lines")
+
+    assert [s for s in _file_sites(result, "pkg/scopes.py") if s["line"] > 8] == [
+        {"file": "pkg/scopes.py", "line": 12},
+        {"file": "pkg/scopes.py", "line": 17, "alias": "rl"},
+    ]
