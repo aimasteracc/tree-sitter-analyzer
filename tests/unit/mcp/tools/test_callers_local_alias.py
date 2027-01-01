@@ -13,9 +13,9 @@ import pytest
 from tree_sitter_analyzer.mcp.tools.callers_local_alias import local_alias_sites
 
 
-def _alias_sites_of(source: str) -> list[dict]:
-    """第 2 行是绑定行（扫描已列出的引用行）；源码没有注释与字符串，直接当扫描文本。"""
-    return local_alias_sites("pkg/m.py", source, source, "render_lines", [2])
+def _alias_sites_of(source: str, line: int = 2) -> list[dict]:
+    """第 ``line`` 行是绑定行（扫描已列出的引用行）；源码没有注释与字符串，直接当扫描文本。"""
+    return local_alias_sites("pkg/m.py", source, source, "render_lines", [line])
 
 
 def test_deeper_rebinding_does_not_hide_the_alias_in_an_intermediate_function() -> None:
@@ -139,6 +139,9 @@ def test_alias_enrichment_work_grows_linearly_with_the_file(monkeypatch) -> None
         "    match items:\n        case [*rl]:\n            pass\n",
         "    match items:\n        case {**rl}:\n            pass\n",
         "    def swap():\n        nonlocal rl\n        rl = items\n",
+        # PR #2226 Codex P2：分开写的多条 nonlocal 声明，每一条都要算（两种先后顺序）。
+        "    def swap():\n        nonlocal first\n        nonlocal rl\n        rl = items\n",
+        "    def swap():\n        nonlocal rl\n        nonlocal first\n        rl = items\n",
         "    [(rl := item) for item in items]\n",
     ],
 )
@@ -207,7 +210,44 @@ def test_global_declaration_in_inner_function_shadows_the_alias() -> None:
     assert _alias_sites_of(source) == []
 
 
-@pytest.mark.skipif(sys.version_info < (3, 12), reason="type parameters need 3.12")
+@pytest.mark.parametrize(
+    "declarations",
+    [
+        "        global other\n        global rl\n",
+        "        global rl\n        global other\n",
+    ],
+)
+def test_each_separate_global_declaration_shadows_the_alias(declarations) -> None:
+    # PR #2226 Codex P2：`global other` 与 `global rl` 分两条写时，两条都要算；
+    # 内层函数的 `rl(1)`（第 6 行）读模块级的 `rl`，不点名。
+    source = (
+        "def f(console):\n"
+        "    rl = console.render_lines\n"
+        "    def g():\n" + declarations + "        return rl(1)\n"
+        "    return g\n"
+    )
+
+    assert _alias_sites_of(source) == []
+
+
+def test_binding_in_a_class_body_is_not_a_function_local_alias() -> None:
+    # PR #2226 Codex P2：函数里嵌套的类体中的 `rl = console.render_lines` 是类属性，
+    # 不是函数的局部变量：方法里（第 5 行）和函数里（第 6 行）的 `rl(...)` 都不点名。
+    source = (
+        "def f(console):\n"
+        "    class Panel:\n"
+        "        rl = console.render_lines\n"
+        "        def draw(self):\n"
+        "            return rl(1)\n"
+        "    return Panel, rl(2)\n"
+    )
+
+    assert _alias_sites_of(source, line=3) == []
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 12), reason="type parameters need 3.12 (#2224)"
+)
 def test_type_parameter_of_inner_function_shadows_the_alias() -> None:
     # Issue #2224：`def g[rl]()` 的类型形参遮蔽别名，第 5 行不点名。
     source = (
@@ -221,7 +261,9 @@ def test_type_parameter_of_inner_function_shadows_the_alias() -> None:
     assert _alias_sites_of(source) == []
 
 
-@pytest.mark.skipif(sys.version_info < (3, 12), reason="type statements need 3.12")
+@pytest.mark.skipif(
+    sys.version_info < (3, 12), reason="type statements need 3.12 (#2224)"
+)
 def test_type_statement_ends_the_alias_lifetime() -> None:
     # Issue #2224：`type rl = int` 改绑 `rl`，之后的 `rl(1)` 不点名。
     source = (
@@ -290,7 +332,9 @@ def test_default_in_class_that_binds_the_name_reads_the_class_variable() -> None
     assert _alias_sites_of(source) == []
 
 
-@pytest.mark.skipif(sys.version_info < (3, 12), reason="type parameters need 3.12")
+@pytest.mark.skipif(
+    sys.version_info < (3, 12), reason="type parameters need 3.12 (#2224)"
+)
 def test_default_under_same_name_type_parameter_is_not_the_alias() -> None:
     # Issue #2224：`def g[rl](fn=rl)` 的默认值在类型形参的作用域里求值（PEP 695），
     # 读到的是类型形参；只有装饰器（第 3 行）在外层求值，照常点名。
@@ -306,7 +350,9 @@ def test_default_under_same_name_type_parameter_is_not_the_alias() -> None:
     assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 3, "alias": "rl"}]
 
 
-@pytest.mark.skipif(sys.version_info < (3, 12), reason="type statements need 3.12")
+@pytest.mark.skipif(
+    sys.version_info < (3, 12), reason="type statements need 3.12 (#2224)"
+)
 def test_type_statement_with_same_name_type_parameter_is_not_the_alias() -> None:
     # Issue #2224：`type Pair[rl] = tuple[rl, rl]` 的值里 `rl` 是类型形参，不点名。
     source = (
