@@ -838,3 +838,45 @@ def test_alias_enrichment_work_grows_linearly_with_the_file(monkeypatch) -> None
     ten, twenty, thirty = (_walk_visits(monkeypatch, n) for n in (10, 20, 30))
 
     assert twenty - ten == thirty - twenty
+
+
+@pytest.mark.parametrize(
+    "rebinding",
+    [
+        "    rl = items\n",
+        "    rl += 1\n",
+        "    (rl := items)\n",
+        "    for rl in items:\n        pass\n",
+        "    with items as rl:\n        pass\n",
+        "    del rl\n",
+        "    def rl():\n        pass\n",
+        "    class rl:\n        pass\n",
+        "    try:\n        pass\n    except Exception as rl:\n        pass\n",
+        "    import os as rl\n",
+        "    match items:\n        case [*rl]:\n            pass\n",
+        "    match items:\n        case {**rl}:\n            pass\n",
+    ],
+)
+def test_every_rebinding_form_ends_the_alias_lifetime(rebinding) -> None:
+    # Issue #2224：模块说明里列出的每种改绑都结束别名的生存期，之后的 `rl(1)` 不点名。
+    source = (
+        "def f(console, items):\n"
+        "    rl = console.render_lines\n"
+        "    first = rl(0)\n" + rebinding + "    return first, rl(1)\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 3, "alias": "rl"}]
+
+
+def test_module_level_binding_is_not_followed() -> None:
+    # Issue #2224：范围只到绑定所在的函数，模块级别名不点名其使用。
+    source = "import x\nrl = x.render_lines\nrl(1)\n"
+
+    assert _alias_sites_of(source) == []
+
+
+def test_unparsable_source_adds_no_alias_sites() -> None:
+    # Issue #2224：源码无法解析时不加证据（绑定行本身仍由引用扫描列出）。
+    source = "def f(console):\n    rl = console.render_lines\n    rl(1\n"
+
+    assert _alias_sites_of(source) == []
