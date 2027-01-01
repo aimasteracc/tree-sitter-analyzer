@@ -11,9 +11,14 @@ Python 的裸调用按设计不绑定到方法（解析到 ``unknown``，也不�
 
 * 生存期：从绑定行之后，到同一作用域里第一次改绑 ``local`` 的那一行为止
   （赋值、``for`` / ``with`` 目标、``del``、同名的 ``def`` / ``class``、``except ... as``、
-  ``import ... as``）；改绑那一行的读取仍算（``rl = rl(x)``）。
-* 作用域：内层函数、lambda、推导式、类体若自己绑定 ``local``（同名形参或赋值），
-  其中的读取指的是它自己的变量，不点名；不绑定的内层作用域读到的是外层别名，照常点名。
+  ``import ... as``、``match`` 的捕获）；改绑那一行的读取仍算（``rl = rl(x)``）。
+* 作用域：内层函数、lambda、推导式、类体若在它自己这一层绑定 ``local``（同名形参或
+  赋值；更深一层函数里的赋值不算），其中的读取指的是它自己的变量，不点名；不绑定的
+  内层作用域读到的是外层别名，照常点名。
+
+判定不看控制流：生存期按行序止于第一次改绑（分支里的改绑之后也不再点名）；
+``nonlocal`` / ``global`` 声明与推导式里的海象赋值不作特别处理。这些情形多列或少列的
+只是证据，完整性结论不受影响。
 
 范围只到绑定所在的函数；模块级别名、元组赋值、其他语言不在此处理。源码无法解析时
 不点名：绑定行本身仍留在 ``non_call_reference_sites``，答复仍非 ``complete``。
@@ -62,7 +67,7 @@ def local_alias_sites(
         return []
     try:
         tree = ast.parse(source.removeprefix("\ufeff"))
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError):
         return []
     known = set(lines)
     found: dict[int, str] = {}
@@ -135,17 +140,34 @@ def _bound_name(statement: ast.AST | None, bare: str) -> str | None:
     return None
 
 
-def _scope_nodes(node: ast.AST, local: str) -> Iterator[ast.AST]:
-    """``node`` 之下看得到外层 ``local`` 的节点：自己绑定 ``local`` 的内层作用域只给出
-    作用域节点本身（它的名字可能改绑 ``local``），不进入其内部。"""
-    for child in ast.iter_child_nodes(node):
-        yield child
-        if not (isinstance(child, _SCOPES) and _binds(child, local)):
-            yield from _scope_nodes(child, local)
+def _scope_nodes(root: ast.AST, local: str) -> list[ast.AST]:
+    """``root`` 之下看得到外层 ``local`` 的节点：自己绑定 ``local`` 的内层作用域只给出
+    作用域节点本身（它的名字可能改绑 ``local``），不进入其内部。
+
+    用显式栈遍历：合法源码里很深的表达式（上千项的加法链）不会耗尽调用栈。"""
+    found: list[ast.AST] = []
+    stack = list(ast.iter_child_nodes(root))
+    while stack:
+        node = stack.pop()
+        found.append(node)
+        if not (isinstance(node, _SCOPES) and _binds(node, local)):
+            stack.extend(ast.iter_child_nodes(node))
+    return found
+
+
+def _own_nodes(scope: ast.AST) -> Iterator[ast.AST]:
+    """``scope`` 自己这一层作用域的节点：更内层的作用域只给出节点本身（它的名字属于
+    ``scope``），不进入其内部——那里的绑定是它自己的。"""
+    stack = list(ast.iter_child_nodes(scope))
+    while stack:
+        node = stack.pop()
+        yield node
+        if not isinstance(node, _SCOPES):
+            stack.extend(ast.iter_child_nodes(node))
 
 
 def _binds(scope: ast.AST, local: str) -> bool:
-    """内层作用域自己绑定 ``local``：同名形参，或其中任何对 ``local`` 的写入。"""
+    """内层作用域自己绑定 ``local``：同名形参，或它自己这一层对 ``local`` 的写入。"""
     if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
         arguments = scope.args
         params = [
@@ -156,7 +178,7 @@ def _binds(scope: ast.AST, local: str) -> bool:
         ]
         if any(param.arg == local for param in params):
             return True
-    return any(_rebinds(node, local) for node in ast.walk(scope) if node is not scope)
+    return any(_rebinds(node, local) for node in _own_nodes(scope))
 
 
 def _rebinds(node: ast.AST, local: str) -> bool:
@@ -169,6 +191,10 @@ def _rebinds(node: ast.AST, local: str) -> bool:
         return node.name == local
     if isinstance(node, ast.alias):
         return (node.asname or node.name.partition(".")[0]) == local
+    if isinstance(node, (ast.MatchAs, ast.MatchStar)):
+        return node.name == local
+    if isinstance(node, ast.MatchMapping):
+        return node.rest == local
     return False
 
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from tree_sitter_analyzer.mcp.tools.callers_local_alias import local_alias_sites
 from tree_sitter_analyzer.mcp.tools.callers_tool import CodeGraphCallersTool
 
 _WIDGET = (
@@ -727,3 +728,53 @@ async def test_nested_function_shadowing_the_alias_is_not_named(
         {"file": "pkg/scopes.py", "line": 12},
         {"file": "pkg/scopes.py", "line": 17, "alias": "rl"},
     ]
+
+
+def _alias_sites_of(source: str) -> list[dict]:
+    """第 2 行是绑定行（扫描已列出的引用行）；源码没有注释与字符串，直接当扫描文本。"""
+    return local_alias_sites("pkg/m.py", source, source, "render_lines", [2])
+
+
+def test_deeper_rebinding_does_not_hide_the_alias_in_an_intermediate_function() -> None:
+    # Issue #2224（Codex P2）：更深一层函数自己的 `rl = 2` 不是 wrapper 的绑定，
+    # wrapper 里第 5 行经别名的调用仍要点名；更深一层里的读取（第 9 行）不点名。
+    source = (
+        "def wrapped(console):\n"
+        "    rl = console.render_lines\n\n"
+        "    def wrapper():\n"
+        "        result = rl(1)\n\n"
+        "        def unrelated():\n"
+        "            rl = 2\n"
+        "            return rl\n\n"
+        "        return result, unrelated\n\n"
+        "    return wrapper\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 5, "alias": "rl"}]
+
+
+def test_match_capture_ends_the_alias_lifetime() -> None:
+    # Issue #2224（Codex P2）：`case {"callback": rl}` 把 `rl` 改绑为捕获值，
+    # 第 6 行的 `rl(1)` 不再是目标方法。
+    source = (
+        "def matched(console, value):\n"
+        "    rl = console.render_lines\n"
+        "    first = rl(0)\n"
+        "    match value:\n"
+        '        case {"callback": rl}:\n'
+        "            return first, rl(1)\n"
+        "    return first\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 3, "alias": "rl"}]
+
+
+def test_deep_expression_does_not_exhaust_the_walker() -> None:
+    # Issue #2224（Codex P2）：1,100 项的加法链是合法源码，遍历不得抛 RecursionError。
+    source = (
+        "def deep(console):\n"
+        "    rl = console.render_lines\n"
+        "    return rl(1)" + " + 1" * 1100 + "\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 3, "alias": "rl"}]
