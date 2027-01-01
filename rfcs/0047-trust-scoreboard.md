@@ -1,12 +1,12 @@
 # RFC-0047: Trust scoreboard — measure "trust TSA over grep" for `nav callers` in CI
 
 - **Status**: accepted (2026-12-26; the open questions are resolved at the end; phase 1 implemented
-  in #2164; phase 2 in progress: the sweep writes records and groups, the workflow scores the four
-  nightly repos and merges the board, and `nightly.json` waits for the first nightly run and its
-  dogfood review)
+  in #2164; phase 2 implemented in #2181; `nightly.json` pinned from the first complete nightly
+  run, 53100953296 on develop `bafd07a3`, after an AI review of every `missed` identity
+  (#2181 comment 8275021456); phase 3 pending)
 - **Author(s)**: @aimasteracc (drafted with an agent session)
 - **Created**: 2026-12-26
-- **Last updated**: 2026-12-26
+- **Last updated**: 2027-01-01
 - **Tracking issue**: none; this RFC's PR (#2159) and the three phase PRs (§7) link to each other
 - **Builds on**: RFC-0028 §1 (honesty invariant), RFC-0040 (proof-carrying completeness),
   RFC-0044 (absence certificates). Numbered 0047 because draft PR #2108 already uses "RFC-0046".
@@ -438,7 +438,7 @@ and record a verdict per identity in the phase-2 PR (USE + MEASURE, CLAUDE.md §
 - [x] `scoreboard.py` and `grep_cost.py` exist; neither imports `tree_sitter_analyzer`
 - [ ] Every §1 field is pinned by at least one phase-1 unit test
 - [x] PR tier: `pr.json` pinned; `lies == 0` and `bound_lies == 0` in every group
-- [ ] Nightly: rich, gson, hono and zod scored; `nightly.json` pinned; table in the run summary;
+- [x] Nightly: rich, gson, hono and zod scored; `nightly.json` pinned; table in the run summary;
       JSON artifact uploaded
 - [ ] Release: no `callers_at_least` remains; `evaluate()` rejects it; each of the 13 checks has a
       label with its `source`; `release.json` pinned
@@ -447,6 +447,8 @@ and record a verdict per identity in the phase-2 PR (USE + MEASURE, CLAUDE.md §
       (PR tier: pinned per record, see the §4 clarification)
 - [ ] CLI↔MCP parity: 0 mismatches over the release targets; the projection has one definition
 - [ ] Dogfood verdicts for the first nightly's identities recorded in the phase-2 PR
+      (2027-01-01: an AI review of all 24 distinct `missed` identities on rich and gson is recorded
+      in #2181 comment 8275021456; there were no `false` identities. A person's review is pending.)
 - [ ] No CODEMAPS change needed (no surface change) — confirmed by the codemap contract staying green
 
 ## What this RFC does NOT do (deferred)
