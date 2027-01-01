@@ -778,3 +778,63 @@ def test_deep_expression_does_not_exhaust_the_walker() -> None:
     )
 
     assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 3, "alias": "rl"}]
+
+
+def test_definition_time_expressions_of_a_shadowing_function_are_named() -> None:
+    # Issue #2224（Codex P2）：`inner` 的形参遮蔽别名，但装饰器（第 4 行）与默认值
+    # （第 5 行）在外层求值，仍要点名；函数体里的 `rl(2)`（第 6 行）是形参，不点名。
+    source = (
+        "def outer(console):\n"
+        "    rl = console.render_lines\n\n"
+        "    @rl(0)\n"
+        "    def inner(rl=rl(1)):\n"
+        "        return rl(2)\n\n"
+        "    return inner\n"
+    )
+
+    assert _alias_sites_of(source) == [
+        {"file": "pkg/m.py", "line": 4, "alias": "rl"},
+        {"file": "pkg/m.py", "line": 5, "alias": "rl"},
+    ]
+
+
+def _walk_visits(monkeypatch, functions: int) -> int:
+    """``functions`` 个各自绑定并调用别名的小函数：统计遍历语法树给出的节点数。"""
+    import ast
+
+    source = "".join(
+        f"def f{i}(console):\n    rl = console.render_lines\n    return rl(1)\n\n\n"
+        for i in range(functions)
+    )
+    visits = 0
+    walk, children = ast.walk, ast.iter_child_nodes
+
+    def counted(function):
+        def wrapper(node):
+            nonlocal visits
+            for child in function(node):
+                visits += 1
+                yield child
+
+        return wrapper
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ast, "walk", counted(walk))
+        patch.setattr(ast, "iter_child_nodes", counted(children))
+        sites = local_alias_sites(
+            "pkg/m.py",
+            source,
+            source,
+            "render_lines",
+            [2 + 5 * i for i in range(functions)],
+        )
+    assert len(sites) == functions
+    return visits
+
+
+def test_alias_enrichment_work_grows_linearly_with_the_file(monkeypatch) -> None:
+    # Issue #2224（Codex P2）：每个绑定行不得重新遍历整个文件——函数数每多 10 个，
+    # 遍历的节点数增加同样多（线性），而不是越来越多（平方）。
+    ten, twenty, thirty = (_walk_visits(monkeypatch, n) for n in (10, 20, 30))
+
+    assert twenty - ten == thirty - twenty

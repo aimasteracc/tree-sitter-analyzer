@@ -27,6 +27,7 @@ Python 的裸调用按设计不绑定到方法（解析到 ``unknown``，也不�
 from __future__ import annotations
 
 import ast
+import bisect
 import re
 from collections.abc import Iterator, Sequence
 from typing import Any
@@ -35,6 +36,7 @@ from typing import Any
 #: 只有命中预筛的文件才解析语法树；是否真是别名绑定由语法树决定。
 _BINDING = r"^\s*([A-Za-z_]\w*)\s*(?::[^=\n]+)?=\s*[A-Za-z_][\w.]*\.{bare}[ \t\r]*$"
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+_Function = ast.FunctionDef | ast.AsyncFunctionDef
 #: 自成作用域的节点：其中对 ``local`` 的绑定不影响外层别名。
 _SCOPES = (
     ast.FunctionDef,
@@ -69,10 +71,17 @@ def local_alias_sites(
         tree = ast.parse(source.removeprefix("\ufeff"))
     except (SyntaxError, ValueError, RecursionError):
         return []
+    # 整个文件只遍历一次：每个绑定行只看包含它的那个函数。
+    functions = sorted(
+        (node for node in ast.walk(tree) if isinstance(node, _FUNCTIONS)),
+        key=lambda node: node.lineno,
+    )
+    starts = [function.lineno for function in functions]
     known = set(lines)
     found: dict[int, str] = {}
     for line in candidates:
-        alias = _alias_uses(tree, line, bare)
+        function = _innermost_function(functions, starts, line)
+        alias = None if function is None else _alias_uses(function, line, bare)
         if alias is None:
             continue
         local, uses = alias
@@ -82,11 +91,10 @@ def local_alias_sites(
     return [{"file": rel_path, "line": n, "alias": found[n]} for n in sorted(found)]
 
 
-def _alias_uses(tree: ast.AST, line: int, bare: str) -> tuple[str, list[int]] | None:
+def _alias_uses(
+    function: _Function, line: int, bare: str
+) -> tuple[str, list[int]] | None:
     """``line`` 上的别名名字及其生存期内的读取行；该行不是别名绑定时为 None。"""
-    function = _innermost_function(tree, line)
-    if function is None:
-        return None
     statement = next(
         (
             node
@@ -115,16 +123,17 @@ def _alias_uses(tree: ast.AST, line: int, bare: str) -> tuple[str, list[int]] | 
 
 
 def _innermost_function(
-    tree: ast.AST, line: int
-) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
-    best: ast.FunctionDef | ast.AsyncFunctionDef | None = None
-    for node in ast.walk(tree):
-        if isinstance(node, _FUNCTIONS) and node.lineno <= line <= (
-            node.end_lineno or node.lineno
-        ):
-            if best is None or node.lineno > best.lineno:
-                best = node
-    return best
+    functions: Sequence[_Function], starts: Sequence[int], line: int
+) -> _Function | None:
+    """包含 ``line`` 的最内层函数。
+
+    包含它的函数一层套一层，最内层的起始行最大；所以在起始行不超过 ``line`` 的函数里
+    从后往前找，第一个覆盖 ``line`` 的就是它。"""
+    for index in range(bisect.bisect_right(starts, line) - 1, -1, -1):
+        function = functions[index]
+        if (function.end_lineno or function.lineno) >= line:
+            return function
+    return None
 
 
 def _bound_name(statement: ast.AST | None, bare: str) -> str | None:
@@ -142,7 +151,7 @@ def _bound_name(statement: ast.AST | None, bare: str) -> str | None:
 
 def _scope_nodes(root: ast.AST, local: str) -> list[ast.AST]:
     """``root`` 之下看得到外层 ``local`` 的节点：自己绑定 ``local`` 的内层作用域只给出
-    作用域节点本身（它的名字可能改绑 ``local``），不进入其内部。
+    作用域节点本身（它的名字可能改绑 ``local``）和定义时在外层求值的部分，不进入其内部。
 
     用显式栈遍历：合法源码里很深的表达式（上千项的加法链）不会耗尽调用栈。"""
     found: list[ast.AST] = []
@@ -150,9 +159,42 @@ def _scope_nodes(root: ast.AST, local: str) -> list[ast.AST]:
     while stack:
         node = stack.pop()
         found.append(node)
-        if not (isinstance(node, _SCOPES) and _binds(node, local)):
+        if isinstance(node, _SCOPES) and _binds(node, local):
+            stack.extend(_outer_parts(node))
+        else:
             stack.extend(ast.iter_child_nodes(node))
     return found
+
+
+def _outer_parts(scope: ast.AST) -> list[ast.AST]:
+    """内层作用域里定义时在外层求值的部分：装饰器、默认值、注解、基类与关键字、
+    推导式的第一个迭代器。"""
+    if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+        arguments = scope.args
+        parts: list[ast.AST] = [
+            *arguments.defaults,
+            *(d for d in arguments.kw_defaults if d is not None),
+        ]
+        if isinstance(scope, ast.Lambda):
+            return parts
+        annotations = [p.annotation for p in _params(arguments) if p.annotation]
+        returns = [scope.returns] if scope.returns is not None else []
+        return [*scope.decorator_list, *parts, *annotations, *returns]
+    if isinstance(scope, ast.ClassDef):
+        keywords = [keyword.value for keyword in scope.keywords]
+        return [*scope.decorator_list, *scope.bases, *keywords]
+    if isinstance(scope, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+        return [scope.generators[0].iter]
+    return []
+
+
+def _params(arguments: ast.arguments) -> list[ast.arg]:
+    return [
+        *arguments.posonlyargs,
+        *arguments.args,
+        *arguments.kwonlyargs,
+        *(p for p in (arguments.vararg, arguments.kwarg) if p is not None),
+    ]
 
 
 def _own_nodes(scope: ast.AST) -> Iterator[ast.AST]:
@@ -169,14 +211,7 @@ def _own_nodes(scope: ast.AST) -> Iterator[ast.AST]:
 def _binds(scope: ast.AST, local: str) -> bool:
     """内层作用域自己绑定 ``local``：同名形参，或它自己这一层对 ``local`` 的写入。"""
     if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-        arguments = scope.args
-        params = [
-            *arguments.posonlyargs,
-            *arguments.args,
-            *arguments.kwonlyargs,
-            *(p for p in (arguments.vararg, arguments.kwarg) if p is not None),
-        ]
-        if any(param.arg == local for param in params):
+        if any(param.arg == local for param in _params(scope.args)):
             return True
     return any(_rebinds(node, local) for node in _own_nodes(scope))
 
