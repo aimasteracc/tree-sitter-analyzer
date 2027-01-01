@@ -1,0 +1,319 @@
+"""#2224：``local_alias_sites`` 直接按源码判定局部别名的生存期与作用域。
+
+经索引、经 callers 答复的端到端情形在 ``test_callers_absence.py``；这里只测本模块
+对 Python 名字绑定与解析规则（语言参考“执行模型” §4.2）的判定。
+"""
+
+from __future__ import annotations
+
+import sys
+
+import pytest
+
+from tree_sitter_analyzer.mcp.tools.callers_local_alias import local_alias_sites
+
+
+def _alias_sites_of(source: str) -> list[dict]:
+    """第 2 行是绑定行（扫描已列出的引用行）；源码没有注释与字符串，直接当扫描文本。"""
+    return local_alias_sites("pkg/m.py", source, source, "render_lines", [2])
+
+
+def test_deeper_rebinding_does_not_hide_the_alias_in_an_intermediate_function() -> None:
+    # Issue #2224（Codex P2）：更深一层函数自己的 `rl = 2` 不是 wrapper 的绑定，
+    # wrapper 里第 5 行经别名的调用仍要点名；更深一层里的读取（第 9 行）不点名。
+    source = (
+        "def wrapped(console):\n"
+        "    rl = console.render_lines\n\n"
+        "    def wrapper():\n"
+        "        result = rl(1)\n\n"
+        "        def unrelated():\n"
+        "            rl = 2\n"
+        "            return rl\n\n"
+        "        return result, unrelated\n\n"
+        "    return wrapper\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 5, "alias": "rl"}]
+
+
+def test_match_capture_ends_the_alias_lifetime() -> None:
+    # Issue #2224（Codex P2）：`case {"callback": rl}` 把 `rl` 改绑为捕获值，
+    # 第 6 行的 `rl(1)` 不再是目标方法。
+    source = (
+        "def matched(console, value):\n"
+        "    rl = console.render_lines\n"
+        "    first = rl(0)\n"
+        "    match value:\n"
+        '        case {"callback": rl}:\n'
+        "            return first, rl(1)\n"
+        "    return first\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 3, "alias": "rl"}]
+
+
+def test_deep_expression_does_not_exhaust_the_walker() -> None:
+    # Issue #2224（Codex P2）：1,100 项的加法链是合法源码，遍历不得抛 RecursionError。
+    source = (
+        "def deep(console):\n"
+        "    rl = console.render_lines\n"
+        "    return rl(1)" + " + 1" * 1100 + "\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 3, "alias": "rl"}]
+
+
+def test_definition_time_expressions_of_a_shadowing_function_are_named() -> None:
+    # Issue #2224（Codex P2）：`inner` 的形参遮蔽别名，但装饰器（第 4 行）与默认值
+    # （第 5 行）在外层求值，仍要点名；函数体里的 `rl(2)`（第 6 行）是形参，不点名。
+    source = (
+        "def outer(console):\n"
+        "    rl = console.render_lines\n\n"
+        "    @rl(0)\n"
+        "    def inner(rl=rl(1)):\n"
+        "        return rl(2)\n\n"
+        "    return inner\n"
+    )
+
+    assert _alias_sites_of(source) == [
+        {"file": "pkg/m.py", "line": 4, "alias": "rl"},
+        {"file": "pkg/m.py", "line": 5, "alias": "rl"},
+    ]
+
+
+def _walk_visits(monkeypatch, functions: int) -> int:
+    """``functions`` 个各自绑定并调用别名的小函数：统计遍历语法树给出的节点数。"""
+    import ast
+
+    source = "".join(
+        f"def f{i}(console):\n    rl = console.render_lines\n    return rl(1)\n\n\n"
+        for i in range(functions)
+    )
+    visits = 0
+    walk, children = ast.walk, ast.iter_child_nodes
+
+    def counted(function):
+        def wrapper(node):
+            nonlocal visits
+            for child in function(node):
+                visits += 1
+                yield child
+
+        return wrapper
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ast, "walk", counted(walk))
+        patch.setattr(ast, "iter_child_nodes", counted(children))
+        sites = local_alias_sites(
+            "pkg/m.py",
+            source,
+            source,
+            "render_lines",
+            [2 + 5 * i for i in range(functions)],
+        )
+    assert len(sites) == functions
+    return visits
+
+
+def test_alias_enrichment_work_grows_linearly_with_the_file(monkeypatch) -> None:
+    # Issue #2224（Codex P2）：每个绑定行不得重新遍历整个文件——函数数每多 10 个，
+    # 遍历的节点数增加同样多（线性），而不是越来越多（平方）。
+    ten, twenty, thirty = (_walk_visits(monkeypatch, n) for n in (10, 20, 30))
+
+    assert twenty - ten == thirty - twenty
+
+
+@pytest.mark.parametrize(
+    "rebinding",
+    [
+        "    rl = items\n",
+        "    rl += 1\n",
+        "    (rl := items)\n",
+        "    for rl in items:\n        pass\n",
+        "    with items as rl:\n        pass\n",
+        "    del rl\n",
+        "    def rl():\n        pass\n",
+        "    class rl:\n        pass\n",
+        "    try:\n        pass\n    except Exception as rl:\n        pass\n",
+        "    import os as rl\n",
+        "    match items:\n        case [*rl]:\n            pass\n",
+        "    match items:\n        case {**rl}:\n            pass\n",
+        "    def swap():\n        nonlocal rl\n        rl = items\n",
+        "    [(rl := item) for item in items]\n",
+    ],
+)
+def test_every_rebinding_form_ends_the_alias_lifetime(rebinding) -> None:
+    # Issue #2224：模块说明里列出的每种改绑都结束别名的生存期，之后的 `rl(1)` 不点名。
+    source = (
+        "def f(console, items):\n"
+        "    rl = console.render_lines\n"
+        "    first = rl(0)\n" + rebinding + "    return first, rl(1)\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 3, "alias": "rl"}]
+
+
+def test_module_level_binding_is_not_followed() -> None:
+    # Issue #2224：范围只到绑定所在的函数，模块级别名不点名其使用。
+    source = "import x\nrl = x.render_lines\nrl(1)\n"
+
+    assert _alias_sites_of(source) == []
+
+
+def test_unparsable_source_adds_no_alias_sites() -> None:
+    # Issue #2224：源码无法解析时不加证据（绑定行本身仍由引用扫描列出）。
+    source = "def f(console):\n    rl = console.render_lines\n    rl(1\n"
+
+    assert _alias_sites_of(source) == []
+
+
+def test_annotation_only_statement_keeps_the_alias() -> None:
+    # Issue #2224（Codex P2）：`rl: object` 只加注解、不改绑，第 4 行的 `rl(1)` 仍调用目标方法。
+    source = (
+        "def f(console):\n"
+        "    rl = console.render_lines\n"
+        "    rl: object\n"
+        "    return rl(1)\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 4, "alias": "rl"}]
+
+
+def test_annotation_only_in_inner_function_shadows_the_alias() -> None:
+    # Issue #2224：内层函数里的 `rl: int` 让 `rl` 成为它自己的局部名，第 5 行不点名。
+    source = (
+        "def f(console):\n"
+        "    rl = console.render_lines\n\n"
+        "    def g():\n"
+        "        rl: int\n"
+        "        return rl\n\n"
+        "    return g\n"
+    )
+
+    assert _alias_sites_of(source) == []
+
+
+def test_global_declaration_in_inner_function_shadows_the_alias() -> None:
+    # Issue #2224：`global rl` 让内层函数读模块级的 `rl`，不是外层别名，第 6 行不点名。
+    source = (
+        "def f(console):\n"
+        "    rl = console.render_lines\n\n"
+        "    def g():\n"
+        "        global rl\n"
+        "        return rl(1)\n\n"
+        "    return g\n"
+    )
+
+    assert _alias_sites_of(source) == []
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="type parameters need 3.12")
+def test_type_parameter_of_inner_function_shadows_the_alias() -> None:
+    # Issue #2224：`def g[rl]()` 的类型形参遮蔽别名，第 5 行不点名。
+    source = (
+        "def f(console):\n"
+        "    rl = console.render_lines\n\n"
+        "    def g[rl]():\n"
+        "        return rl\n\n"
+        "    return g\n"
+    )
+
+    assert _alias_sites_of(source) == []
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="type statements need 3.12")
+def test_type_statement_ends_the_alias_lifetime() -> None:
+    # Issue #2224：`type rl = int` 改绑 `rl`，之后的 `rl(1)` 不点名。
+    source = (
+        "def f(console):\n"
+        "    rl = console.render_lines\n"
+        "    first = rl(0)\n"
+        "    type rl = int\n"
+        "    return first, rl(1)\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 3, "alias": "rl"}]
+
+
+def test_walrus_in_comprehension_of_inner_function_shadows_the_alias() -> None:
+    # Issue #2224：推导式里的 `rl := item` 绑定在 g（PEP 572），不是外层别名的改绑：
+    # g 里的第 5 行不点名，外层第 6 行仍点名。
+    source = (
+        "def f(console, items):\n"
+        "    rl = console.render_lines\n"
+        "    def g():\n"
+        "        [(rl := item) for item in items]\n"
+        "        return rl(0)\n"
+        "    return g, rl(1)\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 6, "alias": "rl"}]
+
+
+@pytest.mark.parametrize(
+    ("scope", "line"),
+    [
+        ("        def draw(self):\n            return rl(1)\n", 6),
+        ("        draw = lambda self: rl(1)\n", 5),
+        ("        drawn = [rl(item) for item in ()]\n", 5),
+    ],
+)
+def test_class_binding_does_not_hide_the_alias_from_scopes_in_its_body(
+    scope, line
+) -> None:
+    # Issue #2224：类体里的 `rl = None` 只在类体内可见；类体中的函数、lambda、推导式
+    # 读到的仍是外层别名，其中的 `rl(...)` 行点名。
+    source = (
+        "def f(console):\n"
+        "    rl = console.render_lines\n"
+        "    class Panel:\n"
+        "        rl = None\n" + scope + "    return Panel\n"
+    )
+
+    assert _alias_sites_of(source) == [
+        {"file": "pkg/m.py", "line": line, "alias": "rl"}
+    ]
+
+
+def test_default_in_class_that_binds_the_name_reads_the_class_variable() -> None:
+    # Issue #2224：绑定 `rl` 的类体里，方法的默认值在类体中求值，读到的是 `rl = None`，不点名。
+    source = (
+        "def f(console):\n"
+        "    rl = console.render_lines\n"
+        "    class Panel:\n"
+        "        rl = None\n"
+        "        def draw(self, fn=rl):\n"
+        "            return fn\n"
+        "    return Panel\n"
+    )
+
+    assert _alias_sites_of(source) == []
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="type parameters need 3.12")
+def test_default_under_same_name_type_parameter_is_not_the_alias() -> None:
+    # Issue #2224：`def g[rl](fn=rl)` 的默认值在类型形参的作用域里求值（PEP 695），
+    # 读到的是类型形参；只有装饰器（第 3 行）在外层求值，照常点名。
+    source = (
+        "def f(console, deco):\n"
+        "    rl = console.render_lines\n"
+        "    @deco(rl)\n"
+        "    def g[rl](fn=rl):\n"
+        "        return fn\n"
+        "    return g\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 3, "alias": "rl"}]
+
+
+@pytest.mark.skipif(sys.version_info < (3, 12), reason="type statements need 3.12")
+def test_type_statement_with_same_name_type_parameter_is_not_the_alias() -> None:
+    # Issue #2224：`type Pair[rl] = tuple[rl, rl]` 的值里 `rl` 是类型形参，不点名。
+    source = (
+        "def f(console):\n"
+        "    rl = console.render_lines\n"
+        "    type Pair[rl] = tuple[rl, rl]\n"
+        "    return Pair\n"
+    )
+
+    assert _alias_sites_of(source) == []
