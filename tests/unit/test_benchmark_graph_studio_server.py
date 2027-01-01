@@ -80,6 +80,44 @@ def test_missing_index_creates_nothing(
     assert _files_under(str(tmp_path)) == before
 
 
+def test_unpublished_legacy_index_exits_2_without_opening_it(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #2222 Codex：旧式 .ast-cache/index.db 存在但未发布时，ASTCache 会以可写方式打开它
+    # 并可能改写结构；脚本必须在发出任何请求之前就拒绝。
+    legacy = tmp_path / "index.db"
+    legacy.write_bytes(b"legacy")
+    opened: list[str] = []
+    monkeypatch.setattr(
+        bench, "resolve_index_location", lambda root: IndexLocation(legacy, False)
+    )
+    monkeypatch.setattr(bench, "serving", lambda root: opened.append(root))
+    code, _, err = _run(str(tmp_path), capsys)
+    assert (code, opened, legacy.read_bytes()) == (2, [], b"legacy")
+
+
+def test_truncated_definitions_are_unresolved(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #2222 Codex：/api/definitions 只返回前 50 个同名定义；截断时无法确认唯一，不计时。
+    (tmp_path / "c.py").write_text("def dup(): pass\n" * 51, encoding="utf-8")
+    monkeypatch.setattr(
+        LadybugKnowledgeGraphStore, "available", staticmethod(lambda: False)
+    )
+    ensure_knowledge_graph_ready(str(tmp_path))
+    _, result, _ = _run(str(tmp_path), capsys, "--rounds", "1", "--symbol", "dup:1")
+    (item,) = result["unresolved"]
+    assert (item["reason"], len(item["candidates"]), result["expansions"]) == (
+        "definitions_truncated",
+        50,
+        [],
+    )
+
+
 def test_first_screen_runs_the_requested_number_of_rounds(
     project: str, capsys: pytest.CaptureFixture[str]
 ) -> None:

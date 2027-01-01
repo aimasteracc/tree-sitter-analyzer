@@ -3,8 +3,8 @@
 测量口径：只量服务端——从客户端发出请求，到响应 JSON 解码完成为止。
 浏览器的帧等待、布局与绘制不在范围内，输出的 ``scope`` 字段也如此声明。
 
-只读保证：不调用 ``ensure_knowledge_graph_ready``，不建索引；没有已发布的索引就以退出码 2 结束，
-且不创建任何文件。运行前后各取一次索引身份（代次、路径、大小、mtime_ns），
+只读保证：不调用 ``ensure_knowledge_graph_ready``，不建索引；没有已发布的索引分代就以退出码 2
+结束，不创建任何文件，也不打开旧式未发布的索引（它会被可写打开）。运行前后各取一次索引身份（代次、路径、大小、mtime_ns），
 不一致则输出 ``index_unchanged: false`` 并以退出码 3 结束。
 
 各轮首屏在同一进程内新建服务与服务器：模块导入、SQLite 与操作系统的缓存在轮间共享，
@@ -196,6 +196,9 @@ def expand(root: str, spec: str, depth: int, repeat: int) -> dict[str, Any]:
             port, "/api/definitions?" + urlencode({"q": name})
         )
         node_id, reason, candidates = resolve_definition(found["matches"], line)
+        if found.get("truncated"):
+            # 同名定义超过一页时无法确认唯一，也可能漏掉指定行的定义（#2222）。
+            node_id, reason = None, "definitions_truncated"
         if node_id is None:
             return {
                 "symbol": spec,
@@ -277,10 +280,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     root = os.path.abspath(args.root)
-    if not resolve_index_location(root).path.exists():
+    # 只接受已发布的分代：发布版本只读打开；旧式未发布的索引会被 ASTCache 可写打开（#2222）。
+    location = resolve_index_location(root)
+    if not (location.published and location.path.exists()):
         print(
-            f"no published index under {root}; this script is read-only and never "
-            "builds one. Build the index first.",
+            f"no published index generation under {root}; this script is read-only, "
+            "never builds an index and does not open unpublished ones. "
+            "Build and publish the index first.",
             file=sys.stderr,
         )
         return 2
