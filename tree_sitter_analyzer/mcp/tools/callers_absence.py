@@ -47,6 +47,7 @@ from .callers_decorators import (
 from .callers_excluded import EXCLUDED_REASON, excluded_definition, excluded_hint
 from .callers_import_bindings import mask_import_bindings
 from .callers_java_overrides import OVERRIDE_REASON, override_hint
+from .callers_local_alias import local_alias_sites
 from .callers_outcomes import Checked, CheckOutcome, NotChecked, Scope, checked
 from .callers_reference_freshness import stale_reference_files
 from .callers_registrations import registration_hint, target_registrations
@@ -848,6 +849,10 @@ def _reference_scan(
                 pattern,
                 bare,
             )
+        if language in _PY_LANGUAGES:
+            # #2224：经局部变量别名调用绑定方法的行，另外按别名点名。
+            source = _data.decode("utf-8", "replace")
+            foreign.extend(local_alias_sites(rel_path, source, text, bare, open_lines))
         sites.extend({"file": rel_path, "line": line} for line in open_lines)
     return _with_foreign(sites, foreign), contents
 
