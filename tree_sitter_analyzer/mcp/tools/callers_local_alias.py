@@ -233,10 +233,17 @@ def _scope_nodes(root: ast.AST, local: str) -> list[ast.AST]:
 def _visible_parts(node: ast.AST, local: str) -> list[ast.AST]:
     """``node`` 的子节点里仍看得到外层 ``local`` 的部分。"""
     if _type_params_bind(node, local):
-        # 同名类型形参：除装饰器与 ``type`` 语句的名字外，都在类型形参的作用域里求值（PEP 695）。
+        # 同名类型形参：装饰器、函数的默认值与 ``type`` 语句的名字在外层求值，其余（注解、
+        # 基类与关键字、类体与函数体）在类型形参的作用域里（PEP 695）。
         name = getattr(node, "name", None)
         named = [name] if isinstance(name, ast.AST) else []
-        return [*getattr(node, "decorator_list", ()), *named]
+        arguments = getattr(node, "args", None)
+        defaults = (
+            [*arguments.defaults, *(d for d in arguments.kw_defaults if d is not None)]
+            if isinstance(arguments, ast.arguments)
+            else []
+        )
+        return [*getattr(node, "decorator_list", ()), *defaults, *named]
     if not (isinstance(node, _SCOPES) and _binds(node, local)):
         return list(ast.iter_child_nodes(node))
     if isinstance(node, ast.ClassDef):
@@ -317,16 +324,18 @@ def _params(arguments: ast.arguments) -> list[ast.arg]:
 
 
 def _own_nodes(scope: ast.AST) -> Iterator[ast.AST]:
-    """``scope`` 自己这一层作用域的节点：更内层的作用域只给出节点本身（它的名字属于
-    ``scope``），不进入其内部——那里的绑定是它自己的。例外是推导式里海象赋值的目标：
-    它绑定在外层（PEP 572），一并给出。"""
+    """``scope`` 自己这一层作用域的节点：更内层的作用域给出节点本身（它的名字属于
+    ``scope``）和定义时在 ``scope`` 中求值的部分（装饰器、默认值、基类等），不进入其
+    内部——那里的绑定是它自己的。推导式里海象赋值的目标绑定在外层（PEP 572），一并给出。"""
     stack = list(ast.iter_child_nodes(scope))
     while stack:
         node = stack.pop()
         yield node
         if not isinstance(node, _SCOPES):
             stack.extend(ast.iter_child_nodes(node))
-        elif isinstance(node, _COMPREHENSIONS):
+            continue
+        stack.extend(_outer_parts(node))
+        if isinstance(node, _COMPREHENSIONS):
             yield from _walrus_targets(node)
 
 
