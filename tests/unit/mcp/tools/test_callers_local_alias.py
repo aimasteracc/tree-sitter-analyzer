@@ -451,6 +451,37 @@ def test_walrus_in_comprehension_of_inner_function_shadows_the_alias() -> None:
 
 
 @pytest.mark.parametrize(
+    "definition",
+    [
+        "        def child(arg=(rl := other)): return arg\n",
+        "        def child(*, arg=(rl := other)): return arg\n",
+        "        @(rl := other)\n        def child(): pass\n",
+        "        child = lambda arg=(rl := other): arg\n",
+        "        class Child((rl := other)): pass\n",
+    ],
+    ids=["default", "keyword_default", "decorator", "lambda_default", "class_base"],
+)
+def test_walrus_in_definition_time_part_of_nested_definition_binds_in_g(
+    definition,
+) -> None:
+    # Issue #2224（Codex P2 5121487594）：g 里嵌套定义的默认值、装饰器、基类在 g 中求值，
+    # 其中的 `rl := other` 让 `rl` 成为 g 的局部名字：g 里的读取不点名，外层最后一行仍点名。
+    source = (
+        "def f(console, other):\n"
+        "    rl = console.render_lines\n"
+        "    def g():\n"
+        f"{definition}"
+        "        return rl(0)\n"
+        "    return g, rl(1)\n"
+    )
+    last = source.count("\n")
+
+    assert _alias_sites_of(source) == [
+        {"file": "pkg/m.py", "line": last, "alias": "rl"}
+    ]
+
+
+@pytest.mark.parametrize(
     ("scope", "line"),
     [
         ("        def draw(self):\n            return rl(1)\n", 6),
@@ -532,19 +563,26 @@ def test_default_in_class_that_binds_the_name_reads_the_class_variable() -> None
 @pytest.mark.skipif(
     sys.version_info < (3, 12), reason="type parameters need 3.12 (#2224)"
 )
-def test_default_under_same_name_type_parameter_is_not_the_alias() -> None:
-    # Issue #2224：`def g[rl](fn=rl)` 的默认值在类型形参的作用域里求值（PEP 695），
-    # 读到的是类型形参；只有装饰器（第 3 行）在外层求值，照常点名。
+def test_decorator_and_defaults_of_a_generic_function_read_the_alias() -> None:
+    # Issue #2224：同名类型形参 `def g[rl]` 下，装饰器（第 3 行）与默认值（第 5、6 行）
+    # 在外层求值（语言参考“泛型函数”：注解在类型形参的作用域里，默认值与装饰器不在），
+    # 点名；注解（第 7、8 行）读到的是类型形参，不点名。
     source = (
         "def f(console, deco):\n"
         "    rl = console.render_lines\n"
         "    @deco(rl)\n"
-        "    def g[rl](fn=rl):\n"
+        "    def g[rl](\n"
+        "        fn=rl,\n"
+        "        *, key=rl,\n"
+        "        other: rl = None,\n"
+        "    ) -> rl:\n"
         "        return fn\n"
         "    return g\n"
     )
 
-    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 3, "alias": "rl"}]
+    assert _alias_sites_of(source) == [
+        {"file": "pkg/m.py", "line": line, "alias": "rl"} for line in (3, 5, 6)
+    ]
 
 
 @pytest.mark.skipif(
