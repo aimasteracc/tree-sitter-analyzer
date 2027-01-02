@@ -156,6 +156,164 @@ def test_every_rebinding_form_ends_the_alias_lifetime(rebinding) -> None:
     assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 3, "alias": "rl"}]
 
 
+def _rebound_on_line_4(rebinding: str) -> str:
+    """第 2 行绑定、第 3 行经别名调用、第 4 行起是改绑（及同一行的读取）。"""
+    return (
+        "def f(console, items, other):\n"
+        "    rl = console.render_lines\n"
+        "    first = rl(0)\n" + rebinding + "    return first\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "rebinding",
+    [
+        "    rl = other; rl(2)\n",
+        "    del rl; rl(2)\n",
+        "    import os as rl; rl(2)\n",
+        "    (rl := other) and rl(2)\n",
+        "    for rl in items: rl(2)\n",
+        "    with items as rl: rl(2)\n",
+        "    def rl(): return rl(2)\n",
+        "    try:\n        pass\n    except Exception as rl: rl(2)\n",
+        "    match items:\n        case rl if rl(2):\n            pass\n",
+    ],
+)
+def test_read_after_a_same_line_rebinding_is_not_named(rebinding) -> None:
+    # PR #2226 负责人评审 8301500398：新绑定生效之后、与改绑同一行的读取读到的是新值，
+    # 不点名；只剩第 3 行。
+    source = _rebound_on_line_4(rebinding)
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 3, "alias": "rl"}]
+
+
+@pytest.mark.parametrize(
+    "rebinding",
+    [
+        "    rl = rl(2)\n",
+        "    rl += rl(2)\n",
+        "    (rl := rl(2))\n",
+        "    for rl in rl(2): pass\n",
+        "    with rl(2) as rl: pass\n",
+        "    def rl(x=rl(2)): pass\n",
+        "    class rl(rl(2)): pass\n",
+        "    class rl: x = rl(2)\n",
+    ],
+)
+def test_read_evaluated_before_the_rebinding_takes_effect_is_named(rebinding) -> None:
+    # PR #2226 负责人评审 8301500398：改绑语句里先于新绑定求值的读取（右侧、迭代对象、
+    # 上下文表达式、默认值、基类、类体）读到的仍是别名，第 4 行点名。
+    source = _rebound_on_line_4(rebinding)
+
+    assert _alias_sites_of(source) == [
+        {"file": "pkg/m.py", "line": 3, "alias": "rl"},
+        {"file": "pkg/m.py", "line": 4, "alias": "rl"},
+    ]
+
+
+def test_annotated_binding_starts_an_alias() -> None:
+    # Issue #2224：带注解的绑定 `rl: object = console.render_lines` 同样是别名，第 3 行点名。
+    source = (
+        "def f(console):\n    rl: object = console.render_lines\n    return rl(1)\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 3, "alias": "rl"}]
+
+
+def test_line_already_listed_is_not_repeated() -> None:
+    # Issue #2224：引用扫描已列出的行（第 3 行）不再作为别名使用重复给出。
+    source = "def f(console):\n    rl = console.render_lines\n    return rl(1)\n"
+
+    assert local_alias_sites("pkg/m.py", source, source, "render_lines", [2, 3]) == []
+
+
+def test_binding_after_a_nested_function_belongs_to_the_enclosing_function() -> None:
+    # Issue #2224：绑定行在已结束的内层函数 g 之后，属于外层函数 f，第 5 行点名。
+    source = (
+        "def f(console):\n"
+        "    def g():\n"
+        "        pass\n"
+        "    rl = console.render_lines\n"
+        "    return rl(1)\n"
+    )
+
+    assert _alias_sites_of(source, line=4) == [
+        {"file": "pkg/m.py", "line": 5, "alias": "rl"}
+    ]
+
+
+def test_lambda_parameter_shadows_the_alias_but_its_default_does_not() -> None:
+    # Issue #2224：lambda 的同名形参遮蔽别名（第 4 行不点名）；默认值在外层求值（第 3 行点名）。
+    source = (
+        "def f(console):\n"
+        "    rl = console.render_lines\n"
+        "    key = lambda rl=rl(1): (\n"
+        "        rl(2)\n"
+        "    )\n"
+        "    return key\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 3, "alias": "rl"}]
+
+
+def test_comprehension_variable_shadows_the_alias_but_its_first_iterable_does_not() -> (
+    None
+):
+    # Issue #2224：推导式的 `for rl` 遮蔽别名（第 4 行不点名）；第一个迭代对象在外层
+    # 求值（第 5 行点名）。
+    source = (
+        "def f(console):\n"
+        "    rl = console.render_lines\n"
+        "    return [\n"
+        "        rl(0)\n"
+        "        for rl in rl(1)\n"
+        "    ]\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 5, "alias": "rl"}]
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        "        rl = items\n",
+        "        def rl():\n            pass\n",
+        "        class rl:\n            pass\n",
+        "        try:\n            pass\n        except Exception as rl:\n            pass\n",
+        "        import os as rl\n",
+        "        for rl in items:\n            pass\n",
+        "        with items as rl:\n            pass\n",
+        "        match items:\n            case [*rl]:\n                pass\n",
+    ],
+)
+def test_every_binding_form_in_an_inner_function_shadows_the_alias(binding) -> None:
+    # Issue #2224：内层函数 g 里任何一种对 `rl` 的绑定都让 `rl` 成为 g 自己的局部名，
+    # g 里的 `rl()` 不点名。
+    source = (
+        "def f(console, items):\n"
+        "    rl = console.render_lines\n"
+        "    def g():\n" + binding + "        return rl()\n"
+        "    return g\n"
+    )
+
+    assert _alias_sites_of(source) == []
+
+
+def test_walrus_inside_a_lambda_binds_the_lambda_not_the_function() -> None:
+    # Issue #2224：推导式里 lambda 中的海象赋值绑定在 lambda（PEP 572），g 不绑定 `rl`，
+    # g 里第 5 行读到的仍是外层别名。
+    source = (
+        "def f(console, items):\n"
+        "    rl = console.render_lines\n"
+        "    def g():\n"
+        "        [(lambda: (rl := 1)) for _ in items]\n"
+        "        return rl(0)\n"
+        "    return g\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 5, "alias": "rl"}]
+
+
 def test_module_level_binding_is_not_followed() -> None:
     # Issue #2224：范围只到绑定所在的函数，模块级别名不点名其使用。
     source = "import x\nrl = x.render_lines\nrl(1)\n"
@@ -298,6 +456,7 @@ def test_walrus_in_comprehension_of_inner_function_shadows_the_alias() -> None:
         ("        def draw(self):\n            return rl(1)\n", 6),
         ("        draw = lambda self: rl(1)\n", 5),
         ("        drawn = [rl(item) for item in ()]\n", 5),
+        ("        drawn = {item: rl(item) for item in ()}\n", 5),
     ],
 )
 def test_class_binding_does_not_hide_the_alias_from_scopes_in_its_body(
@@ -315,6 +474,44 @@ def test_class_binding_does_not_hide_the_alias_from_scopes_in_its_body(
     assert _alias_sites_of(source) == [
         {"file": "pkg/m.py", "line": line, "alias": "rl"}
     ]
+
+
+def test_nested_class_that_binds_the_name_still_passes_the_alias_to_its_methods() -> (
+    None
+):
+    # Issue #2224：绑定 `rl` 的类里再嵌套一个也绑定 `rl` 的类，其方法读到的仍是外层别名，
+    # 第 8 行点名。
+    source = (
+        "def f(console):\n"
+        "    rl = console.render_lines\n"
+        "    class Panel:\n"
+        "        rl = None\n"
+        "        class Inner:\n"
+        "            rl = None\n"
+        "            def draw(self):\n"
+        "                return rl(1)\n"
+        "    return Panel\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 8, "alias": "rl"}]
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 12), reason="type parameters need 3.12 (#2224)"
+)
+def test_method_type_parameter_in_a_binding_class_shadows_the_alias() -> None:
+    # Issue #2224：绑定 `rl` 的类体中，方法 `draw[rl]` 的类型形参遮蔽外层别名，第 6 行不点名。
+    source = (
+        "def f(console):\n"
+        "    rl = console.render_lines\n"
+        "    class Panel:\n"
+        "        rl = None\n"
+        "        def draw[rl](self):\n"
+        "            return rl\n"
+        "    return Panel\n"
+    )
+
+    assert _alias_sites_of(source) == []
 
 
 def test_default_in_class_that_binds_the_name_reads_the_class_variable() -> None:
