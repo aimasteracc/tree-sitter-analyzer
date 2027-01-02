@@ -7,14 +7,15 @@ Python 的裸调用按设计不绑定到方法（解析到 ``unknown``，也不�
 
 规则（只加证据，不改完整性结论）：引用行是函数体内的简单赋值
 ``local = <表达式>.<bare>``（可带注解）时，``local`` 是目标方法在该函数内的局部
-别名。按 Python 语法树点名别名的读取：
+别名。按 Python 语法树点名别名的读取，依语言参考“执行模型”的名字绑定与解析规则
+（§4.2）判定：
 
-按 Python 语言参考“执行模型”的名字绑定与解析规则（§4.2）判定：
-
-* 生存期：从绑定行之后，到第一次改绑这个变量的那一行为止（赋值、``for`` / ``with``
+* 生存期：从绑定语句之后，到第一次改绑这个变量生效之处为止（赋值、``for`` / ``with``
   目标、``del``、同名的 ``def`` / ``class`` / ``type``、``except ... as``、
   ``import ... as``、``match`` 的捕获；还有内层 ``nonlocal`` 声明后的写入、推导式里的
-  海象赋值）；改绑那一行的读取仍算（``rl = rl(x)``）。只有注解的 ``rl: T`` 不改绑。
+  海象赋值）。按源码位置而不只按行比较：改绑语句里先于新绑定求值的读取仍算
+  （``rl = rl(x)``、``for rl in rl(x)``），同一行里生效之后的读取不算
+  （``rl = other; rl(x)``）。只有注解的 ``rl: T`` 不改绑。
 * 作用域：内层函数、lambda、推导式、类体若自己绑定 ``local``（同名形参或类型形参、
   ``global`` 声明、它这一层的写入，含只有注解的声明与其中推导式里的海象赋值；
   ``nonlocal`` 声明的不算），其中的读取指的是它自己的变量，不点名；定义时在外层求值的
@@ -22,7 +23,8 @@ Python 的裸调用按设计不绑定到方法（解析到 ``unknown``，也不�
   只剩装饰器（PEP 695）。类体的绑定只在类体内可见：类体中的函数、lambda、推导式读到的
   仍是外层别名，照常点名。
 
-判定不看控制流：生存期按行序止于第一次改绑（分支里、内层函数里的改绑之后也不再点名）。
+判定不看控制流：生存期按源码顺序止于第一次改绑（分支里、内层函数里的改绑之后也不再
+点名）。
 多列或少列的只是证据，完整性结论不受影响。
 
 范围只到绑定所在的函数；模块级别名、元组赋值、其他语言不在此处理。源码无法解析时
@@ -51,6 +53,8 @@ _SCOPES = (
     ast.ClassDef,
     *_COMPREHENSIONS,
 )
+#: Python 3.12 的 ``type`` 语句；更早的版本没有这个节点。
+_TYPE_ALIAS: Any = getattr(ast, "TypeAlias", None)
 
 
 def local_alias_sites(
@@ -108,24 +112,14 @@ def _alias_uses(
         None,
     )
     local = _bound_name(statement, bare)
-    if local is None:
+    if statement is None or local is None:
         return None
     nodes = list(_scope_nodes(function, local))
-    # 只有注解、没有值的 ``rl: object`` 不改绑（但仍让名字成为所在作用域的局部名）。
-    annotation_only = {
-        id(node.target)
-        for node in nodes
-        if isinstance(node, ast.AnnAssign) and node.value is None
-    }
+    # 按源码位置而不只按行：同一行里改绑生效之后的读取不算，改绑语句里先求值的读取算。
+    start = _end(statement)
+    points = (_rebinding_point(node, local) for node in nodes)
     end = min(
-        (
-            _line(node)
-            for node in nodes
-            if _line(node) > line
-            and id(node) not in annotation_only
-            and _rebinds(node, local)
-        ),
-        default=function.end_lineno or line,
+        (p for p in points if p is not None and p > start), default=_end(function)
     )
     uses = {
         node.lineno
@@ -133,9 +127,66 @@ def _alias_uses(
         if isinstance(node, ast.Name)
         and node.id == local
         and isinstance(node.ctx, ast.Load)
-        and line < node.lineno <= end
+        and start < _start(node) < end
     }
     return local, sorted(uses)
+
+
+def _rebinding_point(node: ast.AST, local: str) -> tuple[int, int] | None:
+    """``node`` 改绑 ``local`` 时新绑定生效的源码位置；不改绑时为 None。
+
+    在这个位置之前求值的读取仍读到别名（``rl = rl(x)`` 的右侧、``for rl in rl(x)`` 的
+    迭代对象），之后的读取读到新值（``rl = other; rl(x)``）。"""
+    if isinstance(node, ast.AnnAssign):
+        # 只有注解、没有值的 ``rl: T`` 不改绑（但仍让名字成为所在作用域的局部名）。
+        rebinds = node.value is not None and _stores(node.target, local)
+        return _end(node) if rebinds else None
+    if isinstance(node, (ast.Assign, ast.Delete)):
+        rebinds = any(_stores(target, local) for target in node.targets)
+        return _end(node) if rebinds else None
+    if isinstance(node, (ast.AugAssign, ast.NamedExpr)):
+        return _end(node) if _stores(node.target, local) else None
+    if isinstance(node, (ast.For, ast.AsyncFor)):
+        # 先求值迭代对象，再绑定目标。
+        return _end(node.iter) if _stores(node.target, local) else None
+    if isinstance(node, (ast.With, ast.AsyncWith)):
+        targets = [item.optional_vars for item in node.items if item.optional_vars]
+        ends = [_end(target) for target in targets if _stores(target, local)]
+        return min(ends, default=None)
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        rebinds = any(_rebinds(alias, local) for alias in node.names)
+        return _end(node) if rebinds else None
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ExceptHandler)):
+        # 装饰器、默认值、注解（或异常类型）先求值；函数体在调用时、处理块在绑定后才执行。
+        return _start(node.body[0]) if node.name == local else None
+    if isinstance(node, ast.ClassDef):
+        # 基类与类体在定义时执行，类名在类体执行完后才绑定。
+        return _end(node) if node.name == local else None
+    if isinstance(node, (ast.MatchAs, ast.MatchStar, ast.MatchMapping)):
+        # 捕获在模式匹配成功时绑定，``if`` 守卫在其后求值。
+        return _end(node) if _rebinds(node, local) else None
+    if _TYPE_ALIAS is not None and isinstance(node, _TYPE_ALIAS):
+        return _end(node) if node.name.id == local else None
+    return None
+
+
+def _stores(target: ast.AST, local: str) -> bool:
+    """赋值目标（可含元组、星号、下标）里有对名字 ``local`` 的写入或删除。"""
+    return any(
+        isinstance(node, ast.Name)
+        and node.id == local
+        and isinstance(node.ctx, (ast.Store, ast.Del))
+        for node in ast.walk(target)
+    )
+
+
+def _start(node: ast.AST) -> tuple[int, int]:
+    return (int(getattr(node, "lineno", 0)), int(getattr(node, "col_offset", 0)))
+
+
+def _end(node: ast.AST) -> tuple[int, int]:
+    line = getattr(node, "end_lineno", None) or getattr(node, "lineno", 0)
+    return (int(line), int(getattr(node, "end_col_offset", None) or 0))
 
 
 def _innermost_function(
@@ -331,7 +382,3 @@ def _rebinds(node: ast.AST, local: str) -> bool:
     if isinstance(node, ast.MatchMapping):
         return node.rest == local
     return False
-
-
-def _line(node: ast.AST) -> int:
-    return int(getattr(node, "lineno", 0) or 0)
