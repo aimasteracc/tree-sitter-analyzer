@@ -211,6 +211,21 @@ def test_read_evaluated_before_the_rebinding_takes_effect_is_named(rebinding) ->
     ]
 
 
+def test_read_in_a_multiline_rebinding_right_side_is_named() -> None:
+    # Issue #2224（Codex P2 5121487588）：右侧先于改绑求值，跨行的第 4 行读到的仍是别名，
+    # 点名；改绑之后的第 6 行不点名。
+    source = (
+        "def f(console):\n"
+        "    rl = console.render_lines\n"
+        "    rl = (\n"
+        "        rl(1)\n"
+        "    )\n"
+        "    return rl(2)\n"
+    )
+
+    assert _alias_sites_of(source) == [{"file": "pkg/m.py", "line": 4, "alias": "rl"}]
+
+
 def test_annotated_binding_starts_an_alias() -> None:
     # Issue #2224：带注解的绑定 `rl: object = console.render_lines` 同样是别名，第 3 行点名。
     source = (
